@@ -20,10 +20,10 @@ namespace Hnh {
             "Réutilise le format et le programme de mise à l’échelle. Présentation directe, qualité identique.",
             "Commence la traduction par les plus longues listes en attente. L’ordre d’envoi au GPU est conservé."};
         internal static readonly string[] Keys={"LARP_HNH_C21_PACING","LARP_HNH_C21_LISTES","LARP_HNH_C21_RECYCLAGE","LARP_HNH_C21_DXGI_REUSE"};
-        internal static string OptionPath(bool next,bool v23=false,bool v25=false,bool v26=false){return Path.Combine(v26?C1926.Workspace:v25?C1925.Workspace:v23?C1923.Workspace:next?C1922.Workspace:Workspace,"essai-1921.txt");}
-        internal static bool Disabled(bool next,bool v23,bool v25=false,bool v26=false){return v26?C1926.Retired:v25?C1925.Retired:v23?C1923.Retired:next?C1922.Retired:Retired;}
-        internal static int Selection(bool next=false,bool v23=false,bool v25=false,bool v26=false){
-            string FileName=OptionPath(next,v23,v25,v26);
+        internal static string OptionPath(bool next,bool v23=false,bool v25=false,bool v26=false,bool v27=false){return Path.Combine(v27?C1927.Workspace:v26?C1926.Workspace:v25?C1925.Workspace:v23?C1923.Workspace:next?C1922.Workspace:Workspace,"essai-1921.txt");}
+        internal static bool Disabled(bool next,bool v23,bool v25=false,bool v26=false,bool v27=false){return v27?C1927.Retired:v26?C1926.Retired:v25?C1925.Retired:v23?C1923.Retired:next?C1922.Retired:Retired;}
+        internal static int Selection(bool next=false,bool v23=false,bool v25=false,bool v26=false,bool v27=false){
+            string FileName=OptionPath(next,v23,v25,v26,v27);
             try {
                 if(!File.Exists(FileName))return 0;
                 var file=new FileInfo(FileName);
@@ -31,21 +31,21 @@ namespace Hnh {
                 return Math.Max(0,Array.IndexOf(Ids,File.ReadAllText(FileName).Trim()));
             }catch(IOException){return 0;}catch(UnauthorizedAccessException){return 0;}
         }
-        internal static void Save(string v,bool next=false,bool v23=false,bool v25=false,bool v26=false){
-            string FileName=OptionPath(next,v23,v25,v26);
-            if(!Ids.Contains(v) || Disabled(next,v23,v25,v26))throw new IOException("Essai indisponible.");
+        internal static void Save(string v,bool next=false,bool v23=false,bool v25=false,bool v26=false,bool v27=false){
+            string FileName=OptionPath(next,v23,v25,v26,v27);
+            if(!Ids.Contains(v) || Disabled(next,v23,v25,v26,v27))throw new IOException("Essai indisponible.");
             if(File.Exists(FileName)&&(File.GetAttributes(FileName)&FileAttributes.ReparsePoint)!=0)
                 throw new IOException("Lien interdit.");
             Gpt.Atomic(FileName,Encoding.ASCII.GetBytes(v+"\n"));
-            if(Ids[Selection(next,v23,v25,v26)]!=v)throw new IOException("Essai non enregistré.");
+            if(Ids[Selection(next,v23,v25,v26,v27)]!=v)throw new IOException("Essai non enregistré.");
         }
         // Exactly one experimental axis. Leave other rendering profiles untouched.
-        internal static void Configure(ProcessStartInfo cmd,bool candidate,int mode,bool next=false,bool v23=false,bool v25=false,bool v26=false){
+        internal static void Configure(ProcessStartInfo cmd,bool candidate,int mode,bool next=false,bool v23=false,bool v25=false,bool v26=false,bool v27=false){
             var env=cmd.EnvironmentVariables;
             foreach(string k in Keys)env.Remove(k);
             env.Remove("HNH_GPT_1921_VARIANT");
             if(!candidate)return;
-            int index=mode==0 && !Disabled(next,v23,v25,v26) ? Selection(next,v23,v25,v26) : 0;
+            int index=mode==0 && !Disabled(next,v23,v25,v26,v27) ? Selection(next,v23,v25,v26,v27) : 0;
             if(index==1 && env["LARP_STREAMLINE_DIR"]==null)index=0;
             env["HNH_GPT_1921_VARIANT"]=Ids[index];
             if(index==0)return;
@@ -61,9 +61,9 @@ namespace Hnh {
         FrameworkElement Essais1921(bool libre,Action<string,string> set) {
             var row=Ui.Rangee();
             bool next=selection==MoteurTest.V1922;
-            bool v23=selection==MoteurTest.V1923,v25=selection==MoteurTest.V1925,v26=selection==MoteurTest.V1926;
-            bool allowed=profil191==0 && !C1921.Disabled(next,v23,v25,v26);
-            int active=allowed?C1921.Selection(next,v23,v25,v26):0;
+            bool v23=selection==MoteurTest.V1923,v25=selection==MoteurTest.V1925,v26=selection==MoteurTest.V1926,v27=selection.Dual;
+            bool allowed=profil191==0 && !C1921.Disabled(next,v23,v25,v26,v27);
+            int active=allowed?C1921.Selection(next,v23,v25,v26,v27):0;
             if(active==1&&!Gpt.KitC21)active=0;
             for(int i=0;i<C1921.Ids.Length;i++){
                 string id=C1921.Ids[i];

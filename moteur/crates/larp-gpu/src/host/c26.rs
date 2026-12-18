@@ -51,7 +51,7 @@ impl Drop for Scope {
 pub(crate) fn enter(delay_us: u64) -> Scope {
     Scope(AGE.replace(delay_us))
 }
-const LAG_US: u64 = 1500;
+pub(super) const LAG_US: u64 = 1500;
 static THREE: AtomicU64 = AtomicU64::new(0);
 static JOINED: AtomicU64 = AtomicU64::new(0);
 
@@ -71,16 +71,20 @@ fn reduce(bounds: &mut Vec<usize>, count: usize, age: u64, mode: Mode) -> bool {
     true
 }
 
-pub(super) fn schedule(bounds: &mut Vec<usize>, count: usize) {
+pub(super) fn automatic()->bool{mode()==Mode::Auto}
+pub(super) fn schedule(bounds: &mut Vec<usize>, count: usize, plan: std::time::Instant,
+                       access: impl FnOnce()->bool) {
     if bounds.len() != 4 {
         return;
     }
     THREE.fetch_add(1, Relaxed);
-    if reduce(bounds, count, AGE.get(), mode()) {
+    if super::c27::allow(automatic(), AGE.get(), plan, access)
+        && reduce(bounds, count, AGE.get(), mode()) {
         JOINED.fetch_add(1, Relaxed);
     }
 }
 pub(crate) fn report() {
+    super::c27::report();
     // Cumulative counters, not a transaction. Report at existing statistics cadence.
     let joined = JOINED.load(Relaxed);
     let eligible = THREE.load(Relaxed);

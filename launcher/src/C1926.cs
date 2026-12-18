@@ -9,7 +9,7 @@ using System.Windows;
 namespace Hnh {
     internal static class C1926 {
         internal static string Workspace {get{return Path.Combine(Gpt.Root,"profils-gpt","1926");}}
-        internal const string EngineHash=PaquetPublic.Sha;
+        internal const string EngineHash="553D77CCEF632FA9DB167C5DF7130B06B144C5BB77056F687C61F28EA082C637";
         internal const string Switch="LARP_HNH_C26_SUBMIT";
         internal static readonly string[] Ids={"off","cpu","auto"};
         internal static readonly string[] Labels={"Standard","CPU","Adaptatif"};
@@ -17,19 +17,19 @@ namespace Hnh {
             "Préparation et envois habituels. Les choix de mémoire restent indépendants.",
             "Réduit les allocations et les calculs répétés pendant la préparation des listes.",
             "Allège la préparation. Si la file prend du retard, regroupe les deux derniers envois sur trois."};
-        internal static bool Profile(PaquetVodka p){return p!=null && MoteurTest.For(p)==MoteurTest.V1926;}
+        internal static bool Profile(PaquetVodka p){return p!=null && MoteurTest.For(p)?.SupportsSends==true;}
         internal static bool Retired {get{return File.Exists(Path.Combine(Workspace,"repli-c21.txt"));}}
         internal static string Memory {get{return Path.Combine(Workspace,"memoire-1926.txt");}}
         internal static string Policy {get{return Path.Combine(Workspace,"envoi-1926.txt");}}
         internal static bool Suspended(MoteurTest m){
-            return m==MoteurTest.V1926?Retired:m==MoteurTest.V1925?C1925.Retired:C1923.Retired;
+            return m==MoteurTest.V1927?C1927.Retired:m==MoteurTest.V1926?Retired:m==MoteurTest.V1925?C1925.Retired:C1923.Retired;
         }
-        internal static int Selection(){return C1925.ReadChoice(Policy,Retired,Ids);}
-        internal static void Save(string v){C1925.StoreChoice(Policy,Retired,Ids,v);}
-        internal static void Configure(ProcessStartInfo cmd,bool current){
+        internal static int Selection(bool dual=false){return C1925.ReadChoice(dual?Path.Combine(C1927.Workspace,"envoi-1927.txt"):Policy,dual?C1927.Retired:Retired,Ids);}
+        internal static void Save(string v,bool dual=false){C1925.StoreChoice(dual?Path.Combine(C1927.Workspace,"envoi-1927.txt"):Policy,dual?C1927.Retired:Retired,Ids,v);}
+        internal static void Configure(ProcessStartInfo cmd,bool current,bool dual=false){
             var env=cmd.EnvironmentVariables;
             env.Remove(Switch);
-            if(current)env[Switch]=Ids[Selection()];
+            if(current)env[Switch]=Ids[Selection(dual)];
         }
         internal static string Observed(IEnumerable<string> lines){
             string result=null;
@@ -57,11 +57,11 @@ namespace Hnh {
             profil191=1;
         }
         FrameworkElement Envois26(bool libre,Action<string,string> set) {
-            var active=C1926.Selection();
+            var active=C1926.Selection(selection.Dual);
             var row=Ui.RangeeCentree(Ui.Txt("Envois GPU   ",14,"Cyan",true));
             for(int i=0;i<C1926.Ids.Length;i++){
                 string id=C1926.Ids[i];
-                row.Children.Add(Button24("envoi-"+id,C1926.Labels[i],i==active,libre && !C1926.Retired,
+                row.Children.Add(Button24("envoi-"+id,C1926.Labels[i],i==active,libre && !C1926.Suspended(selection),
                     ()=>set("envoi26",id),C1926.Details[i]));
             }
             row.Margin=new Thickness(0,6,0,4);

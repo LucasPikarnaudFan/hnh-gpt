@@ -10,17 +10,28 @@ Il faut Windows 10 ou 11 x64 avec .NET Framework 4.8, un processeur x86-64-v3 av
 
 1. Ferme le jeu et les autres fenêtres HNH GPT. Télécharge [HNH-GPT-Launcher.exe](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) depuis ce dépôt. Si tu utilisais le launcher privé, fais cette étape une fois pour passer au canal public.
 2. Ouvre le fichier et confirme l’installation. Le programme récupère sa signature sur GitHub si elle ne se trouve pas à côté du fichier. Il crée un raccourci **HNH GPT Launcher** sur le Bureau.
-3. Si ton profil GPT existe déjà, tu le retrouves au démarrage. Sinon, ouvre **Profils et sauvegardes → Associer Series X**. Choisis l’exécutable de ta copie locale puis, si demandé, le fichier `VODKA\vodka.exe` de ton installation HNH.
+3. Si ton profil GPT existe déjà, tu le retrouves au démarrage. Sinon, ouvre **Profils et sauvegardes** et choisis **Associer Series X** ou **Associer Series S**. Choisis l’exécutable de ta copie locale puis, si demandé, le fichier `VODKA\vodka.exe` de ton installation HNH.
 
 Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur GPT s’installe dans un sous-dossier distinct. Le launcher vérifie le moteur et utilise le composant Direct3D de l’installation locale. Le profil de jeu, les réglages et les sauvegardes restent sur le PC.
 
-## Moteur 1.9.26
+## Moteur 1.9.27
 
-Le launcher 1.10.1 installe le moteur 1.9.26. Pour continuer avec les mêmes réglages et la même progression, utilise **Habituel**.
+Le launcher 1.10.2 intègre le moteur 1.9.27. Pour continuer ta partie avec les mêmes réglages et sauvegardes, choisis **Habituel**. Si tu avais un profil avancé Series X en 1.9.26, il reste accessible avec son moteur et sa progression.
 
-Sur Series X, **Créer le profil avancé** copie une fois la progression locale et démarre avec un cache séparé. Les parties jouées ensuite dans ce profil restent indépendantes. Le premier lancement peut être plus lent pendant la préparation du cache.
+Tu peux associer Series S seule. Pour utiliser les deux profils, associe deux installations locales distinctes de l’édition correspondante. Le choix du profil ne convertit pas les fichiers du jeu.
 
-Dans **Réglages du jeu**, le profil avancé propose DirectX 12 ou la présentation Vulkan hybride, les réglages de mémoire, les commandes et les profils A/B. Les options de génération dépendent de la carte et des modules présents. Les trois modes d’envoi au GPU sont **Standard**, **CPU** et **Adaptatif**. Le profil avancé démarre sur Adaptatif. En cas de problème, sélectionne Standard ou reviens au profil habituel. Le gain de performances dépend de la machine et de la scène.
+Sur l’accueil, **Préparer 1.9.27** crée un profil avancé pour la console sélectionnée. Il démarre avec des sauvegardes et un cache vides. Le premier lancement peut être plus lent. Chaque console a ses propres réglages et sa propre progression.
+
+| Réglage initial du nouveau profil | Series X | Series S |
+| --- | --- | --- |
+| Mode | A Réactif | PC adaptatif |
+| Présentation | Vulkan hybride + | DirectX 12 |
+| Résolution demandée | 2560 × 1440 | 1920 × 1080 |
+| Textures | Niveau complet | Un niveau en dessous |
+
+La génération d’images est désactivée au départ et les envois GPU utilisent le mode Standard. **Réglages du jeu** permet de choisir la présentation, la mémoire, les commandes et les profils A/B. La reconstruction dépend de la carte et des modules disponibles.
+
+Pour changer de console, reviens à **Partie habituelle**, puis ouvre **Profils**. Le nouveau profil Series S a été testé hors jeu. Le rendu, la stabilité et les sauvegardes en partie restent à valider.
 
 ## Mises à jour
 

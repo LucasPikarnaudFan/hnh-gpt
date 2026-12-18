@@ -261,7 +261,7 @@ impl Prefix {
     fn take_for_rest(&mut self, summaries: &[Summary], rest: &[Summary]) {
         // Only a remaining title write can consult prefix.read. A shrinking
         // suffix cannot regain a title write after the last such write.
-        if super::c26::lean() && !rest.iter().any(|s| !s.title_writes.is_empty()) {
+        if super::c27::enabled(super::c27::PREFIX) && !rest.iter().any(|s| !s.title_writes.is_empty()) {
             self.take_with_reads(summaries, false);
         } else {
             self.take(summaries);
@@ -337,7 +337,7 @@ struct Plan {
 /// submissions (~85%+ of calls) skip `FastSet`, `line()` locking/cloning,
 /// and per-list `Summary` heap allocations completely.
 fn quick_weight(lists: &[This], threshold: u64) -> u64 {
-    if crate::host::c26::lean() {
+    if super::c27::enabled(super::c27::WEIGHT) {
         quick_weight_by(lists, threshold, crate::list::host_parts_of)
     } else {
         quick_weight_by(lists, threshold, crate::list::host_lists_of)
@@ -404,7 +404,7 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
         add(CUT_TWICE, 1);
         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
     }
-    let saved = (!crate::host::c26::lean()).then(|| {
+    let saved = (!super::c27::enabled(super::c27::SUMMARY)).then(|| {
         lists.iter().map(|&l| crate::list::host_lists_of(l)).collect::<Vec<_>>()
     });
     let mut counts = Vec::with_capacity(lists.len());
@@ -523,6 +523,7 @@ struct Call {
     last_sent: Option<(usize, u64)>,
     /// Live: when each group was sent.
     sends: Vec<Instant>,
+    clock: super::c27::GroupClock,
     /// The submission under way: its start, and each run's preparation's end.
     begun: Option<Instant>,
     prepared: Vec<Instant>,
@@ -593,7 +594,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
                     run_ends,
                     group: 0,
                     last_sent: None,
-                    sends: Vec::new(),
+                    clock: Default::default(), sends: Vec::new(),
                     begun: None,
                     prepared: Vec::new(),
                 })
@@ -612,7 +613,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             run_ends: Vec::new(),
             group: 0,
             last_sent: None,
-            sends: Vec::new(),
+            clock: Default::default(), sends: Vec::new(),
             begun: None,
             prepared: Vec::new(),
         })
@@ -686,7 +687,7 @@ pub(super) fn begin() -> Samples26 {
     if mode() == OFF {
         return Samples26::Skip;
     }
-    let lean = crate::host::c26::lean();
+    let lean = super::c27::enabled(super::c27::TIMESTAMPS);
     CALL.with(|c| {
         let mut slot = c.borrow_mut();
         if let Some(call) = slot.as_mut() {
@@ -777,6 +778,8 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
                 format_args!("group {g} sent after group {before} (fence {fence} after {value}) on host queue {queue}"),
             );
         }
+        call.clock.sent(g, call.prepared.first().copied(), call.prepared.last().copied(),
+            now, *queue, sent.number, *fence);
         call.last_sent = Some((g, *fence));
         call.sends.push(now);
         let end = call.bounds[g + 1];
@@ -901,7 +904,7 @@ pub(crate) fn ahead_take(lists: &[This]) -> Option<AheadCut> {
         add(CUT_TWICE, 1);
         return None;
     }
-    let lean = crate::host::c26::lean();
+    let lean = super::c27::enabled(super::c27::COUNT);
     Some(AheadCut {
         lists: lists
             .iter()
@@ -947,6 +950,66 @@ fn split_groups<T>(items: Vec<T>, lists: &[(usize, bool)], bounds: &[usize]) -> 
         .collect()
 }
 
+// Exact same group boundaries, but materialize groups just before use.
+// At most three title cuts fit here. Larger experiments keep the old path.
+// No new resource can be submitted until its original cut has passed.
+enum Parts27<T> {
+    Eager(std::vec::IntoIter<Vec<T>>),
+    Direct { rest:std::vec::IntoIter<T>, lens:[usize;3], index:usize, count:usize }
+}
+impl<T> Parts27<T> {
+    fn new(items:Vec<T>, lists:&[(usize,bool)], bounds:&[usize], direct:bool) -> Self {
+        if !direct || !(2..=4).contains(&bounds.len()) || bounds[0]!=0
+            || bounds.last()!=Some(&lists.len()) || bounds.windows(2).any(|p|p[0]>=p[1]) {
+            return Self::Eager(split_groups(items, lists,bounds).into_iter());
+        }
+        let count=bounds.len()-1;
+        let mut lens=[0;3];
+        let mut remain=items.len();
+        for g in 0..count-1 {
+            let n=lists[bounds[g]..bounds[g+1]].iter().map(|p|p.0).sum::<usize>().min(remain);
+            lens[g]=n;
+            remain-=n;
+        }
+        lens[count-1]=remain;
+        Self::Direct{rest:items.into_iter(),lens,index:0,count}
+    }
+}
+impl<T> Iterator for Parts27<T>{
+    type Item=Vec<T>;
+    fn next(&mut self)->Option<Self::Item>{
+        match self {
+            Self::Eager(it)=>it.next(),
+            Self::Direct{rest,lens,index,count}=>{
+                if *index>=*count{return None;}
+                let n=lens[*index];
+                *index+=1;
+                // Reuse the backing storage for the final part where possible.
+                if *index==*count {return Some(std::mem::replace(rest,Vec::new().into_iter()).collect())}
+                Some(rest.by_ref().take(n).collect())
+            }
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn c27_parts_order_empty_groups_and_fallback(){
+    for mask in 0..243usize {
+        let lists:Vec<_>=(0..5).map(|k|((mask/3usize.pow(k))%3,false)).collect();
+        let n=lists.iter().map(|p|p.0).sum::<usize>();
+        for bits in 0..16 {
+            let mut bounds=vec![0];
+            bounds.extend((1..5).filter(|i| (bits&(1<<(i-1)))!=0));
+            bounds.push(5);
+            let want=split_groups((0..n).collect(),&lists,&bounds);
+            for direct in [true,false]{
+                let got:Vec<_>=Parts27::new((0..n).collect(),&lists,&bounds,direct).collect();
+                assert_eq!(got,want);
+            }
+        }
+    }
+}
+
 /// [`plan_with`] for lists detached whole: `lists` gives, per title list,
 /// its host lists' count in `taken` (in order) and its setup syncs. The
 /// groups' cuts, with VODKA 0.7.1's readback check as in [`plan_with`]
@@ -958,7 +1021,7 @@ fn plan_detached(taken: &[crate::list::Detached], lists: &[(usize, bool)], thres
         (line.written.clone(), line.by_copy.clone())
     };
     let mut textures = TextureWrites::new();
-    let lean = crate::host::c26::lean();
+    let lean = super::c27::enabled(super::c27::DETACHED);
     let mut at = 0;
     let sums: Vec<Summary> = lists
         .iter()
@@ -1010,8 +1073,15 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
         }
     };
     let mut bounds = bounds;
-    super::c26::schedule(&mut bounds, cut.lists.len());
-    let parts = split_groups(taken, &cut.lists, &bounds);
+    let original = bounds.len()-1;
+    let first = bounds[1];
+    super::c26::schedule(&mut bounds, cut.lists.len(), planning, || {
+        // Only a veto. The existing dependency planner always runs first.
+        summaries[first..].iter().any(|s| s.run || !s.writes.is_empty()
+            || !s.title_writes.is_empty() || !s.reads.is_empty())
+    });
+    let clock = super::c27::GroupClock::new(original, original != bounds.len()-1);
+    let parts = Parts27::new(taken, &cut.lists, &bounds, super::c27::direct());
     let _clear = Clear;
     CALL.with(|c| {
         *c.borrow_mut() = Some(Call {
@@ -1021,7 +1091,7 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
             run_ends: Vec::new(),
             group: 0,
             last_sent: None,
-            sends: Vec::new(),
+            clock, sends: Vec::new(),
             begun: None,
             prepared: Vec::new(),
         })

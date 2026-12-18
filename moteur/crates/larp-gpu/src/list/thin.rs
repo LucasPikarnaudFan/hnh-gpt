@@ -96,6 +96,7 @@ pub(crate) fn on() -> bool {
 
 mod adapt;
 mod gpt1912;
+use crate::submitahead::c27_thin;
 mod trace;
 use trace::RecordingTrace;
 
@@ -402,6 +403,7 @@ impl Front {
             recording.clone().run_guarded();
             return;
         }
+        c27_thin::queued(&recording.ready_c27_us);
         held(&READY).push_back(recording.clone());
         WORK.notify_one();
     }
@@ -599,6 +601,7 @@ fn handoff(
     if hnh_active_batch() {
         HNH_ACTIVE_HANDOFFS.fetch_add(1, Relaxed);
     }
+    c27_thin::queued(&current.ready_c27_us);
     ready.push_back(current.clone());
     Some(next)
 }
@@ -640,6 +643,7 @@ pub(crate) struct Recording {
     /// Chunks handed over, and translated.
     handed: AtomicU64,
     translated: AtomicU64,
+    ready_c27_us: AtomicU64,
 }
 
 #[derive(Default)]
@@ -737,6 +741,7 @@ impl Recording {
             abandoned: AtomicBool::new(false),
             handed: AtomicU64::new(0),
             translated: AtomicU64::new(0),
+            ready_c27_us: AtomicU64::new(0),
         }
     }
 
@@ -1011,6 +1016,7 @@ fn start() {
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
+            c27_thin::registered();
             SHARD.set(i.min(MOST_THREADS - 1));
             if fast_cores {
                 crate::host::frame_thread();
@@ -1035,9 +1041,11 @@ fn start() {
                         ready = WORK.wait(ready).unwrap_or_else(|e| e.into_inner());
                     }
                 };
+                c27_thin::translating(true);
                 while let Some(next) = recording.run_slice(true) {
                     recording = next;
                 }
+                c27_thin::translating(false);
             }
         };
         // A draw can make the pipeline it needs on this thread (make_here).
@@ -1256,7 +1264,8 @@ pub(crate) fn finish(closed: Closed, moved: bool) -> (Vec<This>, Kept) {
     let trace = trace_us();
     let threshold = if trace == 0 && crate::cadence_gpt::trial() && !crate::queue::c21_pacing::enabled() { 20_000 } else { trace };
     let probe1912 = gpt1912::threshold_us();
-    let timed = threshold != 0 || probe1912 != 0;
+    let probe27 = moved && c27_thin::enabled() && crate::submitahead::on_worker();
+    let timed = threshold != 0 || probe1912 != 0 || probe27;
     let mut batch1912 = gpt1912::Batch::default();
     let mut inline_us = 0u64;
     let mut sleep_us = 0u64;
@@ -1264,6 +1273,10 @@ pub(crate) fn finish(closed: Closed, moved: bool) -> (Vec<This>, Kept) {
     let mut waits = 0usize;
     let closed_us = if timed { closed.as_micros() as u64 } else { 0 };
     let incomplete = pending.len();
+    if probe27 && incomplete != 0 {
+        c27_thin::pending(incomplete);
+        c27_thin::snapshot();
+    }
     if !pending.is_empty() {
         let mut run_inline = |rec: Arc<Recording>, first: bool| {
             let chunks = if probe1912 != 0 {
@@ -1275,6 +1288,9 @@ pub(crate) fn finish(closed: Closed, moved: bool) -> (Vec<This>, Kept) {
             if let Some(start) = start {
                 let elapsed = start.elapsed();
                 inline_us += elapsed.as_micros() as u64;
+                if probe27 {
+                    c27_thin::claim(start, first, rec.ready_c27_us.load(Relaxed));
+                }
                 if probe1912 != 0 {
                     batch1912.record(first, chunks, elapsed.as_nanos() as u64);
                 }
@@ -1318,9 +1334,10 @@ pub(crate) fn finish(closed: Closed, moved: bool) -> (Vec<This>, Kept) {
             if !target.done() {
                 let start = timed.then(std::time::Instant::now);
                 let _waiting = crate::deuxetages::measure(crate::deuxetages::Kind::ThinWait);
-                target.wait_for_change(inner, true, std::time::Duration::from_millis(1));
+                let signalled = target.wait_for_change(inner, true, std::time::Duration::from_millis(1));
                 if let Some(start) = start {
                     sleep_us += start.elapsed().as_micros() as u64;
+                    if probe27 { c27_thin::dependency(start, pending.len(), signalled); }
                     waits += 1;
                 }
             }

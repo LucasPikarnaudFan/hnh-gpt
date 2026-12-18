@@ -31,12 +31,12 @@ namespace Hnh {
                     var root=args[1]=="S"?Gpt.ProfileS:Gpt.Root;
                     if(!Gpt.Exists(root))return 43;
                     if(args.Skip(2).Any(x=>MoteurTest.All.Any(m=>x.StartsWith(m.Id+"-",StringComparison.Ordinal)))) {
+                        if(!C1927.Enter(args[1]))return 43;
                         var test=MoteurTest.All.FirstOrDefault(m=>m.Parse(args)>=0);
                         if(test==null)return 42;
                         int mode=test.Parse(args);
                         if(mode<0)return 42;
-                        var pref=Path.Combine(Gpt.Root,"profil.txt");
-                        if(File.Exists(pref) && File.ReadAllText(pref).Trim()=="S" && Gpt.Exists(Gpt.ProfileS))return 43;
+                        if(test.Dual && !C1927.Ready)return 43;
                         return test.Run(mode);
                     }
                     Gpt.Init();
@@ -217,6 +217,7 @@ namespace Hnh {
                     "fps_y="+cmd.EnvironmentVariables["LARP_HNH_FPS_Y_PERCENT"]
                 };
                 var test=MoteurTest.For(p);
+                if(test!=null && test.Dual)rows.Add("console_demandee=series-"+C1927.Platform.ToLowerInvariant());
                 if(test!=null)rows.AddRange(new[]{
                     "moteur"+test.Id+"="+test.EngineHash,
                     "profil"+test.Id+"="+cmd.EnvironmentVariables["HNH_GPT_PROFILE_"+test.Id],
@@ -231,8 +232,8 @@ namespace Hnh {
                 if(test==MoteurTest.V1916 || (test!=null && test.SharedModes))foreach(string key in new[]{"HNH_GPT_CAMERA_MODE","HNH_GPT_CAMERA_RESUME","HNH_GPT_1916_RAW","HNH_GPT_INPUT_WAKE","HNH_GPT_1916_PACK","HNH_GPT_PACING_CAMERA","HNH_GPT_LATENCY_DUREES","LARP_HNH_FEED_REVEIL"})
                     rows.Add(key+"="+cmd.EnvironmentVariables[key]);
                 if(MoteurTest.IsModern(test))rows.AddRange(C21.Log(ini,cmd));
-                if(test==MoteurTest.V1925 || test==MoteurTest.V1926)rows.Add("memoire"+test.Id+"="+cmd.EnvironmentVariables[C1925.Request]);
-                if(test==MoteurTest.V1926)rows.Add("envoi1926="+cmd.EnvironmentVariables[C1926.Switch]);
+                if(test==MoteurTest.V1925 || test?.SupportsSends==true)rows.Add("memoire"+test.Id+"="+cmd.EnvironmentVariables[C1925.Request]);
+                if(test?.SupportsSends==true)rows.Add("envoi"+test.Id+"="+cmd.EnvironmentVariables[C1926.Switch]);
                 if(test!=null && test.Choices)rows.AddRange(new[]{
                     "essai"+test.Id+"="+cmd.EnvironmentVariables["HNH_GPT_1921_VARIANT"],
                     "reconstruction"+test.Id+"="+ini.Valeur("upscaler"),
@@ -275,10 +276,11 @@ namespace Hnh {
                 if((test!=null && test.SharedModes)) {
                     try {
                         var api=Presentation1918(File.ReadLines(log));
-                        if(test==MoteurTest.V1925 || test==MoteurTest.V1926){
+                        if(test.Dual)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"console_observee="+ProfilConsole.Observe(log)});
+                        if(test==MoteurTest.V1925 || test?.SupportsSends==true){
                             string seen=C1925.Observed(File.ReadLines(log));
                             File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"memoire_vue"+test.Id+"="+seen});
-                            if(test==MoteurTest.V1926)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"envoi_vue1926="+C1926.Observed(File.ReadLines(log))});
+                            if(test?.SupportsSends==true)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"envoi_vue"+test.Id+"="+C1926.Observed(File.ReadLines(log))});
                         }
                         if(test.Choices && cmd.EnvironmentVariables["LARP_HNH_C22_VK_FSR"]=="1"){
                             var fsr=api=="vulkan-image"?C1922.Evidence(File.ReadLines(log)):"sortie-non-confirmee";

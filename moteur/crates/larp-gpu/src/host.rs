@@ -27,6 +27,7 @@ mod cardwait;
 mod sweepfree;
 pub(crate) mod sendprep;
 pub(crate) mod c26;
+mod c27;
 mod gpt_ranges;
 mod gpt193_host;
 mod gpt194_owners;

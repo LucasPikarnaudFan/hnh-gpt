@@ -68,15 +68,38 @@ struct TransferTimings {
     PFN_vkCmdResetQueryPool reset{};
     PFN_vkCmdWriteTimestamp write{};
     PFN_vkGetQueryPoolResults read{};
-    struct Pair { bool pending{}; uint64_t submittedMs{}; } pairs[3]{};
+    // Tagged only in private C27 runs. The completed row is consumed by
+    // the serialized owner before another show. No extra wait or flush.
+    struct Row {
+        uint64_t serial{},presented{},frame{},slot{},waitSlot{},slotReady{},acquired{},
+                 submit{},submitted{},present{},presentedEnd{},rc{},first{},last{},ns{},
+                 readStatus{},blit{},backBegin{},backEnd{},packed{},readySignal{};
+    };
+    static_assert(sizeof(Row)==21*sizeof(uint64_t));
+    struct Pair { bool pending{}; uint64_t submittedMs{}; Row row{}; } pairs[3]{};
+    Row resolved{};
+    bool bench{};
+    uint64_t bitsValid{},periodPs{},frequency{},reason{1},rejected{};
+    static uint64_t clock27() noexcept {
+        LARGE_INTEGER q{};
+        QueryPerformanceCounter(&q);
+        return static_cast<uint64_t>(q.QuadPart);
+    }
     bool active{};
     uint64_t mask{},samples{},totalNs{},peakNs{};
     double periodNs{},wrapNs{};
 
     void init(VkDevice device,uint32_t bits,float period) {
         wchar_t flag[2]{};
-        if (GetEnvironmentVariableW(L"HNH_GPT_1919_TIMINGS",flag,2)!=1 || flag[0]!=L'1' ||
-            bits<36 || bits>64 || !(period>0) || !std::isfinite(period)) return;
+        bench=GetEnvironmentVariableW(L"LARP_HNH_C27_VK_TIMING",flag,2)==1 && flag[0]==L'1';
+        if (!bench && (GetEnvironmentVariableW(L"HNH_GPT_1919_TIMINGS",flag,2)!=1 || flag[0]!=L'1')) return;
+        bitsValid=bits;
+        LARGE_INTEGER f{};
+        if (QueryPerformanceFrequency(&f)) frequency=static_cast<uint64_t>(f.QuadPart);
+        reason=2;
+        if (bits<36 || bits>64 || !(period>0) || !std::isfinite(period)) return;
+        if (period<1.0e12f) periodPs=static_cast<uint64_t>(double(period)*1000.0+0.5);
+        reason=3;
         const auto create=reinterpret_cast<PFN_vkCreateQueryPool>(
             vkGetDeviceProcAddr(device,"vkCreateQueryPool"));
         destroy=reinterpret_cast<PFN_vkDestroyQueryPool>(vkGetDeviceProcAddr(device,"vkDestroyQueryPool"));
@@ -91,7 +114,8 @@ struct TransferTimings {
         VkQueryPool candidate{};
         const auto r=create(device,&ci,nullptr,&candidate);
         if (r==VK_ERROR_DEVICE_LOST) fail(r);
-        if (r!=VK_SUCCESS) return;
+        if (r!=VK_SUCCESS) {reason=4;return;}
+        reason=0;
         pool=candidate;
         mask=UINT64_MAX>>(64u-bits);
         periodNs=static_cast<double>(period);
@@ -105,10 +129,13 @@ struct TransferTimings {
         auto& pair=pairs[slot];
         if (!pair.pending) return;
         pair.pending=false;
+        if (bench) {resolved=pair.row;resolved.readStatus=1;++rejected;}
         uint64_t t[2]{};
         const auto r=read(device,pool,2u*slot,2,sizeof(t),t,sizeof(t[0]),VK_QUERY_RESULT_64_BIT);
         if (r==VK_NOT_READY) return;
         if (r!=VK_SUCCESS) {
+            reason=5;
+            if (bench) resolved.readStatus=2;
             active=false;
             if (r==VK_ERROR_DEVICE_LOST) fail(r);
             return;
@@ -117,9 +144,16 @@ struct TransferTimings {
         // ambiguous whole wraps across pauses. Subtraction is unsigned modulo.
         const double boundNs=(double(GetTickCount64()-pair.submittedMs)+32.0)*1.0e6;
         const double ns=double((t[1]-t[0])&mask)*periodNs;
+        if (bench) {
+            resolved.first=t[0]&mask;
+            resolved.last=t[1]&mask;
+            resolved.readStatus=3;
+        }
         if (boundNs>=wrapNs || ns>boundNs || !std::isfinite(ns) || ns>=0x1p64) return;
         const uint64_t value=static_cast<uint64_t>(ns+0.5);
+        if (bench) resolved.readStatus=4;
         if (samples==UINT64_MAX || value>UINT64_MAX-totalNs) return;
+        if (bench) {resolved.readStatus=0;resolved.ns=value;--rejected;}
         ++samples;
         totalNs+=value;
         peakNs=std::max(peakNs,value);
@@ -811,11 +845,18 @@ struct Present {
         if (index>=3) fail(BadSlot);
         if (!value || value<=last || value==UINT64_MAX) fail(BadValue);
         Slot& s=slots[index];
+        const auto start27=timing.bench?TransferTimings::clock27():0;
         const auto complete=vkWaitForFences(dev,1,&s.completed,VK_TRUE,timeoutNs);
         if (complete==VK_TIMEOUT) fail(SlotTimeout);
         ok(complete);
+        const auto slot27=timing.bench?TransferTimings::clock27():0;
         if (timing.active) timing.collect(dev,index);
         const uint32_t image=hwnd?acquire(s):0;
+        auto& row=timing.pairs[index].row;
+        if (timing.bench) {
+            row={};row.serial=value;row.slot=index;row.waitSlot=start27;
+            row.slotReady=slot27;row.acquired=TransferTimings::clock27();row.blit=blit;
+        }
         record(s.cmd,index,hwnd?frames[image].image:testTarget.image);
 
         const VkSemaphore waits[]={shared.ready,s.available};
@@ -840,7 +881,9 @@ struct Present {
         submit.pSignalSemaphores=signals;
         ok(vkResetFences(dev,1,&s.completed));
         if (timing.active) timing.pairs[index].submittedMs=GetTickCount64();
+        if (timing.bench) row.submit=TransferTimings::clock27();
         ok(vkQueueSubmit(queue,1,&submit,s.completed));
+        if (timing.bench) row.submitted=TransferTimings::clock27();
         if (timing.active) timing.pairs[index].pending=true;
         used=true;
         last=value;
@@ -856,7 +899,12 @@ struct Present {
         info.swapchainCount=1;
         info.pSwapchains=&swap;
         info.pImageIndices=&image;
+        if (timing.bench) row.present=TransferTimings::clock27();
         const auto rc=vkQueuePresentKHR(queue,&info);
+        if (timing.bench) {
+            row.presentedEnd=TransferTimings::clock27();
+            row.rc=static_cast<uint64_t>(static_cast<int64_t>(rc));
+        }
         // Present waits remain enqueued on OUT_OF_DATE. Rebuild before
         // acquiring again, without resubmitting this slot or counting a frame.
         if (rc==VK_ERROR_OUT_OF_DATE_KHR) {dirty=true;discarded=true;return;}
@@ -944,6 +992,25 @@ extern "C" int hv_vk_timing(void* ctx,uint64_t* samples,uint64_t* total_ns,uint6
     if (total_ns) *total_ns=active?p->timing.totalNs:0;
     if (peak_ns) *peak_ns=active?p->timing.peakNs:0;
     return active?1:0;
+}
+// Supply the current identity only AFTER a successful submit. Copy out
+// the older slot's resolved result, whose serial is not the current serial.
+extern "C" int hv_vk_c27(void* ctx,uint64_t serial,uint64_t* out,size_t len) noexcept {
+    if (!ctx || !out || len!=28) return 0;
+    auto& t=static_cast<Present*>(ctx)->timing;
+    if (!t.bench) return 0;
+    if (serial) {
+        auto& row=t.pairs[(serial-1)%3].row;
+        if (row.serial!=serial) return 0;
+        row.presented=out[1];row.frame=out[2];row.backBegin=out[17];row.backEnd=out[18];
+        row.packed=out[19];row.readySignal=out[20];
+    }
+    std::memcpy(out,&t.resolved,sizeof(t.resolved));
+    t.resolved={};
+    out[21]=t.bitsValid;out[22]=t.periodPs;out[23]=t.frequency;out[24]=t.reason;
+    out[25]=t.samples;out[26]=t.rejected;
+    out[27]=uint64_t(t.pairs[0].pending)+uint64_t(t.pairs[1].pending)+uint64_t(t.pairs[2].pending);
+    return 1;
 }
 extern "C" int hv_vk_drop(void* ctx) noexcept {
     auto* p=static_cast<Present*>(ctx);

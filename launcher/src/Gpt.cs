@@ -129,9 +129,12 @@ namespace Hnh {
             File.Copy(Path.Combine(from,"BUILD.txt"),Path.Combine(temp,"BUILD.txt"));
             File.WriteAllText(Path.Combine(temp,"game-dir.txt"),game,new UTF8Encoding(true));
             string ini=Path.Combine(temp,"data",Vodka.Titre,"settings.ini");
-            var cfg=new IniVodka(ini);
-            cfg.PoserImage(ImageVodka.De(root==ProfileS?"1440e":"1440"));
-            cfg.Poser("frame_generation","off");cfg.Poser("reflex","on");cfg.Ecrire();
+            if(root==ProfileS) C1927.InitPicture(ini,Path.Combine(temp,"VODKA"),true);
+            else {
+                var cfg=new IniVodka(ini);
+                cfg.PoserImage(ImageVodka.De("1440"));
+                cfg.Poser("frame_generation","off");cfg.Poser("reflex","on");cfg.Ecrire();
+            }
             Directory.CreateDirectory(Path.Combine(temp,"logs"));
             Directory.CreateDirectory(Path.Combine(temp,"cache"));
             Directory.Move(temp,Pack(root));

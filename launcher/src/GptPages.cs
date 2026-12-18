@@ -191,13 +191,16 @@ namespace Hnh {
             var dlg=new Microsoft.Win32.OpenFileDialog { Title="Choisis l’exécutable de ta copie locale "+(root==Gpt.Root?"Series X":"Series S"),Filter="Jeu installé|game_scarlett_master.exe", CheckFileExists=true };
             if (dlg.ShowDialog()!=true)return;
             string dossier=Path.GetDirectoryName(dlg.FileName);
-            string source=root==Gpt.Root ? @"C:\GTA6-PC\outil\hnh-vodka" : Gpt.Pack(Gpt.Root);
-            if(root==Gpt.Root && !File.Exists(Path.Combine(source,"VODKA","vodka.exe"))) {
+            string source=root==Gpt.Root || !Gpt.Exists(Gpt.Root) ? @"C:\GTA6-PC\outil\hnh-vodka" : Gpt.Pack(Gpt.Root);
+            if(!File.Exists(Path.Combine(source,"VODKA","vodka.exe"))) {
                 var choose=new Microsoft.Win32.OpenFileDialog {Title="Choisis VODKA\\vodka.exe dans ton installation HNH",Filter="Moteur HNH|vodka.exe",CheckFileExists=true};
                 if(choose.ShowDialog()!=true)return;
                 source=Path.GetDirectoryName(Path.GetDirectoryName(choose.FileName));
             }
-            if(root==Gpt.ProfileS && PaquetActif!=null && Chemins.Memes(PaquetActif.DossierJeu,dossier)) {Dire("Cet emplacement est déjà associé au profil Series X. Choisis l’autre installation.","Alerte");return;}
+            var autre=root==Gpt.Root?Gpt.ProfileS:Gpt.Root;
+            if(Gpt.Exists(autre) && Chemins.Memes(File.ReadAllText(Path.Combine(Gpt.Pack(autre),"game-dir.txt")).Trim(),dossier)){
+                Dire("Cet emplacement est déjà associé à l’autre profil. Choisis une installation distincte.","Alerte");return;
+            }
             bool ok=await Travailler("Création du profil indépendant",false,(s,a)=>{ Gpt.CreateProfile(source,root,dossier);return true;});
             if(ok) Basculer(root);
         }
@@ -213,7 +216,7 @@ namespace Hnh {
             if(EnEssai) {
                 var copies191=Path.Combine(selection.Root,"avant-test");
                 return Ui.Pile(Ui.Titre("Profils et sauvegardes"),
-                    Ui.Carte(Ui.Section("Series X   /   "+selection.Build),
+                    Ui.Carte(Ui.Section(Gpt.ProfileName+"   /   "+selection.Build),
                         Ui.Note("Les profils de cette version partagent la même sauvegarde de test. Une copie est conservée avant chaque lancement."),
                         Ui.Rangee(Ui.Bouton("Voir les copies de test",()=>Ouvrir(copies191),null,Directory.Exists(copies191)))),
                     OptionsRetour191());
@@ -222,11 +225,11 @@ namespace Hnh {
             bool x=Gpt.Exists(Gpt.Root),s=Gpt.Exists(Gpt.ProfileS);
             var p=Ui.Pile(Ui.Titre("Profils"),
                 Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
-                x?null:Ui.Note("Associe ta copie locale du jeu. HNH 0.7.1 lot 2 ou HNH 0.7.6 doit déjà être installé sur ce PC."),
+                x||s?null:Ui.Note("Associe ta copie locale du jeu. HNH 0.7.1 lot 2 ou HNH 0.7.6 doit déjà être installé sur ce PC."),
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),
                 Ui.Rangee(Ui.Bouton(x?"Utiliser Series X":"Associer Series X",()=>{if(x)Basculer(Gpt.Root);else Agir(()=>ImporterProfil(Gpt.Root));},null,idle&&(!x||Gpt.ProfileRoot!=Gpt.Root)),
-                    Ui.Bouton(s?"Utiliser Series S":"Associer Series S",()=>{if(s)Basculer(Gpt.ProfileS);else Agir(()=>ImporterProfil(Gpt.ProfileS));},null,idle&&x&&(!s||Gpt.ProfileRoot!=Gpt.ProfileS))),
-                Ui.Note("Chaque profil utilise ses propres réglages, sauvegardes, relevés et cache. Le profil de lancement ne prouve pas l’édition du jeu. Associe uniquement une seconde copie locale distincte. Si la Series X ne tient pas 60 FPS sur une carte 12 Go ou un PC avec 16 Go de RAM, essaie la Series S si tu en disposes.")));
+                    Ui.Bouton(s?"Utiliser Series S":"Associer Series S",()=>{if(s)Basculer(Gpt.ProfileS);else Agir(()=>ImporterProfil(Gpt.ProfileS));},null,idle&&(!s||Gpt.ProfileRoot!=Gpt.ProfileS))),
+                Ui.Note("Chaque profil utilise ses propres réglages, sauvegardes, relevés et cache. Tu peux associer Series S seule. Pour utiliser les deux profils, choisis deux installations locales distinctes.")));
             if(ModeVodka) {
                 var pc=PaquetCommun;
                 var copies=SauvegardesVodka.Copies(E.Racine,pc);

@@ -35,56 +35,97 @@ class TestPaquet {
             Check(engine.StartsWith(root+"\\",StringComparison.Ordinal),"Moteur non isolé");
             bool net=Array.IndexOf(args,"--public")>=0;
             Check(net || File.Exists(file+".sig"),"Signature hors ligne manquante");
-            Call(u,"InstallBundle");
-            Check(version.Equals(Call(u,"Verified",installed,installed+".sig")),"Version ou signature incorrecte");
-            Console.WriteLine("Installation signée "+version+" OK");
-            Call(g,"Init");
-            string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
-            Check(Hash(engine)==expected,"Moteur absent");
-            File.AppendAllText(engine,"test");
-            Call(g,"Init");
-            Check(Hash(engine)==expected,"Moteur non réparé");
-            Console.WriteLine("Extraction et réparation du moteur OK. SHA-256 "+expected);
-            if(args.Length>1 && args[1]!="--public"){
-                string src=Path.GetFullPath(args[1]),game=Path.Combine(lab,"temoin");
-                Directory.CreateDirectory(game);File.WriteAllBytes(Path.Combine(game,"game_scarlett_master.exe"),new byte[0]);
-                Call(g,"CreateProfile",src,root,game);
-                Call(g,"SelectProfile",root);
+            if((bool)Call(u,"Playing")){
+                // Le programme signé doit refuser toute installation pendant une partie.
+                Check(args.Length==1 || args[1]=="--public","Ferme le jeu pour tester une base HNH.");
+                bool blocked=false;
+                try {Call(u,"InstallBundle");}
+                catch(TargetInvocationException ex) when (ex.InnerException is IOException && ex.InnerException.Message=="Ferme la partie avant l’installation.") {blocked=true;}
+                Check(blocked && !File.Exists(installed),"Protection de la partie indisponible");
+                if(!net)Check(version.Equals(Call(u,"Verified",file,file+".sig")),"Signature locale incorrecte");
+                Call(g,"CheckEmbedded");
+                Console.WriteLine("Jeu actif. Blocage de l’installation et contrôle du moteur intégré OK.");
+            } else {
+                Call(u,"InstallBundle");
+                Check(version.Equals(Call(u,"Verified",installed,installed+".sig")),"Version ou signature incorrecte");
+                Console.WriteLine("Installation signée "+version+" OK");
                 Call(g,"Init");
-                int rc=(int)Call(g,"Check");
-                Check(rc==0,"Contrôle du profil "+rc);
-                Check((bool)Call(g,"get_LabPresent"),"Moteur non détecté");
-                Console.WriteLine("Profil, Direct3D et commande de lancement OK. Aucune partie lancée.");
-                var advanced=a.GetType("Hnh.C1926",true);
-                var folder=(string)Call(advanced,"get_Workspace");
-                Check(folder.StartsWith(root+"\\",StringComparison.Ordinal),"Profil avancé non isolé");
-                var ordinary=(string)Call(g,"Data",root);
-                string witness=Path.Combine(ordinary,"saves","test.txt");
-                Directory.CreateDirectory(Path.GetDirectoryName(witness));
-                File.WriteAllText(witness,"original");
-                Call(g,"CreateAdvancedProfile");
-                string copy=Path.Combine(folder,"data",Path.GetFileName(ordinary),"saves","test.txt");
-                Check(File.ReadAllText(copy)=="original","Copie de la progression");
-                File.WriteAllText(copy,"separe");
-                var model=a.GetType("Hnh.MoteurTest",true);
-                var profile=model.GetField("V1926",Flags).GetValue(null);
-                const BindingFlags Instance=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
-                var inspect=model.GetMethod("Inspect",Instance);
-                var command=model.GetMethod("Command",Instance);
-                foreach(string policy in new[]{"auto","cpu","off"}) {
-                    Call(advanced,"Save",policy);
-                    for(int i=0;i<8;i++){
-                        var pack=inspect.Invoke(profile,new object[]{i});
-                        Call(a.GetType("Hnh.C21",true),"Launchable",pack,i);
-                        var spec=(ProcessStartInfo)command.Invoke(profile,new object[]{pack,i,null});
-                        Check(spec.EnvironmentVariables["LARP_HNH_C26_SUBMIT"]==policy,"Mode d’envoi");
-                        Check(spec.EnvironmentVariables["HNH_GPT_1925_MEMORY"]=="both","Mode mémoire");
-                        Check(spec.EnvironmentVariables["HNH_GPT_1918_VULKAN"]==(i%2==1?"1":"0"),"Présentation");
-                        Check(spec.FileName==Path.Combine(folder,"VODKA","vodka.exe"),"Exécutable du profil");
+                string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
+                Check(Hash(engine)==expected,"Moteur absent");
+                File.AppendAllText(engine,"test");
+                Call(g,"Init");
+                Check(Hash(engine)==expected,"Moteur non réparé");
+                Console.WriteLine("Extraction et réparation du moteur OK. SHA-256 "+expected);
+                if(args.Length>1 && args[1]!="--public"){
+                    string src=Path.GetFullPath(args[1]),game=Path.Combine(lab,"temoin");
+                    var dual=a.GetType("Hnh.C1927",true);
+                    var sends=a.GetType("Hnh.C1926",true);
+                    var model=a.GetType("Hnh.MoteurTest",true);
+                    var profile=model.GetField("V1927",Flags).GetValue(null);
+                    var previous=model.GetField("V1926",Flags).GetValue(null);
+                    const BindingFlags Instance=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+                    var inspect=model.GetMethod("Inspect",Instance);
+                    var command=model.GetMethod("Command",Instance);
+                    var session=model.GetMethod("SessionArguments",Instance);
+                    var parse=model.GetMethod("Parse",Instance);
+                    string lastFolder=null;
+                    foreach(string serie in new[]{"S","X"}){
+                        bool small=serie=="S";
+                        string dest=small?Path.Combine(root,"Series-S"):root;
+                        string local=game+serie;
+                        Directory.CreateDirectory(local);
+                        File.WriteAllBytes(Path.Combine(local,"game_scarlett_master.exe"),new byte[0]);
+                        Call(g,"CreateProfile",src,dest,local);
+                        Call(g,"SelectProfile",dest);
+                        Call(g,"Init");
+                        int rc=(int)Call(g,"Check");
+                        Check(rc==0,"Contrôle du profil "+serie+" code "+rc);
+                        Check((bool)Call(g,"get_LabPresent"),"Moteur non détecté");
+                        Check(!(bool)Call(dual,"Enter",small?"X":"S"),"Console inversée acceptée");
+                        Check((bool)Call(dual,"Enter",serie),"Entrée dans le profil");
+                        Check((int)Call(dual,"Initial",profile)==(small?6:1),"Mode initial");
+                        Check((bool)model.GetProperty("AllowedPlatform",Instance).GetValue(previous)==!small,"Historique Series X");
+                        var folder=(string)Call(dual,"get_Workspace");
+                        Check(folder.StartsWith(dest+"\\",StringComparison.Ordinal) && folder!=lastFolder,"Profil non isolé");
+                        var ordinary=(string)Call(g,"Data",dest);
+                        string witness=Path.Combine(ordinary,"saves","test.txt");
+                        Directory.CreateDirectory(Path.GetDirectoryName(witness));
+                        File.WriteAllText(witness,"original");
+                        Check((bool)Call(dual,"get_CanPrepare"),"Préparation indisponible");
+                        Call(dual,"InstallLocal",serie);
+                        Check(!(bool)Call(dual,"get_CanPrepare") && (bool)Call(dual,"get_Ready"),"Profil non préparé");
+                        string data=Path.Combine(folder,"data",Path.GetFileName(ordinary));
+                        Check(!File.Exists(Path.Combine(data,"saves","test.txt")),"Sauvegarde importée");
+                        Check((int)Call(sends,"Selection",true)==0,"Standard attendu");
+                        foreach(string policy in new[]{"auto","cpu","off"}) {
+                            Call(sends,"Save",policy,true);
+                            for(int i=0;i<8;i++){
+                                var pack=inspect.Invoke(profile,new object[]{i});
+                                Call(a.GetType("Hnh.C21",true),"Launchable",pack,i);
+                                var spec=(ProcessStartInfo)command.Invoke(profile,new object[]{pack,i,null});
+                                var env=spec.EnvironmentVariables;
+                                Check(env["LARP_HNH_C26_SUBMIT"]==policy,"Mode d’envoi");
+                                Check(env["HNH_GPT_1925_MEMORY"]=="both","Mode mémoire");
+                                Check(env["HNH_GPT_1918_VULKAN"]==(i%2==1?"1":"0"),"Présentation");
+                                Check(env["HNH_GPT_SERIE"]==serie && spec.Arguments.Contains("--console series-"+serie.ToLowerInvariant()+" -- "),"Console");
+                                Check(env["LARP_DATA_DIR"]==Path.Combine(folder,"data") && env["LARP_CACHE_DIR"]==Path.Combine(folder,"cache"),"Données");
+                                Check(env["LARP_GAME_DIR"]==local,"Dossier de jeu");
+                                Check(spec.FileName==Path.Combine(folder,"VODKA","vodka.exe"),"Exécutable du profil");
+                                var cmd=((string)session.Invoke(profile,new object[]{i})).Split(' ');
+                                Check((int)parse.Invoke(profile,new object[]{cmd})==i,"Session");
+                                cmd[1]=small?"X":"S";
+                                Check((int)parse.Invoke(profile,new object[]{cmd})<0,"Inversion de console");
+                            }
+                        }
+                        Check(File.ReadAllText(witness)=="original","Profil ordinaire modifié");
+                        string marker=Path.Combine(folder,"serie.txt");
+                        File.WriteAllText(marker,small?"X":"S");
+                        Check(!(bool)Call(dual,"get_Ready"),"Marqueur inversé accepté");
+                        File.WriteAllText(marker,serie);
+                        lastFolder=folder;
+                        Console.WriteLine("Series "+serie+" isolée, Direct3D, 3 modes GPU et 8 profils de lancement OK. Aucune partie lancée.");
                     }
                 }
-                Check(File.ReadAllText(witness)=="original","Profil ordinaire modifié");
-                Console.WriteLine("Profil avancé isolé, 3 modes GPU et 8 profils de lancement OK.");
             }
             if(net) {
                 string tag=(string)Call(u,"LatestTag");

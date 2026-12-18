@@ -135,6 +135,7 @@ namespace Hnh {
         internal static Bilan24 Analyser(MoteurTest t,string session,string bilan,string json,string settings) {
             var m=Ini(session);
             if(m.Count==0)return new Bilan24(t,"Aucune partie enregistrée");
+            if(t.Dual && (V(m,"console_observee")!=V(m,"console_demandee") || V(m,"console_observee")!="series-"+C1927.Platform.ToLowerInvariant()))return new Bilan24(t,"Profil console non confirmé");
             if(V(m,"code")!="0")return new Bilan24(t,"Partie incomplète");
             if(!string.Equals(V(m,"moteur"+t.Id),t.EngineHash,StringComparison.OrdinalIgnoreCase))
                 return new Bilan24(t,"Version du relevé non vérifiée");
@@ -158,8 +159,8 @@ namespace Hnh {
                 || Json.Reel(dense,"images")>Json.Reel(monde,"images"))dense=null;
 
             var r=new Bilan24(t);
-            r.Memoire=(t==MoteurTest.V1925||t==MoteurTest.V1926)?C1925.Summary(V(m,"memoire"+t.Id),V(m,"memoire_vue"+t.Id)):Vide;
-            r.Envoi=t==MoteurTest.V1926?C1926.Summary(V(m,"envoi1926"),V(m,"envoi_vue1926")):Vide;
+            r.Memoire=(t==MoteurTest.V1925||t.SupportsSends)?C1925.Summary(V(m,"memoire"+t.Id),V(m,"memoire_vue"+t.Id)):Vide;
+            r.Envoi=t.SupportsSends?C1926.Summary(V(m,"envoi"+t.Id),V(m,"envoi_vue"+t.Id)):Vide;
             var api=V(m,"presentation"+t.Id);
             var profile=V(m,"profil"+t.Id);
             int mode=Array.IndexOf(t.Modes,profile),variant=Array.IndexOf(C1921.Ids,V(m,"essai"+t.Id));
@@ -271,8 +272,8 @@ namespace Hnh {
                 ligne("Caméra demandée",a.Camera,b.Camera,false);
                 ligne("Gâchettes virtuelles",a.Gachette,b.Gachette,false);
                 ligne("Profil",a.Profil,b.Profil,false);
-                if(a.Version==MoteurTest.V1926 || b.Version==MoteurTest.V1926)ligne("Envois GPU",a.Envoi,b.Envoi,false);
-                if(a.Version==MoteurTest.V1926 || b.Version==MoteurTest.V1926 || a.Version==MoteurTest.V1925 || b.Version==MoteurTest.V1925)ligne("Mémoire PC",a.Memoire,b.Memoire,false);
+                if(a.Version.SupportsSends || b.Version.SupportsSends)ligne("Envois GPU",a.Envoi,b.Envoi,false);
+                if(a.Version.SupportsSends || b.Version.SupportsSends || a.Version==MoteurTest.V1925 || b.Version==MoteurTest.V1925)ligne("Mémoire PC",a.Memoire,b.Memoire,false);
                 ligne("Sortie demandée",a.SortieVoulue,b.SortieVoulue,false);
                 ligne("Sortie observée",a.Sortie,b.Sortie,false);
                 ligne("Génération au départ",a.Demande,b.Demande,false);
@@ -296,7 +297,7 @@ namespace Hnh {
                     contenu.Children.Add(Ui.Note("Les bilans seront disponibles à la fermeture du jeu."));
                     return;
                 }
-                var titres=new[]{MoteurTest.V1919,MoteurTest.V1920,MoteurTest.V1921,MoteurTest.V1922,MoteurTest.V1923,MoteurTest.V1925,MoteurTest.V1926};
+                var titres=new[]{MoteurTest.V1919,MoteurTest.V1920,MoteurTest.V1921,MoteurTest.V1922,MoteurTest.V1923,MoteurTest.V1925,MoteurTest.V1926,MoteurTest.V1927}.Where(t=>t.AllowedPlatform).ToArray();
                 int droite=Array.IndexOf(titres,selection);
                 if(droite<0)droite=titres.Length-1;
                 Bilan24[] donnees,precedentes;
@@ -314,7 +315,7 @@ namespace Hnh {
                 var disponibles=Enumerable.Range(0,titres.Length).Where(i=>donnees[i].Valide)
                     .OrderByDescending(i=>donnees[i].Horodatage).ToList();
                 if(!donnees[droite].Valide && disponibles.Count>0)droite=disponibles[0];
-                int gauche=disponibles.Where(i=>i!=droite).DefaultIfEmpty(droite==0?1:droite-1).First();
+                int gauche=disponibles.Where(i=>i!=droite).DefaultIfEmpty(titres.Length==1?0:droite==0?1:droite-1).First();
                 var colonnes=new[]{gauche,droite};
                 var ancien=new[]{false,false};
                 if(precedentes[droite]!=null && donnees[droite].Valide){

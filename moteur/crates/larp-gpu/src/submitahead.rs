@@ -50,6 +50,7 @@
 //! Logs a periodic summary line alongside the frame line ([`line`]).
 
 mod c21_file;
+pub(crate) mod c27_thin;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
@@ -326,9 +327,15 @@ fn wait_all(why: Drain) {
     if line.done >= target {
         return;
     }
+    let first_c27 = line.done.saturating_add(1);
     c21_file::finish(line,target,why as u8,Some(began));
     add(DRAINS + 2 * why as usize, 1);
     add(DRAINS + 2 * why as usize + 1, began.elapsed().as_micros() as u64);
+    if matches!(why, Drain::Present) && c27_thin::enabled() {
+        let ended = Instant::now();
+        drop(_drain);
+        c27_thin::report(first_c27, target, began, ended);
+    }
 }
 
 fn run(work: Work) {
@@ -365,6 +372,8 @@ fn worker() {
         };
         let delay = at.elapsed().as_micros() as u64;
         let _delay_scope = crate::host::c26::enter(delay);
+        let trace_c27 = c27_thin::enabled();
+        if trace_c27 { c27_thin::begin(DONE.load(SeqCst).saturating_add(1), delay); }
         add(RUNS, 1);
         add(DELAY_US, delay);
         STATS[DELAY_MOST_US].fetch_max(delay, Relaxed);
@@ -384,6 +393,7 @@ fn worker() {
         drop(_c21_work);
         let elapsed = began.elapsed().as_micros() as u64;
         add(RUN_US, elapsed);
+        if trace_c27 { c27_thin::end(); }
         if presenting {
             add(PRESENT_US, elapsed);
             add(PRESENT_COUNT, 1);

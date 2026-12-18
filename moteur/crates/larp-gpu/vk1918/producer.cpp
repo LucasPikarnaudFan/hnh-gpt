@@ -199,6 +199,17 @@ extern "C" int hv_timing(void* ptr,uint64_t* count,uint64_t* ns,uint64_t* peak) 
     if(!ptr || !count || !ns || !peak)return 0;
     return hv_vk_timing(static_cast<Bridge*>(ptr)->display,count,ns,peak);
 }
+extern "C" int hv_vk_c27(void*,uint64_t,uint64_t*,size_t) noexcept;
+extern "C" int hv_c27(void* ptr,uint64_t* out,size_t len) noexcept {
+    if (!ptr) return 0;
+    auto& b=*static_cast<Bridge*>(ptr);
+    return hv_vk_c27(b.display,b.value,out,len);
+}
+extern "C" uint64_t hv_qpc27() noexcept {
+    LARGE_INTEGER q{};
+    QueryPerformanceCounter(&q);
+    return static_cast<uint64_t>(q.QuadPart);
+}
 extern "C" int hv_mode(void* ptr) noexcept {
     return ptr?hv_vk_mode(static_cast<Bridge*>(ptr)->display):-1;
 }

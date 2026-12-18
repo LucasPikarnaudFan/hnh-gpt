@@ -73,7 +73,9 @@ namespace Hnh {
                 && Gpt.Possible(p,g,mul);
         }
         internal static void Launchable(PaquetVodka p,int mode) {
-            if(C1926.Profile(p)){
+            if(C1927.Is(p)){
+                if(C1927.Retired)throw new IOException("Version suspendue pour ce profil.");
+            }else if(C1926.Profile(p)){
                 if(C1926.Retired)throw new IOException("Essai suspendu. Sélectionne la 1.9.25.");
             }else if(C1925.Profile(p)){
                 if(C1925.Retired)throw new IOException("Essai suspendu. Sélectionne la 1.9.23.");
@@ -127,13 +129,13 @@ namespace Hnh {
                     bool combo=vk && C1922.Profile(p);
                     if(v23 && C1926.Suspended(MoteurTest.For(p)))throw new IOException("Essai suspendu.");
                     if(key=="envoi26"){
-                        if(!C1926.Profile(p))throw new IOException("Moteur 1.9.26 requis.");
-                        C1926.Save(v);
+                        if(!C1926.Profile(p))throw new IOException("Version 1.9.26 ou plus récente requise.");
+                        C1926.Save(v,C1927.Is(p));
                         return;
                     }
                     if(key=="memoire25"){
-                        if(!C1925.Profile(p)&&!C1926.Profile(p))throw new IOException("Moteur 1.9.25 ou 1.9.26 requis.");
-                        C1925.Save(v,C1926.Profile(p));
+                        if(!C1925.Profile(p)&&!C1926.Profile(p))throw new IOException("Version 1.9.25 ou plus récente requise.");
+                        C1925.Save(v,C1926.Profile(p),C1927.Is(p));
                         return;
                     }
                     if(key=="camera24"||key=="ramp24"||key=="pin24"){
@@ -160,7 +162,7 @@ namespace Hnh {
                     }
                     if(key=="essai1921"){
                         if((MoteurTest.For(p)!=MoteurTest.V1921 && !C1922.Profile(p) && !v23) || vk)throw new IOException("Essai réservé à DirectX 12.");
-                        C1921.Save(v,C1922.Profile(p),v23,C1925.Profile(p),C1926.Profile(p));
+                        C1921.Save(v,C1922.Profile(p),v23,C1925.Profile(p),C1926.Profile(p),C1927.Is(p));
                         return;
                     }
                     switch(key){
@@ -322,7 +324,7 @@ namespace Hnh {
             if(v23){resolution.Margin=new Thickness(0,8,0,4);fgLabel.Margin=new Thickness(0,10,0,4);}
             FrameworkElement settings=Ui.Pile(resolution,image,fgLabel,Ui.Rangee(providers,modes),Ui.Note(msg),Ui.Rangee(readout,sharp,apply,reset));
             if(v23)settings=Tabs24(settings,p,ini,libre,vk,set);
-            if(chosen==MoteurTest.V1926)settings=Ui.Pile(Envois26(libre,set),Memoire25(libre,set),settings);
+            if(chosen!=null && chosen.SupportsSends)settings=Ui.Pile(Envois26(libre,set),Memoire25(libre,set),settings);
             else if(chosen==MoteurTest.V1925)settings=Ui.Pile(Memoire25(libre,set),settings);
             if(chosen==MoteurTest.V1921 || ((chosen==MoteurTest.V1922 || v23) && !vk))return Ui.Pile(Essais1921(libre,set),settings);
             return settings;

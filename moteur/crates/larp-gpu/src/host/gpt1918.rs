@@ -62,6 +62,7 @@ fn disable(stage:&'static str, code:i32){
     }
 }
 mod c22;
+mod c27;
 pub(crate) use c22::Hybrid;
 pub(crate) use c22::FsrOutput;
 
@@ -74,6 +75,7 @@ struct Native {
     wait:u64,
     submit:u64,
     max:u64,
+    probe27:Option<c27::Probe>,
     failed:bool,
 }
 // Serialized by Host::presenter or the shared slot. D3D12 and Vulkan objects have no thread
@@ -81,6 +83,7 @@ struct Native {
 unsafe impl Send for Native {}
 impl Drop for Native {
     fn drop(&mut self){
+        if let Some(p)=&self.probe27 {p.finish();}
         // SAFETY: sole owner. The host drains its D3D12 work on the switch.
         let code=unsafe {hv_close(self.handle.as_ptr())};
         if code!=0 {
@@ -121,7 +124,8 @@ impl Native {
         let wsi_mode=unsafe {hv_mode(handle.as_ptr())};
         tracing::info!(w,h,bytes,vsync,policy,wsi_mode,"hnh gpt1918 Vulkan WSI initialized, D3D12 renderer");
         tracing::info!(image_mode,bytes,"hnh gpt1919 Vulkan handoff");
-        Some(Self {handle,vsync,hwnd,image_mode,frames:0,wait:0,submit:0,max:0,failed:false})
+        let probe27=c27::Probe::open(handle);
+        Some(Self {handle,vsync,hwnd,image_mode,frames:0,wait:0,submit:0,max:0,probe27,failed:false})
     }
     pub(super) fn restart(&self,fmt:DXGI_FORMAT)->bool {
         self.failed||self.vsync!=super::vsync_requested()||!compatible(fmt)
@@ -138,9 +142,11 @@ impl Native {
                    GetClientRect(self.hwnd,&mut rect).is_err()} ||
                    rect.right<=rect.left || rect.bottom<=rect.top {return None;}
         let mut p=std::ptr::null_mut();
+        if let Some(probe)=&mut self.probe27 { probe.begin(); }
         let now=Instant::now();
         // SAFETY: exclusive handle. On success native returns one owned COM ref.
         let code=unsafe {hv_begin(self.handle.as_ptr(),&mut p)};
+        if let Some(probe)=&mut self.probe27 {probe.acquired();}
         self.wait+=now.elapsed().as_micros() as u64;
         if code!=0 || p.is_null() {self.error("acquire",code);return None;}
         // SAFETY: the C++ owner called AddRef before returning this pointer.
@@ -150,13 +156,19 @@ impl Native {
     pub(super) fn record(&mut self,list:&ID3D12GraphicsCommandList){
         // SAFETY: buffer path requires COPY_SOURCE. Image path issues no commands here.
         let code=unsafe {hv_pack(self.handle.as_ptr(),list.as_raw())};
+        if let Some(probe)=&mut self.probe27 {probe.packed();}
         if code!=0 {self.error("copy",code);}
     }
     pub(super) fn show(&mut self)->bool {
         if self.failed {return false;}
+        if let Some(probe)=&mut self.probe27 {probe.before_signal();}
         let start=Instant::now();
         // SAFETY: recorded list has just been submitted on the graphics queue.
         let code=unsafe {hv_show(self.handle.as_ptr())};
+        let cost=start.elapsed().as_micros() as u64;
+        if matches!(code,0|401) {
+            if let Some(probe)=&mut self.probe27 {probe.after(self.handle);}
+        }
         if code==401 {
             if c22::enabled() {
                 tracing::warn!("hnh c22 Vulkan present discarded, swap chain out of date, retry on next image");
@@ -166,7 +178,6 @@ impl Native {
             return false;
         }
         if code!=0 {self.error("present",code);return false;}
-        let cost=start.elapsed().as_micros() as u64;
         self.frames+=1;
         self.max=self.max.max(cost);
         self.submit+=cost;

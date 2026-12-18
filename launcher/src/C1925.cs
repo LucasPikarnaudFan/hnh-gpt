@@ -21,7 +21,7 @@ namespace Hnh {
         internal static bool Profile(PaquetVodka p){return p!=null && MoteurTest.For(p)==MoteurTest.V1925;}
         internal static bool Retired {get{return File.Exists(Path.Combine(Workspace,"repli-c21.txt"));}}
         internal static string FileName {get{return Path.Combine(Workspace,"memoire-1925.txt");}}
-        internal static int Selection(bool next=false){return ReadChoice(next?C1926.Memory:FileName,next?C1926.Retired:Retired,Ids);}
+        internal static int Selection(bool next=false,bool dual=false){return ReadChoice(dual?Path.Combine(C1927.Workspace,"memoire-1927.txt"):next?C1926.Memory:FileName,dual?C1927.Retired:next?C1926.Retired:Retired,Ids);}
         internal static int ReadChoice(string FileName,bool Retired,string[] Ids){
             try {
                 var f=new FileInfo(FileName);
@@ -30,7 +30,7 @@ namespace Hnh {
             }catch(IOException){return 0;}catch(UnauthorizedAccessException){return 0;}
         }
         // Under the existing single-session mutex, on a validated private profile.
-        internal static void Save(string v,bool next=false){StoreChoice(next?C1926.Memory:FileName,next?C1926.Retired:Retired,Ids,v);}
+        internal static void Save(string v,bool next=false,bool dual=false){StoreChoice(dual?Path.Combine(C1927.Workspace,"memoire-1927.txt"):next?C1926.Memory:FileName,dual?C1927.Retired:next?C1926.Retired:Retired,Ids,v);}
         internal static void StoreChoice(string FileName,bool Retired,string[] Ids,string v){
             if(Retired || !Ids.Contains(v))throw new IOException("Essai mémoire indisponible.");
             if(File.Exists(FileName)&&(File.GetAttributes(FileName)&FileAttributes.ReparsePoint)!=0)
@@ -38,11 +38,11 @@ namespace Hnh {
             Gpt.Atomic(FileName,Encoding.ASCII.GetBytes(v+"\n"));
             if(Ids[ReadChoice(FileName,Retired,Ids)]!=v)throw new IOException("Choix mémoire non confirmé.");
         }
-        internal static void Configure(ProcessStartInfo cmd,bool current,bool next=false){
+        internal static void Configure(ProcessStartInfo cmd,bool current,bool next=false,bool dual=false){
             var env=cmd.EnvironmentVariables;
             env.Remove(Ledger);env.Remove(Uploads);env.Remove(Request);
             if(!current)return;
-            int id=Selection(next);
+            int id=Selection(next,dual);
             env[Request]=Ids[id];
             env[Ledger]=(id&1)!=0?"fifo":"0";
             env[Uploads]=(id&2)!=0?"1":"0";
@@ -77,7 +77,7 @@ namespace Hnh {
         }
         FrameworkElement Memoire25(bool libre,Action<string,string> set) {
             bool next=selection==MoteurTest.V1926;
-            var active=C1925.Selection(next);
+            var active=C1925.Selection(next,selection.Dual);
             var row=Ui.RangeeCentree(Ui.Txt("Mémoire PC   ",14,"Cyan",true));
             for(int i=0;i<C1925.Ids.Length;i++){
                 string id=C1925.Ids[i];

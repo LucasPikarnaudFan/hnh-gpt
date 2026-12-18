@@ -160,6 +160,16 @@ fn test_cycle(use_fsr:bool) {
     }
     plain(host,v,0.2);
     assert_eq!(output.lock().owner.as_ref().expect("owner still alive").frames,8);
+    if std::env::var("LARP_HNH_C27_VK_TIMING").as_deref()==Ok("1") {
+        let slot=output.lock();
+        let owner=slot.owner.as_ref().expect("live WSI");
+        let probe=owner.probe27.as_ref().expect("C27 timing not wired");
+        let r=&probe.row;
+        println!("C27 serial={} last_ns={} bits={} period_ps={} qpc_hz={} reason={} samples={} rejected={} pending={} bad={}",
+            r[0],r[14],r[21],r[22],r[23],r[24],r[25],r[26],r[27],probe.bad);
+        assert_eq!((r[0],r[24],r[25],r[26],r[27],probe.bad),(5,0,5,0,3,0));
+        assert!(r[14]>0 && r[22]>0 && r[23]>0);
+    }
     assert!(!v.restart(FORMAT),"unexpected WSI restart");
     c22_retire();
     invalidate_target_views();
@@ -175,6 +185,13 @@ fn test_cycle(use_fsr:bool) {
 #[test]
 #[ignore="isolated Windows D3D12 + Vulkan shared-image WSI process, no game"]
 fn c22_hybrid_surface_cycle() { test_cycle(false); }
+
+#[test]
+#[ignore="C27 isolated WSI transfer clocks, no game or player settings"]
+fn c27_vulkan_transfer_clock() {
+    assert_eq!(std::env::var("LARP_HNH_C27_VK_TIMING").as_deref(),Ok("1"));
+    test_cycle(false);
+}
 
 #[test]
 #[ignore="isolated Windows D3D12 + Vulkan shared-image WSI + FidelityFX process, no game"]
