@@ -1,0 +1,162 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Collections.Generic;
+
+namespace Hnh {
+    sealed partial class VuePrincipale {
+        // Sélection locale à cette fenêtre. Au prochain démarrage on retrouve la partie habituelle.
+        MoteurTest selection;
+        int profil191;
+        internal bool EnEssai {get{return selection!=null && Gpt.ProfileRoot==Gpt.Root;}}
+        internal MoteurTest Selection {get{return selection;}}
+        internal int Profil191 {get{return profil191;}}
+        bool VerrouVersion {get{return E.Occupe || E.JeuLance || LancementVodka.VodkaTourne();}}
+        string VersionOrdinaire {get{return PaquetActif!=null && Gpt.UseGpt(PaquetActif)?PaquetPublic.Moteur:"Origine";}}
+        void ChoisirMoteur(MoteurTest test) {
+            if(VerrouVersion || (test!=null && !test.Available))return;
+            if(selection!=test){E.DernierePartie.Clear();profil191=0;}
+            selection=test;
+            if(Page==0)Rafraichir();else Aller(0);
+        }
+        static Button ChoixVersion(string label,bool active,bool libre,Action click) {
+            var b=Ui.Bouton(label,click,active?"Principal":null,libre);
+            b.Margin=new Thickness(0,0,7,0);b.Padding=new Thickness(14,5,14,6);
+            b.FontSize=14;b.MinHeight=32;
+            AutomationProperties.SetName(b,label+(active?", sélectionné":""));
+            if(!active){b.Background=Ink("#291D43");b.Foreground=Ink("#EFE7FF");b.BorderBrush=Ink("#77658D");}
+            return b;
+        }
+        FrameworkElement ChoixMoteur(bool libre) {
+            var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
+            stable.ToolTip="Ta progression et tes réglages habituels";
+            var row=Ui.Rangee(stable);
+            foreach(var test in MoteurTest.All) {
+                if(!test.Available && selection!=test)continue;
+                var button=ChoixVersion(test.Build+(test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
+                button.ToolTip="Progression indépendante, DLSS Qualité 1440p et génération désactivée";
+                if(test.SharedModes)button.ToolTip="DirectX 12 par défaut. Présentation Vulkan disponible avec rendu 3D DirectX 12.";
+                row.Children.Add(button);
+            }
+            row.Margin=new Thickness(0,0,0,13);
+            return row;
+        }
+        internal static WrapPanel Choix1918(int mode,bool libre,Action<int> choisir,bool direct=false) {
+            bool vk=MoteurTest.Vulkan1918(mode);
+            int profile=mode/2;
+            var dx=ChoixVersion("DirectX 12",!vk,libre,()=>choisir(MoteurTest.Mode1918(false,profile)));
+            var hybride=ChoixVersion(direct?"Vulkan hybride +":"Vulkan hybride",vk,libre,()=>choisir(MoteurTest.Mode1918(true,profile)));
+            var a=ChoixVersion("A   Réactif",profile==0,libre,()=>choisir(MoteurTest.Mode1918(vk,0)));
+            var c=ChoixVersion("C   Lots GPU",profile==1,libre,()=>choisir(MoteurTest.Mode1918(vk,1)));
+            var screen=ChoixVersion("1080p écran",profile==2,libre,()=>choisir(MoteurTest.Mode1918(vk,2)));
+            var pc=ChoixVersion("PC adaptatif",profile==3,libre,()=>choisir(MoteurTest.Mode1918(vk,3)));
+            dx.ToolTip="Rendu 3D et présentation DirectX 12";
+            hybride.ToolTip=direct?"DirectX 12 écrit dans une texture partagée avec Vulkan. Repli automatique sur tampon puis DirectX 12.":"Présentation Vulkan et rendu 3D DirectX 12";
+            a.ToolTip=MoteurTest.V1916.Details[0]+"   ·   2560 × 1440";
+            c.ToolTip=MoteurTest.V1916.Details[2]+"   ·   2560 × 1440";
+            screen.ToolTip="Profil A en 1920 × 1080, DLSS Qualité et génération désactivée";
+            pc.ToolTip="1920 × 1080, lots GPU et chargements DXIL partagés. Fils et mémoire ajustés au lancement.";
+            a.Margin=new Thickness(19,0,7,0);
+            return Ui.Rangee(Ui.Rangee(dx,hybride),Ui.Rangee(a,c,screen,pc));
+        }
+        FrameworkElement Profils191(bool libre) {
+            var group=(selection!=null && selection.SharedModes)
+                ? Choix1918(profil191,libre,mode=>{
+                    if(!VerrouVersion && (selection!=null && selection.SharedModes)){profil191=mode;Rafraichir();}
+                },selection==MoteurTest.V1919) : Ui.Rangee();
+            if(!(selection!=null && selection.SharedModes))for(int i=0;i<selection.Labels.Length;i++) {
+                int mode=i;
+                var b=ChoixVersion(selection.Labels[i],mode==profil191,libre,()=>{
+                    if(!VerrouVersion){profil191=mode;Rafraichir();}
+                });
+                b.ToolTip=selection.Details[i];
+                group.Children.Add(b);
+            }
+            group.Margin=new Thickness(0,9,0,7);
+            string resolution=selection.OutputSize(profil191)=="1920x1080"?"1080p":"1440p";
+            var card=Ui.Carte(LabelGpt("TEST  "+selection.Build+"     /     SAUVEGARDE SÉPARÉE"+(selection==MoteurTest.V1916?"      •      F10   ›   PICTURE   ›   NETTETÉ":""),13,"Cyan"),
+                group,Ui.Txt(selection.Details[profil191]+"   ·   DLSS Qualité "+resolution+"   ·   Reflex   ·   Génération désactivée",14,"Doux"));
+            card.Padding=new Thickness(22,14,22,14);
+            return card;
+        }
+        FrameworkElement OptionsRetour191() {
+            return Ui.Carte(Ui.Section("Partie habituelle"),
+                Ui.Note("La "+selection.Build+" utilise une copie de ta progression. Les réglages, le cache et le bilan de la partie habituelle restent séparés."),
+                Ui.Rangee(Ui.Bouton("Revenir à la version "+VersionOrdinaire,()=>ChoisirMoteur(null),null,!VerrouVersion)));
+        }
+        FrameworkElement Page191(bool jeu) {
+            bool libre=E.Charge && !VerrouVersion;
+            return Ui.Pile(jeu?null:Ui.Titre("Réglages   /   "+selection.Build),Profils191(libre),
+                jeu?Ui.BoutonJouer("JOUER  •  "+selection.Build,()=>Agir(()=>ContinuerPartie()),libre,haloJouer):null,OptionsRetour191());
+        }
+        FrameworkElement ResultatEssai(bool compact) {
+            string file=Path.Combine(selection.Logs,"resultat191.txt");
+            var meta=Gpt.Read(Path.Combine(selection.Logs,"session.ini"));
+            var b=Gpt.Read(Path.Combine(selection.Logs,"bilan.ini"));
+            int mode=Array.IndexOf(selection.Modes,Val(meta,"profil"+selection.Id,""));
+            bool success=Val(meta,"code","")=="0";
+            string status=E.JeuLance?"Enregistrement en cours. Le bilan sera disponible à la fermeture du jeu.":
+                !success && meta.ContainsKey("code")?"Partie interrompue. Les relevés précédents restent dans l’historique.":
+                success?"Le bilan détaillé reste à vérifier.":"Le premier bilan apparaîtra ici après ta partie.";
+            if(!E.JeuLance && success && File.Exists(file) && new FileInfo(file).Length<=2048)
+                status=File.ReadAllText(file).Trim();
+            var card=Ui.Carte(Ui.Section("Dernier essai   /   "+selection.Build+(mode<0?"":"    ·    "+selection.Labels[mode])),
+                Ui.Txt(status,15,"Texte"),success?Ui.Note(Val(meta,"date")+"   ·   "+Gpt.Metric(b,"minutes"," min en jeu")):null);
+            var content=(StackPanel)card.Child;
+            if((selection!=null && selection.SharedModes) && success){
+                string actual=Val(meta,"presentation"+selection.Id,"");
+                string report=actual=="vulkan-image"?"Vulkan confirmé avec texture partagée. Rendu 3D DirectX 12.":
+                    actual=="vulkan-buffer"?"Vulkan confirmé via le tampon de secours. Rendu 3D DirectX 12.":
+                    actual=="vulkan-transition"?"Vulkan avec changement de transfert. Comparaison à écarter.":
+                    actual=="vulkan"?"Présentation Vulkan confirmée. Rendu 3D DirectX 12.":
+                    actual=="dxgi"?"Chaîne de présentation DirectX 12 initialisée.":
+                    actual=="mixed"?"Présentation Vulkan puis retour à DirectX 12 en cours de partie.":
+                    actual=="fallback"?"Vulkan indisponible. Retour à DirectX 12.":
+                    actual=="failure"||actual=="incident"?"Incident de présentation. Relance le jeu en DirectX 12.":
+                    "Les relevés ne permettent pas de confirmer la présentation.";
+                content.Children.Add(Ui.Note(report));
+            }else if(selection.NewEngine && success){
+                string count=Val(b,"hnh_differees","");
+                string message=count==""?"Présentation non vérifiée.":count=="0"?
+                    (selection.Deferred(mode)?"Présentation décalée demandée mais non observée.":"Présentation directe observée."):
+                    "Présentations décalées en jeu   ·   "+count;
+                content.Children.Add(Ui.Note(message));
+            }
+            if(!compact && success) {
+                if(b.ContainsKey("latence_ms"))content.Children.Add(Ui.Champ(Val(b,"origine_latence","")=="simulation"?"Simulation → GPU":"Latence",Gpt.Metric(b,"latence_ms"," ms",1,2)));
+                if(meta.ContainsKey("ws_mean"))content.Children.Add(Ui.Champ("RAM résidente moyenne",Gpt.Metric(meta,"ws_mean"," Gio",1024,2)));
+                if(b.ContainsKey("vram_mio"))content.Children.Add(Ui.Champ("VRAM",Gpt.Metric(b,"vram_mio"," Gio",1024,2)));
+            }
+            if(compact)content.Children.Add(Ui.Rangee(Ui.Bouton("Voir les performances   ›",()=>Aller(2))));
+            else content.Children.Add(Ui.Rangee(Ui.Bouton("Ouvrir les relevés",()=>Ouvrir(selection.Logs),null,Directory.Exists(selection.Logs))));
+            return card;
+        }
+        async Task Jouer191() {
+            if(VerrouVersion || !EnEssai || !selection.Available){Dire("La version sélectionnée est indisponible ou occupée.","Alerte");return;}
+            int mode=profil191;
+            var requested=selection;
+            PaquetVodka p;
+            E.Occupe=true;
+            try {
+                Rafraichir();
+                p=await Task.Run(()=>{
+                    if(Vodka.CeQuiTourne().Count!=0)throw new IOException("Une autre partie ou opération est déjà en cours.");
+                    var pack=requested.Inspect(mode);
+                    requested.Command(pack,mode);
+                    return pack;
+                });
+            }catch(Exception e){Dire(requested.Build+"   ·   "+e.Message,"Alerte");return;}
+            finally{E.Occupe=false;Rafraichir();}
+            if(!EnEssai || requested!=selection || VerrouVersion || profil191!=mode)return;
+            if(E.Diag!=null && E.Diag.Nombre(Gravite.Bloque)>0 &&
+                !await Demander("Lancer quand même ?","Le diagnostic signale un point bloquant. Vérifie le diagnostic avant de jouer.","Lancer quand même","Annuler",true))return;
+            if(!EnEssai || requested!=selection || VerrouVersion || profil191!=mode)return;
+            var result=await Jeu("Essai "+selection.Build+"   ·   "+selection.Labels[mode],selection.Request(p,mode),p,"essai"+requested.Id);
+            if(result!=null)Finir(result,new List<string>{requested.Build+"   ·   "+selection.Labels[mode]+"   ·   Sauvegarde séparée"});
+            Rafraichir();
+        }
+    }
+}

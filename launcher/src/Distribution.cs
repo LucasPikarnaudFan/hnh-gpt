@@ -1,0 +1,98 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Threading;
+using System.Text;
+using System.Security.Cryptography;
+
+namespace Hnh {
+    static partial class Gpt {
+        internal const string Base076 = "D376C651BDFCD94EBFBAF88AAA74E6BFAB4D647C64CFFA63F4DB48ED0C791CF0";
+        internal const string CoreHash = "70A6D47D335B4A15180544C01A35B84474522A369DC582D85FE057313A3AEAA0";
+        internal static string EngineDir {get{return Path.Combine(Root,"moteurs-gpt",PaquetPublic.Sha.Substring(0,16),"VODKA");}}
+        internal static string CoreFile {get{return Path.Combine(EngineDir,"D3D12","D3D12Core.dll");}}
+        internal static string EngineStatus = "";
+        internal static bool BaseKnown(string sha) {
+            return String.Equals(sha,Hash,StringComparison.OrdinalIgnoreCase) || String.Equals(sha,Base076,StringComparison.OrdinalIgnoreCase);
+        }
+        internal static void Plain(string file) {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint)!=0) throw new IOException("Lien refusé dans le dossier du moteur.");
+        }
+        internal static void MakeFolder(string dir) {
+            var parent = Directory.GetParent(dir);
+            if(parent!=null) MakeFolder(parent.FullName);
+            if(!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            Plain(dir);
+        }
+        internal static void CheckEmbedded() {
+            using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("moteur.gz"))
+            using(var gz=new GZipStream(src,CompressionMode.Decompress))
+            using(var h=SHA256.Create()){
+                if(BitConverter.ToString(h.ComputeHash(gz)).Replace("-","")!=LabHash)throw new InvalidDataException("Moteur intégré non conforme.");
+            }
+        }
+        static void InstallVerified(string file, string sha, Func<Stream> source) {
+            MakeFolder(Path.GetDirectoryName(file));
+            if(File.Exists(file)) {
+                Plain(file);
+                if(Digest(file)==sha) return;
+            }
+            string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try {
+                using(var input=source())
+                using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    input.CopyTo(output);output.Flush(true);
+                }
+                if(Digest(temp)!=sha)throw new InvalidDataException("Empreinte invalide pour "+Path.GetFileName(file)+".");
+                if(LancementVodka.VodkaTourne())throw new IOException("Ferme la partie puis relance HNH GPT.");
+                GptUpdate.Swap(temp,file);
+            } finally {if(File.Exists(temp)) File.Delete(temp);}
+        }
+        internal static void PrepareEngine(string profile) {
+            if(LancementVodka.VodkaTourne()) {EngineStatus="Moteur en cours d’utilisation.";return;}
+            InstallVerified(LabExe,LabHash,()=>new GZipStream(Assembly.GetExecutingAssembly()
+                .GetManifestResourceStream("moteur.gz"),CompressionMode.Decompress));
+            if(!Exists(profile)) {EngineStatus="Moteur installé. Associe ta copie locale dans Profils et sauvegardes.";return;}
+            // Seul le composant Direct3D déjà présent chez le joueur est recopié à côté du moteur.
+            string local=Path.Combine(Pack(profile),"VODKA","D3D12","D3D12Core.dll");
+            InstallVerified(CoreFile,CoreHash,()=>{Plain(local);return File.OpenRead(local);});
+            EngineStatus=File.Exists(Path.Combine(Pack(profile),"lot2-original"))?
+                "Moteur GPT installé. Le profil utilise le moteur d’origine.":"Moteur GPT installé et vérifié.";
+        }
+    }
+
+    static partial class GptUpdate {
+        // Téléchargement anonyme. Chaque redirection passe aussi par le contrôle HTTPS de Http.
+        static byte[] PublicAsset(string path, int max) {
+            var start = new Uri(Gpt.Repo+"/releases/"+path);
+            using(var timer=new CancellationTokenSource(TimeSpan.FromSeconds(max<1024?25:180)))
+            using(var r=Http.Suivre(start,new DemandeHttp(),timer.Token,u=>{
+                if(u.Scheme!=Uri.UriSchemeHttps || !u.IsDefaultPort || !string.IsNullOrEmpty(u.UserInfo) ||
+                   !(u.Host=="github.com" || u.Host.EndsWith(".githubusercontent.com",StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Adresse de téléchargement refusée.");
+            })){
+                if(r.Statut!=200)throw new IOException("GitHub indisponible ("+r.Statut+").");
+                var data=r.Lire(max);
+                if(data.Length==0 || (r.Longueur>=0 && data.Length!=r.Longueur))throw new InvalidDataException();
+                return data;
+            }
+        }
+        static string LatestTag() {
+            return Encoding.ASCII.GetString(PublicAsset("latest/download/version.txt",64)).TrimEnd('\r','\n');
+        }
+        static void Download(string dir, string tag, bool signatureOnly) {
+            if(ParseTag(tag)==null)throw new InvalidDataException();
+            string path="download/"+tag+"/"+Asset;
+            var sig=PublicAsset(path+".sig",512);
+            if(sig.Length!=384)throw new InvalidDataException();
+            Create(Path.Combine(dir,Asset+".sig"),sig);
+            if(!signatureOnly) Create(Path.Combine(dir,Asset),PublicAsset(path,256*1024*1024));
+        }
+        static void Create(string file,byte[] bytes) {
+            using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                f.Write(bytes,0,bytes.Length);f.Flush(true);
+            }
+        }
+    }
+}

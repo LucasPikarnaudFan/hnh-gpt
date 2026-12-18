@@ -1,0 +1,55 @@
+﻿# Compilation locale de HNH GPT Launcher (WPF .NET Framework 4.8)
+param([string]$Version="",[string]$Moteur="",[string]$TestSource="",[string]$Sortie="")
+$ErrorActionPreference="Stop"
+$manifest=Get-Content -LiteralPath "$PSScriptRoot\..\versions.json" -Raw | ConvertFrom-Json
+if(!$Version){$Version=$manifest.launcher}
+if(!$Moteur){$Moteur="$PSScriptRoot\..\moteur\target\x86_64-pc-windows-msvc\release\vodka.exe"}
+if($manifest.moteur -notmatch '^\d+\.\d+\.\d+$'){throw 'Version moteur invalide'}
+$Moteur=(Resolve-Path -LiteralPath $Moteur).Path
+$mhash=(Get-FileHash -LiteralPath $Moteur).Hash
+if($mhash -ne $manifest.sha256){Write-Warning "Moteur local different de la distribution officielle. Empreinte retenue $mhash"}
+if($Version -notmatch '^\d+\.\d+\.\d+$'){throw 'Version invalide'}
+if(!$Sortie){$Sortie=Join-Path $PSScriptRoot 'sortie'}
+$csc=$null
+foreach($edition in 'Community','BuildTools','Professional','Enterprise'){
+    $path="C:\Program Files\Microsoft Visual Studio\2022\$edition\MSBuild\Current\Bin\Roslyn\csc.exe"
+    if(Test-Path -LiteralPath $path){$csc=$path;break}
+}
+if(!$csc){throw "Installer Roslyn dans Visual Studio 2022."}
+$fw=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
+$refs='mscorlib','System','System.Core','System.Xml','System.Xaml','System.Drawing','System.Management','System.IO.Compression','System.IO.Compression.FileSystem','System.Security','System.Numerics','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework'
+New-Item -ItemType Directory -Force -Path $Sortie | Out-Null
+$r=Join-Path $PSScriptRoot 'ressources'
+$archive=Join-Path $Sortie 'moteur.gz'
+$stream=[IO.File]::Create($archive)
+try {
+    $z=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal)
+    try{
+        $f=[IO.File]::OpenRead($Moteur)
+        try{$f.CopyTo($z)}finally{$f.Dispose()}
+    }finally{$z.Dispose()}
+}finally{$stream.Dispose()}
+$assembly=Join-Path $Sortie 'Version.cs'
+@"
+using System.Reflection;
+[assembly: AssemblyTitle("HNH GPT Launcher")]
+[assembly: AssemblyProduct("HNH GPT Launcher")]
+[assembly: AssemblyCompany("HNH GPT")]
+[assembly: AssemblyDescription("Lanceur local avec profils et mises a jour signees")]
+[assembly: AssemblyCopyright("GPL-3.0")]
+[assembly: AssemblyVersion("$Version.0")]
+[assembly: AssemblyFileVersion("$Version.0")]
+[assembly: AssemblyInformationalVersion("$Version")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; } }
+"@ | Set-Content -LiteralPath $assembly -Encoding UTF8
+$opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$r\hnh-launcher-neutre.ico","/win32manifest:$r\app.manifest")
+$opts+="/resource:$archive,moteur.gz"
+foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
+foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
+if($TestSource){$opts+=@('/target:exe','/main:Hnh.Smoke',"/out:$Sortie\test.exe",$TestSource)}
+else{$opts+=@('/target:winexe',"/out:$Sortie\HNH GPT Launcher.exe")}
+$units=@(Get-ChildItem -LiteralPath "$PSScriptRoot\src" -Filter '*.cs' | Sort-Object Name | ForEach-Object {$_.FullName})
+(Get-Process -Id $PID).PriorityClass='Idle'
+& $csc @opts $assembly @units
+if($LASTEXITCODE -ne 0){throw "Compilation impossible, code $LASTEXITCODE"}

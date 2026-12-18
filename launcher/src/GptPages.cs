@@ -1,0 +1,241 @@
+using System;
+using System.IO;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Hnh {
+    sealed partial class VuePrincipale {
+        string majEtat="La recherche automatique se fait à l’ouverture du launcher.";
+        bool recherche;
+        async Task MajGpt() {
+            if(recherche || E.JeuLance) return;
+            recherche=true;
+            try {
+                majEtat="Recherche sur GitHub…"; if(Page==1)Rafraichir();
+                majEtat=await Task.Run(()=>GptUpdate.Check(Gpt.Root,true));
+                Journal.Info(majEtat);
+            } catch(Exception e){ majEtat="Recherche indisponible. La version installée reste utilisable."; Journal.Erreur(majEtat,e); }
+            finally { recherche=false;if(Page==1)Rafraichir(); }
+        }
+        FrameworkElement PageGptUpdate() {
+            bool idle=!E.Occupe&&!recherche&&!LancementVodka.VodkaTourne();
+            return Ui.Pile(Ui.Titre("Mises à jour"),
+                Ui.Carte(Ui.Section("HNH GPT Launcher   /   "+Appli.VersionTexte),
+                Ui.Puce("Doux",majEtat),
+                Ui.Note("Le launcher et le moteur se mettent à jour ensemble. Ferme le launcher hors partie puis rouvre-le pour utiliser la nouvelle version."),
+                Ui.Rangee(Ui.Bouton("Mettre à jour",()=>Agir(()=>MajGpt()),"Principal",idle),
+                Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
+                Ui.Carte(Ui.Section("Retour à la version précédente"),
+                Ui.Note("Le retour restaure la version précédente et son moteur associé. Tes parties et réglages restent en place."),
+                Ui.Rangee(Ui.Bouton("Restaurer la version précédente",()=>{
+                    if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
+                    else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
+                },null,idle&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
+                Ui.Carte(Ui.Section("Moteur HNH GPT   /   "+PaquetPublic.Moteur),Ui.Note(Gpt.EngineStatus),
+                Ui.Champ("Canal","GitHub public   /   stable"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
+        }
+        static FrameworkElement Compare(string label,string value) {
+            var p=Ui.Pile(Ui.Txt(label,13,"Doux"),Ui.Etroit(value,26,"Neon",true));
+            p.Margin=new Thickness(0,2,29,8);return p;
+        }
+        static string Val(Dictionary<string,string> b,string k,string fallback="—") { return b.ContainsKey(k)&&b[k].Length>0 ? b[k] : fallback; }
+        string BilanPath {get {return EnEssai ? selection.Logs : Path.Combine(Gpt.Pack(Gpt.ProfileRoot),"logs");}}
+        FrameworkElement CarteGptBilan() {
+            var b=Gpt.Read(Path.Combine(BilanPath,"bilan.ini"));
+            var m=Gpt.Read(Path.Combine(BilanPath,"session.ini"));
+            bool recorded=Val(b,"fps","")!="" && Val(m,"code","")=="0";
+            if(!recorded) return Ui.Carte(Ui.Section("Suivi de partie"),
+                m.ContainsKey("bar_repli")?Ui.Puce("Alerte",Val(m,"bar_repli")=="1"?"Sortie en erreur. La copie directe en VRAM a été désactivée.":"Sortie en erreur. Impossible de désactiver la copie directe en VRAM."):null,
+                Ui.Note(m.Count>0?"Le dernier lancement n’a pas donné de mesure complète. Les données précédentes restent dans l’historique.":"Les premiers résultats GPT apparaîtront ici après ta partie. Le calcul se fait sur ce PC une fois le jeu fermé."),
+                Page==2 ? null : Ui.Rangee(Ui.Bouton("Performances",()=>Aller(2))));
+            string bas=(Val(b,"bas_sorte")=="borne"?"≥ ":"")+Gpt.Metric(b,"bas");
+            var fg=Val(m,"fg").Replace("FG off","Désactivée");
+            bool requested=Val(b,"fg_f10","0")=="1"||fg.StartsWith("DLSS")||fg.StartsWith("FSR");
+            string status=b.ContainsKey("ajoutees")&&b["ajoutees"]!="0"?Gpt.Metric(b,"ajoutees"," images supplémentaires relevées",1,0):
+                requested&&Val(b,"dlss_dispo","")=="0"&&fg.IndexOf("FSR")<0?"DLSS-G était indisponible au démarrage de cette partie. Choisis DLSS-G avant de jouer ou active « Prête en jeu » pour F10.":
+                requested&&b.ContainsKey("ajoutees")?"Génération demandée sans image supplémentaire confirmée.":requested?"Génération demandée, résultat non vérifié.":null;
+            return Ui.Carte(Ui.Section((Val(m,"essai","off")=="off"?"Partie":Gpt.TrialTitle(Val(m,"essai","off")))+"   /   "+Val(m,"image").Replace("quality","Qualité").Replace("balanced","Équilibré")),
+                Ui.Rangee(Compare("FPS réels",Gpt.Metric(b,"fps")),Compare("FPS affichés",Gpt.Metric(b,"fps_aff")),Compare("1 % bas",bas),Compare(Val(b,"origine_latence","")=="simulation"?"Simulation → GPU":Val(b,"origine_latence","")=="mixte"?"Latence mixte":"Latence",Gpt.Metric(b,"latence_ms"," ms")),Compare("Gels > 100 ms",Gpt.Metric(b,"gels100","",1,0))),
+                b.ContainsKey("p95_ms")&&Val(b,"p95_ms","")!=""?Ui.Champ("P95 de la session",Gpt.Metric(b,"p95_ms"," ms")):null,
+                Ui.Note(Val(m,"date")+"   ·   "+Gpt.Metric(b,"minutes"," min en jeu")+"   ·   "+Gpt.ProfileName+"   ·   Génération au départ · "+fg),
+                m.ContainsKey("machine")?Ui.Note(Val(m,"machine")):null,
+                Val(m,"sl_prepare","0")=="1"&&Val(b,"latence_ms","")==""?Ui.Note("Aucune latence exploitable avec Streamline. Le chemin direct est disponible via « Sur demande »."):null,
+                status==null?null:Ui.Puce(b.ContainsKey("ajoutees")&&b["ajoutees"]!="0"?"Bon":"Alerte",status));
+        }
+        FrameworkElement ComparerPoste(Dictionary<string,string> b,string k,string titre,string unite,int echelle) {
+            if(!b.ContainsKey("temoin_"+k)||!b.ContainsKey("essai_"+k))return null;
+            return Ui.Champ(titre+"   ·   "+Gpt.Metric(b,"commun_"+k," s",1,0),
+                Gpt.Metric(b,"temoin_"+k,unite,echelle,2)+"   →   "+Gpt.Metric(b,"essai_"+k,unite,echelle,2));
+        }
+        FrameworkElement PageGptPerf() {
+            if(EnEssai)return Ui.Pile(Ui.Titre("Performances   /   "+selection.Build),ResultatEssai(false),OptionsRetour191());
+            var page=Ui.Pile(Ui.Titre("Performances"),CarteGptBilan());
+            var b=Gpt.Read(Path.Combine(BilanPath,"bilan.ini"));
+            var m=Gpt.Read(Path.Combine(BilanPath,"session.ini"));
+            string calcul=Val(m,"calcul","off");
+            if(calcul!="off"||b.ContainsKey("gpu_mesures")) {
+                string resultat=Val(b,"calcul_resultat","");
+                string decision=resultat=="garde"?"Gain confirmé sur ces passages. Le suivi continue à la prochaine partie.":
+                    resultat=="latence"?"Retour au profil habituel. La latence a augmenté sur les passages comparables.":
+                    resultat=="lent"?"Retour au profil habituel. Le gain de cadence est insuffisant.":
+                    resultat=="regularite"?"Retour au profil habituel. Le 1 % bas, les gels ou les omissions se sont dégradés.":
+                    resultat=="inactif"?"Retour au profil habituel. Aucune activité de calcul distincte confirmée.":
+                    "Retour au profil habituel. Pas assez de mesures comparables pour garder l’essai.";
+                page.Children.Add(Ui.Carte(Ui.Section(calcul!="off"?"Calcul parallèle   /   "+Val(m,"rendu")+" fils":"Files de la carte graphique"),
+                    calcul!="off"?Ui.Note(decision):null,
+                    b.ContainsKey("hnh_differees")?Ui.Champ("Présentations décalées en jeu",Val(b,"hnh_differees")):null,
+                    b.ContainsKey("hnh_entree_ms")?Ui.Champ("Lecture des commandes → fin de Present",Gpt.Metric(b,"hnh_entree_ms"," ms",1,2)):null,
+                    b.ContainsKey("hnh_entree_ms")?Ui.Note("Durée côté processeur sur "+Val(b,"hnh_entrees")+" images corrélées. Le délai du clavier et celui de l’écran restent inconnus."):null,
+                    b.ContainsKey("hnh_long_ms")?Ui.Champ("Plus long lot de traduction",Gpt.Metric(b,"hnh_long_ms"," ms",1,1)):null,
+                    b.ContainsKey("hnh_ancien_ms")?Ui.Champ("Simulation → GPU à charge proche",Gpt.Metric(b,"hnh_ancien_ms"," ms",1,2)+" → "+Gpt.Metric(b,"hnh_actuel_ms"," ms",1,2)):null,
+                    b.ContainsKey("hnh_ancien_ms")?Ui.Note("Comparaison hors génération avec la partie du "+Val(b,"hnh_date")+" sur "+Gpt.Metric(b,"hnh_commun_s"," s")+"."):null,
+                    b.ContainsKey("gpu_mesures")?Ui.Champ("Relevés avec calcul séparé",Val(b,"gpu_actifs")+" sur "+Val(b,"gpu_mesures")):null,
+                    b.ContainsKey("gpu_calcul_ms")?Ui.Champ("Temps sur la file de calcul",Gpt.Metric(b,"gpu_calcul_ms"," ms par image mesurée",1,2)):null,
+                    b.ContainsKey("gpu_retard_ms")?Ui.Champ("Attente de commandes non envoyées",Gpt.Metric(b,"gpu_retard_ms"," ms sur ",1,2)+Val(b,"gpu_retard_n")+" relevés"):null,
+                    Ui.Note("La sonde observe une image sur 600. Les files peuvent travailler en même temps. Leurs durées ne s’additionnent pas.")));
+            }
+            if(b.ContainsKey("sans_fps")||b.ContainsKey("avec_fps"))page.Children.Add(Ui.Carte(Ui.Section("Cadence par mode"),
+                b.ContainsKey("sans_fps")?Ui.Champ("Sans génération après 1 min   ·   "+Gpt.Metric(b,"sans_s"," s",1,0),
+                    Gpt.Metric(b,"sans_fps"," FPS réels")+"   ·   "+Gpt.Metric(b,"sans_bas"," au 1 % bas")):null,
+                b.ContainsKey("sans_gels")?Ui.Champ("Gels de plus de 100 ms sur cette période",Val(b,"sans_gels")):null,
+                b.ContainsKey("sans_attente_ms")?Ui.Champ("Attente de présentation sans génération",Gpt.Metric(b,"sans_attente_ms"," ms par image",1,2)):null,
+                b.ContainsKey("avec_fps")?Ui.Champ("Génération active   ·   "+Gpt.Metric(b,"avec_s"," s",1,0),
+                    Gpt.Metric(b,"avec_fps"," FPS réels")+"   ·   "+Gpt.Metric(b,"avec_aff"," affichés")):null,
+                b.ContainsKey("transition_s")?Ui.Note("Les changements de mode et les intervalles partiels restent inclus dans le bilan global."):null,
+                Val(m,"sl_prepare","0")=="1"&&b.ContainsKey("sans_attente_ms")&&Val(b,"ajoutees","0")=="0"?Ui.Note("Streamline était chargé. Pour privilégier les FPS réels, choisis « Sur demande » et coupe la génération avant de jouer."):null));
+            if(b.ContainsKey("drained_s"))page.Children.Add(Ui.Carte(Ui.Section("Préparation du dernier lancement"),
+                Ui.Rangee(Compare("File de pipelines",Gpt.Metric(b,"drained_s"," s")),Compare("Rendu prêt",Gpt.Metric(b,"ready_s"," s")),Compare("Attente du rendu",Gpt.Metric(b,"phase_ms"," ms",1,0))),
+                Ui.Note("Depuis le démarrage des tâches graphiques. Le rendu peut attendre d’autres chargements après la fin des pipelines."),
+                b.ContainsKey("depart_selected")?Ui.Champ("Variantes graphiques retenues au départ",Val(b,"depart_selected")+" sur "+Val(b,"depart_listed")):null,
+                Ui.Champ("Pipelines",Gpt.Metric(b,"loaded_with_blob"," en cache",1,0)+"   /   "+Gpt.Metric(b,"made_without",Val(b,"made_without")=="1"?" créé":" créés",1,0)),
+                b.ContainsKey("omissions")?Ui.Champ("Relevés avec dessins omis",Val(b,"omissions")):null,
+                b.ContainsKey("promoted")?Ui.Champ("Textures réutilisées après prolongation",Val(b,"hit_promoted")+"   /   "+Val(b,"promoted")):null));
+            if(b.ContainsKey("prep_moy"))page.Children.Add(Ui.Carte(Ui.Section("Processeur et mémoire en jeu"),
+                Val(m,"traduction","auto")!="auto"?Ui.Champ("Fils demandés en jeu",Val(m,"rendu")+" rendu   ·   "+Val(m,"traduction")+" traduction   ·   "+Val(m,"compilation_jeu")+" compilation au maximum"):null,
+                Ui.Champ("Préparation par image",Gpt.Metric(b,"prep_moy"," ms",1,2)),
+                b.ContainsKey("coeurs_moy")?Ui.Champ("Charge moyenne du jeu",Gpt.Metric(b,"coeurs_moy"," processeurs logiques équivalents",1,2)):null,
+                b.ContainsKey("fils_fond")?Ui.Champ("Processeurs logiques pour le travail de fond",Val(b,"fils_fond")):null,
+                b.ContainsKey("cpu_moy")?Ui.Champ("Calcul cumulé sur tous les cœurs",Gpt.Metric(b,"cpu_moy"," ms par image",1,1)):null,
+                b.ContainsKey("ws_moy")?Ui.Champ("RAM résidente",Gpt.Metric(b,"ws_moy"," Gio en moyenne",1024,2)):null,
+                b.ContainsKey("prive_moy")?Ui.Champ("Mémoire privée engagée",Gpt.Metric(b,"prive_moy"," Gio en moyenne",1024,2)):null,
+                b.ContainsKey("carte_moy")?Ui.Champ("VRAM dédiée",Gpt.Metric(b,"carte_moy"," Gio en moyenne",1024,2)):null,
+                b.ContainsKey("partagee_moy")?Ui.Champ("Mémoire GPU partagée",Gpt.Metric(b,"partagee_moy"," Gio en moyenne",1024,2)):null,
+                b.ContainsKey("vram_detail_pic")?Ui.Champ("VRAM au pic des relevés détaillés",Gpt.Metric(b,"vram_detail_pic"," Gio",1024,2)):null,
+                b.ContainsKey("lanes_transfer_empty_mib")?Ui.Champ("Blocs de transfert vides",Gpt.Metric(b,"lanes_transfer_empty_mib"," Mio au pic observé",1,0)):null,
+                b.ContainsKey("lanes_waits_transfert")?Ui.Champ("Attentes de l’allocateur de transfert",Val(b,"lanes_waits_transfert")+"   ·   "+Gpt.Metric(b,"lanes_us_transfert"," ms cumulées",1000,2)):null,
+                b.ContainsKey("soft_mib_min")?Ui.Champ("Cible VRAM la plus basse",Gpt.Metric(b,"soft_mib_min"," Gio",1024,2)):null,
+                b.ContainsKey("vram_releves")?Ui.Champ("Cache de textures réduit",Val(b,"serres")+" relevés sur "+Val(b,"vram_releves")):null,
+                b.ContainsKey("compact_mio")?Ui.Champ("Textures déplacées",Gpt.Metric(b,"compact_mio"," Mio",1,0)):null,
+                b.ContainsKey("zlib_pic")?Ui.Champ("Cache de décompression",Gpt.Metric(b,"zlib_pic"," Mio au pic",1,0)+"   ·   plafond minimal "+Gpt.Metric(b,"zlib_min"," Mio",1,0)):null,
+                b.ContainsKey("bar_max")?Ui.Champ("Tampons à copie unique",Gpt.Metric(b,"bar_max"," Mio au pic",1,0)):null,
+                b.ContainsKey("reveil_us")?Ui.Champ("Attente des écritures directes",Gpt.Metric(b,"reveil_us"," µs par image",1,2)):null,
+                Ui.Note("Les moyennes excluent les menus. La mémoire privée engagée peut dépasser la RAM résidente. Le temps CPU cumulé additionne les cœurs qui travaillent en parallèle.")));
+            var lab=CarteEssais();if(lab!=null)page.Children.Add(lab);
+            bool normale=Val(m,"essai","off")=="off";
+            if(b.ContainsKey("commun_s")) page.Children.Add(Ui.Carte(Ui.Section(normale?"Comparaison avec une partie précédente":"Comparaison avec le témoin"),
+                Val(b,"calcul_x2","0")=="1"?Ui.Note("Rendu réel avec calcul parallèle et DLSS-G ×2 face au profil direct du "+Val(b,"date_avant")+". Images générées et transitions exclues du calcul. Les deux réglages ont changé."):
+                Val(b,"calcul_sans","0")=="1"?Ui.Note("Comparaison avec le profil direct du "+Val(b,"date_avant")+". Seules les périodes complètes sans génération après la première minute comptent."):
+                normale?Ui.Note(Val(b,"date_avant","Partie précédente")+"   ·   Même carte et mêmes réglages au départ. Première minute et génération exclues."):null,
+                Ui.Rangee(Compare(normale?"Avant":"Témoin",Gpt.Metric(b,"temoin_fps"," FPS")),Compare(normale?"Maintenant":"Essai",Gpt.Metric(b,"essai_fps"," FPS")),Compare("Durée comparable",Gpt.Metric(b,"commun_s"," s"))),
+                ComparerPoste(b,"presentation","Attente de présentation"," ms",1),
+                ComparerPoste(b,"prep","Préparation"," ms",1),
+                ComparerPoste(b,"cpu","Calcul CPU cumulé par image"," ms",1),
+                ComparerPoste(b,"ws","RAM résidente"," Gio",1024),
+                ComparerPoste(b,"prive","Mémoire engagée"," Gio",1024),
+                b.ContainsKey("temoin_dediee")?ComparerPoste(b,"dediee","VRAM dédiée"," Gio",1024):ComparerPoste(b,"carte","VRAM dédiée"," Gio",1024),
+                ComparerPoste(b,"partagee","Mémoire GPU partagée"," Gio",1024),
+                Ui.Note("Blocs regroupés par nombre de dessins par image. Les scènes peuvent varier. Ce résultat seul ne valide pas un gain.")));
+            if(b.ContainsKey("pire_gel_ms")&&File.Exists(Path.Combine(BilanPath,"gels.csv")))page.Children.Add(Ui.Carte(Ui.Section("Ralentissements"),
+                Ui.Champ("Plus long gel",Gpt.Metric(b,"pire_gel_ms"," ms")),Ui.Note("Le détail par image inclut la préparation, les attentes et les copies. Les durées peuvent se recouper."),
+                Ui.Rangee(Ui.Bouton("Voir les relevés",()=>Ouvrir(BilanPath)))));
+            if(m.Count>0) page.Children.Add(Ui.Carte(Ui.Section("Mémoire de la dernière session GPT"),
+                Ui.Champ("RAM résidente",Gpt.Metric(m,"ws_mean"," Gio",1024,2)+" en moyenne   /   pic "+Gpt.Metric(m,"ws_max"," Gio",1024,2)),
+                Ui.Champ("Mémoire engagée",Gpt.Metric(m,"private_max"," Gio au pic",1024,2)),
+                Ui.Champ("VRAM du bilan périodique",Gpt.Metric(b,"vram_mio"," Gio au pic",1024,2)),
+                m.ContainsKey("gpu_samples")?Ui.Champ("GPU sous Windows",Gpt.Metric(m,"gpu_dedicated_max"," Gio dédiés",1024,2)+"   /   "+Gpt.Metric(m,"gpu_shared_max"," Gio partagés au pic",1024,2)):null,
+                m.ContainsKey("ram_samples")?Ui.Champ("RAM disponible",Gpt.Metric(m,"ram_available_min"," Gio au minimum",1024,2)):null,
+                Ui.Note("La RAM résidente est la mémoire physique occupée. La mémoire privée engagée peut aussi inclure des pages hors RAM. Les relevés couvrent le processus entier, chargement compris.")));
+            var r=Gpt.Read(Path.Combine(Gpt.Root,"reference.ini"));
+            if(r.Count>0) page.Children.Add(Ui.Carte(Ui.Section("Référence HNH   /   14 décembre 2026"),
+                Ui.Note("Lot 2 avant la copie GPT    ·    Series X    ·    RTX 5080    ·    1440p DLSS Qualité    ·    22 min"),
+                Ui.Rangee(Compare("FPS réels",Gpt.Metric(r,"fps","",1,2)),Compare("1 % bas",Gpt.Metric(r,"bas")),Compare("Latence",Gpt.Metric(r,"latence_ms"," ms")),Compare("Gels > 100 ms",Val(r,"gels100"))),
+                Ui.Champ("RAM résidente","12,30 Gio en moyenne   /   14,25 Gio au pic"),
+                Ui.Champ("Mémoire engagée","25,32 Gio au pic"),
+                Ui.Champ("GPU sous Windows","8,84 Gio dédiés   /   2,04 Gio partagés au pic"),
+                Ui.Note("Ces résultats viennent de la partie HNH d’origine. Aucune mesure Series S, RTX 5070 ou RTX 4070 n’est incluse.")));
+            page.Children.Add(Ui.Carte(Ui.Section("Objectif de fluidité"),Ui.Note("Cible finale de 120 FPS réels sur les trois configurations, soit 8,33 ms par image. Premier palier de 60 FPS de moyenne, 55 au 1 % bas, sans gel de plus de 100 ms. Les images générées sont exclues."),
+                Ui.Rangee(Ui.Bouton("Ouvrir les relevés",()=>Ouvrir(BilanPath),null,Directory.Exists(BilanPath)),Ui.Bouton("Réglages du jeu",()=>Aller(5),null,ModeVodka))));
+            return page;
+        }
+        void Basculer(string root) {
+            if(E.Occupe||E.JeuLance)return;
+            Gpt.SelectProfile(root);
+            selection=null;profil191=0;
+            E.Racine=root;E.InstallationPresente=Installation.EstUneInstallation(root);
+            E.Reglages.Installation=root;E.Reglages.Enregistrer();
+            E.DernierePartie.Clear();
+            Horizon.ChoisirJournal(E); Horizon.LireVodka(E);
+            Aller(0);
+        }
+        async Task ImporterProfil(string root) {
+            if (E.Occupe || LancementVodka.VodkaTourne()) return;
+            var dlg=new Microsoft.Win32.OpenFileDialog { Title="Choisis l’exécutable de ta copie locale "+(root==Gpt.Root?"Series X":"Series S"),Filter="Jeu installé|game_scarlett_master.exe", CheckFileExists=true };
+            if (dlg.ShowDialog()!=true)return;
+            string dossier=Path.GetDirectoryName(dlg.FileName);
+            string source=root==Gpt.Root ? @"C:\GTA6-PC\outil\hnh-vodka" : Gpt.Pack(Gpt.Root);
+            if(root==Gpt.Root && !File.Exists(Path.Combine(source,"VODKA","vodka.exe"))) {
+                var choose=new Microsoft.Win32.OpenFileDialog {Title="Choisis VODKA\\vodka.exe dans ton installation HNH",Filter="Moteur HNH|vodka.exe",CheckFileExists=true};
+                if(choose.ShowDialog()!=true)return;
+                source=Path.GetDirectoryName(Path.GetDirectoryName(choose.FileName));
+            }
+            if(root==Gpt.ProfileS && PaquetActif!=null && Chemins.Memes(PaquetActif.DossierJeu,dossier)) {Dire("Cet emplacement est déjà associé au profil Series X. Choisis l’autre installation.","Alerte");return;}
+            bool ok=await Travailler("Création du profil indépendant",false,(s,a)=>{ Gpt.CreateProfile(source,root,dossier);return true;});
+            if(ok) Basculer(root);
+        }
+        async Task ReprendreHnh() {
+            if(E.Occupe || LancementVodka.VodkaTourne() || Gpt.ProfileRoot!=Gpt.Root || PaquetCommun==null) return;
+            var p=PaquetCommun;
+            if(!await Demander("Reprendre la progression HNH ?", "La progression HNH actuelle remplacera celle de GPT. Une copie de sécurité de ta partie GPT sera conservée. Tes touches et tes réglages resteront inchangés.", "Importer la progression", "Annuler", true)) return;
+            var status=await Travailler("Import de la partie HNH",false,(suivi,a)=>Gpt.ImportSave(p));
+            if(status!=null)Dire(status,"Bon");
+            Rafraichir();
+        }
+        FrameworkElement PageGptProfils() {
+            if(EnEssai) {
+                var copies191=Path.Combine(selection.Root,"avant-test");
+                return Ui.Pile(Ui.Titre("Profils et sauvegardes"),
+                    Ui.Carte(Ui.Section("Series X   /   "+selection.Build),
+                        Ui.Note("Les profils de cette version partagent la même sauvegarde de test. Une copie est conservée avant chaque lancement."),
+                        Ui.Rangee(Ui.Bouton("Voir les copies de test",()=>Ouvrir(copies191),null,Directory.Exists(copies191)))),
+                    OptionsRetour191());
+            }
+            bool idle=!E.Occupe&&!LancementVodka.VodkaTourne();
+            bool x=Gpt.Exists(Gpt.Root),s=Gpt.Exists(Gpt.ProfileS);
+            var p=Ui.Pile(Ui.Titre("Profils"),
+                Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
+                x?null:Ui.Note("Associe ta copie locale du jeu. HNH 0.7.1 lot 2 ou HNH 0.7.6 doit déjà être installé sur ce PC."),
+                Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),
+                Ui.Rangee(Ui.Bouton(x?"Utiliser Series X":"Associer Series X",()=>{if(x)Basculer(Gpt.Root);else Agir(()=>ImporterProfil(Gpt.Root));},null,idle&&(!x||Gpt.ProfileRoot!=Gpt.Root)),
+                    Ui.Bouton(s?"Utiliser Series S":"Associer Series S",()=>{if(s)Basculer(Gpt.ProfileS);else Agir(()=>ImporterProfil(Gpt.ProfileS));},null,idle&&x&&(!s||Gpt.ProfileRoot!=Gpt.ProfileS))),
+                Ui.Note("Chaque profil utilise ses propres réglages, sauvegardes, relevés et cache. Le profil de lancement ne prouve pas l’édition du jeu. Associe uniquement une seconde copie locale distincte. Si la Series X ne tient pas 60 FPS sur une carte 12 Go ou un PC avec 16 Go de RAM, essaie la Series S si tu en disposes.")));
+            if(ModeVodka) {
+                var pc=PaquetCommun;
+                var copies=SauvegardesVodka.Copies(E.Racine,pc);
+                p.Children.Add(Ui.Carte(Ui.Section("Sauvegardes GPT"),PuceProfil(pc),Ui.Champ("Copies vérifiées",copies.Count.ToString()),
+                    Ui.Champ("Dernière copie",copies.Count==0?"Avant ta prochaine partie":QuandCopie(copies[0])),
+                    Ui.Rangee(Ui.Bouton("Créer une copie",()=>Agir(async ()=>{
+                        var result=await Travailler("Copie protégée",false,(suivi,a)=>SauvegardesVodka.Garder(E.Racine,pc,"manuelle",DateTime.Now));
+                        if(result!=null)Dire(result.Reussie?SauvegardesVodka.Phrase(result):result.Erreur,result.Reussie?"Bon":"Mauvais");Rafraichir();}),null,idle),
+                        Ui.Bouton("Voir les copies",()=>Ouvrir(SauvegardesVodka.Racine(E.Racine,pc)),null,copies.Count>0),
+                        Gpt.ProfileRoot==Gpt.Root && Directory.Exists(Gpt.HnhSaves) ? Ui.Bouton("Importer la progression HNH",()=>Agir(()=>ReprendreHnh()),null,idle) : null),
+                    Ui.Note("Les changements de profil ne déplacent pas ta progression. Le launcher HNH d’origine reste disponible sur ton Bureau.")));
+            }
+            return p;
+        }
+    }
+}

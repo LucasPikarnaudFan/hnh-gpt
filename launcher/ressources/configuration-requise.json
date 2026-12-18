@@ -1,0 +1,28 @@
+{
+    "format": 1,
+    "note": "Configuration minimale et recommandée de HNH build. Valeurs provisoires : chaque seuil porte \"verifie\": false tant qu'il n'a pas été confirmé par une mesure. Lu par HNH Launcher (page Diagnostic) ; voir FORMAT.md.",
+    "minimum": {
+        "windows_build": { "valeur": 19041, "verifie": false, "texte": "Windows 10 64 bits, version 2004 (build 19041) ; sous Windows 10 il faut en plus le Direct3D 12 récent de Microsoft (D3D12 Agility SDK), qui n'est pas fourni" },
+        "avx2": { "valeur": true, "verifie": true, "texte": "processeur avec AVX2 (l'outil est compilé pour eux et ne démarre pas sans)" },
+        "coeurs": { "valeur": 6, "verifie": false, "texte": "6 cœurs" },
+        "ram_go": { "valeur": 16, "verifie": false, "texte": "16 Go de RAM (préréglage Series S)" },
+        "mesh_shaders": { "valeur": true, "verifie": true, "texte": "carte graphique DirectX 12 avec mesh shaders (mesuré sur le PC principal : le jeu dessine son monde avec 500 à 1 300 pipelines à mesh shaders par image, et l'outil n'a pas de repli)" },
+        "vram_go": { "valeur": 6, "verifie": false, "texte": "6 Go de mémoire graphique dédiée (préréglage Series S)" },
+        "espace_go": { "valeur": 215, "verifie": false, "texte": "215 Go libres" },
+        "ssd": { "valeur": true, "verifie": false, "texte": "SSD" }
+    },
+    "recommande": {
+        "windows_build": { "valeur": 22000, "verifie": false, "texte": "Windows 11" },
+        "coeurs_rapides": { "valeur": 8, "verifie": false, "texte": "8 cœurs rapides" },
+        "ram_go": { "valeur": 32, "verifie": false, "texte": "32 Go de RAM (préréglages Series X et Intermédiaire)" },
+        "vram_go": { "valeur": 16, "verifie": false, "texte": "16 Go de mémoire graphique dédiée (préréglage Series X ; mesuré sur une seule carte, une RTX 5080)" },
+        "espace_go": { "valeur": 240, "verifie": false, "texte": "240 Go libres" },
+        "nvme": { "valeur": true, "verifie": false, "texte": "SSD NVMe" }
+    },
+    "pilotes": {
+        "age_max_mois": { "valeur": 12, "verifie": false },
+        "nvidia": { "version_conseillee": "", "verifie": false },
+        "amd": { "version_conseillee": "", "verifie": false },
+        "intel": { "version_conseillee": "", "verifie": false }
+    }
+}
