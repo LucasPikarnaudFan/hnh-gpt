@@ -57,6 +57,10 @@ namespace Hnh {
             // Seul le composant Direct3D déjà présent chez le joueur est recopié à côté du moteur.
             string local=Path.Combine(Pack(profile),"VODKA","D3D12","D3D12Core.dll");
             InstallVerified(CoreFile,CoreHash,()=>{Plain(local);return File.OpenRead(local);});
+            if(profile==Root && MoteurTest.V1926.Available) {
+                try { RefreshAdvancedEngine(); }
+                catch(IOException e) {EngineStatus="Moteur habituel prêt. Profil avancé indisponible. "+e.Message;return;}
+            }
             EngineStatus=File.Exists(Path.Combine(Pack(profile),"lot2-original"))?
                 "Moteur GPT installé. Le profil utilise le moteur d’origine.":"Moteur GPT installé et vérifié.";
         }

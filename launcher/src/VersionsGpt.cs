@@ -18,7 +18,7 @@ namespace Hnh {
         string VersionOrdinaire {get{return PaquetActif!=null && Gpt.UseGpt(PaquetActif)?PaquetPublic.Moteur:"Origine";}}
         void ChoisirMoteur(MoteurTest test) {
             if(VerrouVersion || (test!=null && !test.Available))return;
-            if(selection!=test){E.DernierePartie.Clear();profil191=0;}
+            if(selection!=test){panel24=0;overwrite24=null;E.DernierePartie.Clear();profil191=(test==MoteurTest.V1922 || (test!=null && test.Choices))?1:0;}
             selection=test;
             if(Page==0)Rafraichir();else Aller(0);
         }
@@ -34,11 +34,17 @@ namespace Hnh {
             var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
             stable.ToolTip="Ta progression et tes réglages habituels";
             var row=Ui.Rangee(stable);
+            if(Gpt.ProfileRoot==Gpt.Root && !MoteurTest.V1926.Available)
+                row.Children.Add(ChoixVersion("Créer le profil avancé",false,libre && Gpt.LabPresent,()=>Agir(()=>CreerProfilAvance())));
             foreach(var test in MoteurTest.All) {
                 if(!test.Available && selection!=test)continue;
-                var button=ChoixVersion(test.Build+(test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
+                var button=ChoixVersion(test.Build+(test==MoteurTest.V1926?"  ·  Avancé":test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
                 button.ToolTip="Progression indépendante, DLSS Qualité 1440p et génération désactivée";
                 if(test.SharedModes)button.ToolTip="DirectX 12 par défaut. Présentation Vulkan disponible avec rendu 3D DirectX 12.";
+                if(test==MoteurTest.V1922)button.ToolTip="Vulkan hybride + par défaut. FSR ×2 sur image partagée. DLSS-G disponible en DirectX 12.";
+                if(test==MoteurTest.V1926)button.ToolTip="Envois GPU adaptatifs, mémoire PC et comparaison avec le témoin.";
+                if(test==MoteurTest.V1925)button.ToolTip="Essais mémoire indépendants. Présentation Vulkan hybride + ou DirectX 12. Génération au choix.";
+                if(test==MoteurTest.V1923)button.ToolTip="Vulkan hybride + par défaut. Génération au choix selon la carte. DLSS-G sur Vulkan est expérimental.";
                 row.Children.Add(button);
             }
             row.Margin=new Thickness(0,0,0,13);
@@ -57,7 +63,7 @@ namespace Hnh {
             hybride.ToolTip=direct?"DirectX 12 écrit dans une texture partagée avec Vulkan. Repli automatique sur tampon puis DirectX 12.":"Présentation Vulkan et rendu 3D DirectX 12";
             a.ToolTip=MoteurTest.V1916.Details[0]+"   ·   2560 × 1440";
             c.ToolTip=MoteurTest.V1916.Details[2]+"   ·   2560 × 1440";
-            screen.ToolTip="Profil A en 1920 × 1080, DLSS Qualité et génération désactivée";
+            screen.ToolTip="Profil A en 1920 × 1080";
             pc.ToolTip="1920 × 1080, lots GPU et chargements DXIL partagés. Fils et mémoire ajustés au lancement.";
             a.Margin=new Thickness(19,0,7,0);
             return Ui.Rangee(Ui.Rangee(dx,hybride),Ui.Rangee(a,c,screen,pc));
@@ -65,12 +71,12 @@ namespace Hnh {
         FrameworkElement Profils191(bool libre) {
             var group=(selection!=null && selection.SharedModes)
                 ? Choix1918(profil191,libre,mode=>{
-                    if(!VerrouVersion && (selection!=null && selection.SharedModes)){profil191=mode;Rafraichir();}
-                },selection==MoteurTest.V1919) : Ui.Rangee();
+                    if(!VerrouVersion && (selection!=null && selection.SharedModes)){overwrite24=null;profil191=mode;Rafraichir();}
+                },selection==MoteurTest.V1919 || MoteurTest.IsModern(selection)) : Ui.Rangee();
             if(!(selection!=null && selection.SharedModes))for(int i=0;i<selection.Labels.Length;i++) {
                 int mode=i;
                 var b=ChoixVersion(selection.Labels[i],mode==profil191,libre,()=>{
-                    if(!VerrouVersion){profil191=mode;Rafraichir();}
+                    if(!VerrouVersion){overwrite24=null;profil191=mode;Rafraichir();}
                 });
                 b.ToolTip=selection.Details[i];
                 group.Children.Add(b);
@@ -78,7 +84,7 @@ namespace Hnh {
             group.Margin=new Thickness(0,9,0,7);
             string resolution=selection.OutputSize(profil191)=="1920x1080"?"1080p":"1440p";
             var card=Ui.Carte(LabelGpt("TEST  "+selection.Build+"     /     SAUVEGARDE SÉPARÉE"+(selection==MoteurTest.V1916?"      •      F10   ›   PICTURE   ›   NETTETÉ":""),13,"Cyan"),
-                group,Ui.Txt(selection.Details[profil191]+"   ·   DLSS Qualité "+resolution+"   ·   Reflex   ·   Génération désactivée",14,"Doux"));
+                group,MoteurTest.IsModern(selection)?ReglagesC21(libre):Ui.Txt(selection.Details[profil191]+"   ·   DLSS Qualité "+resolution+"   ·   Reflex   ·   Génération désactivée",14,"Doux"));
             card.Padding=new Thickness(22,14,22,14);
             return card;
         }
@@ -118,6 +124,14 @@ namespace Hnh {
                     actual=="failure"||actual=="incident"?"Incident de présentation. Relance le jeu en DirectX 12.":
                     "Les relevés ne permettent pas de confirmer la présentation.";
                 content.Children.Add(Ui.Note(report));
+                if(selection==MoteurTest.V1926){
+                    content.Children.Add(Ui.Note("Envois GPU   ·   "+C1926.Summary(Val(meta,"envoi1926",""),Val(meta,"envoi_vue1926",""))));
+                    content.Children.Add(Ui.Note("Mémoire PC   ·   "+C1925.Summary(Val(meta,"memoire1926",""),Val(meta,"memoire_vue1926",""))));
+                }
+                if(selection==MoteurTest.V1925)
+                    content.Children.Add(Ui.Note("Mémoire PC   ·   "+C1925.Summary(Val(meta,"memoire1925",""),Val(meta,"memoire_vue1925",""))));
+                if(selection.Choices && MoteurTest.Vulkan1918(mode))
+                    content.Children.Add(Ui.Note(C1923.Summary(Val(meta,"sl_vulkan"+selection.Id,""),Val(meta,"fsr_vulkan"+selection.Id,""))));
             }else if(selection.NewEngine && success){
                 string count=Val(b,"hnh_differees","");
                 string message=count==""?"Présentation non vérifiée.":count=="0"?
@@ -145,6 +159,7 @@ namespace Hnh {
                 p=await Task.Run(()=>{
                     if(Vodka.CeQuiTourne().Count!=0)throw new IOException("Une autre partie ou opération est déjà en cours.");
                     var pack=requested.Inspect(mode);
+                    if(MoteurTest.IsModern(requested))C21.Launchable(pack,mode);
                     requested.Command(pack,mode);
                     return pack;
                 });

@@ -223,13 +223,20 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
 /// one. For a submission that runs them at once, which takes only lists
 /// without waits.
 pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
-    if this.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: the title passes one of our lists, closed: nothing records
-    // into it.
-    let list = unsafe { &*this.cast::<List>() };
-    list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()).collect()
+    host_parts_of(this).collect()
+}
+
+// Only while the caller owns the closed list, before detach/reset.
+// No lock and no mutation. Keep earlier parts first, then the current part.
+pub(crate) fn host_parts_of<'a>(this: This) -> impl Iterator<Item = &'a crate::host::HostList> {
+    let list: Option<&'a List> = if this.is_null() {
+        None
+    } else {
+        // SAFETY: the title passes one of our lists, closed: nothing records
+        // into it. The caller consumes this iterator before releasing it.
+        Some(unsafe { &*this.cast::<List>() })
+    };
+    list.into_iter().flat_map(|list| list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()))
 }
 
 /// Whether submission of this title list orders the whole batch behind
@@ -384,6 +391,7 @@ fn spare_list(compute: bool) -> Option<crate::host::HostList> {
 /// (their allocators with them) and kept for [`fresh_list`] and
 /// [`spare_list`].
 pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
+    let direct = c21_detach::recycle_enabled();
     for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
         // The descriptor slots and the upload memory its commands named
         // (the state cleared as dropping it did, and kept for another).
@@ -395,7 +403,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
             }
         }
         drop(_uploads);
-        if !ran.contains(&i) {
+        if !c21_detach::ran_at(ran, i, direct) {
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::HostListsNotRun, 1);
             continue;
@@ -642,17 +650,25 @@ pub(crate) type Parts = Vec<(Vec<ValueWait>, Vec<Detached>, Vec<usize>)>;
 /// it has no wait and its host lists are in the entry being filled;
 /// otherwise the second naming is dropped (logged once).
 pub(crate) fn detach_parts(lists: &[This]) -> Parts {
+    if c21_detach::mode().direct() {
+        detach_parts_using::<c21_detach::Direct>(lists)
+    } else {
+        detach_parts_using::<c21_detach::Historical>(lists)
+    }
+}
+
+fn detach_parts_using<T: c21_detach::Transfer>(lists: &[This]) -> Parts {
     let mut parts: Parts = vec![(Vec::new(), Vec::new(), Vec::new())];
     // The lists taken: where its host lists are (entry, places), or none
     // for a list with a wait.
-    let mut seen = crate::host::FastMap::<This, Option<(usize, Vec<usize>)>>::default();
+    let mut seen = crate::host::FastMap::<This, Option<(usize, T::Positions)>>::default();
     for &this in lists {
         if this.is_null() {
             continue;
         }
         if let Some(at) = seen.get(&this) {
             match at {
-                Some((entry, places)) if entry + 1 == parts.len() => parts[*entry].2.extend_from_slice(places),
+                Some((entry, places)) if entry + 1 == parts.len() => T::replay(&mut parts[*entry].2, places),
                 _ => {
                     static ONCE: std::sync::Once = std::sync::Once::new();
                     ONCE.call_once(|| {
@@ -684,41 +700,8 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
         let uploads = std::mem::take(&mut *list.uploads.lock().unwrap_or_else(|e| e.into_inner()));
         let spare = spare_state();
         let state = std::mem::replace(&mut *list.state.lock().unwrap_or_else(|e| e.into_inner()), spare);
-        let single = gate.is_empty() && earlier.iter().all(|part| part.waits.is_empty());
-        let mut pieces: Vec<(Vec<ValueWait>, Detached)> = earlier
-            .into_iter()
-            .map(|part| {
-                (
-                    part.waits,
-                    Detached {
-                        host: part.host,
-                        _uploads: Vec::new(),
-                        _state: None,
-                    },
-                )
-            })
-            .collect();
-        pieces.push((
-            gate,
-            Detached {
-                host,
-                _uploads: uploads,
-                _state: Some(state),
-            },
-        ));
-        let mut places = Vec::new();
-        for (waits, detached) in pieces {
-            if !waits.is_empty() {
-                parts.push((waits, Vec::new(), Vec::new()));
-            }
-            let entry = parts.len() - 1;
-            let (_, taken, order) = &mut parts[entry];
-            let place = taken.len();
-            order.push(place);
-            taken.push(detached);
-            places.push(place);
-        }
-        seen.insert(this, single.then(|| (parts.len() - 1, places)));
+        let location = T::append(&mut parts, earlier, gate, host, uploads, state);
+        seen.insert(this, location);
     }
     // (The first entry is empty if the first list begins with a wait.)
     parts.retain(|(_, taken, _)| !taken.is_empty());
@@ -756,6 +739,7 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
     // The lists taken, with the places of their host lists in `taken`.
     let mut seen = crate::host::FastMap::<This, std::ops::Range<usize>>::default();
     let mut order = Vec::new();
+    c21_detach::reserve(lists.len(), &mut taken, &mut order);
     for &this in lists {
         if this.is_null() {
             continue;
@@ -3003,6 +2987,7 @@ static NEWER_LIST_FUNCTIONS: Table<160> = Table(list_table(true));
 static THIN_FUNCTIONS: Table<160> = Table(thin::table(false));
 static NEWER_THIN_FUNCTIONS: Table<160> = Table(thin::table(true));
 
+mod c21_detach;
 mod thin;
 
 /// Whether list calls are written down and translated by threads of ours

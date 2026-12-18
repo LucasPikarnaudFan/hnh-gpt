@@ -84,6 +84,7 @@ mod copystat;
 pub use copystat::Counting;
 pub mod descriptor;
 pub mod device;
+mod c21_omissions;
 mod draw;
 mod drivercache;
 /// HNH build: `LARP_HNH_RAM_FROIDE`, cold pages given back once the pipelines are built.
@@ -160,7 +161,7 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{
-    alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,
+    c22_vulkan_image, alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,
     on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,
     require_gameplay_device, set_frame_threads, window_input,
 };

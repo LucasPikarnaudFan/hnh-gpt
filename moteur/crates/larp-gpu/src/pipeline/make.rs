@@ -930,6 +930,12 @@ pub(crate) fn peek(p: &Arc<Pending>) -> Option<&HostPipeline> {
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
+    ready_for(p, false)
+}
+
+// site4 describes only the outer direct mesh lookup. Nested PSO lookups
+// enter ready() and cannot leak a failure into the enclosing operation.
+pub(super) fn ready_for(p: &Arc<Pending>, site4: bool) -> Option<&HostPipeline> {
     if let Some(made) = p.made.get() {
         if p.asked.load(Ordering::Relaxed) == u64::MAX {
             let frame = crate::frame::current();
@@ -944,7 +950,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
                 }
             }
         }
-        if made.is_none(){gpt196::unavailable(p,true);}
+        if made.is_none(){gpt196::unavailable(p,true,site4);}
         return made.as_ref();
     }
     let frame = crate::frame::current();
@@ -982,8 +988,8 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let result = p.made.get();
     match result {
         Some(Some(_)) => (),
-        Some(None) => gpt196::unavailable(p,true),
-        None => gpt196::unavailable(p,false),
+        Some(None) => gpt196::unavailable(p,true,site4),
+        None => gpt196::unavailable(p,false,site4),
     }
     #[cfg(feature = "replay")]
     if result.is_none() && crate::capture::folder().is_some() {
@@ -1347,7 +1353,11 @@ fn bump(p: &Arc<Pending>) {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if p.queue_state.load(Ordering::Relaxed) == REQUESTED {
         // The entry further back is passed over once a worker has taken it.
-        queue.requested.push_front(p.clone());
+        if super::c21_cache::priority() {
+            super::c21_cache::promote(&mut queue.requested, p);
+        } else {
+            queue.requested.push_front(p.clone());
+        }
     }
 }
 

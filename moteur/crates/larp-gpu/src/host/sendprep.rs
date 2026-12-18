@@ -183,8 +183,8 @@ type TextureWrites = smallvec::SmallVec<[usize; 32]>;
 /// to the card is counted among the writes: copies that meet the flights'
 /// writes, and the bytes other copies' flights write under a refresh (a
 /// refresh followed by card copies closes them as that copy's writes).
-fn summary(
-    hosts: &[&super::HostList],
+fn summary<'a>(
+    hosts: impl IntoIterator<Item = &'a super::HostList>,
     line: Option<(&[(usize, usize)], &[(usize, usize, usize)])>,
     textures: &mut TextureWrites,
 ) -> Summary {
@@ -255,9 +255,24 @@ struct Prefix {
 
 impl Prefix {
     fn take(&mut self, summaries: &[Summary]) {
+        self.take_with_reads(summaries, true);
+    }
+
+    fn take_for_rest(&mut self, summaries: &[Summary], rest: &[Summary]) {
+        // Only a remaining title write can consult prefix.read. A shrinking
+        // suffix cannot regain a title write after the last such write.
+        if super::c26::lean() && !rest.iter().any(|s| !s.title_writes.is_empty()) {
+            self.take_with_reads(summaries, false);
+        } else {
+            self.take(summaries);
+        }
+    }
+
+    fn take_with_reads(&mut self, summaries: &[Summary], need_reads: bool) {
         let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
         super::join_ranges(&mut self.written, writes().map(|(_, a, b)| (a, b)));
         super::join_copy_ranges(&mut self.by_copy, writes());
+        if !need_reads { return; }
         super::join_ranges(
             &mut self.read,
             summaries.iter().flat_map(|s| s.reads.iter().map(|&(_, a, b, _)| (a, b))),
@@ -322,10 +337,22 @@ struct Plan {
 /// submissions (~85%+ of calls) skip `FastSet`, `line()` locking/cloning,
 /// and per-list `Summary` heap allocations completely.
 fn quick_weight(lists: &[This], threshold: u64) -> u64 {
+    if crate::host::c26::lean() {
+        quick_weight_by(lists, threshold, crate::list::host_parts_of)
+    } else {
+        quick_weight_by(lists, threshold, crate::list::host_lists_of)
+    }
+}
+
+#[inline]
+fn quick_weight_by<'a, H>(lists: &[This], threshold: u64, parts_of: impl Fn(This) -> H) -> u64
+where
+    H: IntoIterator<Item = &'a super::HostList>,
+{
     use super::Step;
     let mut total = 0u64;
     for &l in lists {
-        for h in crate::list::host_lists_of(l) {
+        for h in parts_of(l) {
             let d = h.deferred();
             total += 1 + d.copies.len() as u64;
             if total >= threshold {
@@ -347,6 +374,24 @@ fn quick_weight(lists: &[This], threshold: u64) -> u64 {
     total
 }
 
+#[cfg(test)]
+#[test]
+fn c26_empty_and_detached_boundaries() {
+    let null: This = std::ptr::null_mut();
+    for lists in [&[][..], &[null][..], &[null, null, null][..]] {
+        for threshold in [0, 1, 256, u64::MAX] {
+            let direct = quick_weight_by(lists, threshold, crate::list::host_parts_of);
+            let copied = quick_weight_by(lists, threshold, crate::list::host_lists_of);
+            assert_eq!(direct, copied);
+            assert_eq!(direct, 0);
+        }
+    }
+    let (_, sums) = plan_detached(&[], &[(0, false), (0, true), (0, false)], 256);
+    assert_eq!(sums.len(), 3);
+    assert!(sums.iter().all(|s| s.weight == 0));
+    assert!(!sums[0].run && sums[1].run && !sums[2].run);
+}
+
 /// Plans the cuts of `lists` (the call's lists that run at once).
 #[cfg(test)]
 fn plan(lists: &[This]) -> Plan {
@@ -359,15 +404,27 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
         add(CUT_TWICE, 1);
         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
     }
-    let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
-    let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
+    let saved = (!crate::host::c26::lean()).then(|| {
+        lists.iter().map(|&l| crate::list::host_lists_of(l)).collect::<Vec<_>>()
+    });
+    let mut counts = Vec::with_capacity(lists.len());
     let (written, by_copy) = {
         let line = super::line();
         (line.written.clone(), line.by_copy.clone())
     };
     let mut textures = TextureWrites::new();
-    let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
-        let mut summary = summary(hosts, Some((&written, &by_copy)), &mut textures);
+    // The line guard is gone before traversing any list or locking deferred data.
+    let sums: Vec<Summary> = lists.iter().enumerate().map(|(i, &list)| {
+        let mut summary = if let Some(saved) = &saved {
+            counts.push(saved[i].len());
+            summary(saved[i].iter().copied(), Some((&written, &by_copy)), &mut textures)
+        } else {
+            let mut n = 0usize;
+            let hosts = crate::list::host_parts_of(list).inspect(|_| n += 1);
+            let result = summary(hosts, Some((&written, &by_copy)), &mut textures);
+            counts.push(n);
+            result
+        };
         // Keep setup syncs in the first group because they order the whole
         // submission behind earlier work on the other queue.
         summary.run |= crate::list::has_setup_sync(list);
@@ -419,7 +476,7 @@ fn cut_bounds_with(
         if weight < total >> remaining {
             continue;
         }
-        prefix.take(&sums[covered..j]);
+        prefix.take_for_rest(&sums[covered..j], &sums[j..]);
         covered = j;
         match rest_reason(&prefix, &sums[j..]) {
             None => {
@@ -582,17 +639,64 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
     true
 }
 
-/// `Host::submit`, on entry.
-pub(super) fn begin() {
-    if mode() == OFF {
-        return;
+// A LIVE submission only needs first/last for OUTSIDE_US. REPORT
+// indexes arbitrary runs, so it must always keep the full sequence.
+#[derive(Clone, Copy)]
+pub(super) enum Samples26 { Skip, Edges, All }
+
+impl Samples26 {
+    fn select(lean: bool, active: Option<u8>) -> Self {
+        match (lean, active) {
+            (true, Some(LIVE)) => Self::Edges,
+            (true, None) => Self::Skip,
+            _ => Self::All,
+        }
     }
+
+    #[inline]
+    pub(super) fn takes(self, i: usize, n: usize) -> bool {
+        match self {
+            Self::Skip => false,
+            Self::Edges => i == 0 || i + 1 == n,
+            Self::All => true,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn c26_samples_match_all_consumers() {
+    for n in [0usize, 1, 2, 3, 250, 4097] {
+        let picked = |kind: Samples26| (0..n).filter(|&i| kind.takes(i,n)).collect::<Vec<_>>();
+        let all: Vec<_> = (0..n).collect();
+        let edges = picked(Samples26::select(true, Some(LIVE)));
+        assert_eq!(edges.len(), n.min(2));
+        assert_eq!(edges.first(), all.first());
+        assert_eq!(edges.last(), all.last());
+        assert_eq!(picked(Samples26::select(true, Some(REPORT))), all);
+        assert!(picked(Samples26::select(true, None)).is_empty());
+        for active in [Some(REPORT), Some(LIVE), None] {
+            assert_eq!(picked(Samples26::select(false, active)), all);
+        }
+    }
+}
+
+/// Host submission, on entry.
+pub(super) fn begin() -> Samples26 {
+    if mode() == OFF {
+        return Samples26::Skip;
+    }
+    let lean = crate::host::c26::lean();
     CALL.with(|c| {
-        if let Some(call) = c.borrow_mut().as_mut() {
+        let mut slot = c.borrow_mut();
+        if let Some(call) = slot.as_mut() {
             call.begun = Some(Instant::now());
             call.prepared.clear();
+            Samples26::select(lean, Some(call.mode))
+        } else {
+            Samples26::select(lean, None)
         }
-    });
+    })
 }
 
 /// `Host::submit`: a run's steps have run.
@@ -683,7 +787,7 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
         // Check against this group's actual write ranges, including
         // the card copies that preparation added.
         let mut p = Prefix::default();
-        p.take(&call.summaries[call.bounds[g]..end]);
+        p.take_for_rest(&call.summaries[call.bounds[g]..end], rest);
         let more: Vec<(usize, usize, usize)> = back
             .iter()
             .flat_map(|(s, r)| {
@@ -797,10 +901,18 @@ pub(crate) fn ahead_take(lists: &[This]) -> Option<AheadCut> {
         add(CUT_TWICE, 1);
         return None;
     }
+    let lean = crate::host::c26::lean();
     Some(AheadCut {
         lists: lists
             .iter()
-            .map(|&list| (crate::list::host_lists_of(list).len(), crate::list::has_setup_sync(list)))
+            .map(|&list| {
+                let count = if lean {
+                    crate::list::host_parts_of(list).count()
+                } else {
+                    crate::list::host_lists_of(list).len()
+                };
+                (count, crate::list::has_setup_sync(list))
+            })
             .collect(),
         threshold,
     })
@@ -846,14 +958,19 @@ fn plan_detached(taken: &[crate::list::Detached], lists: &[(usize, bool)], thres
         (line.written.clone(), line.by_copy.clone())
     };
     let mut textures = TextureWrites::new();
+    let lean = crate::host::c26::lean();
     let mut at = 0;
     let sums: Vec<Summary> = lists
         .iter()
         .map(|&(count, sync)| {
-            let hosts: Vec<&super::HostList> =
-                taken.get(at..at + count).unwrap_or(&[]).iter().map(crate::list::Detached::host).collect();
+            let hosts = taken.get(at..at + count).unwrap_or(&[]).iter().map(crate::list::Detached::host);
             at += count;
-            let mut summary = summary(&hosts, Some((&written, &by_copy)), &mut textures);
+            let mut summary = if lean {
+                summary(hosts, Some((&written, &by_copy)), &mut textures)
+            } else {
+                let saved: Vec<_> = hosts.collect();
+                summary(saved.iter().copied(), Some((&written, &by_copy)), &mut textures)
+            };
             // Setup syncs stay in the first group, as in `plan_with`.
             summary.run |= sync;
             summary
@@ -892,6 +1009,8 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
             return;
         }
     };
+    let mut bounds = bounds;
+    super::c26::schedule(&mut bounds, cut.lists.len());
     let parts = split_groups(taken, &cut.lists, &bounds);
     let _clear = Clear;
     CALL.with(|c| {
@@ -972,6 +1091,28 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c26_skip_unused_reads_only_for_a_safe_suffix() {
+        for mask in 0..256 {
+            let sums: Vec<Summary> = (0..8).map(|i| {
+                let mut s=Summary { weight: 150, ..Summary::default() };
+                s.reads.push((0,i*3,i*3+12,K_HOST));
+                if mask & (1<<i)!=0 { s.title_writes.push((i, i+3)); }
+                if mask & (1<<((i+4)%8))!=0 { s.writes.push((0,i*3+7,i*3+10)); }
+                s
+            }).collect();
+            let mut reference=Prefix::default();
+            let mut actual=Prefix::default();
+            for i in 1..8 {
+                reference.take(&sums[i-1..i]);
+                actual.take_for_rest(&sums[i-1..i],&sums[i..]);
+                assert_eq!(rest_reason(&reference,&sums[i..]),rest_reason(&actual,&sums[i..]));
+                assert_eq!(actual.by_copy,reference.by_copy);
+                assert_eq!(actual.written,reference.written);
+            }
+        }
+    }
 
     #[test]
     fn only_heavy_batches_are_split_at_title_list_boundaries() {

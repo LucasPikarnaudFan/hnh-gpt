@@ -486,3 +486,8 @@ mod tests {
         assert!(unfit_frame(size, render, size, render, render, [1712, 720], size, size).is_some());
     }
 }
+
+#[cfg(test)]
+mod c22_synthetic;
+#[cfg(test)]
+pub(crate) use c22_synthetic::c22_synthetic;

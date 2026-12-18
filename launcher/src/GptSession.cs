@@ -155,6 +155,7 @@ namespace Hnh {
             var ini=new IniVodka(p.Reglages);
             if(File.Exists(p.Reglages))File.Copy(p.Reglages,Path.Combine(logs,"settings-depart.ini"));
             string calcul=Gpt.OuvrirCalcul(p,cmd,id,ini);
+            bool standardOnly=MoteurTest.IsModern(MoteurTest.For(p));
             var start=DateTime.Now;
             long maxWs=0,maxPrivate=0;
             double sum=0;
@@ -169,10 +170,11 @@ namespace Hnh {
             using(var output=new FileStream(log,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var err=new FileStream(log+".err",FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var proc=Process.Start(cmd))
-            using(var mesure=new SuiviGpt(proc.Id)) {
+            using(var mesure=standardOnly?null:new SuiviGpt(proc.Id)) {
                 var stdout=proc.StandardOutput.BaseStream.CopyToAsync(output);
                 var stderr=proc.StandardError.BaseStream.CopyToAsync(err);
-                while(!proc.WaitForExit(2000)) {
+                if(standardOnly)proc.WaitForExit();
+                else while(!proc.WaitForExit(2000)) {
                     try {
                         mesure.Relever();
                         proc.Refresh();
@@ -189,7 +191,7 @@ namespace Hnh {
                     } catch(InvalidOperationException) {} catch(System.ComponentModel.Win32Exception) {}
                 }
                 code=proc.ExitCode;
-                mesure.Fin(counters,gpuRows);
+                if(mesure!=null)mesure.Fin(counters,gpuRows);
                 Task.WaitAll(stdout,stderr);
             }
             try {
@@ -228,7 +230,20 @@ namespace Hnh {
                     "os10="+(cmd.EnvironmentVariables["LARP_HNH_OS10"]??"0")});
                 if(test==MoteurTest.V1916 || (test!=null && test.SharedModes))foreach(string key in new[]{"HNH_GPT_CAMERA_MODE","HNH_GPT_CAMERA_RESUME","HNH_GPT_1916_RAW","HNH_GPT_INPUT_WAKE","HNH_GPT_1916_PACK","HNH_GPT_PACING_CAMERA","HNH_GPT_LATENCY_DUREES","LARP_HNH_FEED_REVEIL"})
                     rows.Add(key+"="+cmd.EnvironmentVariables[key]);
-                if(test==MoteurTest.V1919)foreach(string key in new[]{"HNH_GPT_1919_IMAGE","HNH_GPT_1919_TIMINGS","HNH_GPT_1912_INLINE_MS"})
+                if(MoteurTest.IsModern(test))rows.AddRange(C21.Log(ini,cmd));
+                if(test==MoteurTest.V1925 || test==MoteurTest.V1926)rows.Add("memoire"+test.Id+"="+cmd.EnvironmentVariables[C1925.Request]);
+                if(test==MoteurTest.V1926)rows.Add("envoi1926="+cmd.EnvironmentVariables[C1926.Switch]);
+                if(test!=null && test.Choices)rows.AddRange(new[]{
+                    "essai"+test.Id+"="+cmd.EnvironmentVariables["HNH_GPT_1921_VARIANT"],
+                    "reconstruction"+test.Id+"="+ini.Valeur("upscaler"),
+                    "limite_demandee1924="+ini.Valeur("frame_rate"),
+                    "reflex_demande1924="+ini.Valeur("reflex"),
+                    "filtre_demande1924="+ini.Valeur("upscaler_sharpener"),
+                    "sl_prepare_vulkan"+test.Id+"="+(cmd.EnvironmentVariables[C1923.VulkanSl]??"0"),
+                    "fsr_prepare_vulkan"+test.Id+"="+(cmd.EnvironmentVariables["LARP_HNH_C22_VK_FSR"]??"0")});
+                if(test==MoteurTest.V1922)rows.Add("essai1922="+cmd.EnvironmentVariables["HNH_GPT_1921_VARIANT"]);
+                if(test==MoteurTest.V1921)rows.Add("essai1921="+cmd.EnvironmentVariables["HNH_GPT_1921_VARIANT"]);
+                if(test==MoteurTest.V1919 || MoteurTest.IsModern(test))foreach(string key in new[]{"HNH_GPT_1919_IMAGE","HNH_GPT_1919_TIMINGS","HNH_GPT_1912_INLINE_MS"})
                     rows.Add(key+"="+cmd.EnvironmentVariables[key]);
                 if((test!=null && test.SharedModes))foreach(string key in new[]{"HNH_GPT_1918_VULKAN","HNH_GPT_1917_DXIL"})
                     rows.Add(key+"="+cmd.EnvironmentVariables[key]);
@@ -241,6 +256,7 @@ namespace Hnh {
                     "cold195="+(cmd.EnvironmentVariables["HNH_GPT_195_COLD_UPLOAD"]??"0"),
                     "tri195="+(cmd.EnvironmentVariables["LARP_THIN_LARGEST_FIRST"]??"0")});
                 if(id!="off")rows.Add("labo="+Gpt.LabHash+"-"+String.Join("-",new[]{"LARP_ALIAS_SHARE","LARP_TEX_BLOCK_MB","LARP_CARD_HEAP_MB","LARP_ARENA_KEEP","LARP_SUBRENDER_WORKERS","LARP_PRELOAD_NO_DEPTH","LARP_HNH_TRIGGER_RAMP_MS","LARP_WAIT_PIPELINES"}.Select(k=>cmd.EnvironmentVariables[k]??"0")));
+                if(standardOnly)rows.Add("c21_collecte=journal_seul");
                 rows.AddRange(counters);
                 if(samples>0)rows.AddRange(new[]{"ws_mean="+MiB(sum/samples),"ws_max="+MiB(maxWs),"private_max="+MiB(maxPrivate)});
                 File.WriteAllLines(Path.Combine(logs,"session.ini"),rows);
@@ -259,8 +275,25 @@ namespace Hnh {
                 if((test!=null && test.SharedModes)) {
                     try {
                         var api=Presentation1918(File.ReadLines(log));
+                        if(test==MoteurTest.V1925 || test==MoteurTest.V1926){
+                            string seen=C1925.Observed(File.ReadLines(log));
+                            File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"memoire_vue"+test.Id+"="+seen});
+                            if(test==MoteurTest.V1926)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"envoi_vue1926="+C1926.Observed(File.ReadLines(log))});
+                        }
+                        if(test.Choices && cmd.EnvironmentVariables["LARP_HNH_C22_VK_FSR"]=="1"){
+                            var fsr=api=="vulkan-image"?C1922.Evidence(File.ReadLines(log)):"sortie-non-confirmee";
+                            var sl=cmd.EnvironmentVariables[C1923.VulkanSl]=="1"?C1923.Evidence(File.ReadLines(log),api):"indisponible";
+                            File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"fsr_vulkan"+test.Id+"="+fsr,"sl_vulkan"+test.Id+"="+sl});
+                        }
+                        if(test==MoteurTest.V1922 && cmd.EnvironmentVariables["LARP_HNH_C22_VK_FSR"]=="1")
+                            File.AppendAllText(Path.Combine(logs,"session.ini"),"fsr_vulkan1922="+C1922.Evidence(File.ReadLines(log))+Environment.NewLine);
                         File.AppendAllText(Path.Combine(logs,"session.ini"),"presentation"+test.Id+"="+api+Environment.NewLine);
                     }catch(IOException){}catch(UnauthorizedAccessException){}
+                }
+                if(MoteurTest.IsModern(test) && code==0) {
+                    try { C21.Record(p,new IniVodka(p.Reglages),cmd.EnvironmentVariables["HNH_GPT_1918_VULKAN"]=="1"); }
+                    catch(IOException){rows.Add("c21_memoire=indisponible");}
+                    catch(UnauthorizedAccessException){rows.Add("c21_memoire=indisponible");}
                 }
                 Analyze(logs,p);
                 Gpt.FermerCalcul(p,calcul,code,Path.Combine(logs,"bilan.ini"));

@@ -2983,6 +2983,7 @@ fn record_omission194(kind:usize) {
 
 pub(crate) fn report_omissions194() {
     crate::pipeline::gpt196::report();
+    crate::c21_omissions::report();
     // These are return sites, not inferred reasons. Work can cross a sample
     // boundary, so keep the original per-window total authoritative.
     let sites = OMIT194.each_ref().map(|n| n.swap(0,Ordering::Relaxed));
@@ -4340,9 +4341,10 @@ impl State {
     fn direct_pipeline<'p>(pipeline: This, mesh: bool) -> Option<&'p HostPipeline> {
         if crate::pipeline::is_skipped(pipeline) {
             crate::pipeline::gpt196::miss(0);
+            if mesh { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Skipped); }
             return None;
         }
-        let Some(p) = crate::pipeline::host_pipeline(pipeline) else {
+        let Some(p) = crate::pipeline::direct_host_pipeline(pipeline, mesh) else {
             crate::pipeline::gpt196::miss(if pipeline.is_null() {1} else {2});
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Pipeline);
@@ -4350,6 +4352,7 @@ impl State {
         };
         if p.compute || p.mesh != mesh {
             crate::pipeline::gpt196::miss(3);
+            if mesh { crate::c21_omissions::mesh(crate::c21_omissions::Cause::OtherKind); }
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Setup);
             once!(mesh, "draw: a draw or mesh dispatch with another kind of pipeline is dropped");
@@ -4367,6 +4370,7 @@ impl State {
             list,
             p,
             false,
+            mesh,
             #[cfg(feature = "diagnostics")]
             PrepPath::Direct,
         )
@@ -4379,6 +4383,7 @@ impl State {
         list: &HostList,
         p: &HostPipeline,
         indexed: bool,
+        site4: bool,
         #[cfg(feature = "diagnostics")] path: PrepPath,
     ) -> bool {
         if p.rects != crate::pipeline::host::RectMode::None && self.topology != RECTANGLES {
@@ -4388,12 +4393,14 @@ impl State {
         let p = self.quad_pipeline(p);
         if !self.bind(list, p, false) {
             crate::pipeline::gpt196::miss(4);
+            if site4 { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Bind); }
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Bind);
             return false;
         }
         if !self.input_buffers(list, p.slots, indexed) {
             crate::pipeline::gpt196::miss(5);
+            if site4 { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Inputs); }
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Geometry);
             return false;
@@ -8539,6 +8546,7 @@ impl State {
                     list,
                     pipeline,
                     !expand_rects,
+                    false,
                     #[cfg(feature = "diagnostics")]
                     PrepPath::Direct,
                 )
@@ -8829,6 +8837,7 @@ impl State {
                 list,
                 p,
                 exec_kind == INDEXED,
+                false,
                 #[cfg(feature = "diagnostics")]
                 PrepPath::Indirect,
             ),

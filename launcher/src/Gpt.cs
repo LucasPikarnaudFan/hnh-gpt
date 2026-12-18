@@ -86,7 +86,7 @@ namespace Hnh {
             Directory.CreateDirectory(to);
             foreach(string file in Directory.GetFiles(from)) {
                 if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0) throw new IOException("Lien refusé.");
-                if(Path.GetExtension(file).ToLowerInvariant()==".pdb") continue;
+                Plain(file); if(Path.GetExtension(file).ToLowerInvariant()==".pdb") continue;
                 File.Copy(file,Path.Combine(to,Path.GetFileName(file)),false);
             }
             foreach(string sub in Directory.GetDirectories(from)) CloneTools(sub,Path.Combine(to,Path.GetFileName(sub)));

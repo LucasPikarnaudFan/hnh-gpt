@@ -76,7 +76,7 @@ namespace Hnh {
             e.MouseEnter+=(s,a)=>go(amplitude);e.MouseLeave+=(s,a)=>go(0);
         }
         FrameworkElement HeroGpt(bool enabled,bool playing) {
-            bool versions=EnEssai || MoteurTest.AnyAvailable;
+            bool versions=EnEssai || MoteurTest.AnyAvailable || (Gpt.ProfileRoot==Gpt.Root && Gpt.LabPresent);
             var g=new Grid{Height=versions?336:288,Margin=new Thickness(-30,0,-30,0)};
             var mask=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
             mask.GradientStops.Add(new GradientStop(Color.FromArgb(229,15,9,36),0));

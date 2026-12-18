@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Diagnostics;
 
 class TestPaquet {
     const BindingFlags Flags = BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
@@ -24,7 +25,8 @@ class TestPaquet {
             var g=a.GetType("Hnh.Gpt",true);
             var u=a.GetType("Hnh.GptUpdate",true);
             var version=a.GetName().Version;
-            string lab=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N"));
+            string lab=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"lab");
+            Check(!Directory.Exists(lab),"Dossier de test occupé");
             string root=Path.Combine(lab,"profil"),installed=Path.Combine(root,"HNH GPT Launcher.exe");
             Environment.SetEnvironmentVariable("HNH_GPT_DONNEES",Path.Combine(lab,"preferences"));
             Isolate(g,"Root",root);Isolate(g,"ProfileS",Path.Combine(root,"Series-S"));Isolate(g,"ProfileRoot",root);
@@ -53,6 +55,36 @@ class TestPaquet {
                 Check(rc==0,"Contrôle du profil "+rc);
                 Check((bool)Call(g,"get_LabPresent"),"Moteur non détecté");
                 Console.WriteLine("Profil, Direct3D et commande de lancement OK. Aucune partie lancée.");
+                var advanced=a.GetType("Hnh.C1926",true);
+                var folder=(string)Call(advanced,"get_Workspace");
+                Check(folder.StartsWith(root+"\\",StringComparison.Ordinal),"Profil avancé non isolé");
+                var ordinary=(string)Call(g,"Data",root);
+                string witness=Path.Combine(ordinary,"saves","test.txt");
+                Directory.CreateDirectory(Path.GetDirectoryName(witness));
+                File.WriteAllText(witness,"original");
+                Call(g,"CreateAdvancedProfile");
+                string copy=Path.Combine(folder,"data",Path.GetFileName(ordinary),"saves","test.txt");
+                Check(File.ReadAllText(copy)=="original","Copie de la progression");
+                File.WriteAllText(copy,"separe");
+                var model=a.GetType("Hnh.MoteurTest",true);
+                var profile=model.GetField("V1926",Flags).GetValue(null);
+                const BindingFlags Instance=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+                var inspect=model.GetMethod("Inspect",Instance);
+                var command=model.GetMethod("Command",Instance);
+                foreach(string policy in new[]{"auto","cpu","off"}) {
+                    Call(advanced,"Save",policy);
+                    for(int i=0;i<8;i++){
+                        var pack=inspect.Invoke(profile,new object[]{i});
+                        Call(a.GetType("Hnh.C21",true),"Launchable",pack,i);
+                        var spec=(ProcessStartInfo)command.Invoke(profile,new object[]{pack,i,null});
+                        Check(spec.EnvironmentVariables["LARP_HNH_C26_SUBMIT"]==policy,"Mode d’envoi");
+                        Check(spec.EnvironmentVariables["HNH_GPT_1925_MEMORY"]=="both","Mode mémoire");
+                        Check(spec.EnvironmentVariables["HNH_GPT_1918_VULKAN"]==(i%2==1?"1":"0"),"Présentation");
+                        Check(spec.FileName==Path.Combine(folder,"VODKA","vodka.exe"),"Exécutable du profil");
+                    }
+                }
+                Check(File.ReadAllText(witness)=="original","Profil ordinaire modifié");
+                Console.WriteLine("Profil avancé isolé, 3 modes GPU et 8 profils de lancement OK.");
             }
             if(net) {
                 string tag=(string)Call(u,"LatestTag");

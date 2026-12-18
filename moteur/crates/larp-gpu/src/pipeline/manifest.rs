@@ -98,6 +98,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PIPELINE_WORKERS",
     "LARP_PIPELINE_RECOVERY",
     "LARP_NV_COMPILER_PRIO",
+    // Waiting and driver thread priority do not change a PSO description.
+    "LARP_WAIT_PIPELINES", "LARP_THROTTLE_NV_COMPILER",
+    // Live presentation settings. Keep shader, runtime and platform identities intact.
+    "LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_REFLEX",
     "LARP_LAZY_PIPELINES",
     "LARP_LAZY_DRAWN_REPLAY",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
@@ -968,6 +972,8 @@ mod tests {
             "LARP_REPLAY_CAPTURE", "LARP_REPLAY_AFTER", "LARP_REPLAY_LIVE", "LARP_REPLAY_UNPACED",
             "LARP_TABLE_REPLAY_CAPTURE", "LARP_TABLE_REPLAY_AFTER",
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
+            "LARP_WAIT_PIPELINES", "LARP_THROTTLE_NV_COMPILER", "LARP_FRAME_GENERATION",
+            "LARP_FRAME_GENERATOR", "LARP_REFLEX", "larp_reflex",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
@@ -979,6 +985,8 @@ mod tests {
             "LARP_REPLAY_UNKNOWN", "LARP_TABLE_REPLAY_UNKNOWN",
             "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN",
             "LARP_MFG_UNLOCKER", "LARP_RT", "LARP_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
+            "LARP_WAIT_PIPELINES_X", "LARP_THROTTLE_NV_COMPILER_X", "LARP_FRAME_GENERATION_X",
+            "LARP_FRAME_GENERATOR_X", "LARP_REFLEX_X", "LARP_TEXTURE_DETAIL", "LARP_RESOLUTION",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
         }

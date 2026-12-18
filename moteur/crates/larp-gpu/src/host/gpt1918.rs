@@ -45,6 +45,14 @@ fn suitable(format:i32, hdr:bool, generated:bool)->bool {
     matches!(format,24|28|87) && !hdr && !generated
 }
 fn compatible(format:DXGI_FORMAT)->bool {
+    if c22::enabled() && crate::streamline::c23::requested() {
+        return suitable(format.0,crate::hdr::hdr_enabled(),crate::xefg::on() || crate::xefg::presents() || crate::framewarp::active());
+    }
+    if c22::selected() {
+        let conflicting = crate::xefg::on() || crate::xefg::presents() || crate::framewarp::active()
+            || (!crate::dlssfg::idle() && crate::dlssfg::running()!=Some(crate::dlssfg::Generator::Fsr));
+        return c22::permitted(format.0,crate::hdr::hdr_enabled(),true,conflicting);
+    }
     suitable(format.0,crate::hdr::hdr_enabled(),super::presents_at_own_size()
              || crate::dlssfg::asked_or_running() || !crate::dlssfg::idle())
 }
@@ -53,7 +61,11 @@ fn disable(stage:&'static str, code:i32){
         tracing::warn!(stage,code,"hnh gpt1918 Vulkan unavailable, fallback to DXGI");
     }
 }
-pub(super) struct Hybrid {
+mod c22;
+pub(crate) use c22::Hybrid;
+pub(crate) use c22::FsrOutput;
+
+struct Native {
     handle:std::ptr::NonNull<c_void>,
     vsync:bool,
     hwnd:HWND,
@@ -64,10 +76,10 @@ pub(super) struct Hybrid {
     max:u64,
     failed:bool,
 }
-// Serialized by Host::presenter. D3D12 and Vulkan objects have no thread
+// Serialized by Host::presenter or the shared slot. D3D12 and Vulkan objects have no thread
 // affinity. The window and message pump stay owned by the window thread.
-unsafe impl Send for Hybrid {}
-impl Drop for Hybrid {
+unsafe impl Send for Native {}
+impl Drop for Native {
     fn drop(&mut self){
         // SAFETY: sole owner. The host drains its D3D12 work on the switch.
         let code=unsafe {hv_close(self.handle.as_ptr())};
@@ -77,7 +89,7 @@ impl Drop for Hybrid {
         }
     }
 }
-impl Hybrid {
+impl Native {
     pub(super) fn open(host:&Host,hwnd:HWND,w:u32,h:u32,fmt:DXGI_FORMAT,no_tear:bool)->Option<Self>{
         if !requested() || DISABLED.load(Ordering::Relaxed) {return None;}
         if hwnd.0.is_null() || !compatible(fmt) {disable("configuration",400);return None;}
@@ -94,6 +106,11 @@ impl Hybrid {
         };
         USED_WSI.store(true,Ordering::Release);
         let mut ptr=open(image_mode,&mut status,&mut bytes);
+        if ptr.is_null() && image_mode && c22::selected() {
+            tracing::warn!(status,"hnh c22 Vulkan FSR image import failed, no buffer substitute, falling back to DXGI");
+            disable("c22 image import",status);
+            return None;
+        }
         if ptr.is_null() && image_mode && may_retry_buffer(status) {
             tracing::warn!(status,"hnh gpt1919 shared image unavailable, retrying shared buffer");
             image_mode=false;
@@ -141,7 +158,11 @@ impl Hybrid {
         // SAFETY: recorded list has just been submitted on the graphics queue.
         let code=unsafe {hv_show(self.handle.as_ptr())};
         if code==401 {
-            tracing::debug!("hnh gpt1918 swap chain out of date, resize pending");
+            if c22::enabled() {
+                tracing::warn!("hnh c22 Vulkan present discarded, swap chain out of date, retry on next image");
+            } else {
+                tracing::debug!("hnh gpt1918 swap chain out of date, resize pending");
+            }
             return false;
         }
         if code!=0 {self.error("present",code);return false;}
@@ -177,3 +198,4 @@ mod tests{
         }
     }
 }
+

@@ -150,8 +150,8 @@ namespace Hnh
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Chemin));
             if (File.Exists(Chemin) && sauves.Add(Chemin))
-                File.Copy(Chemin, Chemin + ".sauvegarde-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture), false);
-            string tmp = Chemin + ".partiel";
+                File.Copy(Chemin, Chemin + ".sauvegarde-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N"), false);
+            string tmp = Chemin + "."+Guid.NewGuid().ToString("N")+".partiel";
             File.WriteAllText(tmp, Texte(), new UTF8Encoding(false));
             if (File.Exists(Chemin)) GptUpdate.Swap(tmp, Chemin);
             else File.Move(tmp, Chemin);

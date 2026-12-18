@@ -2,7 +2,9 @@
 // create(), except HWND. The producer queues ready before calling show().
 #include "vkabi.h"
 #include "vkshare.hpp"
+#include "tags23vk.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -33,6 +35,8 @@ void make(T& out, Func f) {
     ok(f(&t));
     out = t;
 }
+
+#include "slboot.hpp"
 
 struct Texture {
     VkImage image{};
@@ -123,6 +127,8 @@ struct TransferTimings {
 };
 
 struct Present {
+    // Released last, after all WSI state and per-window objects have retired.
+    HvSlLease sl;
     HWND hwnd{};
     VkInstance instance{};
     VkSurfaceKHR surface{};
@@ -135,6 +141,7 @@ struct Present {
     Slot slots[3]{};
     TransferTimings timing;
     HvShared shared;
+    HvTags23 tags23;
     VkSwapchainKHR swap{};
     std::vector<Frame> frames;
     VkExtent2D source{}, extent{}, client{};
@@ -160,6 +167,10 @@ struct Present {
         swap=VK_NULL_HANDLE;
     }
     ~Present() noexcept {
+        if (sl.held) {
+            slReady.store(false);
+            if (lost) slLost.store(true);
+        }
         if (dev) {
             if (pool) vkDestroyCommandPool(dev,pool,nullptr);
             if (timing.pool) timing.destroy(dev,timing.pool,nullptr);
@@ -175,11 +186,12 @@ struct Present {
             testCopy.drop(dev);
             testTarget.drop(dev);
             intermediate.drop(dev);
+            tags23.drop();
             shared.drop();
-            vkDestroyDevice(dev,nullptr);
+            if (!sl.held) vkDestroyDevice(dev,nullptr);
         }
         if (surface) vkDestroySurfaceKHR(instance,surface,nullptr);
-        if (instance) vkDestroyInstance(instance,nullptr);
+        if (instance && !sl.held) vkDestroyInstance(instance,nullptr);
     }
 
     // WSI owns presentation waits past the submission fence. Wait for device
@@ -264,6 +276,35 @@ struct Present {
         vsync=c.vsync==1;
         tear=c.vsync==0;
 
+        if (sl.claim(c)) instance=slContext.instance;
+        else systemInstance();
+        if (hwnd) {
+            if (!IsWindow(hwnd)) fail(BadWindow);
+            VkWin32SurfaceCreateInfoKHR wc{};
+            wc.sType=VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+            wc.hwnd=hwnd;
+            wc.hinstance=reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd,GWLP_HINSTANCE));
+            if (!wc.hinstance) wc.hinstance=GetModuleHandleW(nullptr);
+            make(surface,[&](auto out){return vkCreateWin32SurfaceKHR(instance,&wc,nullptr,out);});
+        }
+        float timestampPeriod=0;
+        uint32_t timestampBits=0;
+        if (sl.held) {
+            gpu=slContext.gpu;
+            dev=slContext.dev;
+            queue=slContext.queue;
+            family=slContext.family;
+            if (c.width>slContext.maxDimension || c.height>slContext.maxDimension) fail(BadExtent);
+            VkBool32 supported=VK_FALSE;
+            ok(vkGetPhysicalDeviceSurfaceSupportKHR(gpu,family,surface,&supported));
+            if (!supported) fail(NoGraphicsPresent);
+            vkGetPhysicalDeviceMemoryProperties(gpu,&heaps);
+            timestampPeriod=slContext.timestampPeriod;
+            timestampBits=slContext.timestampBits;
+        } else systemDevice(c,timestampBits,timestampPeriod);
+        initializeSurface(c,timestampBits,timestampPeriod);
+    }
+    void systemInstance() {
         auto version=reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
             vkGetInstanceProcAddr(nullptr,"vkEnumerateInstanceVersion"));
         uint32_t api=0;
@@ -279,21 +320,13 @@ struct Present {
         ci.enabledExtensionCount=hwnd?2u:0u;
         ci.ppEnabledExtensionNames=ie;
         make(instance,[&](auto out){return vkCreateInstance(&ci,nullptr,out);});
-        if (hwnd) {
-            if (!IsWindow(hwnd)) fail(BadWindow);
-            VkWin32SurfaceCreateInfoKHR wc{};
-            wc.sType=VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-            wc.hwnd=hwnd;
-            wc.hinstance=reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd,GWLP_HINSTANCE));
-            if (!wc.hinstance) wc.hinstance=GetModuleHandleW(nullptr);
-            make(surface,[&](auto out){return vkCreateWin32SurfaceKHR(instance,&wc,nullptr,out);});
-        }
+    }
+    void systemDevice(const HvConfig& c,uint32_t& timestampBits,float& timestampPeriod) {
         uint32_t count=0;
         ok(vkEnumeratePhysicalDevices(instance,&count,nullptr));
         if (!count) fail(NoLuid);
         std::vector<VkPhysicalDevice> devices(count);
         ok(vkEnumeratePhysicalDevices(instance,&count,devices.data()));
-        float timestampPeriod=0;
         for (uint32_t i=0;i<count;++i) {
             VkPhysicalDeviceIDProperties id{};
             id.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
@@ -348,6 +381,9 @@ struct Present {
         dc.ppEnabledExtensionNames=de;
         make(dev,[&](auto out){return vkCreateDevice(gpu,&dc,nullptr,out);});
         vkGetDeviceQueue(dev,family,0,&queue);
+        timestampBits=families[family].timestampValidBits;
+    }
+    void initializeSurface(const HvConfig& c,uint32_t timestampBits,float timestampPeriod) {
         if (!shared.init(gpu,dev,c)) fail(shared.status ? shared.status : int(ImportFailed));
         if (!imageMode && shared.size<uint64_t(c.pitch)*c.height) fail(BadConfig);
         for (uint32_t i=0;i<3;++i)
@@ -370,15 +406,17 @@ struct Present {
             make(s.completed,[&](auto out){return vkCreateFence(dev,&fc,nullptr,out);});
             if (hwnd) {
                 semaphore(s.available);
-                fc.flags=0;
-                make(s.acquired,[&](auto out){return vkCreateFence(dev,&fc,nullptr,out);});
+                if (!sl.held) {
+                    fc.flags=0;
+                    make(s.acquired,[&](auto out){return vkCreateFence(dev,&fc,nullptr,out);});
+                }
             }
         }
         // No WSI swapchain is bound yet. A rejected import or initial layout
         // cannot leave an active swapchain blocking the producer's buffer retry.
         if (imageMode) initializeImages();
         if (hwnd) configure(); else selftest();
-        timing.init(dev,families[family].timestampValidBits,timestampPeriod);
+        timing.init(dev,timestampBits,timestampPeriod);
     }
 
     void initializeImages() {
@@ -456,6 +494,7 @@ struct Present {
         if (!imageMode) texture(intermediate,format);
     }
     void configure() {
+        if (sl.held) slReady.store(false);
         if (!quiet(2000)) fail(IdleTimeout);
         if (lost) fail(VK_ERROR_DEVICE_LOST);
         client=clientSize();
@@ -498,10 +537,13 @@ struct Present {
             std::vector<VkPresentModeKHR> modes(count);
             if (count) ok(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu,surface,&count,modes.data()));
             for (uint32_t i=0;i<count;++i) {
-                if (tear && modes[i]==VK_PRESENT_MODE_IMMEDIATE_KHR) { mode=modes[i]; break; }
+                if ((sl.held || tear) && modes[i]==VK_PRESENT_MODE_IMMEDIATE_KHR) { mode=modes[i]; break; }
                 if (modes[i]==VK_PRESENT_MODE_MAILBOX_KHR) mode=modes[i];
             }
         }
+        // SL 2.14.16 supports FG with VSync only on D3D12. Fail explicitly
+        // instead of accepting an implicit FIFO fallback from the driver.
+        if (sl.held && mode!=VK_PRESENT_MODE_IMMEDIATE_KHR) fail(SlImmediate);
         VkSwapchainCreateInfoKHR ci{};
         ci.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
         ci.surface=surface;
@@ -512,6 +554,12 @@ struct Present {
         ci.imageExtent=extent;
         ci.imageArrayLayers=1;
         ci.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (sl.held) {
+            ci.imageUsage|=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            if ((caps.supportedUsageFlags&ci.imageUsage)!=ci.imageUsage) fail(SlSwapUsage);
+            if (caps.supportedUsageFlags&VK_IMAGE_USAGE_SAMPLED_BIT)
+                ci.imageUsage|=VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
         ci.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;
         ci.preTransform=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
         ci.compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -535,6 +583,7 @@ struct Present {
             semaphore(frames[i].visible);
         }
         dirty=false;
+        if (sl.held) slReady.store(true);
     }
     // Only the explicit null-HWND test imports a synthetic per-frame pattern.
     // Verify both endpoints before and after the RGBA -> BGRA swizzle.
@@ -658,7 +707,7 @@ struct Present {
         pixels[1].imageOffset={int32_t(source.width-1),int32_t(source.height-1),0};
         vkCmdCopyImageToBuffer(cmd,src,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,probe,2,pixels);
     }
-    void record(VkCommandBuffer cmd,uint32_t index,VkImage target) const {
+    void record(VkCommandBuffer cmd,uint32_t index,VkImage target) {
         ok(vkResetCommandBuffer(cmd,0));
         VkCommandBufferBeginInfo begin{};
         begin.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -723,6 +772,7 @@ struct Present {
             vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,
                 0,1,&m,0,nullptr,0,nullptr);
         }
+        if (hwnd && imageMode) tags23.record(cmd,index,family,extent);
         // Headless results also cover synthetic validation transfers. They
         // must not be pooled with WSI transfer durations.
         if (timing.active)
@@ -740,12 +790,17 @@ struct Present {
         }
         uint32_t image=0;
         for (unsigned attempt=0;attempt<2;++attempt) {
+            // SL owns the asynchronous acquire. Its binary semaphore is
+            // consumed in the same submission that copies the rendered
+            // frame, independently of the D3D12 ready/done timeline pair.
+            // A failed recording after acquisition still needs WSI drain.
+            if (sl.held) used=true;
             const auto r=vkAcquireNextImageKHR(dev,swap,timeoutNs,s.available,s.acquired,&image);
             if (r==VK_ERROR_OUT_OF_DATE_KHR && !attempt) { configure(); continue; }
             if (r==VK_TIMEOUT || r==VK_NOT_READY) fail(AcquireTimeout);
             if (r==VK_SUBOPTIMAL_KHR) dirty=true;
             else ok(r);
-            s.acquiredOnce=true;
+            s.acquiredOnce=!sl.held;
             unconsumed=s.acquired;
             if (image>=frames.size()) fail(BadIndex);
             return image;
@@ -819,6 +874,21 @@ DWORD WINAPI finishLater(void* arg) noexcept {
 }
 } // namespace
 
+extern "C" int hv_sl_boot(void* module,uint64_t luid,void** physical) noexcept {
+    return slBoot(static_cast<HMODULE>(module),luid,physical);
+}
+extern "C" void hv_sl_abandon() noexcept {
+    // Called by Rust after a rejected setup and before slShutdown. Never
+    // switch dispatch tables under a live presenter or a pending retirement.
+    auto phase=HvSlPhase::Staged;
+    slPhase.compare_exchange_strong(phase,HvSlPhase::Ordinary);
+}
+extern "C" int hv_sl_wsi_ready() noexcept {
+    // Routing capability only. Actual generated frames come from the SL
+    // presentation counter collected on the presenting thread by Rust.
+    return slReady.load()?1:0;
+}
+
 extern "C" void* hv_vk_create(const HvConfig* cfg,int* status) noexcept {
     if (!status) return nullptr;
     *status=BadConfig;
@@ -839,8 +909,8 @@ extern "C" void* hv_vk_create(const HvConfig* cfg,int* status) noexcept {
     }
     // The first transition may still be executing when its finite wait fails.
     // Do not free its command pool or imported resources until retired.
+    if (p && *status==VK_ERROR_DEVICE_LOST) p->lost=true;
     if (p && p->used) {
-        if (*status==VK_ERROR_DEVICE_LOST) p->lost=true;
         if (const int retired=hv_vk_drop(p)) *status=retired;
     } else delete p;
     return nullptr;
@@ -859,6 +929,7 @@ extern "C" int hv_vk_show(void* ctx,uint32_t slot,uint64_t value) noexcept {
     } catch (...) {
         p->failed=HostException;
     }
+    if (p->sl.held) slReady.store(false);
     return p->failed;
 }
 extern "C" int hv_vk_mode(void* ctx) noexcept {
@@ -877,6 +948,14 @@ extern "C" int hv_vk_timing(void* ctx,uint64_t* samples,uint64_t* total_ns,uint6
 extern "C" int hv_vk_drop(void* ctx) noexcept {
     auto* p=static_cast<Present*>(ctx);
     if (!p) return 0;
+    if (p->sl.held) slReady.store(false);
     if (p->quiet(2000)) {delete p;return 0;}
     return QueueUserWorkItem(finishLater,p,WT_EXECUTELONGFUNCTION)?340:341;
+}
+
+extern "C" int hv_vk_inputs23(void* ctx,const HvInputs23* in) noexcept {
+    auto* p=static_cast<Present*>(ctx);
+    if (!p || !in || in->slot>=3 || !p->hwnd || !p->imageMode ||
+        p->lost || p->failed || !p->dev || !p->gpu) return 551;
+    return p->tags23.stage(p->gpu,p->dev,p->slots[in->slot].completed,*in);
 }

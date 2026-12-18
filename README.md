@@ -14,6 +14,14 @@ Il faut Windows 10 ou 11 x64 avec .NET Framework 4.8, un processeur x86-64-v3 av
 
 Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur GPT s’installe dans un sous-dossier distinct. Le launcher vérifie le moteur et utilise le composant Direct3D de l’installation locale. Le profil de jeu, les réglages et les sauvegardes restent sur le PC.
 
+## Moteur 1.9.26
+
+Le launcher 1.10.1 installe le moteur 1.9.26. Pour continuer avec les mêmes réglages et la même progression, utilise **Habituel**.
+
+Sur Series X, **Créer le profil avancé** copie une fois la progression locale et démarre avec un cache séparé. Les parties jouées ensuite dans ce profil restent indépendantes. Le premier lancement peut être plus lent pendant la préparation du cache.
+
+Dans **Réglages du jeu**, le profil avancé propose DirectX 12 ou la présentation Vulkan hybride, les réglages de mémoire, les commandes et les profils A/B. Les options de génération dépendent de la carte et des modules présents. Les trois modes d’envoi au GPU sont **Standard**, **CPU** et **Adaptatif**. Le profil avancé démarre sur Adaptatif. En cas de problème, sélectionne Standard ou reviens au profil habituel. Le gain de performances dépend de la machine et de la scène.
+
 ## Mises à jour
 
 À l’ouverture hors partie, le launcher vérifie la dernière version stable. Pour relancer la vérification, clique sur **Mises à jour → Mettre à jour**. Attends le message de confirmation, ferme le launcher hors partie puis rouvre-le. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.

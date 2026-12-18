@@ -1,5 +1,5 @@
 // HNH hybrid presenter: the graphics queue stays in charge of all D3D12
-// drawing. Only the completed, composited picture crosses the API boundary.
+// drawing. Optional C23 generation inputs use a separate per-slot transport.
 #include "vkabi.h"
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -11,6 +11,7 @@
 #include <new>
 #include <limits>
 #include "vkload.h"
+#include "tags23dx.hpp"
 using Microsoft::WRL::ComPtr;
 
 namespace {
@@ -24,6 +25,9 @@ struct Exports {
 };
 struct Bridge final {
     ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12Device> device;
+    tags23::Slot inputs[3];
+    bool tagged=false;
     ComPtr<ID3D12Resource> target;
     std::array<ComPtr<ID3D12Resource>,3> shared;
     ComPtr<ID3D12Fence> ready,done;
@@ -53,7 +57,7 @@ struct Bridge final {
         if(wnd&&!IsWindow(wnd))return 303;
         if(d->GetNodeCount()!=1||q->GetDesc().Type!=D3D12_COMMAND_LIST_TYPE_DIRECT)return 304;
         if(!hv_bind())return 305;
-        queue=q;
+        device=d; queue=q;
         Exports exports;
         auto& cfg=exports.cfg;
         cfg.hwnd=wnd;cfg.imageMode=imageMode;
@@ -135,11 +139,25 @@ extern "C" int hv_begin(void* ptr,ID3D12Resource** out) noexcept {
     // Three slots. No wait unless the same slot is still in use by Vulkan.
     int status=b.wait(b.done.Get(),b.value>=3?b.value-2:0,1000);
     if(status){b.fault=true;return status;}
-    b.acquired=true;
+    b.acquired=true; b.tagged=false;
     // Shared render targets rotate under the same per-slot fence as buffers.
     *out=b.image?b.shared[b.value%3].Get():b.target.Get();
     (*out)->AddRef();
     return 0;
+}
+extern "C" int hv_sl_inputs(void* ptr,void* commands,void* depth,void* vectors,
+                            void* hudless,uint64_t frame) noexcept {
+    if (!ptr || !commands || !depth || !vectors || !hudless || !frame) return 501;
+    auto& b=*static_cast<Bridge*>(ptr);
+    if (!b.image || !b.acquired || b.recorded || b.fault || b.tagged) return 502;
+    auto* list=static_cast<ID3D12GraphicsCommandList*>(commands);
+    if (list->GetType()!=D3D12_COMMAND_LIST_TYPE_DIRECT) return 503;
+    ID3D12Resource* src[]={static_cast<ID3D12Resource*>(depth),static_cast<ID3D12Resource*>(vectors),
+                           static_cast<ID3D12Resource*>(hudless)};
+    const auto index=uint32_t(b.value%3);
+    const int rc=b.inputs[index].stage(b.device.Get(),b.display,index,frame,list,src);
+    if (!rc) b.tagged=true;
+    return rc;
 }
 extern "C" int hv_pack(void* ptr,ID3D12GraphicsCommandList* list) noexcept {
     if(!ptr||!list)return 318;

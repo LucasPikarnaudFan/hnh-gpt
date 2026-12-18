@@ -26,6 +26,7 @@ use crate::hostmem::Pool;
 mod cardwait;
 mod sweepfree;
 pub(crate) mod sendprep;
+pub(crate) mod c26;
 mod gpt_ranges;
 mod gpt193_host;
 mod gpt194_owners;
@@ -452,6 +453,26 @@ mod copy_stream;
 mod gpt199;
 mod gpt1916;
 mod gpt1918;
+pub(crate) use gpt1918::{FsrOutput,Hybrid as C23Hybrid};
+static C22_IMAGE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn c22_hybrid_requested() -> bool {
+    static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLE.get_or_init(|| ["LARP_HNH_C22_VK_FSR","HNH_GPT_C21_SCHEMA","HNH_GPT_1918_VULKAN","HNH_GPT_1919_IMAGE"]
+        .iter().all(|k| std::env::var(k).as_deref()==Ok("1")))
+}
+/// True only while a live Vulkan presenter owns a shared image for FSR.
+/// This is an output capability. It does not claim frames have been generated.
+pub fn c22_vulkan_image() -> bool {
+    C22_IMAGE_ACTIVE.load(Ordering::Acquire) && !WINDOW_LOST.load(Ordering::Acquire)
+}
+fn c22_retire() {
+    if C22_IMAGE_ACTIVE.swap(false,Ordering::AcqRel) {
+        crate::dlssfg::before_resize();
+    }
+}
+
+mod c21_dx12;
+mod c21_pc;
 pub(crate) mod gpt1911;
 
 /// One upload's surviving destination bytes, `[from, to)`.
@@ -7771,7 +7792,9 @@ impl PreludeSends {
     }
 
     fn prepend_into(&mut self, target: &mut Vec<Option<ID3D12CommandList>>, ends: &mut [usize]) {
-        prepend_batch(&mut self.lists, target, ends);
+        if !c21_dx12::prepend_v1(&mut self.lists, target, ends) {
+            prepend_batch(&mut self.lists, target, ends);
+        }
     }
 }
 
@@ -11272,7 +11295,9 @@ impl Host {
         unique: bool,
         submitted: Option<std::sync::MutexGuard<'a, [u64; 2]>>,
     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
-        sendprep::begin();
+        let c21_start = (late && crate::cardzones::c21_tracking())
+            .then(|| crate::cardzones::c21_submit::start(crate::queue::presented()));
+        let samples26 = sendprep::begin();
         let queue = if late { queue } else { crate::queues::GRAPHICS };
         // Diagnostics, with the fed heap's check: the lists' host queue,
         // for its lines (`crate::heapfeed::Reads::check`).
@@ -11426,7 +11451,8 @@ impl Host {
         let mut lists = SUBMIT_LISTS.take();
         lists.clear();
         if lists.capacity() < 2 * runs.len() {
-            lists.reserve(2 * runs.len() - lists.capacity());
+            // reserve() takes an additional length, not a capacity delta.
+            lists.reserve(2 * runs.len());
         }
         // Where each run's lists start in `lists`.
         #[cfg(feature = "diagnostics")]
@@ -11592,7 +11618,9 @@ impl Host {
                 }
             }
             list.run_deferred(&mut batch);
-            sendprep::prepared();
+            if samples26.takes(i, runs.len()) {
+                sendprep::prepared();
+            }
             if let Some(s) = &mut duration197 { s.advance(crate::submitzones::Place::Preludes); }
             crate::submitzones::to(crate::submitzones::Place::Preludes);
             #[cfg(feature = "diagnostics")]
@@ -11882,7 +11910,14 @@ impl Host {
                 // Skipping this wait on `own` lets a 0.05 ms Present finish and
                 // reset/free copy-queue allocators & buffers mid-DMA (0x887A0006).
                 self.behind_copies(queue);
-                self.send_groups(&mut submitted, queue, &lists, &ends)
+                let c21_ready = c21_start.as_ref().map(|_| std::time::Instant::now());
+                let result = self.send_groups(&mut submitted, queue, &lists, &ends);
+                if let (Some(probe), Some(ready), Ok(_)) = (c21_start, c21_ready, &result) {
+                    let issued = std::time::Instant::now();
+                    probe.sent(crate::cardzones::c21_id(), this_submission, queue, own, runs.len(),
+                               lists.len(), ends.len(), after, locked, started, prepared, ready, issued);
+                }
+                result
             });
             cut_executed.fire();
             self.card_sent(queue);
@@ -15473,6 +15508,7 @@ fn monitor_size(hwnd: HWND) -> Option<(i32, i32)> {
 }
 
 struct Presenter {
+    c21_trace:Option<Box<c21_pc::Trace>>,
     // At most one WSI owner on a given window.
     swap_chain: Option<IDXGISwapChain3>,
     hybrid: Option<gpt1918::Hybrid>,
@@ -16087,6 +16123,7 @@ impl Meter {
                 self.crossover.report(w.frames, w.draws);
                 crate::draw::report_omissions194();
                 gpt197::line();
+                c21_dx12::line();
                 crate::heapfeed::report198();
                 gpt199::report();
                 gpt1916::report();
@@ -16303,7 +16340,7 @@ impl Host {
         };
         // The planes laid over the first, each with the format it is read
         // in: its own as the window has it.
-        let over: Vec<(&crate::resource::HostTexture, DXGI_FORMAT, u32, u32)> = over
+        let layers = c21_pc::Planes::new(over
             .iter()
             .filter_map(|plane| {
                 // SAFETY: a live resource.
@@ -16317,7 +16354,8 @@ impl Host {
                 };
                 Some((&**plane, viewed, of.Width as u32, of.Height))
             })
-            .collect();
+            , c21_pc::stack());
+        let over=layers.slice();
         // The scene plane sets the presentation size. Overlay planes, including
         // the Series S 4K UI, are sampled at that size when composed.
         let size @ [width, height] = [desc.Width as u32, desc.Height];
@@ -16339,7 +16377,8 @@ impl Host {
         }
         if presenter.as_ref().is_some_and(|p| p.hybrid.as_ref().is_some_and(|v| v.restart(format))) {
             // Generator/HDR requested, VSync changed, or a previous submit failed.
-            // Retire everything using the scratch target before replacing its owner.
+            // Stop the pacer before releasing the image's last owner's views.
+            c22_retire();
             settle_now(WHY_SYNC);
             invalidate_target_views();
             let previous = presenter.take()?;
@@ -16373,6 +16412,7 @@ impl Host {
             let alive = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(p.hwnd)).as_bool() };
             if !alive {
                 let hwnd = p.hwnd;
+                c22_retire();
                 finish_window_loss(presenter, &WINDOW_LOST, || window_gone(hwnd));
                 return None;
             }
@@ -16390,12 +16430,14 @@ impl Host {
         };
         let [swap_w, swap_h] = shown_at.unwrap_or([width, height]);
         if (p.width, p.height, p.format) != (swap_w, swap_h, format) {
-            // Presents sent ahead hold back buffers until they have run.
+            // A paced present may still be recording on a different thread.
+            let had_c22 = C22_IMAGE_ACTIVE.swap(false,Ordering::AcqRel);
+            if had_c22 { crate::dlssfg::before_resize(); }
             settle_now(WHY_SYNC);
             // Advance the target-view epoch strictly before `ResizeBuffers`
             // releases the old back buffers (`self.presenter` is locked).
             invalidate_target_views();
-            crate::dlssfg::before_resize();
+            if !had_c22 { crate::dlssfg::before_resize(); }
             crate::framewarp::before_resize();
             // Resize a Vulkan source only after D3D12 has retired all its lists.
             if let Some(old) = p.hybrid.take() {
@@ -16449,24 +16491,32 @@ impl Host {
         // generates before it, unless the frame is read back at once.
         if let Some(s) = &mut present1911 { s.to(4); }
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
-        let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
+        let laid=c21_pc::Planes::new(over.iter().map(|plane| (plane.0,plane.1)),c21_pc::stack());
         let xefg = crate::xefg::presents();
         let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg && p.swap_chain.as_ref().is_some_and(|chain| crate::dlssfg::present(
+        // A single owner for each source frame. No DXGI generation behind a
+        // Vulkan request, even if the driver forced the regular DXGI fallback.
+        let dlssfg_presented = if c22_hybrid_requested() {
+            if !xefg && let Some(output) = p.hybrid.as_ref().and_then(|v| v.fsr_output()) {
+                crate::dlssfg::present_vulkan(self,output,shown,laid.slice(),size,
+                    [p.width,p.height],format,read_now)?
+            } else { false }
+        } else { !xefg && p.swap_chain.as_ref().is_some_and(|chain| crate::dlssfg::present(
             self,
             chain,
             shown,
-            &laid,
+            laid.slice(),
             size,
             // With `LARP_HNH_FLIP` the swap chain is smaller than the picture: the
             // generator's window is the chain's size, whatever it presents.
             [p.width, p.height],
             format,
             read_now,
-        ));
+        )) };
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
             if let Some(s) = &mut present1911 { s.to(11); }
+            c21_pc::observe(p, frame, 1, over.len());
             p.meter.frame(p.hwnd);
             return Some(false);
         }
@@ -16553,14 +16603,23 @@ impl Host {
                 shown,
                 if scaling { crate::barriers::ACCESS_SHADER_RESOURCE } else { crate::barriers::ACCESS_COPY_SOURCE },
             );
-            for plane in &over {
+            for plane in over {
                 let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
                 read.extend(there);
                 unread.extend(from);
             }
             crate::barriers::record_textures(list, &read);
             if scaling {
-                let from = copy_src.GetDesc();
+                let reuse_scale = crate::planes::c21_scale::enabled()
+                    && crate::planes::c21_scale::eligible(
+                        p.swap_chain.is_some() && p.hybrid.is_none(),
+                        xefg || crate::xefg::on() || crate::dlssfg::asked_or_running() || !crate::dlssfg::idle(),
+                        sl_warped.is_some() || direct_warped.is_some() || crate::framewarp::active(),
+                        read_now, format.0);
+                let from = crate::planes::c21_scale::dimensions(reuse_scale, size, || {
+                    let actual = copy_src.GetDesc();
+                    [actual.Width as u32, actual.Height]
+                });
                 if !crate::planes::record_scaled(
                     self,
                     list,
@@ -16569,7 +16628,8 @@ impl Host {
                     format,
                     copy_src,
                     format,
-                    [from.Width as u32, from.Height],
+                    from,
+                    reuse_scale,
                 ) {
                     if !FLIP_FAILED.swap(true, Ordering::Relaxed) {
                         tracing::warn!("LARP_HNH_FLIP: the filtered draw is not available; FLIP is off for the rest of the run (this present is left black, the next ones are made as before)");
@@ -16577,6 +16637,16 @@ impl Host {
                 }
             } else {
                 list.CopyResource(&back, copy_src);
+            }
+            // Copy the post-scale, pre-overlay colour before any UI is drawn.
+            // Every input remains held through the D3D12 submission fence.
+            if let Some(v)=p.hybrid.as_ref() && crate::dlssfg::c23::pending() {
+                let prior=state;
+                to(&mut state,D3D12_RESOURCE_STATE_COPY_SOURCE);
+                if let Some(inputs)=crate::dlssfg::c23::record(v,list,&back,read_now) {
+                    copy.hold(Box::new(inputs));
+                }
+                to(&mut state,prior);
             }
             if let Some(ref w) = sl_warped {
                 copy.hold(Box::new(w.clone()));
@@ -16590,7 +16660,7 @@ impl Host {
                 if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 }
-                for plane in &over {
+                for plane in over {
                     crate::planes::record(self, list, &back, out, format, &plane.0.texture, plane.1, true);
                 }
             }
@@ -16665,7 +16735,8 @@ impl Host {
                 if let Some(s) = &mut present1911 { s.to(10); }
                 let present_t0 = std::time::Instant::now();
                 if let Some(v)=&mut p.hybrid {
-                    if !v.show() {return None;}
+                    if !v.show() {crate::dlssfg::c23::clear();c22_retire();return None;}
+                    crate::dlssfg::c23::shown();
                     crate::overlay::perf::presented();
                 } else {
                     presented(p.swap_chain.as_ref()?.Present(sync_interval, flags));
@@ -16679,6 +16750,7 @@ impl Host {
                 }
             }
             if let Some(s) = &mut present1911 { s.to(11); }
+            c21_pc::observe(p, frame, if xefg {2} else {0}, over.len());
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
@@ -16830,7 +16902,14 @@ impl Host {
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
+            if c22_hybrid_requested() {
+                let ready = hybrid.as_ref().and_then(|v| v.fsr_output()).is_some();
+                C22_IMAGE_ACTIVE.store(ready,Ordering::Release);
+                tracing::info!(ready,width=swap_w,height=swap_h,"hnh c22 Vulkan shared FSR output");
+                if !ready { tracing::warn!("hnh c22 FSR unavailable on replacement output, displaying source only"); }
+            }
             Ok(Presenter {
+                c21_trace:c21_pc::Trace::create(),
                 swap_chain,
                 hybrid,
                 width: swap_w,

@@ -127,6 +127,9 @@
 //! the sampled sums', unchanged.
 
 use crate::host::HostList;
+pub(crate) mod c21_submit;
+pub(crate) fn c21_tracking() -> bool { c21_submit::enabled() && noted() }
+pub(crate) fn c21_id() -> u64 { SENT.get().submission }
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -1050,16 +1053,19 @@ pub(crate) struct Sending {
     submission: u64,
     clock: u64,
     behind: u8,
+    extrapolated: bool,
 }
 
 impl Sending {
     /// A submission about to go to host queue `queue`.
     fn now(host: &crate::host::Host, queue: usize) -> Self {
         static SUBMISSIONS: AtomicU64 = AtomicU64::new(0);
+        let extrapolated = state() == SAMPLE_TAIL;
         Sending {
+            extrapolated,
             submission: SUBMISSIONS.fetch_add(1, Ordering::Relaxed) + 1,
             // (HNH, sampled: in a measured frame's tail, [`tail_clock`].)
-            clock: if state() == SAMPLE_TAIL {
+            clock: if extrapolated {
                 tail_clock(host, queue)
             } else {
                 host.queue_clock(queue).map_or(0, |(now, _)| now)
@@ -1105,7 +1111,7 @@ fn clock_after(card: u64, hz: u64, since: std::time::Duration) -> u64 {
 thread_local! {
     /// How the submission this thread prepares was sent, from its first
     /// lists' send on.
-    static SENT: Cell<Sending> = const { Cell::new(Sending { submission: 0, clock: 0, behind: 0 }) };
+    static SENT: Cell<Sending> = const { Cell::new(Sending { submission: 0, clock: 0, behind: 0, extrapolated: false }) };
 }
 
 /// Before lists of the submission this thread prepares go to host queue
@@ -1453,16 +1459,25 @@ const SENT_LATE_MS: u64 = 1;
 /// sending thread before the call that sends, so what the host's own
 /// queueing of the call takes counts as time the queue had the list.
 /// `late`: [`SENT_LATE_MS`] in the queue's ticks.
-fn between(queue: usize, late: u64) -> Gaps {
+fn between(queue: usize, late: u64, hz: u64) -> Gaps {
+    let mut observation = c21_submit::enabled().then(|| c21_submit::Meter::new(queue, hz));
     let mut spans = SPANS[queue].lock().unwrap_or_else(|e| e.into_inner());
     let landed = std::mem::take(&mut spans.spans);
-    gaps_of(&mut spans, landed, late)
+    let gaps = gaps_of_observed(&mut spans, landed, late, observation.as_mut());
+    drop(spans);
+    if let Some(meter) = observation { meter.report(gaps.lost); }
+    gaps
 }
 
 /// [`between`] of the lists `landed`, after those `spans` reached. Sampled,
 /// only between two lists of one `chain`; with the sums on every frame all
 /// chains are one.
-fn gaps_of(spans: &mut Spans, mut landed: Vec<Span>, late: u64) -> Gaps {
+#[cfg(test)]
+fn gaps_of(spans: &mut Spans, landed: Vec<Span>, late: u64) -> Gaps {
+    gaps_of_observed(spans, landed, late, None)
+}
+fn gaps_of_observed(spans: &mut Spans, mut landed: Vec<Span>, late: u64,
+                    mut observation: Option<&mut c21_submit::Meter>) -> Gaps {
     landed.sort_unstable_by_key(|s| s.start);
     let mut gaps = Gaps::default();
     for s in landed {
@@ -1482,6 +1497,10 @@ fn gaps_of(spans: &mut Spans, mut landed: Vec<Span>, late: u64) -> Gaps {
             } else {
                 let cut = s.sent.clock.clamp(spans.reach, s.start);
                 gaps.unsent.add(cut - spans.reach);
+                if let Some(meter) = observation.as_deref_mut() {
+                    meter.observe(spans.submission, s.sent.submission, s.chain.0, s.sent.behind,
+                                  s.sent.extrapolated, spans.reach, s.sent.clock, s.start, s.end);
+                }
                 gaps.sent.add(s.start - cut);
                 let behind = usize::from(s.sent.behind & 7);
                 gaps.sent_behind[behind].add(s.start - cut);
@@ -1545,7 +1564,7 @@ pub(crate) fn report() {
     let mut stood: Vec<String> = Vec::new();
     for queue in 0..2 {
         let hz = crate::host::host().and_then(|h| h.queue_clock(queue)).map(|(_, hz)| hz).filter(|&hz| hz != 0);
-        let gaps = between(queue, hz.map_or(0, |hz| hz * SENT_LATE_MS / 1000));
+        let gaps = between(queue, hz.map_or(0, |hz| hz * SENT_LATE_MS / 1000), hz.unwrap_or(0));
         lost[queue] = gaps.lost;
         clocks[queue] = hz.unwrap_or(0);
         let Some(sums) = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner()).take() else {
@@ -1994,7 +2013,7 @@ mod hnh_sonde_tests {
     }
 
     fn span(start: u64, end: u64, submission: u64, clock: u64, chain: (u64, u64)) -> Span {
-        Span { start, end, sent: Sending { submission, clock, behind: 0 }, last: Cow::Borrowed("x"), chain }
+        Span { start, end, sent: Sending { submission, clock, behind: 0, extrapolated: false }, last: Cow::Borrowed("x"), chain }
     }
 
     fn fresh() -> Spans {

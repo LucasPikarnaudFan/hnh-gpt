@@ -63,6 +63,7 @@ use crate::staging::{Made, Piece, Staging, Want};
 /// `LARP_HEAP_DIRECT=1` (opt-in, default off): announcements written in place.
 mod direct;
 mod gpt198;
+mod c25_uploads;
 mod gpt1910;
 pub(crate) use gpt1910::report as report1910;
 pub(crate) use gpt198::report as report198;
@@ -1204,7 +1205,7 @@ impl Feed {
         from: usize,
         to: usize,
         made: &mut Option<Made>,
-        later: &mut Vec<(usize, *mut u8, usize)>,
+        later: &mut c25_uploads::Batch,
     ) -> Result<bool, Want> {
         if self.direct == 0 {
             return Ok(false);
@@ -2394,7 +2395,7 @@ pub fn written(address: usize, len: usize, event: Event) {
     // Whether this announcement is counted among those refused in part.
     let mut refused = false;
     // `LARP_HEAP_DIRECT`: ranges taken for writing in place, written once the lock is let go.
-    let mut in_place: Vec<(usize, *mut u8, usize)> = Vec::new();
+    let mut in_place = c25_uploads::Batch::for_thread();
     loop {
         let mut feed = feed();
         let held = std::time::Instant::now();
@@ -2464,7 +2465,7 @@ pub fn written(address: usize, len: usize, event: Event) {
         // `LARP_HEAP_DIRECT`: the bytes taken in place, with no feed lock
         // held but serialized against each other in announcement order.
         if let Some((order, direct_epoch)) = direct {
-            for &(from, dst, len) in &in_place {
+            for &(from, dst, len) in in_place.iter() {
                 take(from, dst, len);
             }
             direct::written(direct_epoch, in_place.len());

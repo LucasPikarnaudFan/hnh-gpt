@@ -57,7 +57,8 @@ const USE_MANUAL_HOOKING: u64 = 1 << 2;
 /// Needed for slSetTagForFrame (tags by frame token); without it every tag is refused.
 const USE_FRAME_BASED_RESOURCE_TAGGING: u64 = 1 << 7;
 /// `PreferenceFlags::eDisableDebugText`: keep Streamline's on-screen debug text off.
-const DISABLE_DEBUG_TEXT: u64 = 1 << 8;
+const DISABLE_DEBUG_TEXT: u64 = 1 << 1;
+pub(crate) mod c23;
 
 const RESULT_OK: i32 = 0;
 /// `sl::Result::eWarnOutOfVRAM` in Streamline v2.14.16 (`sl_result.h`: 39; 24 is `eErrorExceptionHandler`).
@@ -375,6 +376,8 @@ pub(crate) fn init(device: &ID3D12Device) {
         Ok(_) => tracing::info!(
             "Streamline: on; DLSS frame generation and Reflex go through it, the swap chain is its proxy"
         ),
+        #[cfg(test)]
+        Err(why) if c23::requested() => eprintln!("C23 SL initialization refused: {why}"),
         Err(why) => tracing::info!(
             "Streamline: not set up ({why}); no DLSS frame generation, Reflex is the driver's own, the swap chain \
              the system's"
@@ -543,6 +546,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: Streamline's terminated message, for the call.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
+    #[cfg(test)] if c23::requested() {eprintln!("SL {kind}: {text}");}
     match kind {
         2 => tracing::error!("Streamline: {text}"),
         1 => tracing::warn!("Streamline: {text}"),
@@ -660,10 +664,14 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
             .into_boxed_slice(),
     );
     let features: &'static [u32; 3] = &[FEATURE_DLSS_G, FEATURE_REFLEX, FEATURE_PCL];
+    let vk = c23::requested();
+    if vk && crate::host::vsync_requested() {
+        return Err("V-Sync selected, no Streamline Vulkan FG".to_owned());
+    }
     let preferences = Preferences {
         base: Base::new(Guid(0x1ca10965, 0xbf8e, 0x432b, [0x8d, 0xa1, 0x67, 0x16, 0xd8, 0x79, 0xfb, 0x14]), 1),
         show_console: false,
-        log_level: 1,
+        log_level: if cfg!(test) && vk {2} else {1},
         paths_to_plugins: paths.as_ptr(),
         num_paths_to_plugins: paths.len() as u32,
         path_to_logs_and_data: std::ptr::null(),
@@ -671,14 +679,14 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         release_callback: std::ptr::null(),
         log_message_callback: Some(log_message),
         // No over-the-air updates: only the signed files in the folder.
-        flags: USE_MANUAL_HOOKING | DISABLE_CL_STATE_TRACKING | USE_FRAME_BASED_RESOURCE_TAGGING | DISABLE_DEBUG_TEXT,
+        flags: (if vk { 0 } else { USE_MANUAL_HOOKING }) | DISABLE_CL_STATE_TRACKING | USE_FRAME_BASED_RESOURCE_TAGGING | DISABLE_DEBUG_TEXT,
         features_to_load: features.as_ptr(),
         num_features_to_load: features.len() as u32,
         application_id: 0,
         engine: 0,
         engine_version: c"1.0".as_ptr(),
         project_id: c"6f1a7c9e-2b54-4d3f-9a1e-7c2d5b8e4f31".as_ptr(),
-        render_api: 1,
+        render_api: if vk {2} else {1},
     };
     // SAFETY: preferences of the SDK's layout, alive for the call (its
     // pointers for the run).
@@ -693,11 +701,18 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         // is made for it: the card the host device is on.
         // SAFETY: the host device.
         let mut luid = unsafe { device.GetAdapterLuid() };
+        let mut physical = std::ptr::null_mut();
+        if vk {
+            let luid64=(u64::from(luid.HighPart as u32)<<32) | u64::from(luid.LowPart);
+            // SAFETY: signed interposer pinned above, one boot before opening the first window.
+            let r=unsafe { c23::hv_sl_boot(module, luid64, &mut physical) };
+            if r!=0 || physical.is_null(){return Err(format!("Streamline Vulkan boot failed ({r})"));}
+        }
         let adapter = AdapterInfo {
             base: Base::new(Guid(0x0677315f, 0xa746, 0x4492, [0x9f, 0x42, 0xcb, 0x61, 0x42, 0xc9, 0xc3, 0xd4]), 1),
-            device_luid: std::ptr::from_mut(&mut luid).cast(),
-            device_luid_size_in_bytes: size_of_val(&luid) as u32,
-            vk_physical_device: std::ptr::null_mut(),
+            device_luid: if vk {std::ptr::null_mut()} else {std::ptr::from_mut(&mut luid).cast()},
+            device_luid_size_in_bytes: if vk {0} else {size_of_val(&luid) as u32},
+            vk_physical_device: physical,
         };
         // SAFETY: an adapter description of the SDK's layout, alive for the call.
         let result = unsafe { supported(FEATURE_DLSS_G, &adapter) };
@@ -705,7 +720,7 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
             return Err(support_error(result));
         }
         // SAFETY: the host device, which lives as long as the process.
-        let result = unsafe { set_device(device.as_raw()) };
+        let result = if vk { 0 } else { unsafe { set_device(device.as_raw()) } };
         if result != 0 {
             return Err(format!("slSetD3DDevice: result {result}"));
         }
@@ -748,12 +763,13 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
                 )?),
             }
         };
+        if vk { tracing::info!("hnh c23 Vulkan Streamline ready"); }
         Ok(api)
     };
     let api = set_up();
     if api.is_err() {
         // SAFETY: Streamline's own shutdown, after its init; nothing of ours holds anything of it.
-        unsafe { shutdown() };
+        unsafe { if vk {c23::hv_sl_abandon();} shutdown() };
     }
     api
 }
@@ -823,6 +839,7 @@ fn verify_signature(path: &std::path::Path) -> Result<(), String> {
 /// `factory` as Streamline's proxy, through which the swap chain is made;
 /// `None` without Streamline or if it refused.
 pub(crate) fn upgrade_factory(factory: &IDXGIFactory2) -> Option<IDXGIFactory2> {
+    if c23::requested(){return None;}
     let api = api()?;
     // The proxy takes over this reference.
     let mut raw = factory.clone().into_raw();
@@ -894,6 +911,8 @@ pub(crate) fn reflex_sleep(frame: u64) -> bool {
 /// A latency marker (`PCLMarker`: 0 simulation start .. 5 present end) for
 /// frame `frame`.
 pub(crate) fn marker(kind: u32, frame: u64) -> bool {
+    // PCL 6 was retired. Vulkan LL2 has no mapping for this legacy input event.
+    if kind==6 && c23::requested() {return true;}
     let Some(api) = api() else { return false };
     let Some(token) = token(api, frame) else { return false };
     // SAFETY: a marker of the enum and a token Streamline gave.
@@ -1034,7 +1053,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
             depth_buffer_format: 0,
             hudless_buffer_format: 0,
             ui_buffer_format: 0,
-            on_error_callback: std::ptr::null(),
+            on_error_callback: if c23::requested() { c23::on_error as *const c_void } else {std::ptr::null()},
             reserved15: 2,
             queue_parallelism_mode: 0,
             enable_user_interface_recomposition: 0,

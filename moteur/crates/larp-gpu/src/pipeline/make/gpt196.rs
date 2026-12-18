@@ -98,10 +98,13 @@ fn unavailable_index(terminal:bool,compute:bool,variant:bool,geometry:bool,zero_
     else if zero_targets {4} else {5}
 }
 #[cold]
-pub(super) fn unavailable(p:&Pending,terminal:bool) {
+pub(super) fn unavailable(p:&Pending,terminal:bool,site4:bool) {
     let i=if terminal {0} else {unavailable_index(false,p.computes(),p.base.is_some(),
         p.is_async_geometry(),p.graphics_state().is_some_and(|g| g.targets.NumRenderTargets==0))};
     UNAVAILABLE[i].fetch_add(1,Ordering::Relaxed);
+    if site4 {
+        crate::c21_omissions::mesh(crate::c21_omissions::Cause::lookup(i));
+    }
 }
 #[test]
 fn gpt1919_lookups_are_exclusive() {

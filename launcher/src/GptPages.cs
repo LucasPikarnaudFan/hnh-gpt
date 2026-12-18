@@ -73,7 +73,11 @@ namespace Hnh {
                 Gpt.Metric(b,"temoin_"+k,unite,echelle,2)+"   →   "+Gpt.Metric(b,"essai_"+k,unite,echelle,2));
         }
         FrameworkElement PageGptPerf() {
-            if(EnEssai)return Ui.Pile(Ui.Titre("Performances   /   "+selection.Build),ResultatEssai(false),OptionsRetour191());
+            if(EnEssai){
+                bool modern=selection.Modern || selection==MoteurTest.V1919;
+                return Ui.Pile(Ui.Titre("Performances   /   "+selection.Build),modern?Comparaison24():null,
+                    modern?Pipelines24():null,ResultatEssai(false),OptionsRetour191());
+            }
             var page=Ui.Pile(Ui.Titre("Performances"),CarteGptBilan());
             var b=Gpt.Read(Path.Combine(BilanPath,"bilan.ini"));
             var m=Gpt.Read(Path.Combine(BilanPath,"session.ini"));

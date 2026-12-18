@@ -19,7 +19,16 @@
 #[cfg(test)]
 mod cache_hardware;
 mod gpt1917;
-pub(crate) fn report1917() { gpt1917::report(); }
+mod c21_cache;
+pub(crate) fn report1917() {
+    gpt1917::report();
+    if c21_cache::priority() {
+        let (bumps, avoided) = c21_cache::counts();
+        if bumps != 0 {
+            tracing::info!(bumps, avoided, "hnh c21 repeated PSO promotions cumulative");
+        }
+    }
+}
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -147,9 +156,11 @@ pub(crate) fn shed_dxil() {
         let guard = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().map(|m| m.values().cloned().collect()).unwrap_or_default()
     };
-    let mut count = 0u64;
-    let mut freed = 0u64;
-    for s in &snapshot {
+    // The existing snapshot holds a strong reference to each container.
+    // The table lock was released above. Each worker verifies distinct slots,
+    // preserving the original per-slot disk probe and byte comparison.
+    let verify = |s: &Arc<Shader>| {
+        let (mut count, mut freed) = (0u64, 0u64);
         for quad in [false, true] {
             if let Some(bytes) = s.shed_dxil_if_safe(quad) {
                 count += 1;
@@ -160,6 +171,21 @@ pub(crate) fn shed_dxil() {
             count += 1;
             freed += bytes;
         }
+        (count, freed)
+    };
+    let mode = c21_cache::mode();
+    let began = (mode != c21_cache::Mode::Original).then(std::time::Instant::now);
+    let admitted = mode != c21_cache::Mode::Original && snapshot.len() >= 1024
+        && make::startup_active()
+        && c21_cache::eligible(snapshot.len(), true,
+            std::thread::available_parallelism().map_or(1, |n| n.get()),
+            make::avail_memory_headroom());
+    let (count, freed, workers) = c21_cache::verify(
+        &snapshot, admitted && mode == c21_cache::Mode::Pair, verify);
+    if let Some(t) = began {
+        let elapsed_us = t.elapsed().as_micros() as u64;
+        tracing::info!(?mode, admitted, workers, scanned = snapshot.len(), count, freed,
+            elapsed_us, "hnh c21 verify DXIL");
     }
     if count > 0 {
         tracing::info!(count, freed_mb = format_args!("{:.1}", freed as f64 / (1024.0 * 1024.0)), "shader translations: shed DXIL blobs after warmup (reloaded from shader cache on demand)");
@@ -892,6 +918,15 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         return None;
     }
     make::ready(&pipeline(this).host)
+}
+
+/// Like host_pipeline, tagging only a direct mesh lookup for C21.
+pub(crate) fn direct_host_pipeline<'a>(this: This, mesh: bool) -> Option<&'a host::HostPipeline> {
+    if this.is_null() {
+        if mesh { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Missing); }
+        return None;
+    }
+    make::ready_for(&pipeline(this).host, mesh)
 }
 
 /// Non-blocking peek of a title pipeline's host pipeline for read-only draw

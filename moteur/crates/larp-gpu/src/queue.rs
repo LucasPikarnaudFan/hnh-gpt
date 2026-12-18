@@ -2,6 +2,7 @@
 //! so fence signals complete at once.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+pub(crate) mod c21_pacing;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -1211,7 +1212,9 @@ extern "system" fn present(
         present_behind(planes, plane_parameters);
         return S_OK;
     }
+    let now_c21 = c21_pacing::begin();
     crate::submitahead::drain(crate::submitahead::Drain::Present);
+    let direct_us = now_c21.map(|t| t.elapsed().as_micros() as u64);
     #[cfg(feature = "diagnostics")]
     crate::copystat::present_begins();
     #[cfg(feature = "diagnostics")]
@@ -1245,7 +1248,9 @@ extern "system" fn present(
     crate::deuxetages::frame_done();
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     present_counts(frame);
-    crate::capture::frame_drew(frame, crate::draw::drawn());
+    let c21_draws = crate::draw::drawn();
+    c21_pacing::finish(c21_draws, direct_us);
+    crate::capture::frame_drew(frame, c21_draws);
     #[cfg(feature = "diagnostics")]
     if crate::capture::listed(frame) {
         crate::capture::dump_targets(frame);
@@ -1345,13 +1350,14 @@ fn plain_present() -> bool {
     // Explicit direct presentation for the regression control. Also works
     // when Streamline was not requested. Never bypass a generator's guard.
     if crate::cadence_gpt::force_direct() {return false;}
-    crate::cadence_gpt::eligible(
+    let safe = crate::cadence_gpt::eligible(
         crate::streamline::active(),
         crate::croise_gpt::deferred(crate::cadence_gpt::trial()),
         crate::dlssfg::asked_or_running() || !crate::dlssfg::idle(),
         crate::xefg::on() || crate::xefg::presents(),
         crate::framewarp::active(),
-    )
+    );
+    c21_pacing::choose(safe)
 }
 
 /// HNH build (P1 step 3): what a present shows, taken on the title's thread
@@ -1421,6 +1427,7 @@ fn present_behind(planes: u32, plane_parameters: *const Plane) {
 
 /// [`present_behind`]'s second half, on `larp-submit-ahead`.
 fn present_made(shown: Option<Shown>, reflex: u64) {
+    let direct_us = None;
     #[cfg(feature = "diagnostics")]
     crate::copystat::present_begins();
     #[cfg(feature = "diagnostics")]
@@ -1433,7 +1440,9 @@ fn present_made(shown: Option<Shown>, reflex: u64) {
     release_held(true, Releaser::Present);
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     present_counts(frame);
-    crate::capture::frame_drew(frame, crate::draw::drawn());
+    let c21_draws = crate::draw::drawn();
+    c21_pacing::finish(c21_draws, direct_us);
+    crate::capture::frame_drew(frame, c21_draws);
     #[cfg(feature = "diagnostics")]
     if crate::capture::listed(frame) {
         crate::capture::dump_targets(frame);

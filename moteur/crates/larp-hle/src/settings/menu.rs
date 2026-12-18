@@ -6,6 +6,7 @@
 //! can delay handoff only briefly. Drawn by `larp_gpu::overlay`.
 
 mod fov;
+mod c21;
 
 use std::time::{Duration, Instant};
 
@@ -181,6 +182,12 @@ fn pick(index: usize) -> Pick {
 /// Hide Native when the active profile, output or backend cannot use it.
 /// Recheck on confirmation too, in case the backend changed while editing.
 fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
+    if def.target==Target::FrameGenerator {
+        return c21::hidden_provider(pick(index).map(|i| def.choices[i].value));
+    }
+    if def.target==Target::FrameGeneration {
+        return pick(index).is_some_and(|i|c21::hidden(def.choices[i].value as u32));
+    }
     matches!(def.target, Target::UpscalerScale)
         && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
         && !larp_gpu::dlss::native_available()
@@ -621,7 +628,9 @@ fn act_on(s: &mut State, act: u32) {
             s.menu.edit = Some(step_choice(def, e, 1, n));
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
-            if !hidden(def, e) {
+            if let Err(why)=c21::validate(s,o,pick(e)){
+                s.menu.note=Some(why.into());
+            } else if !hidden(def, e) {
                 change(s, o, pick(e));
             }
         } else if act & BACK != 0 {
@@ -650,7 +659,11 @@ fn act_on(s: &mut State, act: u32) {
                 // A saved Native may have come from a different profile.
                 // Open on the effective choice without overwriting the file.
                 s.menu.edit = Some(if hidden(opt.def, current) {
-                    index(opt.def.choices.iter().position(|c| c.text == "quality"))
+                    if opt.def.target==Target::FrameGeneration { index(Some(0)) }
+                    else if opt.def.target==Target::FrameGenerator {
+                        index(opt.def.choices.iter().position(|c| c.text == "fsr"))
+                    }
+                    else {index(opt.def.choices.iter().position(|c| c.text == "quality"))}
                 } else {
                     current
                 });
@@ -996,14 +1009,14 @@ fn show(s: &mut State) {
             (None, Some(e)) => {
                 spans.push(span(
                     VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
+                    format!("< {} >", c21::value(opt, pick(e))),
                     Tone::Value,
                 ));
                 let (w, t) = when_text(opt.when(s.live));
                 spans.push(span(WHEN_AT, w, t));
             }
             (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
+                spans.push(span(VALUE_AT, c21::value(opt, opt.wanted), Tone::Value));
                 let (w, t) = when_text(opt.when(s.live));
                 spans.push(span(WHEN_AT, w, t));
             }
@@ -1057,7 +1070,7 @@ fn show(s: &mut State) {
     for line in effect.into_iter().take(EFFECT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
     }
-    let line = s.menu.note.clone().unwrap_or(state_line);
+    let line = s.menu.note.clone().or_else(||selected.and_then(c21::info)).unwrap_or(state_line);
     rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
     if s.menu.note.is_none() && s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
         let last = rows.len() - 1;
@@ -1105,6 +1118,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn c21_f10_roundtrip_real_settings() {
+        // Test a locked measurement session and an ordinary request. No device, input capture or game.
+        let mut s=open_menu();
+        s.path=std::env::temp_dir().join(format!("c21-menu-{}.ini",std::process::id()));
+        let initial="[picture]\nframe_generator = dlss\nframe_generation = off\n; garde\n";
+        std::fs::write(&s.path,initial).unwrap();
+        s.file=file::File::parse(initial);
+        s.opts=super::super::options(&s.path,&s.file);
+        let list=on_page(&s,0);
+        let at=list.iter().position(|&n|s.opts[n].def.target==Target::FrameGeneration).unwrap();
+        let o=list[at];
+        s.menu.cursor[0]=at;
+        s.opts[o].env=Some(("0".into(),0.0));
+        act_on(&mut s,CONFIRM);
+        assert!(s.menu.edit.is_none());
+        assert_eq!(std::fs::read_to_string(&s.path).unwrap(),initial);
+        s.opts[o].env=None;
+        // The device is simulated. Real CONFIRM, RIGHT, OFF, disk writes, reloads.
+        c21::simulated_dxgi(Some(3));
+        for (next,text) in [(1,"2x"),(0,"off"),(3,"4x"),(1,"2x"),(2,"3x"),(0,"off")]{
+            act_on(&mut s,CONFIRM);
+            assert!(s.menu.edit.is_some());
+            for _ in 0..5{
+                if s.menu.edit==Some(index(Some(next))){break;}
+                act_on(&mut s,RIGHT);
+            }
+            act_on(&mut s,CONFIRM);
+            assert_eq!(s.opts[o].wanted,Some(next));
+            assert_eq!(s.opts[o].written(),Some(next as f64));
+            let out=std::fs::read_to_string(&s.path).unwrap();
+            assert!(out.contains(&format!("frame_generation = {text}"))&&out.contains("; garde"));
+            let read=super::super::options(&s.path,&file::File::parse(&out));
+            assert_eq!(read[o].written(),Some(next as f64));
+        }
+        c21::simulated_dxgi(Some(1));
+        act_on(&mut s,CONFIRM);
+        act_on(&mut s,RIGHT);
+        assert_eq!(s.menu.edit,Some(2));
+        act_on(&mut s,RIGHT);
+        assert_eq!(s.menu.edit,Some(0)); // wrap to default instead of x3 or x4
+        act_on(&mut s,BACK);
+        c21::simulated_dxgi(None);
+        std::fs::remove_file(s.path).unwrap();
+    }
     #[test]
     fn automatic_pad_layout_is_one_switch_outside_the_action_list() {
         let rows = control_rows();

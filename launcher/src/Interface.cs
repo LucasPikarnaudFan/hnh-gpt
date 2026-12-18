@@ -255,7 +255,7 @@ namespace Hnh
             contenu.Children.Clear();
             bool assistant = E.Assistant > 0;
             for (int i = 0; i < onglets.Length; i++) onglets[i].IsEnabled = !(assistant || unClic != null) || i == PageJournalNo;
-            piedNav.Text = E.InstallationPresente ? "VODKA 0.7.1    /    " + Gpt.ProfileName + "\nSauvegardes locales" : "Installation GPT introuvable";
+            piedNav.Text = E.InstallationPresente ? "HNH GPT "+PaquetPublic.Moteur+"    /    " + Gpt.ProfileName + "\nSauvegardes locales" : "Installation GPT introuvable";
             FrameworkElement p;
             try
             {

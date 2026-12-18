@@ -128,3 +128,66 @@ inline bool hv_bind() noexcept {
     }();
     return ok;
 }
+
+// Only commit the SL entry points after boot, feature/Reflex checks and
+// selection of the first Vulkan presenter. Until then hv_bind() continues
+// to give the normal, system32-only loader, even if a setup step failed.
+// The original (unintercepted) commands still use that same Vulkan loader.
+struct HvSlHooks {
+    PFN_vkGetInstanceProcAddr instanceProc{};
+    PFN_vkGetDeviceProcAddr deviceProc{};
+    PFN_vkCreateWin32SurfaceKHR createSurface{};
+    PFN_vkDestroySurfaceKHR destroySurface{};
+    PFN_vkCreateSwapchainKHR createSwap{};
+    PFN_vkDestroySwapchainKHR destroySwap{};
+    PFN_vkGetSwapchainImagesKHR images{};
+    PFN_vkAcquireNextImageKHR acquire{};
+    PFN_vkQueuePresentKHR present{};
+    PFN_vkDeviceWaitIdle idle{};
+    PFN_vkBeginCommandBuffer begin{};
+    PFN_vkCmdPipelineBarrier barrier{};
+    PFN_vkCreateImage createImage{};
+
+    // The Rust side verifies the signed module before slInit. A raw loader
+    // trampoline here would silently bypass the DLSS-G virtual swapchain.
+    template<class P> static bool proxy(HMODULE module,P fn) noexcept {
+        MEMORY_BASIC_INFORMATION m{};
+        return fn && VirtualQuery(reinterpret_cast<const void*>(fn),&m,sizeof(m))==sizeof(m)
+            && m.AllocationBase==module && m.Type==MEM_IMAGE;
+    }
+    bool resolve(HMODULE mod,VkInstance instance,VkDevice dev) noexcept {
+        createSurface=reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(instanceProc(instance,"vkCreateWin32SurfaceKHR"));
+        destroySurface=reinterpret_cast<PFN_vkDestroySurfaceKHR>(instanceProc(instance,"vkDestroySurfaceKHR"));
+        createSwap=reinterpret_cast<PFN_vkCreateSwapchainKHR>(deviceProc(dev,"vkCreateSwapchainKHR"));
+        destroySwap=reinterpret_cast<PFN_vkDestroySwapchainKHR>(deviceProc(dev,"vkDestroySwapchainKHR"));
+        images=reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(deviceProc(dev,"vkGetSwapchainImagesKHR"));
+        acquire=reinterpret_cast<PFN_vkAcquireNextImageKHR>(deviceProc(dev,"vkAcquireNextImageKHR"));
+        present=reinterpret_cast<PFN_vkQueuePresentKHR>(deviceProc(dev,"vkQueuePresentKHR"));
+        idle=reinterpret_cast<PFN_vkDeviceWaitIdle>(deviceProc(dev,"vkDeviceWaitIdle"));
+        begin=reinterpret_cast<PFN_vkBeginCommandBuffer>(deviceProc(dev,"vkBeginCommandBuffer"));
+        barrier=reinterpret_cast<PFN_vkCmdPipelineBarrier>(deviceProc(dev,"vkCmdPipelineBarrier"));
+        createImage=reinterpret_cast<PFN_vkCreateImage>(deviceProc(dev,"vkCreateImage"));
+        return proxy(mod,createSurface) && proxy(mod,destroySurface)
+            && proxy(mod,createSwap) && proxy(mod,destroySwap) && proxy(mod,images)
+            && proxy(mod,acquire) && proxy(mod,present) && proxy(mod,idle)
+            && begin && barrier && createImage
+            && deviceProc(dev,"vkCreateImageView") && deviceProc(dev,"vkDestroyImageView")
+            && deviceProc(dev,"vkGetMemoryWin32HandlePropertiesKHR")
+            && deviceProc(dev,"vkImportSemaphoreWin32HandleKHR");
+    }
+    void commit() const noexcept {
+        vkGetInstanceProcAddr=instanceProc;
+        vkGetDeviceProcAddr=deviceProc;
+        vkCreateWin32SurfaceKHR=createSurface;
+        vkDestroySurfaceKHR=destroySurface;
+        vkCreateSwapchainKHR=createSwap;
+        vkDestroySwapchainKHR=destroySwap;
+        vkGetSwapchainImagesKHR=images;
+        vkAcquireNextImageKHR=acquire;
+        vkQueuePresentKHR=present;
+        vkDeviceWaitIdle=idle;
+        vkBeginCommandBuffer=begin;
+        vkCmdPipelineBarrier=barrier;
+        vkCreateImage=createImage;
+    }
+};

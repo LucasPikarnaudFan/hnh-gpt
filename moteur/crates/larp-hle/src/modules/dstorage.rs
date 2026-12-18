@@ -33,6 +33,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
+mod c21_mip;
 mod inflate_cache;
 mod scratch;
 mod stats;
@@ -627,9 +628,11 @@ fn work(scheduler: &'static Scheduler) {
             continue;
         };
         drop(lanes);
+        c21_mip::taken(job.request.c21_queued);
         stats::started(job.queued);
         let hnh = larp_gpu::hnh_chargements::ds_debut();
         let result = execute(&job.request, job.into.as_ref());
+        let c21_mip_target = matches!(job.into, Some(Destination::Buffer(_)));
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
         if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
@@ -648,6 +651,21 @@ fn work(scheduler: &'static Scheduler) {
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         larp_gpu::hnh_chargements::ds_fin(hnh);
+        if job.request.c21_queued != 0 {
+            let req = &job.request;
+            if let Some(s) = c21_mip::complete(c21_mip_target, req.options == 0,
+                req.options & ZLIB != 0, req.options & BCPACK != 0,
+                req.source_size as usize, req.destination_size as usize, result.is_ok()) {
+                tracing::info!(
+                    complete = s.completed, failed = s.failed,
+                    eligible = s.eligible, direct = s.direct, retry = s.retry, saved_copy_bytes = s.avoided_bytes,
+                    raw_dest_b = s.mip_dest_bytes[0], zlib_dest_b = s.mip_dest_bytes[1],
+                    bc_dest_b = s.mip_dest_bytes[2], both_dest_b = s.mip_dest_bytes[3],
+                    started = s.starts, queue_max_us = s.queue_max_us, queue_p95_hi_us = ?s.queue_p95_hi_us,
+                    "hnh c21 mip cumulative"
+                );
+            }
+        }
         // Release the file handle before taking the scheduler lock and before
         // `Lanes::finish` publishes status completion (larp #5461).
         job.request.release_file();
@@ -783,12 +801,16 @@ impl Lanes {
             lane.clock = lane.clock.max(self.lane_now[class]);
         }
         let now = Stamp::now();
+        let c21_queued = c21_mip::stamp();
         // Reuse the lane's allocation across batches (larpcity/larp #1984).
         for command in lane.unsubmitted.drain(..) {
             let seq = self.next_seq;
             self.next_seq += 1;
             match command {
-                Command::Read(request, into) => lane.reads.push_back((seq, request, now, into)),
+                Command::Read(mut request, into) => {
+                    request.c21_queued = c21_queued;
+                    lane.reads.push_back((seq, request, now, into));
+                }
                 Command::Status(mut status) => {
                     status.submitted = now;
                     status.hnh_soumis = larp_gpu::hnh_chargements::lot_soumis();
@@ -978,6 +1000,8 @@ impl Request {
 /// request is still queued or running (larp #5461).
 struct QueuedRequest {
     request: Request,
+    // Optional relative submit time, one stamp for the whole batch. No timer per enqueue.
+    c21_queued: u64,
 }
 
 impl QueuedRequest {
@@ -985,7 +1009,7 @@ impl QueuedRequest {
         if let Some(file) = request.file_source() {
             add_ref_instance(file);
         }
-        Self { request }
+        Self { request, c21_queued: 0 }
     }
 
     /// Releases the held file reference early (outside the scheduler lock and
@@ -1270,6 +1294,23 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         if matches!(into, None | Some(Destination::Refused)) {
             return Err(fail(E_INVALIDARG, "copying"));
         }
+        // The worker still owns the original file reference and mip hold, so the
+        // buffer stays valid and unpublished until the usual landed() succeeds.
+        // Never allow kernel writes into guarded title addresses, compressed,
+        // memory-backed, empty, refused, or out-of-range requests.
+        if c21_mip::use_direct(options == 0, matches!(into, Some(Destination::Buffer(_))),
+                               size, request.destination_size as usize) {
+            checked_file_span(request)?;
+            return stats::timed(Phase::Write, || {
+                into_destination(request, into, size, |out| {
+                    c21_mip::fill(out, END_OF_FILE, |buf| read_into(request, buf), |buf| {
+                        let data = read_file_bytes(request)?;
+                        buf.copy_from_slice(&data);
+                        Ok(())
+                    })
+                })
+            }).map(|()| Served::Plain);
+        }
         // A file read into a title address is the kernel's write, and the
         // kernel does not fault into the GPU side's guard: a block guarded
         // again between `kernel_write_begins` and the read (the guard over all
@@ -1546,6 +1587,16 @@ fn read_file_bytes(request: &Request) -> Result<Scratch, HRESULT> {
     if size == 0 {
         return Scratch::read(0).map_err(|_| E_OUTOFMEMORY);
     }
+    checked_file_span(request)?;
+    let mut bytes = Scratch::read(size)
+        .map_err(|_| fail_with_read(request, E_OUTOFMEMORY, "allocating source", Some(0)))?;
+    read_into(request, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Shared range check before *either* scratch allocation or an in-place read.
+/// The caller holds a non-null file request through the entire operation.
+fn checked_file_span(request: &Request) -> Result<(), HRESULT> {
     // SAFETY: a file object we created; the title keeps it open.
     let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
     let file_len = match state.length {
@@ -1563,10 +1614,7 @@ fn read_file_bytes(request: &Request) -> Result<Scratch, HRESULT> {
     {
         return Err(fail_with_read(request, END_OF_FILE, "source range past EOF", Some(0)));
     }
-    let mut bytes = Scratch::read(size)
-        .map_err(|_| fail_with_read(request, E_OUTOFMEMORY, "allocating source", Some(0)))?;
-    read_into(request, &mut bytes)?;
-    Ok(bytes)
+    Ok(())
 }
 
 /// A compressed request's source: borrowed from memory, or read from the

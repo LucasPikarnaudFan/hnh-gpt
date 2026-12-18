@@ -20,6 +20,7 @@
 //! same picture, and the order under an HDR output mode, where `frame_end`
 //! gives the interface first (the layer reports no such mode).
 
+pub(crate) mod c21_scale;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -115,6 +116,7 @@ const MODE_SCALED: u8 = 2;
 /// signature, and a pipeline for each back buffer format, blending or not
 /// (`None`: the host refused).
 struct Pass {
+    c21_scaled: c21_scale::Scaled<ID3D12PipelineState>,
     views: ID3D12DescriptorHeap,
     cpu: usize,
     gpu: u64,
@@ -206,6 +208,7 @@ impl Pass {
                 NodeMask: 0,
             })?;
             Ok(Pass {
+                c21_scaled: c21_scale::Scaled::new(),
                 cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
                 gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
                 step: device.GetDescriptorHandleIncrementSize(kind),
@@ -298,7 +301,7 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
-    draw(host, list, back, size, format, plane, viewed, if blend { MODE_BLEND } else { MODE_PLAIN }, [0, 0])
+    draw(host, list, back, size, format, plane, viewed, if blend { MODE_BLEND } else { MODE_PLAIN }, [0, 0], false)
 }
 
 /// HNH build (`LARP_HNH_FLIP`): [`record`] in place of what `back` holds,
@@ -312,8 +315,9 @@ pub(crate) fn record_scaled(
     plane: &ID3D12Resource,
     viewed: DXGI_FORMAT,
     from: [u32; 2],
+    reuse_scale: bool,
 ) -> bool {
-    draw(host, list, back, size, format, plane, viewed, MODE_SCALED, from)
+    draw(host, list, back, size, format, plane, viewed, MODE_SCALED, from, reuse_scale)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -327,10 +331,18 @@ fn draw(
     viewed: DXGI_FORMAT,
     mode: u8,
     from: [u32; 2],
+    reuse_scale: bool,
 ) -> bool {
     let blend = mode == MODE_BLEND;
     let Some(pass) = pass(&host.device) else { return false };
-    let Some(pipeline) = pass.pipeline(&host.device, format, mode) else { return false };
+    let original;
+    let selected = if reuse_scale && mode == MODE_SCALED {
+        pass.c21_scaled.get(format.0, || pass.pipeline(&host.device, format, mode))
+    } else {
+        original = pass.pipeline(&host.device, format, mode);
+        original.as_ref()
+    };
+    let Some(pipeline) = selected else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
     let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: viewed,
@@ -350,7 +362,7 @@ fn draw(
         crate::shows::wrote(cpu, Some(plane), "as a pass's view of a plane");
         list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         list.SetGraphicsRootSignature(&pass.root);
-        list.SetPipelineState(&pipeline);
+        list.SetPipelineState(pipeline);
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
         let flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };

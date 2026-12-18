@@ -1254,7 +1254,7 @@ pub(crate) fn finish(closed: Closed, moved: bool) -> (Vec<This>, Kept) {
     // A lightweight split of a slow batch, without per-command tracing,
     // cycle queries or allocations on the list workers.
     let trace = trace_us();
-    let threshold = if trace == 0 && crate::cadence_gpt::trial() { 20_000 } else { trace };
+    let threshold = if trace == 0 && crate::cadence_gpt::trial() && !crate::queue::c21_pacing::enabled() { 20_000 } else { trace };
     let probe1912 = gpt1912::threshold_us();
     let timed = threshold != 0 || probe1912 != 0;
     let mut batch1912 = gpt1912::Batch::default();

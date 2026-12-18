@@ -49,6 +49,7 @@
 //! Disabled automatically when `LARP_GPU_TIMING` is enabled (no late flights).
 //! Logs a periodic summary line alongside the frame line ([`line`]).
 
+mod c21_file;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
@@ -211,6 +212,7 @@ fn worker_thread() -> std::thread::Builder {
 
 /// Spawns `larp-submit-ahead` once; returns false if spawning failed (calls run inline).
 fn started() -> bool {
+    c21_file::prime();
     static STARTED: OnceLock<bool> = OnceLock::new();
     *STARTED.get_or_init(|| match worker_thread().spawn(worker) {
         Ok(_) => true,
@@ -292,11 +294,9 @@ pub(crate) fn wait_present() {
         return;
     }
     let _before = crate::deuxetages::measure(crate::deuxetages::Kind::PresentBefore);
-    let mut line = lock();
-    while line.done < place {
-        if fifo193() { line.wake.register(place); }
-        line = RAN.wait(line).unwrap_or_else(|e| e.into_inner());
-    }
+    let c21_start = crate::queue::c21_pacing::begin();
+    c21_file::finish(lock(),place,4,None);
+    crate::queue::c21_pacing::stall(c21_start);
 }
 
 /// Enqueues a queue `Signal` or `Wait` behind pending calls ([`busy`]).
@@ -321,16 +321,12 @@ fn wait_all(why: Drain) {
         _ => crate::deuxetages::Kind::DrainOther,
     });
     let began = Instant::now();
-    let mut line = lock();
+    let line = lock();
     let target = line.pushed;
     if line.done >= target {
         return;
     }
-    while line.done < target {
-        if fifo193() { line.wake.register(target); }
-        line = RAN.wait(line).unwrap_or_else(|e| e.into_inner());
-    }
-    drop(line);
+    c21_file::finish(line,target,why as u8,Some(began));
     add(DRAINS + 2 * why as usize, 1);
     add(DRAINS + 2 * why as usize + 1, began.elapsed().as_micros() as u64);
 }
@@ -368,6 +364,7 @@ fn worker() {
             (work, at)
         };
         let delay = at.elapsed().as_micros() as u64;
+        let _delay_scope = crate::host::c26::enter(delay);
         add(RUNS, 1);
         add(DELAY_US, delay);
         STATS[DELAY_MOST_US].fetch_max(delay, Relaxed);
@@ -376,11 +373,15 @@ fn worker() {
         }
         let presenting = matches!(&work, Work::Present(_));
         let began = Instant::now();
+        let _c21_work = crate::cardzones::c21_submit::enabled().then(|| {
+            crate::cardzones::c21_submit::enter(DONE.load(SeqCst).saturating_add(1), at, began)
+        });
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(work))).is_err() {
             // Mirror the title-thread FFI boundary where unwinding is impossible.
             tracing::error!("submit ahead (LARP_SUBMIT_AHEAD): a queued title call panicked on larp-submit-ahead; aborting");
             std::process::abort();
         }
+        drop(_c21_work);
         let elapsed = began.elapsed().as_micros() as u64;
         add(RUN_US, elapsed);
         if presenting {
@@ -392,6 +393,7 @@ fn worker() {
         let notify = {
             let mut line = lock();
             line.done += 1;
+            c21_file::completing(line.done);
             DONE.store(line.done, SeqCst);
             if streamlined {
                 // Commit completion before taking the next item. Never run callbacks
@@ -404,7 +406,7 @@ fn worker() {
                 true
             }
         };
-        if notify { RAN.notify_all(); }
+        if notify { c21_file::notify(); RAN.notify_all(); }
     }
 }
 
@@ -414,6 +416,7 @@ pub(crate) fn line(frames: f64) {
         return;
     }
     let s: [u64; N] = std::array::from_fn(|i| STATS[i].swap(0, Relaxed));
+    crate::host::c26::report();
     let per = |v: u64| v as f64 / frames;
     let ms = |us: u64| us as f64 / 1e3 / frames;
     // Independent atomic drains can straddle a worker completion. Record the

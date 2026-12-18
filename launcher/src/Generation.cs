@@ -11,6 +11,7 @@ namespace Hnh {
     static partial class Gpt {
         internal static string StreamlinePath {get{return Path.Combine(Root,"modules","streamline-2.14.16");}}
         static readonly string[] Plugins={"sl.interposer.dll","sl.common.dll","sl.dlss_g.dll","sl.reflex.dll","sl.pcl.dll","nvngx_dlssg.dll"};
+        internal static bool KitC21 {get{return Plugins.All(n=>File.Exists(Path.Combine(StreamlinePath,n)));}}
         internal static int MaxDlss(string card) {
             if(Regex.IsMatch(card??"", @"\bRTX\s*50\d\d\b", RegexOptions.IgnoreCase))return 4;
             if(Regex.IsMatch(card??"", @"\bRTX\s*40\d\d\b", RegexOptions.IgnoreCase))return 2;
@@ -37,6 +38,7 @@ namespace Hnh {
         }
         internal static bool ValidGeneration(PaquetVodka p,IniVodka ini) {
             if(!Gen(ini))return true;
+            if(p!=null && MoteurTest.IsModern(MoteurTest.For(p)))return C21.Admissible(p,ini);
             return (ini.Valeur("reflex")=="on"||ini.Valeur("reflex")=="boost")
                 && ini.Valeur("upscaler")!="off"
                 && Possible(p,ini.Valeur("frame_generator"),ini.Valeur("frame_generation"));

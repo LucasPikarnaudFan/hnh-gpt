@@ -461,7 +461,7 @@ def segments(j, monde, c, r, double=False):
         precedent = changements[index-1][1] if index else 0
         change = index < len(etats) and etats[index] <= fin + dt.timedelta(seconds=1)
         extra = p['extra']
-        if not n or change:
+        if not n or change or b.get('groupe191') == 'transition':
             groupe = 'transition'
         elif extra == 0 and not precedent and not b.get('fg_signale'):
             if debut < seuil:
@@ -520,10 +520,36 @@ def bilan(log):
     m = [b for b in blocs if b['monde']]
     if not m:
         return j['meta']
+    # Une recréation de Presenter perd la fin non publiée de son Meter.
+    # Le temps entre deux lignes du journal comprend aussi cette lacune.
+    try:
+        with Path(log).open(encoding='utf-8-sig',errors='replace') as source:
+            counts=blocks191(source)
+        check191(len(counts)==len(blocs) and all(t['draws']==b['draws'] for t,b in zip(counts,blocs)),'blocs différents')
+    except (ValueError,TypeError,ArithmeticError):
+        counts=[]
+        # Les anciens journaux sans séries détaillées gardent leur bilan
+        # historique. Une série GPT rompue après recréation ne peut pas
+        # devenir un résultat par simple différence entre dates de rapport.
+        with Path(log).open(encoding='utf-8-sig',errors='replace') as source:
+            creations=resets=0
+            for line in source:
+                creations+=int('swap chain: presenting to a window' in line)
+                resets+=int('hnh gpt191 intervals first=0 ' in line)
+        if resets>1 or (creations>1 and resets):
+            return dict(j['meta'],hnh_invalide=1,reglage_change=True)
+    if counts and counts[-1]['segment']>1:
+        for b,z in zip(blocs,counts):
+            b.update(duree=z['us']/1e6,groupe191=z['groupe'],fps=z['n']*1e6/z['us'])
+        j['meta'].update(hnh_segments=counts[-1]['segment'],hnh_reportees=sum(z['reportees'] for z in counts),
+                         hnh_mixte=int(any(z['extra'] or z['fg_demande'] for z in counts)),reglage_change=True)
     c = couverture({'j': j, 'blocs': blocs}, SEUIL)
     if c['presents'] and all(p['extra'] is not None for p in c['presents']):
         for b, p in zip(m, c['presents']):
-            b['fg_signale'] = b['fps_aff'] > b['fps'] + .5
+            if 'groupe191' in b:
+                b['fg_signale'] = b['groupe191']!='sans'
+            else:
+                b['fg_signale'] = b['fps_aff'] > b['fps'] + .5
             b['fps'] = p['n'] / b['duree']
     secondes = sum(b['duree'] for b in m)
     ech = sum(b['fps'] * b['duree'] for b in m)
@@ -532,9 +558,6 @@ def bilan(log):
     r = dict(j['meta'], minutes=secondes / 60, vram_mio=pic)
     # Never turn an incomplete/mismatched window into an assertion of zero.
     try:
-        with Path(log).open(encoding='utf-8-sig',errors='replace') as source:
-            counts=blocks191(source)
-        check191(len(counts)==len(blocs) and all(t['draws']==b['draws'] for t,b in zip(counts,blocs)),'blocs différents')
         start=next(z['depart_us'] for z in counts if z['draws']>=1000)
         r['omissions']=sum(z['dropped'] for z in counts if z['depart_us']>=start)
         r['omissions_monde']=sum(z['dropped'] for z in counts if z['draws']>=1000)
@@ -645,6 +668,8 @@ def lire_ini(path):
 
 def comparer(dossier, mesures):
     """Même profil, moteur de test et réglages de départ. La scène peut différer."""
+    if mesures.get('hnh_segments',1)>1:
+        return
     here = lire_ini(dossier / "session.ini")
     config = dossier / "settings-depart.ini"
     mode = here.get("essai", "off")
@@ -878,12 +903,63 @@ window191=re.compile(r'hnh window frames=(\d+) draws=(\d+) prep_us=(\d+) dropped
 numbers191=re.compile(r'hnh gpt191 intervals first=(\d+) count=(\d+) extra=(\d+) us=([0-9,]+)\s*$')
 total191=re.compile(r'times between presents over (\d+) frames:.*?total interval (\d+) us; gpt_extra=(\d+)')
 draws191=re.compile(r'\), ([0-9.]+) draws/frame')
+# Seul un Presenter recréé construit un nouveau Meter avec first=0. Les
+# lignes « menu » peuvent être écrites avant tous les blocs du journal.
+stamp191=r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z\s+INFO\s+larp_gpu::'
+handoff191=re.compile(stamp191+r'host::gpt1918: hnh gpt1919 Vulkan handoff image_mode=(?:true|false) bytes=[1-9]\d*\s*$')
+swap191=re.compile(stamp191+r'host: swap chain: presenting to a window width=[1-9]\d* height=[1-9]\d* '
+                   r'format=\d+ tearing=(?:true|false) picture=\[\d+, \d+\] swap_chain_size=\[([1-9]\d*), ([1-9]\d*)\] '
+                   r'path="([^"]+)" vsync=(?:true|false) sync_interval=\d+\s*$')
+evidence191=re.compile(stamp191+r'dlssfg::c23: hnh c23 DLSS-G Vulkan WSI evidence reason="([^"]+)" '
+                       r'code=(-?\d+) extra_confirmed=(\d+) rejected=(\d+) generated_each=(\d+)\s*$')
 def check191(ok,reason):
     if not ok:raise ValueError(reason)
 def blocks191(lines):
     out=[];count=0;pending=None;clock=0;raw=None;valid=False;since=None
+    local=0;segment=1;handoff=swap=size=None;last=None
+    extra_total=0;each=0;stopped=None;confirmed=0;reliable=True;changed=False
     for line in lines:
-        if 'hnh window frames=' in line:
+        if 'hnh gpt1919 Vulkan handoff' in line:
+            m=handoff191.match(line)
+            handoff=datetime.fromisoformat(m[1]) if m and pending is None else None
+        elif 'swap chain: presenting to a window' in line:
+            m=swap191.match(line)
+            if m:
+                created=datetime.fromisoformat(m[1])
+                check191(pending is None and (not out or (last<=created and swap is None)),
+                         'recréation de présentation hors séquence')
+                if m[4]=='D3D12 rendering, Vulkan Win32 presentation':
+                    proven=handoff is not None and (not out or last<=handoff) and handoff<=created
+                else:
+                    proven=m[4].startswith(("VODKA's own:",'LARP_HNH_FLIP:','swap chain bigger than the screen:'))
+                if proven:
+                    swap=created
+                    size=m[2]+'x'+m[3]
+            handoff=None
+        elif 'hnh c23 DLSS-G Vulkan WSI evidence' in line:
+            m=evidence191.match(line)
+            if not m:
+                reliable=False;changed=True
+                continue
+            reason=m[2]
+            code,total,rejected,factor=map(int,m.groups()[2:])
+            reliable &= code==0 and rejected==0 and total>=confirmed and factor in (1,2,3)
+            confirmed=total
+            if reason=='request':
+                changed=True;each=factor;stopped=None
+            elif reason=='stop':
+                stopped=(datetime.fromisoformat(m[1]),total) if reliable and each==factor else None
+                changed=True;each=0
+            elif reason=='state':
+                each=factor
+            else:
+                changed=True
+        elif 'DLSS frame generation:' in line:
+            m=TRANSITION.search(line)
+            if m:
+                each=int(m[1] or 0)
+                changed=True
+        elif 'hnh window frames=' in line:
             check191(raw is None and pending is None,'un bloc a perdu sa fin')
             m=window191.search(line)
             check191(m,'en-tête tronqué')
@@ -894,8 +970,11 @@ def blocks191(lines):
             check191(m and pending and raw is None,'séquence de durées manquante ou double')
             i,n,e=map(int,m.groups()[:3])
             raw=list(map(int,m[4].split(',')))
-            check191(i==count and len(raw)==n and n>0 and min(raw)>0 and max(raw)<4294967295,'trou dans les durées')
-            check191(pending[0]==n or (not out and pending[0]==n+1),'compteur de fenêtre différent')
+            if out and swap is not None:
+                check191(i==0 and swap<=since and pending[0]==n+1,'recréation sans première fenêtre valide')
+                segment+=1;local=0
+            check191(i==local and len(raw)==n and n>0 and min(raw)>0 and max(raw)<4294967295,'trou dans les durées')
+            check191(pending[0]==n or (i==0 and pending[0]==n+1),'compteur de fenêtre différent')
             valid=False
         elif 'times between presents over' in line:
             m=total191.search(line)
@@ -907,7 +986,22 @@ def blocks191(lines):
             check191(q and raw and valid,'rapport incomplet')
             now=datetime.fromisoformat(line.partition('Z')[0])
             check191(abs((now-since).total_seconds())<2,'horodatage de bloc incompatible')
-            out.append(dict(first=i,n=n,depart_us=clock,us=sum(raw),extra=e,draws=float(q[1]),draws_complet=pending[1]/pending[0],prep_us=pending[2],dropped=pending[3],utc=now.isoformat(),dt=raw))
+            # GPT_EXTRA est global et remis à zéro à la publication, tandis
+            # que C23 EXTRAS est cumulatif. Un reliquat n'est attribuable que
+            # si le stop précède le remplacement et clôt exactement la somme.
+            restart=bool(out and i==0)
+            delayed=0
+            if restart and stopped and reliable and last<=stopped[0]<=swap and stopped[1]==extra_total+e:
+                delayed=e
+            group='transition'
+            if not restart and not changed:
+                if e==0 and not each:
+                    group='sans'
+                elif e in (n,2*n,3*n) and (not each or e==each*n):
+                    group='avec'
+            out.append(dict(first=count,first_segment=i,segment=segment,taille=size,groupe=group,reportees=delayed,
+                            fg_demande=each,n=n,depart_us=clock,us=sum(raw),extra=e,draws=float(q[1]),draws_complet=pending[1]/pending[0],prep_us=pending[2],dropped=pending[3],utc=now.isoformat(),dt=raw))
+            last=now;local+=n;extra_total+=e;changed=False;stopped=swap=handoff=None
             clock+=sum(raw);count+=n;raw=None;pending=None;valid=False
     check191(out and raw is None and pending is None,'dernier bloc incomplet')
     return out
@@ -926,6 +1020,27 @@ def metrics191(intervals):
     for fps in (40,45,50,55,60):r['sous'+str(fps)+'_s']=sum(q for q in v if q*fps>1_000_000)/1e6
     r['au_moins_60_s']=sum(q for q in v if q*60<=1_000_000)/1e6
     return r
+def partition191(rows):
+    """Horloge cumulée des intervalles publiés, sans inventer les fins manquantes."""
+    partitions={}
+    classes={}
+    for z in rows:
+        part=partitions.setdefault(z['segment'],dict(segment=z['segment'],taille=z['taille'],premier=z['first'],
+                      debut_us=z['depart_us'],blocs=0,images=0,us=0,extra_lues=0,reportees=0))
+        part['blocs']+=1
+        part['images']+=z['n']
+        part['us']+=z['us']
+        part['extra_lues']+=z['extra']
+        part['reportees']+=z['reportees']
+        if z['draws']>=1000:
+            classes.setdefault(z['groupe'],[]).append(z)
+    groupes={}
+    for name,blocks in classes.items():
+        groupes[name]=dict(metrics191([q for z in blocks for q in z['dt']]),blocs=len(blocks),
+                           extra_lues=sum(z['extra'] for z in blocks),reportees=sum(z['reportees'] for z in blocks))
+    return dict(segments=list(partitions.values()),monde_par_mode=groupes,
+                reportees=sum(z['reportees'] for z in rows),
+                mixte=any(z['extra'] or z['fg_demande'] for z in rows))
 def finale191(folder):
     with (folder/'play.log').open(encoding='utf-8-sig',errors='replace') as f:
         rows=blocks191(f)
@@ -941,6 +1056,8 @@ def finale191(folder):
         group=[x for x in rows if x['depart_us']>=begin and x['draws']>=minimum]
         if group:
             result[title]=dict(metrics191([q for x in group for q in x['dt']]),generes=sum(x['extra'] for x in group),omissions=sum(x['dropped'] for x in group))
+    if rows[-1]['segment']>1:
+        result.update(partition191(rows))
     with (folder/'images191.csv').open('w',encoding='utf-8',newline='') as f:
         w=csv.writer(f,delimiter=';');w.writerow(('i','debut_us','duree_us','bloc','phase'))
         for j,x in enumerate(rows):
@@ -949,6 +1066,20 @@ def finale191(folder):
             for i,q in enumerate(x['dt'],x['first']):
                 w.writerow((i,t,q,j,phase));t+=q
     (folder/'stats191.json').write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
+    if 'segments' in result:
+        s=f"{len(result['segments'])} segments · {result['integral']['images']} intervalles publiés"
+        if result['mixte']:
+            s+=" · session mixte hors protocole"
+        s+=f" · {result['integral']['generes']} images supplémentaires"
+        if result['reportees']:
+            s+=f" dont {result['reportees']} reportées"
+        if result['jeu']['omissions']:
+            s+=f" · {result['jeu']['omissions']} commandes omises"
+        for key,label in (('sans','sans génération'),('avec','avec génération')):
+            g=result['monde_par_mode'].get(key)
+            if g:
+                s+=(" · %s %.2f FPS réels (%.1f s)"%(label,g['fps'],g['secondes'])).replace('.',',')
+        return s+" · transitions exclues des groupes, scènes non appariées."
     x=result.get('stable')
     if x is None:return "Partie trop courte pour isoler les blocs stabilisés."
     extra=result['integral']['generes']

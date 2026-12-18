@@ -59,7 +59,23 @@ namespace Hnh {
                   "Présentation et rendu 3D DirectX 12","Texture partagée demandée, rendu 3D DirectX 12",
                   "Présentation et rendu 3D DirectX 12","Texture partagée demandée, rendu 3D DirectX 12",
                   "Présentation et rendu 3D DirectX 12","Texture partagée demandée, rendu 3D DirectX 12"});
-        internal static readonly MoteurTest[] All={V191,V193,V195,V1916,V1918,V1919};
+        // Nouveau profil uniquement. V1919 demeure le témoin signé.
+        internal static readonly MoteurTest V1920=new MoteurTest("1.9.20","1920",C21.EngineHash,
+            V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1921=new MoteurTest("1.9.21","1921",C1921.EngineHash,
+            V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1922=new MoteurTest("1.9.22","1922",C1922.EngineHash,
+            V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1923=new MoteurTest("1.9.23","1923",C1923.EngineHash,
+            V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1925=new MoteurTest("1.9.25","1925",C1925.EngineHash,
+            V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1926=new MoteurTest("1.9.26","1926",C1926.EngineHash,
+            V1919.Modes,V1919.Labels,V1919.Details);
+        internal bool Choices {get{return this==V1923 || this==V1925 || this==V1926;}}
+        internal bool Modern {get{return this==V1920 || this==V1921 || this==V1922 || Choices;}}
+        internal static bool IsModern(MoteurTest m){return m!=null && m.Modern;}
+        internal static readonly MoteurTest[] All={V191,V193,V195,V1916,V1918,V1919,V1920,V1921,V1922,V1923,V1925,V1926};
         internal static bool AnyAvailable {get{return All.Any(m=>m.Available);}}
         internal static int Mode1918(bool vulkan,int profile){return 2*profile+(vulkan?1:0);}
         internal static bool Vulkan1918(int mode){return mode==1 || mode==3 || mode==5 || mode==7;}
@@ -69,9 +85,9 @@ namespace Hnh {
         MoteurTest(string build,string id,string sha,string[] modes,string[] labels,string[] details) {
             Build=build;Id=id;EngineHash=sha;Modes=modes;Labels=labels;Details=details;
         }
-        internal string Root {get{return Path.Combine(Path.GetDirectoryName(Gpt.Root),"2026-12-15","pe","work","mission60","build"+Id,"profil");}}
+        internal string Root {get{if(this==V1926)return C1926.Workspace;if(this==V1925)return C1925.Workspace;if(this==V1923)return C1923.Workspace;if(this==V1922)return C1922.Workspace;if(this==V1921)return C1921.Workspace;if(this==V1920)return C21.Workspace;return Path.Combine(Gpt.Root,"profils-gpt",Id);}}
         internal string Key {get{return "test"+Id;}}
-        internal bool SharedModes {get{return this==V1918 || this==V1919;}}
+        internal bool SharedModes {get{return this==V1918 || this==V1919 || Modern;}}
         internal bool NewEngine {get{return this==V193 || this==V195 || this==V1916 || SharedModes;}}
         internal bool Deferred(int mode){return this==V193 ? mode==0 : this==V195 && mode==1;}
         internal static MoteurTest For(PaquetVodka p) {
@@ -89,8 +105,10 @@ namespace Hnh {
             Check(String.IsNullOrEmpty(ini.Erreur),"Réglages illisibles sur le profil de test.");
             foreach(var pair in new[]{"frame_generation=off","upscaler=dlss","upscaler_mode=quality","texture_detail=full","reflex=on","frame_rate=60"}) {
                 var kv=pair.Split('=');
+                if(Modern && (kv[0]=="frame_generation" || kv[0]=="upscaler_mode" || kv[0]=="reflex" || kv[0]=="upscaler" || kv[0]=="frame_rate"))continue;
                 Check(ini.Valeur(kv[0])==kv[1],"Le réglage "+kv[0]+" a changé sur la copie de test. Valeur attendue "+kv[1]+".");
             }
+            if(Modern) C21.Validate(ini);
             string current=ini.Valeur("resolution");
             Check(current=="2560x1440" || (SharedModes && current=="1920x1080"),"Résolution inattendue sur la copie de test.");
             return current!=OutputSize(mode) && ini.Poser("resolution",OutputSize(mode));
@@ -108,9 +126,11 @@ namespace Hnh {
             p.DossierJeu=game;
             Check(File.Exists(Path.Combine(game,"game_scarlett_master.exe")),"Le dossier de jeu du profil solo est indisponible.");
             foreach(string item in new[]{"data","cache","VODKA","VODKA\\dlss","VODKA\\D3D12","VODKA\\shader-replace"}) Real(Path.Combine(Root,item));
-            foreach(string f in new[]{p.Reglages,p.Exe,Path.Combine(p.Bin,"D3D12","D3D12Core.dll"),Path.Combine(p.Bin,"bindings.ini"),Path.Combine(Gpt.StreamlinePath,"sl.interposer.dll")})Real(f);
+            foreach(string f in new[]{p.Reglages,p.Exe,Path.Combine(p.Bin,"D3D12","D3D12Core.dll"),Path.Combine(p.Bin,"bindings.ini")})Real(f);
+            if(!Modern || Gpt.KitC21) Real(Path.Combine(Gpt.StreamlinePath,"sl.interposer.dll"));
             if(Directory.Exists(p.Sauvegardes))Real(p.Sauvegardes);
-            Check(Gpt.Cached(p),"Le cache de la copie de test n’est pas prêt.");
+            if(this==V1926)Check(Hachage.Fichier(Path.Combine(p.Bin,"D3D12","D3D12Core.dll"),null,CancellationToken.None).ToUpperInvariant()==Gpt.CoreHash,"Composant Direct3D incompatible.");
+            if(this!=V1926)Check(Gpt.Cached(p),"Le cache de la copie de test n’est pas prêt.");
             Check(Hachage.Fichier(p.Exe,null,CancellationToken.None).ToUpperInvariant()==EngineHash,"Empreinte du moteur "+Build+" invalide.");
             PreparePicture(new IniVodka(p.Reglages),mode);
             return p;
@@ -156,7 +176,8 @@ namespace Hnh {
             env["LARP_MNK_BINDINGS"]=Path.Combine(p.Bin,"bindings.ini");
             env["LARP_STREAMLINE_DIR"]=Gpt.StreamlinePath;
             env["LARP_HNH_TRIGGER_RAMP_MS"]="40";
-            env["LARP_FRAME_GENERATION"]="0";
+            if(Modern) C21.Player(cmd,mode);
+            else env["LARP_FRAME_GENERATION"]="0";
             env["LARP_IN_WORLD_PIPELINE_WORKERS"]="4";
             env["LARP_HNH_VRAM"]="auto";
             env["LARP_HNH_RAM_ZLIB"]="eco";
@@ -203,7 +224,7 @@ namespace Hnh {
                 }
                 if(SharedModes){
                     env["HNH_GPT_1918_VULKAN"]=Vulkan1918(mode)?"1":"0";
-                    if(this==V1919){
+                    if(this==V1919 || Modern){
                         env["HNH_GPT_1919_IMAGE"]=Vulkan1918(mode)?"1":"0";
                         env["HNH_GPT_1919_TIMINGS"]=Vulkan1918(mode) && Adaptive1918(mode)?"1":"0";
                         // Même seuil sur les deux profils adaptatifs pour distinguer travail et attente.
@@ -225,6 +246,17 @@ namespace Hnh {
                     env["LARP_GPU_TIMING"]==null && env["LARP_HNH_GPT_CROISE"]==null,"Profil de présentation incompatible.");
             }
             Check(env["LARP_RESOLUTION"]==OutputSize(mode) && env["LARP_HITCH_MS"]=="20" && env["LARP_HNH_LATENCE"]=="1","Réglages embarqués incomplets.");
+            // Le banc dispose de sa commande séparée. Aucun collecteur optionnel pendant le jeu privé.
+            if(Modern) {
+                foreach(string key in new[]{"LARP_HNH_SONDE_CHARGEMENTS","LARP_HNH_LATENCE","LARP_HNH_LATENCE_CSV",
+                    "LARP_HITCH_MS","LARP_MEM_LOG","HNH_GPT_1917_TIMES","HNH_GPT_1919_TIMINGS"})env.Remove(key);
+            }
+            C1921.Configure(cmd,this==V1921 || this==V1922 || Choices,mode,this==V1922,this==V1923,this==V1925,this==V1926);
+            C1922.Configure(cmd,this==V1922 || Choices,mode);
+            C1923.Configure(cmd,p,mode);
+            if(Choices)Controls24.Configure(cmd,Root);
+            C1925.Configure(cmd,this==V1925 || this==V1926,this==V1926);
+            C1926.Configure(cmd,this==V1926);
         }
         static void Guard() {
             Check(!LancementVodka.VodkaTourne(),"Une autre partie est déjà en cours.");
@@ -268,6 +300,7 @@ namespace Hnh {
             Guard();
             var p=Inspect(mode);
             var cmd=Command(p,mode,Diagnostiquer.RessourcesJeu);
+            if(Modern) C21.Launchable(p,mode);
             try{Backup();}catch(IOException){return 45;}catch(UnauthorizedAccessException){return 45;}
             Guard();
             if(SharedModes){
