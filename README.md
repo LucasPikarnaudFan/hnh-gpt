@@ -16,7 +16,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Les deux joueurs utilisent le launcher public 1.10.3. Les 21 modules du salon Duo C22-03 s’installent à l’ouverture du launcher, hors partie.
+Les deux joueurs utilisent le launcher public 1.10.4. Les 21 modules du salon Duo C22-03 s’installent à l’ouverture du launcher, hors partie.
 
 ### Tester la connexion à deux
 
@@ -30,11 +30,13 @@ Le mode Internet peut utiliser les relais de test iroh de n0, qui voient les adr
 
 ### Installer la coop pour jouer
 
-Sur chaque PC utilisé pour jouer, il faut une base LarpCity **1.2.4** compatible, une installation HNH associée et ta propre copie locale du jeu en version **1.0.2.1**.
+Pour jouer, chaque PC doit avoir une installation HNH associée et sa propre copie locale du jeu en version **1.0.2.1**. Le diagnostic du salon reste accessible sans jeu.
 
-1. Clique sur **Installer la coop** à l’accueil. Dans le dossier `bin` de LarpCity 1.2.4, sélectionne l’exécutable ou `msvcp140.dll`. Le launcher télécharge [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0) depuis le dépôt d’origine, vérifie le ZIP et prépare un dossier indépendant. Les fichiers de la base locale restent sur ton PC. Si la coop est déjà installée, elle est conservée.
+1. Clique sur **Installer la coop**. Le launcher télécharge automatiquement les ZIP Windows de [LarpCity 1.2.4](https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.2.4) et de [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0), soit environ 143 Mo. Il vérifie les deux empreintes SHA-256 et installe uniquement les composants de la coop et leurs notices. L’installation se termine après vérification des 261 fichiers attendus. Tu peux annuler le téléchargement et l’extraction.
 2. **Coop locale** permet de jouer à 2, 3 ou 4 sur le même PC, avec une seule caméra et un périphérique par joueur. Ouvre le menu en jeu avec F8 ou en cliquant sur les deux sticks. Utilise **P2 → Create P2** pour ajouter le deuxième joueur.
 3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
+
+Si la coop est déjà installée, le launcher la conserve avec ses sauvegardes. Si tu as déjà LarpCity 1.2.4 sur ton PC, tu peux aussi ouvrir **Coop locale → Utiliser une base LarpCity déjà installée**. Pour une installation depuis des ZIP locaux, place les archives intactes `larp-v1.2.4-windows-FULL.zip` et `4PlayersCoop-v1.1.0-Windows-x64.zip` dans le dossier `HNH-GPT-local` avant de cliquer sur **Installer la coop**.
 
 Le diagnostic a réussi entre deux salons sur un même ordinateur. La connexion entre deux réseaux Internet et l’apparition du partenaire en jeu restent à vérifier. Le mode Duo vise les déplacements à pied. Il ne synchronise ni missions, ni véhicules, ni combats, ni sauvegardes.
 

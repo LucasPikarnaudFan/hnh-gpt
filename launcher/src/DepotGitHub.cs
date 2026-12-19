@@ -172,7 +172,7 @@ namespace Hnh
         public const int DelaiMs = 30000;
         public const int SautsMax = 5;
 
-        // Les seuls hôtes où le launcher se connecte (https, port 443) : GitHub, son stockage, NuGet.
+        // Hôtes des requêtes générales. La coop utilise en plus une URL fixe, sans redirection.
         static readonly string[] domaines = { "github.com", "githubusercontent.com", "nuget.org" };
 
         // Essais seulement : http://127.0.0.1 permis (le faux GitHub), et seulement dans un dossier d'essai.
@@ -242,6 +242,18 @@ namespace Hnh
         {
             string refus = Refus(u);
             if (refus != null) throw new RefusHttp(0, refus);
+            return Envoyer(u, d, avecJeton, arret);
+        }
+
+        // URL fixe pour la seule archive Windows 1.2.4. Aucun jeton ni suivi de redirection.
+        internal static ReponseHttp LarpCity124(CancellationToken arret)
+        {
+            var url = new Uri("https://git.larpcity.xyz/larpcity/larp/releases/download/v1.2.4/larp-v1.2.4-windows-FULL.zip");
+            return Envoyer(url, new DemandeHttp { Accept = "application/octet-stream", DelaiMs = 60000 }, false, arret);
+        }
+
+        static ReponseHttp Envoyer(Uri u, DemandeHttp d, bool avecJeton, CancellationToken arret)
+        {
             Preparer();
             arret.ThrowIfCancellationRequested();
             var req = (HttpWebRequest)WebRequest.Create(u);

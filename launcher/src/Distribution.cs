@@ -67,13 +67,16 @@ namespace Hnh {
         static byte[] PublicAsset(string path, int max) {
             return LireGithub(new Uri(Gpt.Repo+"/releases/"+path),max);
         }
-        static byte[] LireGithub(Uri start,int max) {
-            using(var timer=new CancellationTokenSource(TimeSpan.FromSeconds(max<1024?25:180)))
-            using(var r=Http.Suivre(start,new DemandeHttp(),timer.Token,u=>{
+        internal static ReponseHttp OuvrirGithub(Uri start,CancellationToken arret) {
+            return Http.Suivre(start,new DemandeHttp(),arret,u=>{
                 if(u.Scheme!=Uri.UriSchemeHttps || !u.IsDefaultPort || !string.IsNullOrEmpty(u.UserInfo) ||
                    !(u.Host=="github.com" || u.Host.EndsWith(".githubusercontent.com",StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("Adresse de téléchargement refusée.");
-            })){
+            });
+        }
+        static byte[] LireGithub(Uri start,int max) {
+            using(var timer=new CancellationTokenSource(TimeSpan.FromSeconds(max<1024?25:180)))
+            using(var r=OuvrirGithub(start,timer.Token)){
                 if(r.Statut!=200)throw new IOException("GitHub indisponible ("+r.Statut+").");
                 var data=r.Lire(max);
                 if(data.Length==0 || (r.Longueur>=0 && data.Length!=r.Longueur))throw new InvalidDataException();

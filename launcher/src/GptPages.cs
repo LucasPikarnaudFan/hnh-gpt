@@ -241,7 +241,7 @@ namespace Hnh {
                 Ui.Note("Chaque profil utilise ses propres réglages, sauvegardes, relevés et cache. Tu peux associer Series S seule. Pour utiliser les deux profils, choisis deux installations locales distinctes.")));
             if(!ModeVodka) {
                 p.Children.Add(Ui.Carte(Ui.Section("Coopération"),
-                    Ui.Note("Teste la connexion avec un ami sans lancer le jeu. Pour jouer, associe ta console et installe 4PlayersCoop."),
+                    Ui.Note(CoopGpt.Ready?"La coop est installée. Associe ta console pour jouer ou teste la connexion dans Online.":"Teste la connexion dans Online sans jeu. Installer la coop télécharge LarpCity 1.2.4 et 4PlayersCoop 1.1.0 (143 Mo)."),
                     Ui.Rangee(BoutonOnline(idle),CoopGpt.Ready?null:Ui.Bouton("Installer la coop",()=>Agir(InstallerCoop),null,idle))));
             }
             if(ModeVodka) {

@@ -43,7 +43,7 @@ namespace Hnh {
             }
             VerifyFiles(root);
         }
-        internal static void VerifyFiles(string root) {
+        internal static void VerifyFiles(string root,CancellationToken arret=default(CancellationToken)) {
             Plain(root);
             Tree(Path.Combine(root,"bin"));Tree(Path.Combine(root,"runtime"));
             string manifest=Encoding.UTF8.GetString(Gpt.Resource("coop-110.sha256")).TrimStart('\uFEFF');
@@ -52,7 +52,7 @@ namespace Hnh {
                 var name=l.Substring(66);
                 if(name=="runtime/shvi/coop.ini")continue; // Le joueur peut régler sa coop locale.
                 var p=Path.Combine(root,name.Replace('/','\\'));
-                if(!files.Add(p)||!File.Exists(p)||!String.Equals(Hachage.Fichier(p,null,CancellationToken.None),l.Substring(0,64),StringComparison.OrdinalIgnoreCase))
+                if(!files.Add(p)||!File.Exists(p)||!String.Equals(Hachage.Fichier(p,null,arret),l.Substring(0,64),StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Fichier coop absent ou modifié — "+name);
             }
             if(!files.Contains(Host(root)))throw new IOException("Moteur coop inconnu.");
@@ -157,10 +157,11 @@ namespace Hnh {
                 Ui.Txt(ready?"Mode histoire à caméra commune   ·   Progression séparée":"Module local 1.1.0 requis",14,"Doux").Marge(0,3,0,0));
             var contents=Ui.Pile(Split(label,toggle));
             if(!ready)contents.Children.Add(Ui.Rangee(Ui.Bouton("Installer la coop",()=>Agir(InstallerCoop),"Principal",idle),
-                Ui.Note("4PlayersCoop 1.1.0   ·   Base LarpCity 1.2.4 requise")));
+                Ui.Note("LarpCity 1.2.4 + 4PlayersCoop 1.1.0   ·   143 Mo")));
 
             if(coopDetails) {
                 contents.Children.Add(LineGpt());
+                if(!ready)contents.Children.Add(Ui.Rangee(Ui.Bouton("Utiliser une base LarpCity déjà installée",()=>Agir(BaseCoopLocale),null,idle)));
                 contents.Children.Add(Ui.Note("Une caméra commune, un périphérique par joueur. En jeu, ouvre le menu avec F8 ou les deux sticks, puis choisis P2 → Create P2. Répète pour P3 et P4."));
                 contents.Children.Add(Ui.Note("LarpCity 1.2.4   ·   "+Gpt.ProfileName+"   ·   Cache séparé. Le premier chargement peut prendre plusieurs minutes."));
                 bool fresh=!Directory.Exists(Path.Combine(CoopGpt.Profile(CoopGpt.Root,small),"data",Vodka.Titre));
