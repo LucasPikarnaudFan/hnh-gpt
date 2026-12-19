@@ -11,7 +11,7 @@ int main(){
     if(!c)return 2;
     Mailbox page(*c,true);
     if(!page.good())return 3;
-    char line[350];
+    char line[2*sizeof(Wide)+3];
     std::cout<<"ready"<<std::endl;
     while(std::cin.getline(line,sizeof(line))){
         if(std::strcmp(line,"quit")==0)break;
@@ -29,7 +29,14 @@ int main(){
         const auto now=GetTickCount64();
         std::cout<<now<<" ";
         if(!extract(*c,in,0,now))std::cout<<'-';
-        else for(auto v:in){const char* h="0123456789abcdef";std::cout<<h[v>>4]<<h[v&15];}
+        else {
+            // One buffered write per record instead of two insertions per byte.
+            constexpr char h[]="0123456789abcdef";
+            char encoded[2*sizeof(Wide)];
+            auto* p=encoded;
+            for(auto v:in){*p++=h[v>>4];*p++=h[v&15];}
+            std::cout.write(encoded,sizeof(encoded));
+        }
         std::cout<<std::endl;
     }
     Wide ignored{};page.swap(true,Wide{},ignored);

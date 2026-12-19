@@ -25,10 +25,16 @@ bool supported(){
 #include "vehicule.inl"
 #include "combat.inl"
 #include "mission.inl"
+#include "histoire.inl"
+#include "ennemi.inl"
+#include "degats.inl"
 class Host {
     Voiture ride;
     Combat combat;
     Mission rallyGame;
+    Histoire histoire;
+    Ennemi enemy;
+    Degats damage;
     bool seated=false,remoteSeated=false;
     // All state is private to the original simulation thread. There is only
     // one distant participant in the duo milestone, occupying clone slot 0.
@@ -90,8 +96,15 @@ public:
         outgoing.fill(0);
         const Ref k=(safe&&clone&&!removal&&inspect(0).state==State::Active)?clone->actor:Ref{};
         ride.tick(slot,player,k,safe,now,data,outgoing.data());
-        combat.tick(slot,player,k,safe&&!seated&&!ride.attached(),now,
-                    data&&!remoteSeated?data+48:nullptr,outgoing.data()+48);
+        histoire.tick(slot,player,k,safe,now,data?data+116:nullptr,outgoing.data()+116);
+        const bool foot=safe&&data&&valid(k)&&!seated&&!remoteSeated&&!ride.attached();
+        const bool signals=foot&&histoire.canFight();
+        combat.tick(slot,player,k,signals,now,signals?data+48:nullptr,outgoing.data()+48);
+        // No incoming handle or damage command is accepted. Require the two
+        // players to confirm free play, a matching target and local evidence.
+        const bool duel=foot&&histoire.freeRoam();
+        enemy.tick(slot,player,k,duel,now,duel?data+148:nullptr,outgoing.data()+148);
+        damage.tick(slot,player,k,duel,now,duel?data+196:nullptr,outgoing.data()+196,enemy);
         rallyGame.tick(slot,player,k,safe,now,data?data+80:nullptr,outgoing.data()+80);
         outgoing[112]=safe&&seated?1:0;
     }

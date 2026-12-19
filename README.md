@@ -16,7 +16,14 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Installez la **1.10.5 sur les deux PC**. Recréez vos invitations après la mise à jour. Les 21 modules du salon Duo C22-05 s’installent à l’ouverture du launcher, hors partie.
+Installez le launcher **1.10.6 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+
+| Version du salon | Quand la choisir |
+|---|---|
+| [1.9.40 · Essai](duo/online/Duo-C22-07/GUIDE.md) | Version sélectionnée à l’ouverture. Elle propose un point de rendez-vous, la confirmation des deux arrivées et le suivi d’une cible commune en jeu libre. |
+| [1.9.39.1](duo/online/Duo-C22-06/GUIDE.md) | Pour jouer avec quelqu’un qui utilise encore la 1.9.39.1. Elle conserve les repères manuels et le tir à deux. |
+
+Les invitations de ces deux versions sont incompatibles. Le salon reconnaît les codes de l’autre version et indique quel bouton utiliser. Les anciens dossiers du launcher 1.10.5 sont conservés. Les deux salons disposent de moteurs, de caches et de sessions séparés.
 
 ### Tester la connexion à deux
 
@@ -34,11 +41,17 @@ Pour jouer, chaque PC doit avoir une installation HNH associée et sa propre cop
 
 1. Clique sur **Installer la coop**. Le launcher télécharge automatiquement les ZIP Windows de [LarpCity 1.2.4](https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.2.4) et de [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0), soit environ 143 Mo. Il vérifie les deux empreintes SHA-256 et installe uniquement les composants de la coop et leurs notices. L’installation se termine après vérification des 261 fichiers attendus. Tu peux annuler le téléchargement et l’extraction.
 2. **Coop locale** permet de jouer à 2, 3 ou 4 sur le même PC, avec une seule caméra et un périphérique par joueur. Ouvre le menu en jeu avec F8 ou en cliquant sur les deux sticks. Utilise **P2 → Create P2** pour ajouter le deuxième joueur.
-3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Le salon prépare un moteur RC3 dédié dans le dossier `Duo-05` à partir du launcher, de la coop installée et des fichiers graphiques de la base HNH. Il vérifie les 179 fichiers avant de jouer. **Dossier du jeu** permet de choisir une autre copie locale pour Duo sans changer le dossier du profil solo. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
+3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Le salon prépare un moteur RC3 dédié dans le dossier `Duo-07` ou `Duo-06` à partir du launcher, de la coop installée et des fichiers graphiques de la base HNH. Il vérifie les 179 fichiers avant de jouer. **Dossier du jeu** permet de choisir une autre copie locale pour Duo sans changer le dossier du profil solo. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
 
 Si la coop est déjà installée, le launcher la conserve avec ses sauvegardes. Si tu as déjà LarpCity 1.2.4 sur ton PC, tu peux aussi ouvrir **Coop locale → Utiliser une base LarpCity déjà installée**. Pour une installation depuis des ZIP locaux, place les archives intactes `larp-v1.2.4-windows-FULL.zip` et `4PlayersCoop-v1.1.0-Windows-x64.zip` dans le dossier `HNH-GPT-local` avant de cliquer sur **Installer la coop**.
 
-Le diagnostic a réussi entre deux salons sur un même ordinateur. La connexion entre deux réseaux Internet et l’apparition du partenaire en jeu restent à vérifier. Dans **Commandes du Duo**, retrouve le défi **Aller-retour**, la voiture à deux et les indicateurs de combat. La conduite et les indicateurs sont expérimentaux. Les ennemis, les dégâts et le scénario restent locaux. Chaque partie Duo utilise des données neuves. Les caches Series X et S sont séparés. [Guide des commandes](duo/online/Duo-C22-05/GUIDE.md).
+Chaque version a passé le diagnostic avec deux salons sur un même ordinateur. La connexion entre deux réseaux Internet et une partie réelle sur deux PC restent à vérifier. Les repères ne synchronisent ni le scénario officiel, ni l’IA, ni la progression. En cas de coupure pendant un tir partagé, les deux parties peuvent afficher des PV différents. Arrêtez l’essai sur cette cible.
+
+### Régler la génération d’images en Duo
+
+Sur chaque PC, ouvre **F10 → Picture**. Choisis **Frame generator**, puis **Frame generation → 2x**. Laisse **Upscaler** actif et **Frame Warp** désactivé. Active **Reflex** pour DLSS-G. Repasse sur **Off** avant de changer de fournisseur. Chaque nouvelle session démarre avec la génération désactivée.
+
+La coop inclut les bibliothèques FSR. DLSS-G nécessite un matériel et un pilote compatibles ainsi qu’un kit Streamline 2.14.16 local reconnu dans **modules/streamline-2.14.16**. Ce kit reste sur le PC. Les effets sur les performances en jeu restent à mesurer.
 
 ## Moteur solo 1.9.31 RC3
 

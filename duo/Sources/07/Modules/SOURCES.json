@@ -1,0 +1,410 @@
+{
+  "COMMENCER.md": {
+    "octets": 8102,
+    "sha256": "8033cdf1c3163e40ea2fab0fba17212baee32b1c80fe553332e26ed974ea8f89"
+  },
+  "LIRE.md": {
+    "octets": 5275,
+    "sha256": "70c15d15dc661eb5f83092b637265533498267ef0e882a754b30d75c7772d85a"
+  },
+  "Preparer-Duo.ps1": {
+    "octets": 858,
+    "sha256": "f88083cf8c992faacd82c764ac8c8f8afca1c515ee42a9a0d75ff1f20a91b4ac"
+  },
+  "Recompiler.ps1": {
+    "octets": 3935,
+    "sha256": "0b56de66696f21ab75f9770fb48102f3e966028bb568a7d7e26feba3a4230f69"
+  },
+  "work/C22-V2-integration/LICENSE": {
+    "octets": 35149,
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  "work/C22-V2-integration/acteurs.rs": {
+    "octets": 9310,
+    "sha256": "6e7a6accc8541c9c85f561b8d84fc3db5ae0c0c93032014997d500d65ee2d988"
+  },
+  "work/C22-V2-integration/histoire.rs": {
+    "octets": 6759,
+    "sha256": "711f51113004b43ab233e93f0488317ca326d61ae8c2c71e4ce9d1bde293b19e"
+  },
+  "work/C22-V2-integration/mission.rs": {
+    "octets": 14800,
+    "sha256": "9b668a3a064d170f397c0852ea43567d0b7e22e9df0dae0e67b4836edf441b70"
+  },
+  "work/C22-V2-integration/monde.rs": {
+    "octets": 7418,
+    "sha256": "71127519cdc0c9cf8afbfca74cfd8dd5cea47113634898e6b3760d697d80c06b"
+  },
+  "work/C22-V2-integration/trajectoire.rs": {
+    "octets": 6051,
+    "sha256": "7cf42a482e0a20ac4e0247c74e1bfd36365cc030321eee258f654b94a6eb7b1e"
+  },
+  "work/C22-V2-integration/wire.rs": {
+    "octets": 24358,
+    "sha256": "632a6e774651be37c0b0b350bc4c58cc82399ef2080d4e12d613caec7b4536d5"
+  },
+  "work/C22-duo/Duo.cmd": {
+    "octets": 1260,
+    "sha256": "a90f47a6aded62b8f411aa88e491bb0bee225cbcf2d18a545566e365bb0a4ee7"
+  },
+  "work/C22-duo/Session.ps1": {
+    "octets": 1441,
+    "sha256": "1238b66a443e65bc9ace7387422e8bdfbc5075f9c5d81634e93bd5469217b942"
+  },
+  "work/C22-duo/acteurs/ACTEURS.md": {
+    "octets": 8433,
+    "sha256": "5932fa351d7c9db7c2d450231e3727a7e9a3f8b6eee053889d88c46131b7a3fb"
+  },
+  "work/C22-duo/acteurs/Compat.ps1": {
+    "octets": 831,
+    "sha256": "bf87a6f6ee5449e17c01cc61b75cd9d9117bb535a32f56d19deb5af9cefaa7f0"
+  },
+  "work/C22-duo/acteurs/Construire.ps1": {
+    "octets": 829,
+    "sha256": "0537c462b0721b402eedd84dc54b55ff586bcdf3e73460641b8803dccf50453a"
+  },
+  "work/C22-duo/acteurs/Modele.ps1": {
+    "octets": 1375,
+    "sha256": "d303b01125fc3bdbffc8715825cb7b77f00d6dc43fe2312d7dbc14f15dc2316d"
+  },
+  "work/C22-duo/acteurs/ModeleCompat.ps1": {
+    "octets": 1411,
+    "sha256": "66317b9caa6a7e2fc66d6be97a1db7eebac769931ba0570c4eb280cc76ca6359"
+  },
+  "work/C22-duo/acteurs/Recompiler-C22-03.ps1": {
+    "octets": 2763,
+    "sha256": "9b39d84c54fb93d0bb9e8973b21f69cc5d3012f147c5b14d98cb7a7772bb7f24"
+  },
+  "work/C22-duo/acteurs/Recompiler-C22-05.ps1": {
+    "octets": 2656,
+    "sha256": "05f6c9a84d8ed3a8994ef7721218665dcbe20bf86ea91fd2a33f5e6a2f283d3d"
+  },
+  "work/C22-duo/acteurs/Section.ps1": {
+    "octets": 838,
+    "sha256": "104e37d52ad3ddc1b7f0069675e8b038f63cc291da7d761bd8145bc9beb15dba"
+  },
+  "work/C22-duo/acteurs/Verifier.ps1": {
+    "octets": 1772,
+    "sha256": "03045e818cad21ae1462dba2ee699ea2d5ae8e6c9c53059254b9554ba077c99b"
+  },
+  "work/C22-duo/acteurs/combat.inl": {
+    "octets": 10352,
+    "sha256": "338562ab226ff35250ffcf4b9283e2cb6ae8567910627c60b80807145e2b5ab8"
+  },
+  "work/C22-duo/acteurs/combat_core.hpp": {
+    "octets": 3247,
+    "sha256": "78fa6e2a1543c88666fd05ca741d58bf5cfc20c8330088aed89ad766612d7982"
+  },
+  "work/C22-duo/acteurs/compat-headers/coop_health.h": {
+    "octets": 1534,
+    "sha256": "7dc81583d72c46189e81a8c5d2c99f9f0b88006bba9c9f6988ce2f6637686a1a"
+  },
+  "work/C22-duo/acteurs/compat-headers/coop_menu.h": {
+    "octets": 36426,
+    "sha256": "11963ca6482f430943fee7c1f09714897a68d850d1841f6213ab18bf478a374a"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/natives_full.hpp": {
+    "octets": 2848592,
+    "sha256": "bf5b3babece2233074e0f085d9f156bdae151722d0a782ae1c55bf7f65f5bf1f"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/natives_meta.inc": {
+    "octets": 72062,
+    "sha256": "a0e47820427df69bdc12fe8c62e7c58346d6417b360de9eae1381d1f2ff93a1a"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/natives_vi.hpp": {
+    "octets": 17320,
+    "sha256": "6ce5a9c401ff2345fddad4016411aca6b00d53f4d8c0473e4d8994b8a2f7d967"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/platform.h": {
+    "octets": 2946,
+    "sha256": "34d880413003a847993aedb693cd404d8ca0c119c68ca87b06a7f9f3bc18f37b"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/shvi.h": {
+    "octets": 13673,
+    "sha256": "8a25fdefd167dd3cbe8ce779b856456b274a20e0a0f5cd6f3a2f41bb8b141381"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/shvi.hpp": {
+    "octets": 5447,
+    "sha256": "274bc2a87ba0c52d1c4dcc3b3c171cec8d26e9e1c5d65a6e46d7411a91f0c4ab"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/ui.hpp": {
+    "octets": 27187,
+    "sha256": "46d2aa7a493d0c88ffd50d28e830d0c94bf93873b664ac0aff038cf99cf9c32a"
+  },
+  "work/C22-duo/acteurs/compat-headers/shvi/vi_ui.hpp": {
+    "octets": 2265,
+    "sha256": "6aa99b64bf89b749e0f74125a2617a28885ad6dd02bba46cbd5e96c72abb46af"
+  },
+  "work/C22-duo/acteurs/compat-headers/trainer.hpp": {
+    "octets": 138718,
+    "sha256": "2888a8a583e5e2b04482ec4e460c9841f5fb020147a229b26b0d663266b18c46"
+  },
+  "work/C22-duo/acteurs/compat-headers/trainer_data.inc": {
+    "octets": 783,
+    "sha256": "ae84f16cc61aba96b29e8bed1c3d8f9505a53bbaa58cb054516f1ddcba25a8cc"
+  },
+  "work/C22-duo/acteurs/compat.py": {
+    "octets": 3904,
+    "sha256": "68cd3afc1cb6178f526f8ba66cb32649af6e343dc96d64d1de62aeef9307e1dc"
+  },
+  "work/C22-duo/acteurs/degats.inl": {
+    "octets": 14090,
+    "sha256": "cb63b7394b3b1aae0224bdfd96680fc80e317bf4922f5ff4ad6aa4f84befabb2"
+  },
+  "work/C22-duo/acteurs/degats_core.hpp": {
+    "octets": 10997,
+    "sha256": "35b4eb5ab762b01e81a59a73f12db1b51ed11364cf5efb8628faaeee4e94624b"
+  },
+  "work/C22-duo/acteurs/duo_compat_host.inl": {
+    "octets": 13445,
+    "sha256": "d0f08f8750100c7591d30337707b9a50074669dbcccc435b698104d51f6b9b6a"
+  },
+  "work/C22-duo/acteurs/duo_files.hpp": {
+    "octets": 6599,
+    "sha256": "a69b5dd987d0d2470d4ab2dae6cfe3c18ea52f02f6a3166445e9e0a81baf967e"
+  },
+  "work/C22-duo/acteurs/duo_host.inl": {
+    "octets": 8974,
+    "sha256": "60bd665d0f2fb9da3540849f35ae5eae86f1064fd9d01706886ef50657c1e8a5"
+  },
+  "work/C22-duo/acteurs/duo_section_test.cpp": {
+    "octets": 3395,
+    "sha256": "2432918c0003b331411f13e819e45153913d845bef79c954b8ccec5e76178238"
+  },
+  "work/C22-duo/acteurs/duo_test.cpp": {
+    "octets": 3699,
+    "sha256": "8a272fa549da95b212899fb934659ca3d4d6ec4e020c279ce5deda380ab2147f"
+  },
+  "work/C22-duo/acteurs/ennemi.inl": {
+    "octets": 16588,
+    "sha256": "9c9b6aa0a47688b6e633395f8569c16a5e88c372b268af469040a0e89cd753a4"
+  },
+  "work/C22-duo/acteurs/ennemi_etat.hpp": {
+    "octets": 7301,
+    "sha256": "68113bc195128ca017a92fdacc436a5499556ba311cef6985a338236df779fc5"
+  },
+  "work/C22-duo/acteurs/ennemi_piste.hpp": {
+    "octets": 6576,
+    "sha256": "f336294799cfd960dc03d2a05553d2fdf4f6278897a38d56ccdbf6f837f9e501"
+  },
+  "work/C22-duo/acteurs/enum.py.in": {
+    "octets": 617,
+    "sha256": "c947cd6f3b04e56d8f6e34c13654dcc4c63344b2252b20564c48bfe4e7352124"
+  },
+  "work/C22-duo/acteurs/histoire.inl": {
+    "octets": 14390,
+    "sha256": "7b18a4ac4455d2a91cf14a160013bb27ab6fde5f31a154a60bff47a02c2960ea"
+  },
+  "work/C22-duo/acteurs/histoire_core.hpp": {
+    "octets": 12511,
+    "sha256": "622b17829890f0a68485d5d3087e4a9c9d6e56d9e2d0bd5079b26d2e382f77ea"
+  },
+  "work/C22-duo/acteurs/licences/LICENSE": {
+    "octets": 35823,
+    "sha256": "230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809"
+  },
+  "work/C22-duo/acteurs/licences/NativeDB-CC-BY-4.0.txt": {
+    "octets": 18657,
+    "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+  },
+  "work/C22-duo/acteurs/licences/NativeDB-README.md": {
+    "octets": 1780,
+    "sha256": "623f2998365ea938e267a4863b9d1e8a2259c5e790c9bad0aff3552c6005f0bb"
+  },
+  "work/C22-duo/acteurs/licences/ScriptHook-VI-GPL-3.0.txt": {
+    "octets": 35150,
+    "sha256": "e57f1c320b8cf8798a7d2ff83a6f9e06a33a03585f6e065fea97f1d86db84052"
+  },
+  "work/C22-duo/acteurs/licences/THIRD_PARTY_NOTICES.md": {
+    "octets": 5192,
+    "sha256": "df63d92088830955a526a4b5a8bda67f05be4a1e6ab219979a7c89206ba57141"
+  },
+  "work/C22-duo/acteurs/mission.inl": {
+    "octets": 7910,
+    "sha256": "6de2e0ff9e7ba21f78ac18ed7100d56dd2016a8482c584ad05baba33f1073dcd"
+  },
+  "work/C22-duo/acteurs/mission_core.hpp": {
+    "octets": 8239,
+    "sha256": "8ff26a21d3e2272e5bba80f21adc27d348b8b83653553fab12d2cd4624a3bd59"
+  },
+  "work/C22-duo/acteurs/modele.cpp": {
+    "octets": 7803,
+    "sha256": "89d0a3c8c6c33f04435caf901d187f8fc6b9d4a922fd397f6342d4c2692fddde"
+  },
+  "work/C22-duo/acteurs/modele_compat.cpp": {
+    "octets": 9781,
+    "sha256": "7de110dc4ac2144abab4be31d810ff474bc09b299fb5331e0f72c22cd4d5c51d"
+  },
+  "work/C22-duo/acteurs/module.py": {
+    "octets": 5005,
+    "sha256": "a7b0b688a8b9d9c2cb119887f8b0cf0b33a10b549f8e3de810b09e50986d0ef3"
+  },
+  "work/C22-duo/acteurs/section_build.py": {
+    "octets": 1953,
+    "sha256": "47ecc35867c0dd298c5653d000d694a179565badf8f1700dd5dbd82eb4581dc6"
+  },
+  "work/C22-duo/acteurs/slot_state.inc": {
+    "octets": 180,
+    "sha256": "d8b0d23c41a8c02561450c5eaecdd5a9da9687462ec9f4aa0304390a73089a0f"
+  },
+  "work/C22-duo/acteurs/story_compat.cpp": {
+    "octets": 12713,
+    "sha256": "433bc8323b407f031992b78c479bc9a70f0cb477c5b66ce834d21b52e45ebecc"
+  },
+  "work/C22-duo/acteurs/vehicule.inl": {
+    "octets": 19103,
+    "sha256": "aadac510b518835725a6d91caae60d919f5b39761d9fb22ea0d5a5f4962a7668"
+  },
+  "work/C22-duo/acteurs/vehicule_etat.hpp": {
+    "octets": 3224,
+    "sha256": "f12bc560cbeb546fd8757a6f1077f6bf02b70b298c2c3a381fad6bbc5dafc030"
+  },
+  "work/C22-duo/analyse.cjs": {
+    "octets": 1489,
+    "sha256": "4e84649ea46737ecaa1a80898198a01fc4b913558a9b6b3792c8da39a7d34b96"
+  },
+  "work/C22-duo/controle.cjs": {
+    "octets": 3706,
+    "sha256": "a45f57e4dd4c322d29cc00f94e4a7003b52973d4df0bbc628859bfcd4a49d1dd"
+  },
+  "work/C22-duo/duo.cjs": {
+    "octets": 9834,
+    "sha256": "e04a0f5580dd77e560815e879164ab2124010cb88a8174fa527c1956943a7766"
+  },
+  "work/C22-duo/essai-isolation.cjs": {
+    "octets": 1958,
+    "sha256": "a1239bdda971a1756c9fcd1d77f843893f1921691bbc4fa32cef37850503847b"
+  },
+  "work/C22-duo/essai-profils.cjs": {
+    "octets": 5316,
+    "sha256": "3bda9eccc486a62ae41a7d00aec803e3b4a0ad9966ac0e85cfd2b57bfed19c2e"
+  },
+  "work/C22-duo/essai.cjs": {
+    "octets": 4624,
+    "sha256": "fade37935f47addfe59e71821b14c98206c46290319f5452f64fd6d1f95cce87"
+  },
+  "work/C22-duo/hote-local.cjs": {
+    "octets": 3118,
+    "sha256": "58521a1f8bac15863024f5c1a6c2df7165e2e3043f1b3c0bcb692ac08a76f5e3"
+  },
+  "work/C22-duo/liaison.cjs": {
+    "octets": 7329,
+    "sha256": "a98fa6e8eb983608836ca14380d8319361849ac419b11bab72d7549f4126e573"
+  },
+  "work/C22-duo/monde/MONDE.md": {
+    "octets": 4266,
+    "sha256": "6ddbbded910e2fd238daa4bb9d4d24f761115e23202fe518a4e61990595eb615"
+  },
+  "work/C22-duo/monde/Verifier.ps1": {
+    "octets": 1981,
+    "sha256": "cff8056e3775b9d5283fe0f56bacebd65e819e39fbf8652f8f5d54a20bdd0b9b"
+  },
+  "work/C22-duo/monde/essai.cjs": {
+    "octets": 2454,
+    "sha256": "03bb50943ca5aab5806e22cfefc9ab0d9f1ea81df13df4d1b8824b4f3f623065"
+  },
+  "work/C22-duo/monde/garde.cjs": {
+    "octets": 1520,
+    "sha256": "14e74b31eab38fc7062b8d3eccb1912ee7a2dcc9c9147f007bb156afc62c4b64"
+  },
+  "work/C22-duo/monde/garde.rs": {
+    "octets": 11977,
+    "sha256": "1d549b9a46cb51353b1b21d001a5d542b65b42d229717b5efc3ae0f014a12689"
+  },
+  "work/C22-duo/monde/main.rs": {
+    "octets": 2191,
+    "sha256": "6cff6fdc0e548a273ca75927610bb06d85ebad2005d61abe8e37268d00e639e1"
+  },
+  "work/C22-duo/poses/POSES.md": {
+    "octets": 3652,
+    "sha256": "41b424fd1dedebb68c1d765db7827497fffeab56f7396338673bddeb59a9e609"
+  },
+  "work/C22-duo/poses/Verifier.ps1": {
+    "octets": 1462,
+    "sha256": "af4167042c70e791574cc875e18ccd92bf0d0dc183d11c663078218413f4e041"
+  },
+  "work/C22-duo/poses/cm02.rs": {
+    "octets": 2170,
+    "sha256": "95c64672a8fd97427bf4913f94b6ff2808ad275f1f8501c4b122bb3cd5ddebaa"
+  },
+  "work/C22-duo/poses/controle.cjs": {
+    "octets": 2129,
+    "sha256": "6a8ae7be1ffac6d825550e168ca8e34961a135079fbb4c133d73420e09d6492d"
+  },
+  "work/C22-duo/poses/duo_poses.h": {
+    "octets": 1634,
+    "sha256": "f10e84cf2414fd21ea4a16c97ed25b6352de2a519ec3b41262104a4f4bb0fcb7"
+  },
+  "work/C22-duo/poses/ffi.rs": {
+    "octets": 3384,
+    "sha256": "306aac31e35a96ace6dd705bc13fb1ca4123f233ff11b22aeb9d43594a0cb209"
+  },
+  "work/C22-duo/poses/lib.rs": {
+    "octets": 7169,
+    "sha256": "d958f681eb90dfc289afd842e681011fa4745f5a25c80ab1856865d69db5b5ec"
+  },
+  "work/C22-duo/poses/relais.rs": {
+    "octets": 4860,
+    "sha256": "4a533c78dc70eae38af59f57e2023f1fd8b8523f2d5753ac5e1c101d6264b8dd"
+  },
+  "work/C22-duo/poses/tests.rs": {
+    "octets": 7921,
+    "sha256": "391bffa27fe55a5911b6b829e9e32444571fbb4fae7862d03c532b6c6db0fc15"
+  },
+  "work/C22-duo/presence.cjs": {
+    "octets": 3885,
+    "sha256": "fa46b1a2fb08bd2920ea1c0a4d0efed5dd8ec013af997fc97cdaa33f7e6f69d8"
+  },
+  "work/C22-duo/sections/compiler.ps1": {
+    "octets": 725,
+    "sha256": "6457f63aa8c1eb8422d0a61fc781fdf0b9c0594eabac926ed215b13e7f29d8b4"
+  },
+  "work/C22-duo/sections/duo_section.hpp": {
+    "octets": 5373,
+    "sha256": "3e4a1d1e72afbfcc2f44f552bdb74e135b493ee9807a46eb528f39f994ca2a35"
+  },
+  "work/C22-duo/sections/sections.cpp": {
+    "octets": 1624,
+    "sha256": "60f516cf42a2a423bfb10d582f701cd246153f7f3178f8b685e2ad0b03b6f1b7"
+  },
+  "work/C22-duo/snapshots.cjs": {
+    "octets": 1762,
+    "sha256": "123a63de10afbc2f8b429921f8414df0b59f91b33f51753f006f7a2e7e1661d6"
+  },
+  "work/C22-duo/transport/CONTRAT.md": {
+    "octets": 3130,
+    "sha256": "3e57babad639e21481a5c36b75d16bcd8f2668aebe2ba3625e51c05f24ceacdb"
+  },
+  "work/C22-duo/transport/RESULTATS.md": {
+    "octets": 3300,
+    "sha256": "edaee75324cbdf1dab08c21a64b10deacddcb0a7b95beb6def35171f00928699"
+  },
+  "work/C22-duo/transport/duo.cjs": {
+    "octets": 12971,
+    "sha256": "9ffecf1ae1e9343352ebdd4b67b112b5552bc01de4ef2f4c70b1fc82759f84b7"
+  },
+  "work/C22-duo/transport/states.cjs": {
+    "octets": 3052,
+    "sha256": "178581084d6e1ce00323dbe286783f3a211bc8cb8622ba9a84606d1e74e4b45b"
+  },
+  "work/C22-duo/transport/tester.cjs": {
+    "octets": 8478,
+    "sha256": "561b746905a813a0724f601d67059714cb012cba9688346028d6e38f55cb1915"
+  },
+  "work/C22-reprise-19/A2/auxiliary.hpp": {
+    "octets": 4294,
+    "sha256": "9b1cdb297114d5a1c03aadd6b3b97ab3ed989abf50a1d6968831922341e88b1b"
+  },
+  "work/C22-reprise-19/A3/motion.rs": {
+    "octets": 4812,
+    "sha256": "fb1ef967764b71aae1c0d68c5e76871b7ada46ab505539364faaa8fed7ab1963"
+  },
+  "work/C22-reprise-19/A4/reprise.rs": {
+    "octets": 5097,
+    "sha256": "752eab976d3450fc4b1c43ee94a9cbd8b436479fb1a7a955d1b769dbc217194c"
+  },
+  "work/C22-reprise-19/A5/trajet.rs": {
+    "octets": 10526,
+    "sha256": "b113e6ab456408da220a92dccc461c714f8fdc40301ad6c75005343053eed83f"
+  }
+}

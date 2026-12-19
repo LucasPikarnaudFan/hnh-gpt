@@ -8,7 +8,7 @@ using System.Windows.Interop;
 
 namespace Hnh {
  internal sealed partial class DuoWindow {
-  readonly DuoSetup setup;
+  DuoSetup setup;
   bool NeedSetup(){return !DuoSetup.Linked(setup.Root(serie),serie);}
   void SelectDirectory(string folder){
    if(active||string.IsNullOrEmpty(folder))return;

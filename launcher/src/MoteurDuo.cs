@@ -25,14 +25,14 @@ namespace Hnh {
             if(files.Count!=count)throw new InvalidDataException("Inventaire du moteur Duo incomplet.");
             return files;
         }
-        static GZipStream Ouvrir(){
-            return new GZipStream(Assembly.GetExecutingAssembly().GetManifestResourceStream("duo-rc3.gz"),CompressionMode.Decompress);
+        static GZipStream Ouvrir(VersionDuo version){
+            return new GZipStream(Assembly.GetExecutingAssembly().GetManifestResourceStream(version.Prefix+".gz"),CompressionMode.Decompress);
         }
-        internal static void VerifierRessource(){
-            using(var src=Ouvrir())
+        internal static void VerifierRessource(VersionDuo version){
+            using(var src=Ouvrir(version))
             using(var sha=SHA256.Create()){
                 var hash=BitConverter.ToString(sha.ComputeHash(src)).Replace("-","").ToLowerInvariant();
-                if(hash!=Lire("duo-rc3.sha256",179)[Exe])throw new InvalidDataException("Moteur Duo non conforme.");
+                if(hash!=Lire(version.Prefix+".sha256",179)[Exe])throw new InvalidDataException("Moteur Duo non conforme.");
             }
         }
         static void Local(string file){
@@ -74,25 +74,25 @@ namespace Hnh {
             });
             if(count!=list.Count||!Profil(dir,list,alt))throw new InvalidDataException("Le moteur Duo est incomplet ou modifié.");
         }
-        internal static void Preparer(string serie){
+        internal static void Preparer(string serie,VersionDuo version){
             if(LancementVodka.VodkaTourne())throw new InvalidDataException("Ferme la partie avant de préparer Duo.");
-            string target=DuoSetup.CoopBin;
-            Gpt.MakeFolder(DuoSetup.Base);
-            var list=Lire("duo-rc3.sha256",179);
+            string target=version.CoopBin;
+            Gpt.MakeFolder(version.Base);
+            var list=Lire(version.Prefix+".sha256",179);
             var alt=Lire("duo-rc3-hnh.sha256",4);
             if(Directory.Exists(target)){Verifier(target,list,alt);return;}
             var roots=serie=="S"?new[]{Gpt.ProfileS,Gpt.Root}:new[]{Gpt.Root,Gpt.ProfileS};
             var bin=roots.Select(r=>Path.Combine(Gpt.Pack(r),"VODKA")).FirstOrDefault(b=>Profil(b,list,alt));
             if(bin==null)throw new InvalidDataException("Associe une base HNH compatible dans Profils et sauvegardes. Les fichiers graphiques de ta base sont nécessaires au Duo.");
             if(!CoopGpt.Ready)throw new InvalidDataException("Clique sur « Installer la coop » à l’accueil du launcher.");
-            string stage=Path.Combine(DuoSetup.Base,"moteur-"+Guid.NewGuid().ToString("N"));
+            string stage=Path.Combine(version.Base,"moteur-"+Guid.NewGuid().ToString("N"));
             Gpt.MakeFolder(stage);
             try{
                 foreach(var name in list.Keys){
                     string output=Path.Combine(stage,name);
                     Gpt.MakeFolder(Path.GetDirectoryName(output));
                     if(name==Exe){
-                        using(var source=Ouvrir())
+                        using(var source=Ouvrir(version))
                         using(var dest=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None))source.CopyTo(dest);
                         continue;
                     }

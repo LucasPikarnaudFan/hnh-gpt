@@ -47,50 +47,53 @@ $opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/
 $opts+="/resource:$archive,moteur.gz"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
-$duo=Join-Path $PSScriptRoot '..\duo\online\Duo-C22-05'
-$duoList="$r\online-c22.sha256"
-$duoExe=Join-Path $PSScriptRoot '..\duo\target\vodka.exe'
-if($DuoLocal){
-    $duoExe=Join-Path $PSScriptRoot '..\duo\sortie\vodka.exe'
-    $duo=Join-Path $PSScriptRoot '..\duo\sortie\Duo-C22-05'
-    $duoList=Join-Path $PSScriptRoot '..\duo\sortie\online-c22.sha256'
-}
-$duoHash=(Get-FileHash -LiteralPath $duoExe).Hash
-if(!$DuoLocal -and $duoHash -cne $manifest.duoSha256){throw 'Moteur Duo incorrect'}
-$binary=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($duoExe))
-if(!$binary.Contains("VODKA-BUILD-ID:$($manifest.duoBuildId);") -or (!$DuoLocal -and $binary -match '(?i)[a-z]:[\\/]users[\\/]|[a-z]:[\\/][^\\/\x00]+[\\/]GPT-C22-')){
-    throw 'Identifiant ou chemin du moteur Duo invalide'
-}
-$binary=$null
-$duoArchive=Join-Path $Sortie 'duo-rc3.gz'
-$output=[IO.File]::Create($duoArchive)
-try{
-    $gzip=[IO.Compression.GZipStream]::new($output,[IO.Compression.CompressionLevel]::Optimal)
-    try{
-        $inputFile=[IO.File]::OpenRead($duoExe)
-        try{$inputFile.CopyTo($gzip)}finally{$inputFile.Dispose()}
-    }finally{$gzip.Dispose()}
-}finally{$output.Dispose()}
-$duoIndex=Join-Path $Sortie 'duo-rc3.sha256'
-$records=Get-Content -LiteralPath "$r\duo-rc3.sha256"
-if($records.Count -ne 179 -or @($records -match '^[a-f0-9]{64}  vodka\.exe$').Count -ne 1){throw 'Inventaire du moteur Duo invalide'}
-if(!$DuoLocal -and !($records -contains ($duoHash+'  vodka.exe'))){throw 'Empreinte Duo incohérente'}
-$records=$records -replace '^[a-f0-9]{64}  vodka\.exe$', ($duoHash.ToLowerInvariant()+'  vodka.exe')
-[IO.File]::WriteAllLines($duoIndex,[string[]]$records,[Text.Encoding]::ASCII)
-$opts+="/resource:$duoArchive,duo-rc3.gz"
-$opts+="/resource:$duoIndex,duo-rc3.sha256"
 $opts+="/resource:$r\duo-rc3-hnh.sha256,duo-rc3-hnh.sha256"
-$opts+="/resource:$duoList,online-c22.sha256"
-$inventory=Get-Content -LiteralPath $duoList
-if($inventory.Count -ne 21){throw 'Inventaire Duo incomplet'}
-foreach($row in $inventory){
-    if($row -notmatch '^([a-f0-9]{64})  ([a-z0-9_.-]+(/[a-z0-9_.-]+)*)$' -or $row.Contains('..')){throw 'Fichier Duo invalide'}
-    $file=Join-Path $duo $Matches[2]
-    $key=$Matches[2]
-    $digest=$Matches[1]
-    if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Module manquant $key. Voir duo\README.md."}
-    if((Get-FileHash -LiteralPath $file).Hash -ne $digest){throw "Module Duo non conforme : $key"}
-    $opts+="/resource:$file,duo.$key"
+if(($manifest.duos.revision -join ',') -ne '07,06'){throw 'Révisions Duo manquantes'}
+foreach($edition in $manifest.duos){
+    $rev=$edition.revision
+    $duo=Join-Path $PSScriptRoot "..\duo\online\Duo-C22-$rev"
+    $duoList="$r\online-$rev.sha256"
+    $duoExe=Join-Path $PSScriptRoot "..\duo\target\$rev\vodka.exe"
+    if($DuoLocal){
+        $duoExe=Join-Path $PSScriptRoot "..\duo\sortie\$rev\vodka.exe"
+        $duo=Join-Path $PSScriptRoot "..\duo\sortie\$rev\Duo-C22-$rev"
+        $duoList=Join-Path $PSScriptRoot "..\duo\sortie\$rev\online-$rev.sha256"
+    }
+    $duoHash=(Get-FileHash -LiteralPath $duoExe).Hash
+    if(!$DuoLocal -and $duoHash -cne $edition.sha256){throw 'Moteur Duo incorrect'}
+    $binary=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($duoExe))
+    if(!$binary.Contains("VODKA-BUILD-ID:$($edition.buildId);") -or (!$DuoLocal -and $binary -match '(?i)[a-z]:[\\/]users[\\/]|[a-z]:[\\/][^\\/\x00]+[\\/]GPT-C22-')){
+        throw 'Identifiant ou chemin du moteur Duo invalide'
+    }
+    $binary=$null
+    $duoArchive=Join-Path $Sortie "duo-$rev.gz"
+    $output=[IO.File]::Create($duoArchive)
+    try{
+        $gzip=[IO.Compression.GZipStream]::new($output,[IO.Compression.CompressionLevel]::Optimal)
+        try{
+            $inputFile=[IO.File]::OpenRead($duoExe)
+            try{$inputFile.CopyTo($gzip)}finally{$inputFile.Dispose()}
+        }finally{$gzip.Dispose()}
+    }finally{$output.Dispose()}
+    $duoIndex=Join-Path $Sortie "duo-$rev.sha256"
+    $records=Get-Content -LiteralPath "$r\duo-rc3.sha256"
+    if($records.Count -ne 178){throw 'Inventaire du moteur Duo invalide'}
+    $records+=($duoHash.ToLowerInvariant()+'  vodka.exe')
+    [IO.File]::WriteAllLines($duoIndex,[string[]]$records,[Text.Encoding]::ASCII)
+    $opts+="/resource:$duoArchive,duo-$rev.gz"
+    $opts+="/resource:$duoIndex,duo-$rev.sha256"
+    $opts+="/resource:$duoList,online-$rev.sha256"
+    $inventory=Get-Content -LiteralPath $duoList
+    if($inventory.Count -ne 21){throw 'Inventaire Duo incomplet'}
+    foreach($row in $inventory){
+        if($row -notmatch '^([a-f0-9]{64})  ([a-z0-9_.-]+(/[a-z0-9_.-]+)*)$' -or $row.Contains('..')){throw 'Fichier Duo invalide'}
+        $file=Join-Path $duo $Matches[2]
+        $key=$Matches[2]
+        $digest=$Matches[1]
+        if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Module manquant $key. Voir duo\README.md."}
+        if((Get-FileHash -LiteralPath $file).Hash -ne $digest){throw "Module Duo non conforme : $key"}
+        $opts+="/resource:$file,duo-$rev.$key"
+    }
 }
 if($TestSource){$opts+=@('/target:exe','/main:Hnh.Smoke',"/out:$Sortie\test.exe",$TestSource)}
 else{$opts+=@('/target:winexe',"/out:$Sortie\HNH GPT Launcher.exe")}

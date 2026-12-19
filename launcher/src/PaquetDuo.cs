@@ -10,27 +10,27 @@ using System.Threading.Tasks;
 
 namespace Hnh {
     static class PaquetDuo {
-        internal static string Preparer() {
-            string parent=Path.Combine(DuoSetup.Base,"online"),target=Path.Combine(parent,DuoFiles.Package);
+        internal static string Preparer(VersionDuo version) {
+            string parent=Path.Combine(version.Base,"online"),target=Path.Combine(parent,DuoFiles.Package);
             Gpt.MakeFolder(parent);
             if(!Directory.Exists(target)) {
                 if(LancementVodka.VodkaTourne())throw new IOException("Ferme la partie avant de préparer Online.");
                 string stage=Path.Combine(parent,"duo-"+Guid.NewGuid().ToString("N"));
                 Gpt.MakeFolder(stage);
-                foreach(var name in DuoFiles.Inventory().Keys){
+                foreach(var name in DuoFiles.Inventory(version).Keys){
                     string output=Path.Combine(stage,name);
                     Gpt.MakeFolder(Path.GetDirectoryName(output));
-                    using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("duo."+name)){
+                    using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(version.Prefix+"."+name)){
                         if(source==null)throw new InvalidDataException("Ressource Duo absente. "+name);
                         using(var dest=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None))source.CopyTo(dest);
                     }
                 }
-                DuoFiles.Verify(stage,true);
+                DuoFiles.Verify(stage,true,version);
                 if(LancementVodka.VodkaTourne())throw new IOException("Partie en cours.");
                 Directory.Move(stage,target);
             }
             // Ne jamais remplacer les fichiers d’un salon existant ou ses sessions.
-            DuoFiles.Verify(target,true);
+            DuoFiles.Verify(target,true,version);
             return target;
         }
     }

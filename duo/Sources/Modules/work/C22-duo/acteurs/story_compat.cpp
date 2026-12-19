@@ -326,5 +326,7 @@ extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* api) {
     shvi::api() = api;
     hnh_duo::mission_keyboard(api);
     hnh_duo::voiture_keyboard(api);
+    hnh_duo::histoire_keyboard(api);
+    hnh_duo::ennemi_keyboard(api);
     return api->script_register(SHVI_THIS_MODULE, run, nullptr);
 }

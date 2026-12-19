@@ -16,8 +16,8 @@ __declspec(dllimport) unsigned long __stdcall GetLastError();
 }
 #endif
 namespace c22::duo {
-using World=std::array<std::uint8_t,116>;
-using Wide=std::array<std::uint8_t,168>;
+using World=std::array<std::uint8_t,228>;
+using Wide=std::array<std::uint8_t,280>;
 static_assert(sizeof(Wide)==sizeof(Bytes)+sizeof(World));
 inline std::optional<Record> extract(const Config& cfg,const Wide& block,Session actor,Tick now){
     Bytes b{};
@@ -32,7 +32,7 @@ class Mailbox {
 public:
     explicit Mailbox(const Config& cfg,bool owner) {
         if(!cfg.instance||cfg.local>1)return;
-        auto name=std::wstring(L"Local\\HNH.C22.v5.")+std::to_wstring(cfg.instance)+L"."+std::to_wstring(cfg.local);
+        auto name=std::wstring(L"Local\\HNH.C22.v6.")+std::to_wstring(cfg.instance)+L"."+std::to_wstring(cfg.local);
         const auto mutex=name+L".gate";
         if(owner){
             gate=CreateMutexW(nullptr,0,mutex.c_str());
@@ -108,7 +108,7 @@ public:
         Wide payload{};
         std::memcpy(payload.data(),sent.data(),sent.size());
         std::memcpy(payload.data()+sent.size(),world.data(),world.size());
-        if(box.transmit(false,&payload,nullptr))next=now+33;
+        if(box.transmit(false,&payload,nullptr))next=now+15; // latest local sample only, network still limited to 30 Hz
     }
     std::optional<Pose> poll(const std::optional<Local>& local,Tick now,const World& world={}){
         const auto p=receive(local,now);

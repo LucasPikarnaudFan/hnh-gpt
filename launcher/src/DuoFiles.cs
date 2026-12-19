@@ -18,9 +18,9 @@ namespace Hnh {
   static string Hash(string file){
    using(var fs=File.OpenRead(file))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-","").ToLowerInvariant();
   }
-  internal static Dictionary<string,string> Inventory(){
+  internal static Dictionary<string,string> Inventory(VersionDuo version){
    var files=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("online-c22.sha256"))
+   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(version.Inventory))
    using(var input=new StreamReader(stream,Encoding.UTF8)){
     string line;
     while((line=input.ReadLine())!=null){
@@ -42,27 +42,27 @@ namespace Hnh {
     Plain(p);if(!files.ContainsKey(prefix+Path.GetFileName(p)))throw new IOException("Fichier Online non prévu.");
    }
   }
-  internal static int Verify(string dir,bool game){
+  internal static int Verify(string dir,bool game,VersionDuo version){
    Plain(Path.GetDirectoryName(dir));Plain(dir);
-   var files=Inventory();int count=0;
+   var files=Inventory(version);int count=0;
    foreach(var kv in files){
     if(kv.Key==Plugin&&!game)continue;
     string file=dir;
     foreach(var part in kv.Key.Split('/')){
      file=Path.Combine(file,part);
-     if(!File.Exists(file)&&!Directory.Exists(file))throw new InvalidDataException("Fichier Duo manquant • "+kv.Key+". Restaure le paquet C22-05.");
+     if(!File.Exists(file)&&!Directory.Exists(file))throw new InvalidDataException("Fichier Duo manquant • "+kv.Key+". Vérifie Duo "+version.Numero+".");
      Plain(file);
     }
-    if(Hash(file)!=kv.Value)throw new InvalidDataException("Fichier Duo incompatible • "+kv.Key+". Restaure le paquet C22-05.");
+    if(Hash(file)!=kv.Value)throw new InvalidDataException("Fichier Duo incompatible • "+kv.Key+". Vérifie Duo "+version.Numero+".");
     ++count;
    }
    Tree(dir,"",files);return count;
   }
-  internal static string Check(string dir,bool game,string root,string serie="X"){
+  internal static string Check(string dir,bool game,string root,string serie,VersionDuo version){
    try{
-    if(!Directory.Exists(dir))return "Paquet Online C22-05 absent. Rouvre le launcher hors partie.";
+    if(!Directory.Exists(dir))return "Paquet Online "+version.Numero+" absent. Rouvre le launcher hors partie.";
     if(game&&!File.Exists(Path.Combine(dir,Plugin)))return "Le module de jeu Duo est absent. Le diagnostic reste disponible. Vérifie ton installation HNH GPT.";
-    Verify(dir,game);
+    Verify(dir,game,version);
     string why=DuoWindow.Runtime(Node);if(why!=null)return why;
     if(game&&!CoopGpt.Ready)return "Clique sur « Installer la coop » à l’accueil du launcher. Le diagnostic reste disponible.";
     if(serie!="X"&&serie!="S")return "Choisis une console pour ce poste.";

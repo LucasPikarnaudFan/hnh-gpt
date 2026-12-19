@@ -40,17 +40,33 @@ namespace Hnh {
   }
   // Exécuté par Test-CoopAuto dans le dossier neuf créé pour le clic.
   internal static void Test(Assembly asm,string lab,string bin){
+   Application.Current.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+   foreach(string rev in new[]{"07","06"}) TestVersion(asm,lab,bin,rev);
+  }
+  static void Choose(Window w,string num){
+   var header=(Grid)((Border)Val(w,"choice")).Child;
+   var button=header.Children.OfType<Button>().Single(b=>b.Content.ToString().Contains(num));
+   Assert(button.IsEnabled,"sélecteur de version");
+   button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   Assert(w.Title.Contains(num),"titre de version");
+  }
+  static void TestVersion(Assembly asm,string lab,string bin,string rev){
    var g=asm.GetType("Hnh.Gpt",true);
    var view=asm.GetType("Hnh.VuePrincipale",true);
    var stat=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
    Assert((string)g.GetField("Root",stat).GetValue(null)==lab,"test hors profil personnel");
-   string kit=Path.Combine(lab,"Duo-05");
+   string kit=Path.Combine(lab,"Duo-"+rev);
    string dir=Path.Combine(kit,"online","Duo-C22-05");
    string engine=Path.Combine(kit,"Moteur-HNH");
-   Func<Window> open=()=>(Window)view.GetMethod("FenetreDuo",stat).Invoke(null,new object[]{dir});
+   Func<Window> open=()=>(Window)view.GetMethod("FenetreDuo",stat).Invoke(null,null);
    var host=open();
    var other=open();
-   string title=Directory.CreateDirectory(Path.Combine(lab,"temoin")).FullName;
+   Assert(host.Title.Contains("1.9.40")&&other.Title.Contains("1.9.40"),"version par défaut");
+   if(rev=="06"){Choose(host,"1.9.39.1");Choose(other,"1.9.39.1");}
+   Assert((string)Val(host,"dir")==dir&&(string)Val(other,"dir")==dir,"mauvais dossier de version");
+   Console.WriteLine("Contrôle Duo "+rev);
+   var version=Val(host,"version");
+   string title=Directory.CreateDirectory(Path.Combine(lab,"temoin-"+rev)).FullName;
    try{
     Run(other,"SelectDirectory",title);
     Assert(Note(other).Contains("1.0.2.1"),"refus du dossier vide");
@@ -66,7 +82,7 @@ namespace Hnh {
     Run(host,"SelectDirectory",title);
     Assert(Note(host).Contains("mémorisé"),"association X");
     string folder=Directory.CreateDirectory(Path.Combine(lab,"outil","hnh-vodka","VODKA","shader-replace")).FullName;
-    using(var reader=new StreamReader(asm.GetManifestResourceStream("duo-rc3.sha256"))){
+    if(rev=="07")using(var reader=new StreamReader(asm.GetManifestResourceStream("duo-07.sha256"))){
      string row;
      while((row=reader.ReadLine())!=null){
       string name=row.Substring(66);
@@ -89,6 +105,7 @@ namespace Hnh {
      Until(()=>!Active(host)&&!(bool)Val(host,"preparing"),"contrôle des shaders");
      Assert(!Directory.Exists(engine)&&Note(host).Contains("base HNH compatible"),"shader non conforme accepté");
     }finally{File.WriteAllBytes(shader,valid);}
+    Assert(!(bool)Val(host,"closed"),"fenêtre fermée prématurément");
     Click(host,"Vérifier les fichiers");
     Until(()=>!Active(host)&&!(bool)Val(host,"preparing"),"contrôle",45);
     Assert((bool)Val(host,"ok")&&Directory.GetFiles(engine,"*",SearchOption.AllDirectories).Length==179,"179 composants Duo "+Note(host));
@@ -104,13 +121,22 @@ namespace Hnh {
     Run(host,"Help");
     Click(host,"Retour au salon");
     Assert(Find(host,"Créer l’invitation Internet").IsEnabled&&Find(other,"Coller l’invitation").IsEnabled,"navigation");
-    Run(other,"Start","apercu","",null,"HNH5.invalid");
+    var field=((StackPanel)Val(other,"body")).Children.OfType<PasswordBox>().Single();
+    field.Password=rev=="07"?"HNH7.abcdefghi":"HNH9.abcdefghi";
+    Click(other,"Vérifier le code saisi");
+    Assert(!Active(other)&&Note(other).Contains(rev=="07"?"1.9.39.1":"1.9.40"),"mauvaise invitation");
+    Run(other,"Start","apercu","",null,rev=="07"?"HNH9.invalid":"HNH7.invalid");
     Until(()=>!Active(other),"refus");
     Assert(!(bool)Val(other,"ok")&&Val(other,"preview")==null,"invalide");
     Run(host,"Start","hote","diagnostic","127.0.0.1",null);
     Until(()=>Val(host,"invitation")!=null,"invitation");
     Assert(Find(host,"Copier l’invitation").IsEnabled,"copier");
-    Run(other,"Start","apercu","",null,Val(host,"invitation"));
+    Assert(!((Border)Val(host,"choice")).IsEnabled,"sélecteur actif pendant une connexion");
+    Assert(((string)Val(host,"invitation")).StartsWith(rev=="07"?"HNH9.":"HNH7."),"protocole");
+    Run(other,"Home",1);
+    field=((StackPanel)Val(other,"body")).Children.OfType<PasswordBox>().Single();
+    field.Password=(string)Val(host,"invitation");
+    Click(other,"Vérifier le code saisi");
     Until(()=>!Active(other),"aperçu");
     Assert((string)Val(other,"preview")=="diagnostic","mode");
     Assert((bool)Val(other,"previewInternet")==false,"transport");
@@ -131,11 +157,11 @@ namespace Hnh {
     string mod=Path.Combine(engine,"runtime","shvi","coop.ini");
     byte[] original=File.ReadAllBytes(mod);File.AppendAllText(mod,"test");
     bool refused=false;
-    try{moteur.GetMethod("Preparer",stat).Invoke(null,new object[]{"S"});}
+    try{moteur.GetMethod("Preparer",stat).Invoke(null,new object[]{"S",version});}
     catch(TargetInvocationException ex) when(ex.InnerException is InvalidDataException){refused=true;}
     finally{File.WriteAllBytes(mod,original);}
     Assert(refused,"coop altérée acceptée");
-    moteur.GetMethod("Preparer",stat).Invoke(null,new object[]{"S"});
+    moteur.GetMethod("Preparer",stat).Invoke(null,new object[]{"S",version});
     Console.WriteLine("OK vérification du moteur existant et refus après altération.");
    }finally{
     foreach(var window in new[]{host,other})if(Active(window))Run(window,"Cancel");

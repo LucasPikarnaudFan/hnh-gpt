@@ -4,14 +4,29 @@ using System.IO;
 using System.Text;
 using System.Linq;
 namespace Hnh {
+ // Les deux moteurs utilisent le même nom interne de répertoire.
+ // Les chemins parents et inventaires restent propres à chaque protocole.
+ internal sealed class VersionDuo {
+  internal static readonly VersionDuo Actuelle=new VersionDuo("07","1.9.40",@"\AHNH(?:9|10)\.[A-Za-z0-9._-]+\z");
+  internal static readonly VersionDuo Compatible=new VersionDuo("06","1.9.39.1",@"\AHNH[78]\.[A-Za-z0-9._-]+\z");
+  internal readonly string Revision,Numero,Code;
+  VersionDuo(string revision,string numero,string code){Revision=revision;Numero=numero;Code=code;}
+  internal string Base{get{return Path.Combine(Gpt.Root,"Duo-"+Revision);}}
+  internal string CoopBin{get{return Path.Combine(Base,DuoSetup.Mod);}}
+  internal string Home{get{return Path.Combine(Base,"profils");}}
+  internal string Prefix{get{return "duo-"+Revision;}}
+  internal string Inventory{get{return "online-"+Revision+".sha256";}}
+ }
  internal sealed class DuoSetup {
   internal const string Mod="Moteur-HNH", Bin="game_scarlett_master.exe";
-  internal static string Base{get{return Path.Combine(Gpt.Root,"Duo-05");}}
-  internal static string CoopBin{get{return Path.Combine(Base,Mod);}}
-  internal static string DefaultHome{get{return Path.Combine(Base,"profils");}}
   internal readonly string Home;
   internal DuoSetup(string home){Home=home;}
-  internal string Root(string serie){Profile(Home,serie);return !File.Exists(Marker(Home,serie)) && Linked(Gpt.Root,serie) ? Gpt.Root : Home;}
+  internal string Root(string serie){
+   if(File.Exists(Marker(Home,serie)))return Home;
+   var previous=Path.Combine(Gpt.Root,"Duo-05","profils");
+   if(Linked(previous,serie))return previous;
+   return Linked(Gpt.Root,serie)?Gpt.Root:Home;
+  }
   static void Plain(string p){
    if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Dossier ou fichier redirigé.");
   }
