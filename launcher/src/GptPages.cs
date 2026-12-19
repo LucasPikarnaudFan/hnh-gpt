@@ -11,31 +11,96 @@ using System.Windows.Controls;
 namespace Hnh {
     sealed partial class VuePrincipale {
         string majEtat="La recherche automatique se fait à l’ouverture du launcher.";
-        bool recherche;
-        async Task MajGpt() {
-            if(recherche || E.JeuLance) return;
+        bool recherche, demandeMaj;
+        GptUpdate.Attempt suiviMaj;
+        ProgressBar barreMaj;
+        TextBlock detailMaj;
+
+        void AfficherAvancementMaj() {
+            if(Page!=1 || barreMaj==null || suiviMaj==null)return;
+            long total=Interlocked.Read(ref suiviMaj.Total), recu=Interlocked.Read(ref suiviMaj.Received);
+            bool fini=suiviMaj.ReadyId!=null || suiviMaj.CurrentVersion;
+            double part=fini?1.0:total>0?Math.Min(1.0,recu/(double)total):0;
+            bool inconnu=!fini && total<=0;
+            // Le thème personnalisé n'anime que les transferts de taille connue.
+            barreMaj.Style=inconnu?null:(Style)Ui.Theme[typeof(ProgressBar)];
+            barreMaj.IsIndeterminate=inconnu;
+            barreMaj.Value=part*100;
+            string volume=total>0?Texte.Taille(recu)+" sur "+Texte.Taille(total):recu>0?Texte.Taille(recu):"";
+            detailMaj.Text=suiviMaj.Stage+(inconnu?"":"   ·   "+Math.Floor(part*100)+" %")+
+                (volume.Length>0?"   ·   "+volume:"");
+        }
+
+        async Task MajGpt(bool manuel=false) {
+            if(E.JeuLance || (manuel && VerrouVersion))return;
+            if(manuel) {
+                demandeMaj=true;
+                Dire("");
+                // Adopter la recherche automatique en cours sans lancer un deuxième transfert.
+                if(recherche) { Rafraichir(); return; }
+            }
+            if(recherche)return;
             recherche=true;
+            suiviMaj=new GptUpdate.Attempt();
+            var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(100) };
+            timer.Tick+=(s,e)=>AfficherAvancementMaj();
             try {
-                majEtat="Recherche sur GitHub…"; if(Page==1)Rafraichir();
-                majEtat=await Task.Run(()=>GptUpdate.Check(Gpt.Root,true));
+                if(Page==1)Rafraichir();
+                timer.Start();
+                majEtat=await Task.Run(()=>GptUpdate.CheckCore(Gpt.Root,true,suiviMaj));
                 Journal.Info(majEtat);
-            } catch(Exception e){ majEtat="Recherche indisponible. La version installée reste utilisable."; Journal.Erreur(majEtat,e); }
-            finally { recherche=false;if(Page==1)Rafraichir(); }
+                if(!demandeMaj)return;
+                if(suiviMaj.ReadyId==null) {
+                    if(suiviMaj.CurrentVersion) {
+                        suiviMaj.Stage="Vérification terminée";
+                        AfficherAvancementMaj();
+                        await Task.Delay(500);
+                    }
+                    Dire(majEtat,suiviMaj.CurrentVersion?"Bon":"Alerte");
+                    return;
+                }
+                suiviMaj.Stage="Mise à jour vérifiée. Redémarrage…";
+                AfficherAvancementMaj();
+                await Task.Delay(800);
+                if(Fenetre==null || !Fenetre.IsVisible || !Fenetre.IsEnabled || VerrouVersion ||
+                   QuestionOuverte || (E.Partage!=null && E.Partage.EnvoieQuelqueChose) ||
+                   !GptUpdate.RequestRestart(suiviMaj)) {
+                    majEtat="Redémarrage différé. Réessaie hors partie, une fois les opérations terminées.";
+                    Dire(majEtat,"Alerte");
+                    return;
+                }
+                Fenetre.Close();
+            } catch(Exception e) {
+                majEtat="Impossible de terminer la mise à jour. Réessaie hors partie.";
+                Journal.Erreur(majEtat,e);
+                if(demandeMaj)Dire(majEtat,"Alerte");
+            } finally {
+                timer.Stop();
+                recherche=demandeMaj=false;
+                if(Page==1)Rafraichir();
+            }
         }
         FrameworkElement PageGptUpdate() {
-            bool idle=!E.Occupe&&!recherche&&!LancementVodka.VodkaTourne();
+            bool libre=!VerrouVersion;
+            barreMaj=new ProgressBar { Minimum=0, Maximum=100, Height=12, Margin=new Thickness(0,6,0,9),
+                Foreground=Ui.B("Neon"), Background=Ui.B("Creux") };
+            System.Windows.Automation.AutomationProperties.SetName(barreMaj,"Progression de la mise à jour");
+            detailMaj=Ui.Txt("",14.5,"Cyan",true);
+            if(recherche)AfficherAvancementMaj();
             return Ui.Pile(Ui.Titre("Mises à jour"),
                 Ui.Carte(Ui.Section("HNH GPT Launcher   /   "+Appli.VersionTexte),
-                Ui.Puce("Doux",majEtat),
-                Ui.Note("Le launcher et le moteur se mettent à jour ensemble. Ferme le launcher hors partie puis rouvre-le pour utiliser la nouvelle version."),
-                Ui.Rangee(Ui.Bouton("Mettre à jour",()=>Agir(()=>MajGpt()),"Principal",idle),
+                recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
+                Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
+                    "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
+                    "« Mettre à jour » vérifie le launcher et le moteur, puis redémarre le launcher si une mise à jour est prête."),
+                Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
                 Ui.Carte(Ui.Section("Retour à la version précédente"),
                 Ui.Note("Le retour restaure la version précédente et son moteur associé. Tes parties et réglages restent en place."),
                 Ui.Rangee(Ui.Bouton("Restaurer la version précédente",()=>{
                     if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
                     else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
-                },null,idle&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
+                },null,libre&&!recherche&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
                 Ui.Carte(Ui.Section("Moteur HNH GPT   /   "+PaquetPublic.Moteur),Ui.Note(Gpt.EngineStatus),
                 Ui.Champ("Canal","GitHub public   /   stable"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
         }

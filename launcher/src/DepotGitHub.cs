@@ -115,16 +115,18 @@ namespace Hnh
         }
 
         // Le corps entier, au plus « max » octets (au-delà : refusé sans tout lire).
-        public byte[] Lire(long max)
+        public byte[] Lire(long max, Action<long,long> progression = null)
         {
             if (Longueur > max) throw new InvalidDataException("réponse trop grande (" + Texte.Taille(Longueur) + ", au plus " + Texte.Taille(max) + ")");
             var m = new MemoryStream();
             byte[] t = new byte[81920];
             int n;
+            progression?.Invoke(0, Longueur);
             while ((n = Flux.Read(t, 0, t.Length)) > 0)
             {
                 if (m.Length + n > max) throw new InvalidDataException("réponse trop grande (plus de " + Texte.Taille(max) + ")");
                 m.Write(t, 0, n);
+                progression?.Invoke(m.Length, Longueur);
             }
             return m.ToArray();
         }

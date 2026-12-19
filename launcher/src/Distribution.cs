@@ -64,8 +64,8 @@ namespace Hnh {
 
     static partial class GptUpdate {
         // Téléchargement anonyme. Chaque redirection passe aussi par le contrôle HTTPS de Http.
-        static byte[] PublicAsset(string path, int max) {
-            return LireGithub(new Uri(Gpt.Repo+"/releases/"+path),max);
+        static byte[] PublicAsset(string path, int max, Action<long,long> progress=null) {
+            return LireGithub(new Uri(Gpt.Repo+"/releases/"+path),max,progress);
         }
         internal static ReponseHttp OuvrirGithub(Uri start,CancellationToken arret) {
             return Http.Suivre(start,new DemandeHttp(),arret,u=>{
@@ -74,11 +74,11 @@ namespace Hnh {
                     throw new InvalidDataException("Adresse de téléchargement refusée.");
             });
         }
-        static byte[] LireGithub(Uri start,int max) {
+        static byte[] LireGithub(Uri start,int max,Action<long,long> progress) {
             using(var timer=new CancellationTokenSource(TimeSpan.FromSeconds(max<1024?25:180)))
             using(var r=OuvrirGithub(start,timer.Token)){
                 if(r.Statut!=200)throw new IOException("GitHub indisponible ("+r.Statut+").");
-                var data=r.Lire(max);
+                var data=r.Lire(max,progress);
                 if(data.Length==0 || (r.Longueur>=0 && data.Length!=r.Longueur))throw new InvalidDataException();
                 return data;
             }
@@ -87,12 +87,19 @@ namespace Hnh {
             return Encoding.ASCII.GetString(PublicAsset("latest/download/version.txt",64)).TrimEnd('\r','\n');
         }
         static void Download(string dir, string tag, bool signatureOnly) {
+            DownloadPackage(dir,tag,signatureOnly,null);
+        }
+        static void DownloadPackage(string dir,string tag,bool signatureOnly,Attempt attempt) {
             if(ParseTag(tag)==null)throw new InvalidDataException();
             string path="download/"+tag+"/"+Asset;
             var sig=PublicAsset(path+".sig",512);
             if(sig.Length!=384)throw new InvalidDataException();
             Create(Path.Combine(dir,Asset+".sig"),sig);
-            if(!signatureOnly) Create(Path.Combine(dir,Asset),PublicAsset(path,256*1024*1024));
+            if(!signatureOnly) {
+                if(attempt!=null)attempt.Stage="Téléchargement de "+tag;
+                var data=PublicAsset(path,256*1024*1024,attempt==null?null:new Action<long,long>(attempt.Transferred));
+                Create(Path.Combine(dir,Asset),data);
+            }
         }
         static void Create(string file,byte[] bytes) {
             using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {

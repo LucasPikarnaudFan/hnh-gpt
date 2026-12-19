@@ -16,7 +16,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Installez le launcher **1.10.6 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Installez le launcher **1.10.7 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -61,7 +61,11 @@ Le nouveau profil démarre en mode **Fluidité**. La Series X demande une sortie
 
 ## Mises à jour
 
-À l’ouverture hors partie, le launcher vérifie la dernière version stable. Pour relancer la vérification, clique sur **Mises à jour → Mettre à jour**. Attends le message de confirmation, ferme le launcher hors partie puis rouvre-le. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
+**Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
+
+**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Si tu es déjà à jour, la fenêtre reste ouverte et affiche une confirmation.
+
+À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

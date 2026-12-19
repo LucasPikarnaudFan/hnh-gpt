@@ -23,9 +23,16 @@ $stub=@'
 static bool Playing() { return File.Exists(Path.Combine(Root, "game")); }
 static string LatestTag(){ return File.ReadAllText(Path.Combine(Path.GetDirectoryName(Root),"hors-ligne","tag")); }
 static void Download(string cwd,string tag,bool signatureOnly) {
+    DownloadPackage(cwd,tag,signatureOnly,null);
+}
+static void DownloadPackage(string cwd,string tag,bool signatureOnly,Attempt attempt) {
     string remote=Path.Combine(Path.GetDirectoryName(Root),"hors-ligne");
     if(tag!="v1.7.3")throw new IOException();
-    if(!signatureOnly) File.Copy(Path.Combine(remote,Asset),Path.Combine(cwd,Asset));
+    if(!signatureOnly) {
+        File.Copy(Path.Combine(remote,Asset),Path.Combine(cwd,Asset));
+        long length=new FileInfo(Path.Combine(cwd,Asset)).Length;
+        attempt.Transferred(length,length);
+    }
     File.Copy(Path.Combine(remote,Asset+".sig"),Path.Combine(cwd,Asset+".sig"));
 }
 '@
@@ -36,8 +43,31 @@ class Simulation {
    public static void Main(string[] args) {
        if (Hnh.GptUpdate.RunHelper(args)) return;
        string root=AppDomain.CurrentDomain.BaseDirectory;
+       if(args.Length==0){
+           File.AppendAllText(Path.Combine(root,"relaunch"),typeof(Simulation).Assembly.GetName().Version+"\n");
+           return;
+       }
        string result;
        switch(args[0]){
+       case "manual":
+       case "tamper":
+       case "busy":
+           var run=new Hnh.GptUpdate.Attempt();
+           result=Hnh.GptUpdate.CheckCore(root,true,run);
+           if(run.Total<=0 || run.Received!=run.Total || run.ReadyId==null) {result="transfer failed";break;}
+           if(args[0]=="manual"){
+               var prepared=new Hnh.GptUpdate.Attempt();
+               Hnh.GptUpdate.CheckCore(root,true,prepared);
+               if(prepared.ReadyId!=run.ReadyId || prepared.Received!=0) {result="duplicate";break;}
+               run=prepared;
+           }
+           string game=Path.Combine(root,"game");
+           if(args[0]=="busy")File.WriteAllText(game,"test");
+           bool armed=Hnh.GptUpdate.RequestRestart(run);
+           if(args[0]=="busy")File.Delete(game);
+           if(armed!=(args[0]!="busy")){result="restart request failed";break;}
+           result+=" / restart "+armed;
+           break;
        case "rollback": result=Hnh.GptUpdate.Rollback(root).ToString();break;
        case "bad-root": result=Hnh.GptUpdate.Check(System.IO.Path.GetDirectoryName(root)+"-autre",true);break;
        case "version": result=Hnh.GptUpdate.Verified(typeof(Simulation).Assembly.Location, typeof(Simulation).Assembly.Location+".sig").ToString();break;
@@ -99,11 +129,31 @@ Test-Action check 'non valide'
 Test-Action check 'non valide'
 [IO.File]::WriteAllBytes($candidate,$bytes)
 [IO.File]::WriteAllBytes(($candidate+'.sig'),$sig)
-Test-Action tamper 'Installation'
+$restart=Join-Path $root 'relaunch'
+Test-Action tamper 'restart True'
 Start-Sleep -Milliseconds 1000
 Test-Action version '1.7.2.0'
+if(Test-Path -LiteralPath $restart){throw 'Relance apres alteration'}
+Test-Action busy 'restart False'
+Wait-Change 3
+Start-Sleep -Milliseconds 400
+if(Test-Path -LiteralPath $restart){throw 'Relance sans demande valide'}
+Test-Action rollback 'True'
+Wait-Change 2
+$ignore=Join-Path $root '.hnh-gpt-update\ignore.txt'
+[IO.File]::WriteAllText($ignore,'')
 Test-Action check 'Installation'
 Wait-Change 3
+Start-Sleep -Milliseconds 400
+if(Test-Path -LiteralPath $restart){throw 'Relance automatique non demandee'}
+Test-Action rollback 'True'
+Wait-Change 2
+[IO.File]::WriteAllText($ignore,'')
+Test-Action manual 'restart True'
+Wait-Change 3
+for($i=0;$i -lt 100 -and !(Test-Path -LiteralPath $restart);$i++){Start-Sleep -Milliseconds 100}
+if([IO.File]::ReadAllText($restart).Trim() -ne '1.7.3.0'){throw 'Relance de la nouvelle version absente'}
+Write-Output 'Relance unique de la nouvelle version signee OK'
 Test-Action version '1.7.3.0'
 $game=Join-Path $root 'game'
 [IO.File]::WriteAllText($game,'test')
@@ -114,4 +164,5 @@ Wait-Change 2
 Test-Action version '1.7.2.0'
 Test-Action check 'après ton retour'
 Test-Action rollback 'False'
+if([IO.File]::ReadAllLines($restart).Count -ne 1){throw 'Relance en double'}
 "OK $script:n tests. Simulation dans $lab"

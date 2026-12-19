@@ -20,6 +20,7 @@ namespace Hnh
         const string Work = ".hnh-gpt-update";
         const string Before = "avant.exe";
         const string Marker = "attente.txt";
+        const string Restart = "relance.txt";
         const string Last = "precedent.txt";
         const string Skip = "ignore.txt";
         static readonly Version Minimum = new Version(1, 7, 2, 0);
@@ -31,6 +32,21 @@ namespace Hnh
         static Version Current { get { return Self.GetName().Version; } }
         static bool rollbackRequested;
         static string scheduled;
+        static Process scheduledHelper;
+
+        // Le fil HTTP compte les octets. L'interface lit ces compteurs à son rythme.
+        internal sealed class Attempt
+        {
+            internal volatile string Stage = "Recherche sur GitHub…";
+            internal long Received, Total = -1;
+            internal bool CurrentVersion;
+            internal string ReadyId;
+            internal void Transferred(long bytes, long length)
+            {
+                Interlocked.Exchange(ref Total, length);
+                Interlocked.Exchange(ref Received, bytes);
+            }
+        }
 
         static bool Same(string a, string b)
         {
@@ -150,7 +166,7 @@ namespace Hnh
         {
             Mutex session;
             if(Mutex.TryOpenExisting("HNH-GPT-session",out session)) {session.Dispose();return true;}
-            foreach (string name in new[] { "vodka", "larp", "larp-coop", "victory", "game_scarlett_master" })
+            foreach (string name in new[] { "vodka", "larp", "larp-coop", "victory", "game_scarlett_master", "SessionDuo" })
             {
                 Process[] ps = Process.GetProcessesByName(name);
                 foreach (var p in ps) p.Dispose();
@@ -206,8 +222,11 @@ namespace Hnh
                     Write(Marker, id);
                     string args = Switch + " " + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture)
                         + " " + id + " " + Tag(version) + " " + (rollback ? "retour" : "maj");
-                    using (Process.Start(new ProcessStartInfo(helper, args)
-                        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir })) { }
+                    var process = Process.Start(new ProcessStartInfo(helper, args)
+                        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir });
+                    if (process == null) throw new IOException();
+                    scheduledHelper?.Dispose();
+                    scheduledHelper = process;
                     scheduled=id;
                     if (rollback) rollbackRequested = true;
                 }
@@ -217,6 +236,11 @@ namespace Hnh
 
         public static string Check(string root, bool install)
         {
+            return CheckCore(root,install,new Attempt());
+        }
+
+        internal static string CheckCore(string root, bool install, Attempt attempt)
+        {
             try
             {
                 if (!Launcher(root)) return "Mise à jour inactive hors du dossier HNH GPT.";
@@ -224,26 +248,46 @@ namespace Hnh
                 string tag = LatestTag();
                 Version next = ParseTag(tag);
                 if (next == null) return "Version GitHub non reconnue. Installation inchangée.";
+                attempt.CurrentVersion = next <= Current;
                 if (next < Current) return "Le launcher local " + Tag(Current) + " est à jour. La version stable sur GitHub est " + tag + ".";
                 if (next == Current) return "HNH GPT Launcher " + Tag(Current) + " est à jour.";
                 if (Read(Skip) == tag) return "Version " + tag + " ignorée après ton retour en arrière.";
                 if (!install) return "Mise à jour disponible " + tag + ".";
                 string pending=Read(Marker);
-                if(ValidId(pending) && scheduled==pending) {
+                if(ValidId(pending) && scheduled==pending && scheduledHelper!=null && !scheduledHelper.HasExited) {
+                    attempt.Stage="Vérification de la mise à jour téléchargée…";
                     string staged=Path.Combine(Job(pending),Asset);
-                    if(File.Exists(staged) && Verified(staged,staged+".sig")==next && !rollbackRequested && scheduled==pending)
-                        return "Mise à jour " + tag + " déjà prête. Ferme le launcher hors partie.";
+                    if(File.Exists(staged) && Verified(staged,staged+".sig")==next && !rollbackRequested && scheduled==pending) {
+                        attempt.ReadyId=pending;
+                        return "Mise à jour " + tag + " déjà prête. Clique sur « Mettre à jour » pour redémarrer.";
+                    }
                 }
                 string id = NewJob(), dir = Job(id);
-                Download(dir,tag,false);
+                attempt.Stage="Récupération de la signature de "+tag+"…";
+                DownloadPackage(dir,tag,false,attempt);
+                attempt.Stage="Vérification de la signature et préparation du retour…";
                 SaveRunning(dir, true);
                 if (!Schedule(id, next, false)) return "Mise à jour suspendue.";
-                return "Mise à jour " + tag + " vérifiée. Installation à la fermeture du launcher, hors partie.";
+                attempt.ReadyId=id;
+                return "Mise à jour " + tag + " vérifiée. Installation à la fermeture. Clique sur « Mettre à jour » pour redémarrer maintenant.";
             }
             catch (Exception ex) when (ex is InvalidDataException || ex is CryptographicException || ex is BadImageFormatException)
             { return "Signature ou version non valide. Installation inchangée."; }
             catch (FileNotFoundException) { return "Fichier de mise à jour absent. Installation inchangée."; }
             catch { return "Mise à jour indisponible. Vérifie ta connexion à GitHub. Tu peux continuer hors ligne."; }
+        }
+
+        // Seul le clic explicite peut demander la relance de cette mise à jour.
+        internal static bool RequestRestart(Attempt attempt)
+        {
+            if (!ValidId(attempt.ReadyId) || rollbackRequested || Playing()) return false;
+            using (Gate())
+            {
+                if (scheduled != attempt.ReadyId || Read(Marker) != scheduled ||
+                    scheduledHelper == null || scheduledHelper.HasExited || Playing()) return false;
+                Write(Restart, scheduled);
+                return true;
+            }
         }
 
         public static bool Rollback(string root)
@@ -272,7 +316,7 @@ namespace Hnh
                 return Convert.ToBase64String(hash.ComputeHash(f)) == Convert.ToBase64String(hash.ComputeHash(g));
         }
 
-        // L'application installée n'est jamais exécutée par cet assistant.
+        // Relance uniquement la version signée du dossier fixe après le remplacement.
         public static bool RunHelper(string[] args)
         {
             if (args == null || args.Length == 0 || args[0] != Switch) return false;
@@ -300,8 +344,10 @@ namespace Hnh
                 }
                 catch (ArgumentException) { } // La fermeture a précédé le démarrage de l'assistant.
                 catch (InvalidOperationException) { }
+                bool deferred = false;
                 for (int i = 0; i < 720 && Playing(); ++i)
                 {
+                    deferred = true;
                     if (Read(Marker) != id) return true;
                     Thread.Sleep(5000);
                 }
@@ -341,9 +387,19 @@ namespace Hnh
                         throw;
                     }
                     Write(Marker, "");
+                    if (!rollback && !deferred && Read(Restart) == id)
+                    {
+                        Write(Restart, "");
+                        using (File.OpenRead(Installed))
+                        {
+                            if (Verified(Installed, Installed + ".sig") == target && !Playing())
+                                using (Process.Start(new ProcessStartInfo(Installed)
+                                    { WorkingDirectory = Root, UseShellExecute = false })) { }
+                        }
+                    }
                 }
             }
-            catch { /* L'original reste en place si la validation échoue. */ }
+            catch { /* Aucun lancement de substitution en cas d'échec. */ }
             return true;
         }
     }
