@@ -65,7 +65,9 @@ namespace Hnh {
     static partial class GptUpdate {
         // Téléchargement anonyme. Chaque redirection passe aussi par le contrôle HTTPS de Http.
         static byte[] PublicAsset(string path, int max) {
-            var start = new Uri(Gpt.Repo+"/releases/"+path);
+            return LireGithub(new Uri(Gpt.Repo+"/releases/"+path),max);
+        }
+        static byte[] LireGithub(Uri start,int max) {
             using(var timer=new CancellationTokenSource(TimeSpan.FromSeconds(max<1024?25:180)))
             using(var r=Http.Suivre(start,new DemandeHttp(),timer.Token,u=>{
                 if(u.Scheme!=Uri.UriSchemeHttps || !u.IsDefaultPort || !string.IsNullOrEmpty(u.UserInfo) ||

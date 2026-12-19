@@ -1,0 +1,8 @@
+import zipfile,pathlib,hashlib
+here=pathlib.Path(__file__).resolve().parent
+f=pathlib.Path.home()/'Downloads/4PlayersCoop-v1.1.0-Corresponding-Source.zip'
+assert hashlib.sha256(f.read_bytes()).hexdigest().upper()=='EC066C88432460F7BDAD643D4012C275E16D980A36BFCEBDEB80CE75AB67FF91'
+with zipfile.ZipFile(f) as z:
+    enum=[l for l in z.read('probe/coop_menu.h').decode('utf-8-sig').splitlines() if l.startswith('enum class SlotState ')]
+    assert len(enum)==1
+    (here/'slot_state.inc').write_text('// GPL-3.0-or-later, 4PlayersCoop 1.1.0 probe/coop_menu.h\nnamespace coop_menu {\n'+enum[0]+'\n}\n',encoding='utf8')

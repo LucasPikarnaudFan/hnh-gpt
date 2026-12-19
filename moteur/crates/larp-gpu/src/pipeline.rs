@@ -920,13 +920,13 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(&pipeline(this).host)
 }
 
-/// Like host_pipeline, tagging only a direct mesh lookup for C21.
-pub(crate) fn direct_host_pipeline<'a>(this: This, mesh: bool) -> Option<&'a host::HostPipeline> {
+/// Like host_pipeline, tagging the direct lookup site for C21/C27.
+pub(crate) fn direct_host_pipeline<'a>(this: This, site: crate::c21_omissions::Site) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
-        if mesh { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Missing); }
+        crate::c21_omissions::note(site,crate::c21_omissions::Cause::Missing);
         return None;
     }
-    make::ready_for(&pipeline(this).host, mesh)
+    make::ready_for(&pipeline(this).host, site)
 }
 
 /// Non-blocking peek of a title pipeline's host pipeline for read-only draw

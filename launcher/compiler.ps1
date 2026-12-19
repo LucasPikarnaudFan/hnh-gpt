@@ -1,10 +1,10 @@
-﻿# Compilation locale de HNH GPT Launcher (WPF .NET Framework 4.8)
-param([string]$Version="",[string]$Moteur="",[string]$TestSource="",[string]$Sortie="")
+# Compilation locale de HNH GPT Launcher (WPF .NET Framework 4.8)
+param([switch]$DuoLocal,[string]$Version="",[string]$Moteur="",[string]$TestSource="",[string]$Sortie="")
 $ErrorActionPreference="Stop"
 $manifest=Get-Content -LiteralPath "$PSScriptRoot\..\versions.json" -Raw | ConvertFrom-Json
 if(!$Version){$Version=$manifest.launcher}
 if(!$Moteur){$Moteur="$PSScriptRoot\..\moteur\target\x86_64-pc-windows-msvc\release\vodka.exe"}
-if($manifest.moteur -notmatch '^\d+\.\d+\.\d+$'){throw 'Version moteur invalide'}
+if($manifest.moteur -notmatch '^\d+\.\d+\.\d+( RC[1-9][0-9]*)?$'){throw 'Version moteur invalide'}
 $Moteur=(Resolve-Path -LiteralPath $Moteur).Path
 $mhash=(Get-FileHash -LiteralPath $Moteur).Hash
 if($mhash -ne $manifest.sha256){Write-Warning "Moteur local different de la distribution officielle. Empreinte retenue $mhash"}
@@ -17,7 +17,7 @@ foreach($edition in 'Community','BuildTools','Professional','Enterprise'){
 }
 if(!$csc){throw "Installer Roslyn dans Visual Studio 2022."}
 $fw=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
-$refs='mscorlib','System','System.Core','System.Xml','System.Xaml','System.Drawing','System.Management','System.IO.Compression','System.IO.Compression.FileSystem','System.Security','System.Numerics','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework'
+$refs='mscorlib','System','System.Core','System.Web.Extensions','System.Xml','System.Xaml','System.Drawing','System.Management','System.IO.Compression','System.IO.Compression.FileSystem','System.Security','System.Numerics','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework'
 New-Item -ItemType Directory -Force -Path $Sortie | Out-Null
 $r=Join-Path $PSScriptRoot 'ressources'
 $archive=Join-Path $Sortie 'moteur.gz'
@@ -47,6 +47,24 @@ $opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/
 $opts+="/resource:$archive,moteur.gz"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
+$duo=Join-Path $PSScriptRoot '..\duo\online\Duo-C22-03'
+$duoList="$r\online-c22.sha256"
+if($DuoLocal){
+    $duo=Join-Path $PSScriptRoot '..\duo\sortie\Duo-C22-03'
+    $duoList=Join-Path $PSScriptRoot '..\duo\sortie\online-c22.sha256'
+}
+$opts+="/resource:$duoList,online-c22.sha256"
+$inventory=Get-Content -LiteralPath $duoList
+if($inventory.Count -ne 21){throw 'Inventaire Duo incomplet'}
+foreach($row in $inventory){
+    if($row -notmatch '^([a-f0-9]{64})  ([a-z0-9_.-]+(/[a-z0-9_.-]+)*)$' -or $row.Contains('..')){throw 'Fichier Duo invalide'}
+    $file=Join-Path $duo $Matches[2]
+    $key=$Matches[2]
+    $digest=$Matches[1]
+    if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Module manquant $key. Voir duo\README.md."}
+    if((Get-FileHash -LiteralPath $file).Hash -ne $digest){throw "Module Duo non conforme : $key"}
+    $opts+="/resource:$file,duo.$key"
+}
 if($TestSource){$opts+=@('/target:exe','/main:Hnh.Smoke',"/out:$Sortie\test.exe",$TestSource)}
 else{$opts+=@('/target:winexe',"/out:$Sortie\HNH GPT Launcher.exe")}
 $units=@(Get-ChildItem -LiteralPath "$PSScriptRoot\src" -Filter '*.cs' | Sort-Object Name | ForEach-Object {$_.FullName})

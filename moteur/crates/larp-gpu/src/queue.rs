@@ -3,6 +3,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 pub(crate) mod c21_pacing;
+mod c30_frame;
+mod c30_split;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -865,6 +867,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     let _timed = crate::framewaits::call(crate::framewaits::Call::Execute);
     // HNH build (`LARP_HNH_DEUX_ETAGES`, counts): the call on the title's thread.
     let _layer = crate::deuxetages::call(crate::deuxetages::Kind::CallRest);
+    let _c30_execute = c30_frame::execute();
     crate::deuxetages::submitted();
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
@@ -1200,6 +1203,7 @@ extern "system" fn present(
     plane_parameters: *const Plane,
     _parameters: *const u8,
 ) -> HRESULT {
+    let _c30_present = c30_frame::present();
     larp_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);

@@ -242,3 +242,18 @@ fn per_look_limits_include_abandoned_placements_but_exclude_unsupported_formats(
     );
     assert_eq!(tries, 6 + COMPACT_MOST_REFUSED);
 }
+
+#[test]
+fn c29_stream_bounds_actual_placements_and_preserves_full_pass() {
+    let order = || (0..100).map(|_| Group {
+        rank: 0, hosted: Hosted::for_compaction_test(7), name: None, handles: vec![],
+    }).collect();
+    let allocate = |bytes| Attempt::Placed(Hosted::for_compaction_test(9),1,bytes);
+    for busy in [true,false] {
+        let b = c29_stream::choose(true, 0, || busy);
+        assert_eq!(place_budget(order(), b, |_| allocate(1)).len(),b.count);
+        assert_eq!(place_budget(order(), b, |_| allocate(1<<20)).len(),(b.bytes>>20) as usize);
+        assert!(place_budget(order(), b, |_| allocate(17<<20)).is_empty());
+    }
+    assert_eq!(place_budget(order(), c29_stream::choose(true, 3, || true), |_| allocate(17<<20)).len(),1);
+}

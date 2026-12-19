@@ -40,6 +40,34 @@ use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
 mod prebind;
+mod c29_pipe;
+mod c31_startup;
+mod c31_pso;
+mod c32_pipe;
+mod pc_dxil;
+
+fn c32_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let enabled = crate::c32_profile::selected("PIPE");
+        if enabled { tracing::info!("hnh c32 pipe enabled=true"); }
+        enabled
+    })
+}
+
+static C32_FIRST: AtomicU64 = AtomicU64::new(0);
+static C32_PUBLISHED: AtomicU64 = AtomicU64::new(0);
+static C32_PROMOTED: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn c29_pipe_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        if !crate::c29_profile::selected("PIPE") { return false; }
+        tracing::info!("hnh c29 pipe enabled=true");
+        true
+    })
+}
 
 /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
 const TIER_NONE: u8 = 0;
@@ -355,6 +383,7 @@ impl DropEvidence {
 
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
+    route: c32_pipe::Route,
     shaders: Vec<Arc<Shader>>,
     pub(crate) graphics: Option<Arc<GraphicsState>>,
     queue_state: AtomicU8,
@@ -370,6 +399,9 @@ pub(crate) struct Pending {
     /// ([`queue`]), the first draw or dispatch with it does.
     warmed: AtomicBool,
     hinted: AtomicBool,
+    // Set only under QUEUE, after a durable ask and its wakeups. A
+    // speculative warm-up may still be released until that point.
+    demand_confirmed: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -413,6 +445,7 @@ impl Pending {
             TIER_NO_DEPTH_OTHER
         };
         Pending {
+            route: c32_pipe::Route::new(c32_enabled()),
             shaders,
             graphics,
             queue_state: AtomicU8::new(NOT_QUEUED),
@@ -422,6 +455,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             hinted: AtomicBool::new(false),
+            demand_confirmed: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             #[cfg(feature = "diagnostics")]
@@ -435,6 +469,7 @@ impl Pending {
     /// of its own.
     pub(crate) fn quad_of(base: &Arc<Pending>) -> Pending {
         Pending {
+            route: c32_pipe::Route::new(base.route.enabled()),
             shaders: base.shaders.clone(),
             graphics: None,
             queue_state: AtomicU8::new(NOT_QUEUED),
@@ -444,6 +479,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             hinted: AtomicBool::new(false),
+            demand_confirmed: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             #[cfg(feature = "diagnostics")]
@@ -929,28 +965,54 @@ pub(crate) fn peek(p: &Arc<Pending>) -> Option<&HostPipeline> {
 
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
+#[inline]
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
-    ready_for(p, false)
+    ready_for(p, crate::c21_omissions::Site::Other)
 }
 
-// site4 describes only the outer direct mesh lookup. Nested PSO lookups
+// Site tags only the outer direct operation. Nested PSO lookups
 // enter ready() and cannot leak a failure into the enclosing operation.
-pub(super) fn ready_for(p: &Arc<Pending>, site4: bool) -> Option<&HostPipeline> {
+#[inline]
+pub(super) fn ready_for(p: &Arc<Pending>, site: crate::c21_omissions::Site) -> Option<&HostPipeline> {
+    if let Some(host) = p.route.published(&p.made) {
+        return Some(host);
+    }
+    let result = resolve(p, site);
+    if result.is_some() && p.route.expose(&p.made) {
+        C32_PUBLISHED.fetch_add(1, Ordering::Relaxed);
+    }
+    result
+}
+
+fn first_demand(p: &Pending, ready: bool) {
+    gpt196::first(p, ready);
+    if p.route.enabled() {
+        C32_FIRST.fetch_add(1, Ordering::Relaxed);
+        if !p.computes() {
+            super::created::note_use(p.key(),p.base.as_deref().map(Pending::key));
+        }
+        return;
+    }
+    if !p.computes() {
+        super::created::note_drawn(&p.key);
+    }
+    if let Some(base) = &p.base {
+        super::created::note_quad(&base.key);
+    }
+}
+
+// Keep the full diagnostics, wait, replay and error path out of every
+// successful repeat lookup. No cached negative result or alternate key.
+#[inline(never)]
+fn resolve(p: &Arc<Pending>, site: crate::c21_omissions::Site) -> Option<&HostPipeline> {
     if let Some(made) = p.made.get() {
         if p.asked.load(Ordering::Relaxed) == u64::MAX {
             let frame = crate::frame::current();
             if p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-                gpt196::first(p,made.is_some());
-                if !p.computes() {
-                    super::created::note_drawn(&p.key);
-                }
-                if let Some(base) = &p.base {
-                    // The next start makes the variant with its pipeline ([`listed`]).
-                    super::created::note_quad(&base.key);
-                }
+                first_demand(p, made.is_some());
             }
         }
-        if made.is_none(){gpt196::unavailable(p,true,site4);}
+        if made.is_none(){gpt196::unavailable(p,true,site);}
         return made.as_ref();
     }
     let frame = crate::frame::current();
@@ -959,14 +1021,7 @@ pub(super) fn ready_for(p: &Arc<Pending>, site4: bool) -> Option<&HostPipeline> 
     {
         #[cfg(feature = "diagnostics")]
         let _ = p.evidence.requested_at.set(Instant::now());
-        gpt196::first(p,false);
-        if !p.computes() {
-            super::created::note_drawn(&p.key);
-        }
-        if let Some(base) = &p.base {
-            // The next start makes the variant with its pipeline ([`listed`]).
-            super::created::note_quad(&base.key);
-        }
+        first_demand(p, false);
     }
     start(p, REQUESTED);
     if p.shaders.iter().any(|shader| shader.cull) {
@@ -988,8 +1043,8 @@ pub(super) fn ready_for(p: &Arc<Pending>, site4: bool) -> Option<&HostPipeline> 
     let result = p.made.get();
     match result {
         Some(Some(_)) => (),
-        Some(None) => gpt196::unavailable(p,true,site4),
-        None => gpt196::unavailable(p,false,site4),
+        Some(None) => gpt196::unavailable(p,true,site),
+        None => gpt196::unavailable(p,false,site),
     }
     #[cfg(feature = "replay")]
     if result.is_none() && crate::capture::folder().is_some() {
@@ -1115,6 +1170,28 @@ fn made_so_far() -> u64 {
 /// "host pipelines: all made" line).
 static SHORT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
+// Isolated C27 wait spans. Only observes the unbounded wait_for path.
+// No pipeline handles, shaders or title data leave this point.
+fn c27_wait_stamp() -> i64 {
+    let mut stamp=0;
+    // SAFETY: local LARGE_INTEGER storage, no pointer retained.
+    if unsafe {windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut stamp)}==0 {
+        return 0;
+    }
+    stamp
+}
+
+#[inline]
+fn c27_wait_begin() -> Option<(u64,i64)> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var("LARP_HNH_C27_PSO_WAIT").as_deref()==Ok("1")) {
+        return None;
+    }
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let id=SEQ.fetch_add(1,Ordering::Relaxed);
+    Some((id,c27_wait_stamp()))
+}
+
 /// Waits for `p` until it is made: on this thread if no worker has taken
 /// it, else until the worker is done. The watchdog is fed meanwhile
 /// ([`feeder`]).
@@ -1149,6 +1226,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
             }
         }
     }
+    let c27_wait = c27_wait_begin();
     let started = Instant::now();
     let made_here_flag = claim(p);
     if made_here_flag {
@@ -1174,8 +1252,16 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
+    let c27_end = c27_wait.map(|(id,start)| (id,start,c27_wait_stamp()));
     gpt196::waited(waited);
+    gpt196::note_c31_wait(made_here_flag, waited);
     crate::host::note_hitch_us(crate::host::HITCH_PSO_WAIT, waited.as_micros() as u64);
+    if let Some((id,start_qpc,end_qpc))=c27_end {
+        tracing::info!(
+            id, frame, start_qpc, end_qpc, made_here=made_here_flag,
+            elapsed_us=waited.as_micros() as u64, "hnh c27 pso wait"
+        );
+    }
     if waited >= Duration::from_millis(50) {
         let kind = if p.computes() {
             "compute"
@@ -1381,6 +1467,11 @@ fn bump(p: &Arc<Pending>) {
 /// and no worker has taken it ([`Queue::pop`] passes it over then); whether
 /// it did.
 fn claim(p: &Pending) -> bool {
+    // Once confirmed with QUEUE held, a producer cannot discard its result
+    // for a warm release. Never apply this shortcut to speculative work.
+    if p.route.registered(&p.demand_confirmed) && p.queue_state.load(Ordering::Relaxed) == MAKING {
+        return false;
+    }
     let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     let state = p.queue_state.load(Ordering::Relaxed);
     if state != QUEUED && state != REQUESTED {
@@ -1528,12 +1619,16 @@ fn quad_hash(key: &str) -> blake3::Hash {
 /// the same.
 // The map and the pending job share one immutable key for the whole run.
 type SharedPipelines = HashMap<Arc<str>, Arc<Pending>>;
-static SHARED: Mutex<Option<SharedPipelines>> = Mutex::new(None);
+static SHARED: [c32_pipe::Bucket<Pending>; c32_pipe::SHARDS] =
+    [const { Mutex::new(None) }; c32_pipe::SHARDS];
+
+fn bucket(key: &str) -> &'static c32_pipe::Bucket<Pending> {
+    &SHARED[c32_pipe::shard(key,c32_enabled())]
+}
 
 /// The one pipeline with `p`'s key.
 pub(crate) fn shared(p: Pending) -> Arc<Pending> {
-    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    shared.get_or_insert_with(HashMap::new).entry(p.key.clone()).or_insert_with(|| Arc::new(p)).clone()
+    c32_pipe::intern(bucket(&p.key), p.key.clone(), p)
 }
 
 /// Hands `p` to the workers unless it is queued or made, or one of its
@@ -1658,7 +1753,12 @@ fn listed(drawn_only: bool) {
         if !drawn_only {
             super::manifest::load();
         }
-        let mut list = super::created::list();
+        let asked = crate::c31_profile::selected("HNH_GPT_1931_PARALLEL_READ").then_some("1");
+        let active = asked.as_deref() == Some("1") && c31_startup::allowed(
+            asked.as_deref(), drawn_only, std::thread::available_parallelism().map_or(1, |n| n.get()),
+            memory_status().map(|m| (m.ull_avail_phys, m.ull_avail_page_file)), cfg!(feature="diagnostics"));
+        let (mut list, preloaded, load_mode) = c31_startup::read(active,
+            super::created::container_stamp, super::created::list, super::created::containers);
         let with_variant = prior_quads();
         let drawn_keys = prior_draws();
         let count = list.len();
@@ -1675,8 +1775,12 @@ fn listed(drawn_only: bool) {
             let hashes = list.iter().flat_map(|record| record.shaders.iter().map(|(_, h)| h.as_str())).collect();
             super::created::selected_containers(&hashes)
         } else {
-            super::created::containers()
+            preloaded.unwrap_or_else(super::created::containers)
         };
+        if asked.as_deref() == Some("1") {
+            tracing::info!("hnh c31 startup mode={:?} listed_us={} records={} containers={}",
+                load_mode, began.elapsed().as_micros(), list.len(), containers.len());
+        }
         let selected = list.len();
         let stored_shaders = containers.len();
         let mut target_sets = HashSet::new();
@@ -1898,10 +2002,13 @@ pub fn wait_until_all_made() {
 #[cfg(feature = "replay")]
 fn capture_ready_graphics(dir: &std::path::Path) {
     use std::io::Write;
-    let mut keys: Vec<_> = SHARED.lock().unwrap_or_else(|e| e.into_inner())
-        .iter().flat_map(|map| map.values())
-        .filter(|p| !p.computes() && matches!(p.made.get(), Some(Some(_))))
-        .map(|p| p.key().to_owned()).collect();
+    let mut keys = Vec::new();
+    for shard in &SHARED {
+        let guard = shard.lock().unwrap_or_else(|e| e.into_inner());
+        keys.extend(guard.iter().flat_map(|map| map.values())
+            .filter(|p| !p.computes() && matches!(p.made.get(), Some(Some(_))))
+            .map(|p| p.key().to_owned()));
+    }
     keys.sort_unstable();
     let path = dir.join("phase-ready-graphics.txt");
     if let Err(error) = std::fs::File::create_new(&path)
@@ -1991,9 +2098,22 @@ fn report_stall(waiting: u64, finished: u64) -> bool {
         );
         return true;
     }
-    let Ok(shared) = SHARED.try_lock() else { return false };
-    let pending = shared.as_ref().and_then(|map| stalled_jobs(map, recovering_preloads()));
-    drop(shared);
+    let startup = recovering_preloads();
+    let mut capacity = 0usize;
+    let mut pending = None;
+    for shard in &SHARED {
+        let Ok(shared) = shard.try_lock() else { return false };
+        let Some(map) = shared.as_ref() else { continue };
+        capacity = capacity.saturating_add(map.capacity());
+        if !startup && capacity > 4096 {
+            pending = None;
+            break;
+        }
+        let jobs = pending.get_or_insert_with(Vec::new);
+        if jobs.len() < STALLED_TAIL && let Some(part) = stalled_jobs(map, startup) {
+            jobs.extend(part.into_iter().take(STALLED_TAIL - jobs.len()));
+        }
+    }
     tracing::warn!(
         waiting, finished, pending_keys_available = pending.is_some(),
         sampled_pending = pending.as_ref().map_or(0, Vec::len),
@@ -2534,6 +2654,9 @@ fn claim_without_workers(p: &Pending, priority: u8) -> bool {
 /// Queues `p`, or puts it ahead of the queued for a draw that asks. Queue
 /// changes and worker claims happen under the same lock.
 fn start(p: &Arc<Pending>, priority: u8) {
+    if priority == REQUESTED && p.route.registered(&p.demand_confirmed) {
+        return;
+    }
     // An ask looks under the lock ([`Queue::push`]): a worker may be about
     // to release the pipeline it is making ([`Pending::make`]).
     if priority != REQUESTED && p.queue_state.load(Ordering::Relaxed) >= priority {
@@ -2545,15 +2668,35 @@ fn start(p: &Arc<Pending>, priority: u8) {
         }
         return;
     }
-    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(new) = queue.push(p, priority) {
+    enqueue_job(&QUEUE, p, priority, priority == REQUESTED && (p.route.enabled() || c29_pipe_enabled()), |new| {
+        if p.route.enabled() && !new && priority == REQUESTED {
+            C32_PROMOTED.fetch_add(1, Ordering::Relaxed);
+        }
         if new {
             PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
         }
         for work in Work::wake_targets(priority) {
             work.signal().notify_one();
         }
-    }
+    });
+}
+
+#[inline]
+fn enqueue_job(
+    queue: &Mutex<Queue>, p: &Arc<Pending>, priority: u8, enabled: bool, signal: impl FnOnce(bool),
+) -> bool {
+    let gate = (enabled && priority == REQUESTED).then_some(&p.demand_confirmed);
+    c29_pipe::registration(queue, gate, |held| {
+        if let Some(new) = held.push(p, priority) {
+            signal(new);
+        }
+        // Both places that can release a warming PSO check asked under
+        // this same mutex. A release that won the lock first was seen by
+        // push above. No release can follow a confirmed permanent demand.
+        // Never skip the actual result read, claim, wait, or error path.
+        gate.is_some() && p.asked.load(Ordering::Relaxed) != u64::MAX
+            && matches!(p.queue_state.load(Ordering::Relaxed), REQUESTED | MAKING)
+    })
 }
 
 /// How many pipeline workers may run concurrently during active gameplay
@@ -3210,6 +3353,7 @@ fn workers() -> bool {
         // A cold, lazy run can queue its first pipeline before translation
         // or manifest loading has probed the adapter.
         let _ = crate::host::host();
+        let _ = c29_pipe_enabled();
         crate::drivercache::start();
         let plan = worker_count();
         let prebind_on_worker = prebind::enabled();
@@ -3291,7 +3435,11 @@ fn say_drained() {
     use super::blobs::{LOADED, MADE};
     let peak = PEAK.swap(0, Ordering::Relaxed);
     if peak >= 10 {
-        super::shed_dxil();
+        if let Some((held, charged)) = pc_dxil::defer_worker_drain() {
+            tracing::info!(held, charged, "hnh pc dxil deferred while listing");
+        } else {
+            super::shed_dxil();
+        }
         tracing::debug!(
             made = MADE.load(Ordering::Relaxed),
             loaded = LOADED.load(Ordering::Relaxed),
@@ -3767,8 +3915,8 @@ mod tests {
         assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
         let expected = blake3::hash(format!("{} quad mask", prior.key()).as_bytes()).to_hex();
         assert_eq!(variant.key(), &expected[..32]);
-        let table = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         for job in [&prior, &variant] {
+            let table = bucket(job.key()).lock().unwrap_or_else(|e| e.into_inner());
             let (key, value) = table.as_ref().unwrap().get_key_value(job.key()).unwrap();
             assert!(Arc::ptr_eq(key, &job.key));
             assert!(Arc::ptr_eq(value, job));
@@ -4051,6 +4199,62 @@ mod tests {
         assert!(queue.pause_for_memory(2, || Some((GIB, GIB))));
         assert!(queue.pop(0).is_some());
         assert_eq!(queue.pressure(8), None);
+    }
+
+    #[test]
+    fn c29_pipe_warm_release_before_demand_queues_and_wakes_once() {
+        let q = Mutex::new(Queue::new());
+        let p = Arc::new(Pending::new(Vec::new(),None));
+        let mut wakes = Vec::new();
+        assert!(enqueue_job(&q,&p,QUEUED,true,|new| wakes.push(new)));
+        assert!(q.lock().unwrap().pop(0).is_some());
+        assert!(!p.demand_confirmed.load(Ordering::Acquire));
+        // A warm-only release wins before the first request.
+        p.warmed.store(true,Ordering::Relaxed);
+        p.queue_state.store(NOT_QUEUED,Ordering::Relaxed);
+        p.asked.store(2,Ordering::Relaxed);
+        assert!(enqueue_job(&q,&p,REQUESTED,true,|new| wakes.push(new)));
+        assert!(!enqueue_job(&q,&p,REQUESTED,true,|_| panic!()));
+        assert_eq!(wakes,[true,true]);
+        assert!(Arc::ptr_eq(&q.lock().unwrap().pop_requested(0).unwrap(),&p));
+        assert!(q.lock().unwrap().pop(0).is_none());
+    }
+
+    #[test]
+    fn c29_pipe_promotion_retains_priority_and_does_not_double_count() {
+        let q = Mutex::new(Queue::new());
+        let p = Arc::new(Pending::new(Vec::new(),None));
+        let other = Arc::new(Pending::new(Vec::new(),None));
+        assert!(enqueue_job(&q,&other,QUEUED,true,|new| assert!(new)));
+        assert!(enqueue_job(&q,&p,QUEUED,true,|new| assert!(new)));
+        p.asked.store(4,Ordering::Relaxed);
+        let mut notified = None;
+        assert!(enqueue_job(&q,&p,REQUESTED,true,|new| {
+            assert!(!p.demand_confirmed.load(Ordering::Acquire));
+            notified = Some(new);
+        }));
+        assert_eq!(notified,Some(false));
+        assert!(!enqueue_job(&q,&p,REQUESTED,true,|_| panic!()));
+        assert!(Arc::ptr_eq(&q.lock().unwrap().pop(0).unwrap(),&p));
+        assert!(Arc::ptr_eq(&q.lock().unwrap().pop(0).unwrap(),&other));
+        assert!(q.lock().unwrap().pop(0).is_none());
+    }
+
+    #[test]
+    fn c29_pipe_worker_first_and_disabled_control() {
+        let q = Mutex::new(Queue::new());
+        let p = Arc::new(Pending::new(Vec::new(),None));
+        assert!(enqueue_job(&q,&p,QUEUED,true,|new| assert!(new)));
+        assert!(q.lock().unwrap().pop(0).is_some());
+        assert!(enqueue_job(&q,&p,REQUESTED,true,|_| panic!()));
+        assert!(!p.demand_confirmed.load(Ordering::Acquire));
+        p.asked.store(8,Ordering::Relaxed);
+        assert!(enqueue_job(&q,&p,REQUESTED,false,|_| panic!()));
+        assert!(!p.demand_confirmed.load(Ordering::Acquire));
+        assert!(enqueue_job(&q,&p,REQUESTED,true,|_| panic!()));
+        assert!(!enqueue_job(&q,&p,REQUESTED,true,|_| panic!()));
+        assert!(enqueue_job(&q,&p,REQUESTED,false,|_| panic!()));
+        assert_eq!(p.queue_state.load(Ordering::Relaxed),MAKING);
     }
 
     #[test]

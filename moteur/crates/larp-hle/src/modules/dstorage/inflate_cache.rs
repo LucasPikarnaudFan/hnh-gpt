@@ -6,10 +6,75 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod c30_io;
+
 const SHARDS: usize = 16;
 const MIB: usize = 1 << 20;
 const MAX_ENTRIES: usize = 4096;
 const MAX_RECORD_BYTES: usize = 4 * MIB;
+
+// C29 is opt-in. Only an unshared allocation from an already evicted
+// entry can be recycled. Never recycle the mapping or skip an inflate.
+const C29_MAX: usize = 64 * 1024;
+thread_local! {
+    static C29_SPARE: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+fn c29_io() -> bool {
+    static IO: OnceLock<bool> = OnceLock::new();
+    *IO.get_or_init(|| {
+        let on = std::env::var("LARP_HNH_C29_IO").as_deref() == Ok("1");
+        if on {
+            tracing::info!("hnh c29 io=1 zlib spare enabled on first cache miss");
+        }
+        on
+    })
+}
+
+// RC2 isolates cache indexing from RC1 buffer recycling. Consult settings
+// only at the first eligible request, outside the shard mutex.
+fn c29_cache_isolated(request: Option<&str>, submit: Option<&str>, conflict: bool) -> bool {
+    request == Some("1") && matches!(submit, None | Some("cpu" | "off")) && !conflict
+}
+
+fn c29_cache() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let request = std::env::var("LARP_HNH_C29_CACHE").ok();
+        if request.as_deref() != Some("1") {
+            return false;
+        }
+        let conflict = [
+            "LARP_HNH_C29_IO", "LARP_HNH_C29_PREP", "LARP_HNH_C29_THIN",
+            "LARP_HNH_C29_PSO", "LARP_HNH_C29_MEMORY", "LARP_HNH_C29_FEED",
+            "LARP_HNH_C29_INDEX", "LARP_HNH_C29_PIPE", "LARP_HNH_C29_QUEUE", "LARP_HNH_C29_STREAM", "LARP_HNH_C29_UPLOAD", "LARP_HNH_C29_RETURN", "LARP_HNH_C29_STORAGE", "LARP_HNH_C29_DISPATCH", "LARP_HNH_C29_FLOW",  "LARP_HNH_C27_PARTS",
+            "LARP_HNH_C27_THIN_DRAIN", "LARP_HNH_C27_DRAIN", "LARP_HNH_C27_BOUND",
+            "LARP_HNH_C27_OWNER_FILTER",
+        ].iter().any(|name| !matches!(std::env::var(name).ok().as_deref(), None | Some("" | "0" | "off")));
+        let on = matches!(std::env::var("LARP_HNH_C27_CPU_MASK").ok().as_deref(), None | Some("63")) && c29_cache_isolated(
+            request.as_deref(),
+            std::env::var("LARP_HNH_C26_SUBMIT").ok().as_deref(),
+            conflict,
+        );
+        tracing::info!("hnh c29 cache enabled={}", on);
+        on
+    })
+}
+
+fn c29_take(size: usize, pressure: bool) -> Option<Vec<u8>> {
+    let spare = C29_SPARE.try_with(|slot| slot.take()).ok()?;
+    // Keep the same cache charge as vec![0; size]. A short prior decode,
+    // a size change or a pressure transition always takes the ordinary path.
+    (!pressure && size != 0 && spare.len() == size && spare.capacity() == size).then_some(spare)
+}
+
+fn c29_offer(old: Arc<Vec<u8>>, pressure: bool) {
+    if !pressure && old.capacity() <= C29_MAX && old.len() == old.capacity()
+        && let Ok(spare) = Arc::try_unwrap(old)
+    {
+        let _ = C29_SPARE.try_with(|slot| slot.set(spare));
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Source {
@@ -65,6 +130,11 @@ impl Shard {
     // Second chance for frequently zoomed assets. A scan of unrelated world
     // data should evict cold entries first. One order entry per live key.
     fn insert(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize) {
+        self.insert_with(key, value, budget, drop);
+    }
+
+    fn insert_with(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize,
+                   mut evicted: impl FnMut(Arc<Vec<u8>>)) {
         let cost = value.capacity();
         if cost > budget || self.data.contains_key(&key) {
             return;
@@ -81,11 +151,189 @@ impl Shard {
             }
             if let Some((old, _)) = self.data.remove(&old) {
                 self.used -= old.capacity();
+                evicted(old);
             }
         }
         self.order.push_back(key);
         self.used += cost;
         self.data.insert(key, (value, false));
+    }
+
+    // RC2: look up each clock victim only once. The clock moves exactly as
+    // in the reference code. A normal insertion can unlink a live reader's
+    // entry (the reader owns its Arc); a pressure trim must skip it.
+    fn c29_pop(&mut self, key: Key, protect_readers: bool) -> Option<Arc<Vec<u8>>> {
+        let std::collections::hash_map::Entry::Occupied(mut entry) = self.data.entry(key) else {
+            return None;
+        };
+        let (value, hit) = entry.get_mut();
+        if std::mem::take(hit) || (protect_readers && Arc::strong_count(value) > 1) {
+            self.order.push_back(key);
+            return None;
+        }
+        let (old, _) = entry.remove();
+        self.used -= old.capacity();
+        Some(old)
+    }
+
+    fn c29_trim(&mut self, target: usize) -> Option<Arc<Vec<u8>>> {
+        if self.used > target {
+            for _ in 0..self.order.len().min(2) {
+                let key = self.order.pop_front()?;
+                if let Some(old) = self.c29_pop(key, true) {
+                    return Some(old);
+                }
+            }
+        }
+        None
+    }
+
+    fn c29_insert(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize) {
+        self.insert_indexed_with(key, value, budget, drop);
+    }
+
+    fn insert_indexed_with(
+        &mut self,
+        key: Key,
+        value: Arc<Vec<u8>>,
+        budget: usize,
+        evicted: impl FnMut(Arc<Vec<u8>>),
+    ) {
+        self.admit_indexed(key, value.capacity(), || value, budget, evicted);
+    }
+
+    // A racing decoder may have inserted this key during I/O. Acquire
+    // the extra Arc reference only once the insertion is known to succeed.
+    #[inline]
+    fn admit_indexed(
+        &mut self,
+        key: Key,
+        cost: usize,
+        value: impl FnOnce() -> Arc<Vec<u8>>,
+        budget: usize,
+        mut evicted: impl FnMut(Arc<Vec<u8>>),
+    ) {
+        if cost > budget {
+            return;
+        }
+        if self.used + cost <= budget && self.order.len() < MAX_ENTRIES {
+            // No eviction needed. Checking for a duplicate and inserting
+            // share the same probe even if another decoder won the race.
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.data.entry(key) {
+                slot.insert((value(), false));
+                self.order.push_back(key);
+                self.used += cost;
+            }
+            return;
+        }
+        // Check before evicting. Never exceed the byte or entry ceiling,
+        // even transiently, and never evict for a concurrent duplicate.
+        if self.data.contains_key(&key) {
+            return;
+        }
+        while self.used + cost > budget || self.order.len() >= MAX_ENTRIES {
+            let Some(old) = self.order.pop_front() else { return };
+            if let Some(victim) = self.c29_pop(old, false) {
+                evicted(victim);
+            }
+        }
+        self.order.push_back(key);
+        self.used += cost;
+        self.data.insert(key, (value(), false));
+    }
+}
+
+#[cfg(test)]
+mod c29_cache_tests {
+    use super::*;
+
+    fn k(i: u64) -> Key {
+        let source = if i % 2 == 0 {
+            Source::File { generation: i, offset: (i % 5) * 4096, bytes: 1200 }
+        } else {
+            Source::Memory([i as u8; 32])
+        };
+        Key { source, size: 32 + (i % 13) as u32 }
+    }
+
+    fn equal(a: &Shard, b: &Shard) {
+        assert_eq!(a.used, b.used);
+        assert_eq!(a.order, b.order);
+        assert_eq!(a.data, b.data);
+        assert_eq!(b.data.len(), b.order.len());
+        assert_eq!(b.used, b.data.values().map(|(v, _)| v.capacity()).sum::<usize>());
+    }
+
+    #[test]
+    fn c29_cache_switch_is_exclusive() {
+        assert!(c29_cache_isolated(Some("1"), Some("cpu"), false));
+        assert!(c29_cache_isolated(Some("1"), None, false));
+        assert!(!c29_cache_isolated(None, None, false));
+        assert!(!c29_cache_isolated(Some("0"), Some("cpu"), false));
+        assert!(!c29_cache_isolated(Some("1"), Some("auto"), false));
+        assert!(!c29_cache_isolated(Some("1"), Some("cpu"), true));
+    }
+
+    #[test]
+    fn c29_cache_two_chances_and_live_reader() {
+        let mut a = Shard::default();
+        let mut b = Shard::default();
+        for i in 0..4 {
+            a.insert(k(i), Arc::new(vec![i as u8; 32]), 128);
+            b.c29_insert(k(i), Arc::new(vec![i as u8; 32]), 128);
+        }
+        let readers = (a.get(&k(0)).unwrap(), b.get(&k(0)).unwrap());
+        assert_eq!(a.get(&k(1)), b.get(&k(1)));
+        assert_eq!(a.trim_cold(60), b.c29_trim(60));
+        assert_eq!(b.used, 128);
+        for _ in 0..4 {
+            assert_eq!(a.trim_cold(0), b.c29_trim(0));
+            equal(&a, &b);
+        }
+        assert_eq!(b.used, 32);
+        assert_eq!(readers.0, readers.1);
+        drop(readers);
+        assert_eq!(a.trim_cold(0), b.c29_trim(0));
+        equal(&a, &b);
+        assert_eq!(b.used, 0);
+    }
+
+    #[test]
+    fn c29_cache_entry_cap_and_duplicate_before_eviction() {
+        let mut a = Shard::default();
+        let mut b = Shard::default();
+        for i in 0..=MAX_ENTRIES as u64 {
+            a.insert(k(i * 2), Arc::new(vec![42; 4]), MIB);
+            b.c29_insert(k(i * 2), Arc::new(vec![42; 4]), MIB);
+        }
+        equal(&a, &b);
+        assert_eq!(b.order.len(), MAX_ENTRIES);
+        assert_eq!(b.order.front(), Some(&k(2)));
+        b.c29_insert(k(2), Arc::new(vec![9; 6]), MIB);
+        b.c29_insert(k(3), Arc::new(vec![8; 65]), 64);
+        equal(&a, &b);
+    }
+
+    #[test]
+    fn c29_cache_mixed_workload_matches_reference_at_every_step() {
+        let mut a = Shard::default();
+        let mut b = Shard::default();
+        let mut v = 1u64;
+        for _ in 0..4096 {
+            v = v.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let key = k((v >> 32) % 31);
+            let limit = (v as usize >> 12) % 784;
+            match v & 7 {
+                0 | 1 => assert_eq!(a.get(&key), b.get(&key)),
+                2 => assert_eq!(a.trim_cold(limit), b.c29_trim(limit)),
+                _ => {
+                    let value = vec![v as u8; key.size as usize];
+                    a.insert(key, Arc::new(value.clone()), limit);
+                    b.c29_insert(key, Arc::new(value), limit);
+                }
+            }
+            equal(&a, &b);
+        }
     }
 }
 
@@ -356,12 +604,19 @@ fn serve_with_limits(request: &Request, b: Limits) -> Option<Result<Entry<'_>, H
     };
     let key = Key { source, size };
     let bucket = shard(&key);
+    let indexed = c29_cache();
     let (hit, shrinking, victim) = {
         let mut shard = bucket.lock().unwrap_or_else(|e| e.into_inner());
         let hit = shard.get(&key);
         let before = shard.used;
         let shrinking = b.normal != b.tight && before > limit;
-        let victim = if shrinking { shard.trim_cold(limit) } else { None };
+        let victim = if !shrinking {
+            None
+        } else if indexed {
+            shard.c29_trim(limit)
+        } else {
+            shard.trim_cold(limit)
+        };
         if shrinking {
             track(before, shard.used);
         }
@@ -378,8 +633,22 @@ fn serve_with_limits(request: &Request, b: Limits) -> Option<Result<Entry<'_>, H
     // No lock held during I/O, decoding or copying to the title. Cache only
     // successful results, and never remember uninitialised destination tails.
     Some((|| {
-        let compressed = super::unpacked_source(request, 0)?;
-        let mut data = vec![0; size as usize];
+        // A cacheable plain zlib miss decodes directly into its own Vec.
+        // Unlike the uncached path above, no intermediate Scratch is needed.
+        let compressed = super::read_source_with_scratch(request, true)?;
+        if c30_io::enabled() {
+            return Ok(match c30_io::decode(bucket, key, b, shrinking, &compressed) {
+                Ok(decoded) => Entry::Decoded(decoded),
+                Err(_) => Entry::Replay(compressed),
+            });
+        }
+        let recycle = !indexed && c29_io();
+        let mut data = if recycle {
+            c29_take(size as usize, shrinking || CRITICAL.load(Relaxed))
+                .unwrap_or_else(|| vec![0; size as usize])
+        } else {
+            vec![0; size as usize]
+        };
         // #820/#827: a decoder may have written part of a block when it
         // fails, with no reliable byte count. Keep the same source alive
         // through recovery and any final replay inside into_destination.
@@ -390,16 +659,38 @@ fn serve_with_limits(request: &Request, b: Limits) -> Option<Result<Entry<'_>, H
 
         let decoded = Arc::new(data);
         if !shrinking {
+            // C32 is independent of the two older experiments. Do not retain
+            // any victims across requests or defer frees at critical pressure.
+            if !indexed && !recycle && c30_io::release_only() && !CRITICAL.load(Relaxed) {
+                c30_io::admit_deferred(bucket, key, b, &decoded);
+                return Ok(Entry::Decoded(decoded));
+            }
+            let mut spare = None;
             let mut shard = bucket.lock().unwrap_or_else(|e| e.into_inner());
             let before = shard.used;
             let current = b.current();
             // The target may have changed while decoding. Skip admission
             // rather than triggering an unbounded shrink in insert().
             if b.normal == b.tight || before <= current {
-                shard.insert(key, decoded.clone(), current);
+                if indexed {
+                    shard.c29_insert(key, decoded.clone(), current);
+                } else if recycle {
+                    // Bound the deferred release to one small allocation.
+                    shard.insert_with(key, decoded.clone(), current, |old| {
+                        if spare.is_none() && old.capacity() <= C29_MAX && old.len() == old.capacity() {
+                            spare = Some(old);
+                        }
+                    });
+                } else {
+                    shard.insert(key, decoded.clone(), current);
+                }
                 if b.report {
                     track(before, shard.used);
                 }
+            }
+            drop(shard);
+            if let Some(old) = spare {
+                c29_offer(old, CRITICAL.load(Relaxed));
             }
         }
         Ok(Entry::Decoded(decoded))
@@ -548,7 +839,7 @@ pub(super) mod tests {
         pub(super) static LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
-    fn compressed(len: usize) -> Vec<u8> {
+    pub(super) fn compressed(len: usize) -> Vec<u8> {
         let mut output = vec![0; zlib_rs::compress_bound(len)];
         let (stream, code) =
             zlib_rs::compress_slice(&mut output, &vec![0x33; len], Default::default());
@@ -592,7 +883,7 @@ pub(super) mod tests {
         baseline
     }
 
-    fn memory_request(source: &[u8], size: usize) -> (Request, Key) {
+    pub(super) fn memory_request(source: &[u8], size: usize) -> (Request, Key) {
         let request = Request {
             options: ZLIB | MEMORY_SOURCE,
             source: source.as_ptr().cast(),
@@ -762,6 +1053,77 @@ pub(super) mod tests {
             },
             size: 8,
         }
+    }
+
+    #[test]
+    fn c29_io_evict_preserves_order_budget_and_active_readers() {
+        let _ = C29_SPARE.with(|s| s.take());
+        let (mut reference, mut variant) = (Shard::default(), Shard::default());
+        for i in [1, 2, 1, 3, 4, 5, 6, 7] {
+            let mut candidate = None;
+            reference.insert(key(i), Arc::new(vec![i as u8; 8192]), 16384);
+            variant.insert_with(key(i), Arc::new(vec![i as u8; 8192]), 16384, |v| candidate = Some(v));
+            assert_eq!(reference.used, variant.used);
+            assert_eq!(reference.order, variant.order);
+            assert_eq!(reference.data, variant.data);
+            if let Some(old) = candidate {
+                let reader = old.clone();
+                c29_offer(old, false);
+                assert!(c29_take(8192, false).is_none());
+                assert_eq!(reader.len(), 8192);
+            }
+            assert_eq!(reference.get(&key(1)), variant.get(&key(1)));
+        }
+    }
+
+    #[test]
+    fn c29_io_exact_size_cap_and_pressure() {
+        let _ = C29_SPARE.with(|s| s.take());
+        c29_offer(Arc::new(vec![1; C29_MAX + 1]), false);
+        assert!(c29_take(C29_MAX + 1, false).is_none());
+        c29_offer(Arc::new(vec![1; C29_MAX]), true);
+        assert!(c29_take(C29_MAX, false).is_none());
+        c29_offer(Arc::new(vec![1; C29_MAX]), false);
+        assert!(c29_take(C29_MAX, true).is_none());
+        assert!(c29_take(C29_MAX, false).is_none());
+        c29_offer(Arc::new(vec![2; 8192]), false);
+        assert!(c29_take(4096, false).is_none());
+        let mut short = vec![2; 8192];
+        short.truncate(4096);
+        c29_offer(Arc::new(short), false);
+        assert!(c29_take(4096, false).is_none());
+        c29_offer(Arc::new(vec![2; 8192]), false);
+        std::thread::spawn(|| assert!(c29_take(8192, false).is_none())).join().unwrap();
+        assert_eq!(c29_take(8192, false).unwrap().len(), 8192);
+    }
+
+    #[test]
+    fn c29_io_success_only_exposes_verified_prefix() {
+        let src = compressed(4096);
+        let (req, _) = memory_request(&src, 8192);
+        let old = Arc::new(vec![0x77; 8192]);
+        let at = old.as_ptr();
+        c29_offer(old, false);
+        let mut recycled = c29_take(8192, false).unwrap();
+        assert_eq!(recycled.as_ptr(), at);
+        let n = super::super::inflate(&src, &mut recycled).unwrap();
+        recycled.truncate(n);
+        let mut dst = vec![0xa5; 8192];
+        assert_eq!(Entry::Decoded(Arc::new(recycled)).fill(&req, &mut dst), Ok(4096));
+        assert!(dst[..4096].iter().all(|&x| x == 0x33));
+        assert!(dst[4096..].iter().all(|&x| x == 0xa5));
+        assert!(c29_take(8192, false).is_none());
+    }
+
+    #[test]
+    fn c29_io_failed_decode_never_returns_to_recycling_slot() {
+        let mut bad = compressed(8192);
+        *bad.last_mut().unwrap() ^= 1;
+        c29_offer(Arc::new(vec![0x81; 8192]), false);
+        let mut private = c29_take(8192, false).unwrap();
+        assert!(super::super::inflate(&bad, &mut private).is_err());
+        drop(private);
+        assert!(c29_take(8192, false).is_none());
     }
     #[test]
     fn hnh_cache_limits_honour_user_choices_and_hysteresis() {

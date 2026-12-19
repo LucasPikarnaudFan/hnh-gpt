@@ -36,6 +36,7 @@ macro_rules! host {
     }};
 }
 pub(crate) use host;
+mod c32_paths;
 
 /// Mounted drives: upper-case letter and host root (UTF-16, no trailing
 /// separator, no NUL).
@@ -79,7 +80,12 @@ pub fn mount_at(letter: char, root: &Path) {
     tracing::debug!(drive = %letter, root = %root.display(), hides_host_drive, "virtual drive: mounted");
     let mut drives = drives();
     drives.retain(|(l, _)| u32::from(*l) != u32::from(letter));
-    drives.push((letter as u16, root_wide(root)));
+    let folder = root_wide(root);
+    if letter == 'G' {
+        let active = c32_paths::TITLE.publish(&folder, larp_gpu::hnh_pc_active());
+        tracing::info!("hnh c32 package direct={}", active);
+    }
+    drives.push((letter as u16, folder));
 }
 
 /// `root` as UTF-16, absolute, without trailing separators (a drive root
@@ -150,9 +156,12 @@ pub(crate) fn translate(path: &[u16]) -> Option<Vec<u16>> {
     }
     let letter = u8::try_from(letter).ok().filter(u8::is_ascii_alphabetic)?;
     let letter = u16::from(letter.to_ascii_uppercase());
+    let tail = &rest[2..];
+    if let Some(host) = c32_paths::TITLE.resolve(letter, prefix, tail) {
+        return Some(host);
+    }
     let drives = drives();
     let (_, root) = drives.iter().find(|(l, _)| *l == letter)?;
-    let tail = &rest[2..];
     if prefix.is_empty() && root.len() + tail.len() >= LONG {
         let mut out = verbatim(root, tail);
         out.push(0);

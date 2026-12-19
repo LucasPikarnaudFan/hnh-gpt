@@ -177,9 +177,19 @@ namespace Hnh {
             return page;
         }
         void Basculer(string root) {
-            if(E.Occupe||E.JeuLance)return;
+            if(VerrouVersion)return;
+            if(Gpt.ProfileRoot==Gpt.Root && root==Gpt.ProfileS){
+                retourConsoleX=true; versionConsoleX=selection; modeConsoleX=profil191;
+            }
             Gpt.SelectProfile(root);
-            selection=null;profil191=0;
+            selection=null;profil191=0;panel24=0;overwrite24=null;
+            if(root==Gpt.Root && retourConsoleX){
+                if(versionConsoleX!=null && versionConsoleX.Available && (!versionConsoleX.Choices || !C1926.Suspended(versionConsoleX))){
+                    selection=versionConsoleX;profil191=modeConsoleX;
+                }
+            }else{
+                RestoreHome24();
+            }
             E.Racine=root;E.InstallationPresente=Installation.EstUneInstallation(root);
             E.Reglages.Installation=root;E.Reglages.Enregistrer();
             E.DernierePartie.Clear();
@@ -187,7 +197,7 @@ namespace Hnh {
             Aller(0);
         }
         async Task ImporterProfil(string root) {
-            if (E.Occupe || LancementVodka.VodkaTourne()) return;
+            if (VerrouVersion) return;
             var dlg=new Microsoft.Win32.OpenFileDialog { Title="Choisis l’exécutable de ta copie locale "+(root==Gpt.Root?"Series X":"Series S"),Filter="Jeu installé|game_scarlett_master.exe", CheckFileExists=true };
             if (dlg.ShowDialog()!=true)return;
             string dossier=Path.GetDirectoryName(dlg.FileName);
@@ -227,9 +237,13 @@ namespace Hnh {
                 Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
                 x||s?null:Ui.Note("Associe ta copie locale du jeu. HNH 0.7.1 lot 2 ou HNH 0.7.6 doit déjà être installé sur ce PC."),
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),
-                Ui.Rangee(Ui.Bouton(x?"Utiliser Series X":"Associer Series X",()=>{if(x)Basculer(Gpt.Root);else Agir(()=>ImporterProfil(Gpt.Root));},null,idle&&(!x||Gpt.ProfileRoot!=Gpt.Root)),
-                    Ui.Bouton(s?"Utiliser Series S":"Associer Series S",()=>{if(s)Basculer(Gpt.ProfileS);else Agir(()=>ImporterProfil(Gpt.ProfileS));},null,idle&&(!s||Gpt.ProfileRoot!=Gpt.ProfileS))),
+                Ui.Rangee(ChoixConsole(false,idle),ChoixConsole(true,idle)),
                 Ui.Note("Chaque profil utilise ses propres réglages, sauvegardes, relevés et cache. Tu peux associer Series S seule. Pour utiliser les deux profils, choisis deux installations locales distinctes.")));
+            if(!ModeVodka) {
+                p.Children.Add(Ui.Carte(Ui.Section("Coopération"),
+                    Ui.Note("Teste la connexion avec un ami sans lancer le jeu. Pour jouer, associe ta console et installe 4PlayersCoop."),
+                    Ui.Rangee(BoutonOnline(idle),CoopGpt.Ready?null:Ui.Bouton("Installer la coop",()=>Agir(InstallerCoop),null,idle))));
+            }
             if(ModeVodka) {
                 var pc=PaquetCommun;
                 var copies=SauvegardesVodka.Copies(E.Racine,pc);

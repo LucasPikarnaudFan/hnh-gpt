@@ -517,6 +517,32 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .collect::<Vec<_>>()
         .join(", ");
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
+    // Reuse the already sampled account. No additional device/OS query or
+    // per-frame cost. Host-side allocations are not total process commit.
+    let stream = crate::mips::c33_stream_report();
+    let ram = crate::heaps::c33_ram_report();
+    if stream.is_some() || ram.is_some() {
+        use crate::hostmem::{Place, Pool};
+        let pc = Place::Pc as usize;
+        let [skipped, admitted] = stream.unwrap_or_default();
+        let [cold_ticks, cold_bytes] = ram.unwrap_or_default();
+        tracing::info!(
+            stream_requested = stream.is_some(),
+            ram_requested = ram.is_some(),
+            deferred = skipped,
+            allowed = admitted,
+            low_ticks = cold_ticks,
+            cold_retired_mib = mb(cold_bytes),
+            pc_total_mib = mb(a.total(Place::Pc)),
+            pc_free_mib = mb(a.free[pc]),
+            pc_upload_mib = mb(a.pools[Pool::Upload as usize][pc]),
+            pc_readback_mib = mb(a.pools[Pool::ReadBack as usize][pc]),
+            pc_copies_mib = mb(a.pools[Pool::Copies as usize][pc]),
+            pc_geometry_mib = mb(a.pools[Pool::Geometry as usize][pc]),
+            pc_bind_mib = mb(a.pools[Pool::Bind as usize][pc]),
+            "hnh c33 memory cumulative"
+        );
+    }
     tracing::info!(
         pools = %pools,
         free_in_layer_heaps_mb = free,

@@ -34,16 +34,16 @@ namespace Hnh {
             var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
             stable.ToolTip="Ta progression et tes réglages habituels";
             var row=Ui.Rangee(stable);
-            if(C1927.CanPrepare){
-                var prepare=ChoixVersion("Préparer "+C1927.Build+"  ·  "+Gpt.ProfileName,false,libre,()=>Agir(()=>Preparer1927()));
-                prepare.ToolTip="Crée des données et un cache vides pour cette version. Tes parties existantes sont conservées.";
-                row.Children.Add(prepare);
+            if(ProfilRC3.Offered){
+                var rc3=ChoixVersion("Préparer "+C1931C.Build+" · "+Gpt.ProfileName,false,libre,()=>Agir(()=>PreparerRC3()));
+                rc3.ToolTip="Nouvelle partie avec progression et cache séparés sur "+Gpt.ProfileName+".";
+                row.Children.Add(rc3);
             }
             foreach(var test in MoteurTest.All) {
                 if(!test.Available && selection!=test)continue;
                 var button=ChoixVersion(test.Build+(test.SupportsSends?"  ·  Avancé":test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
                 button.ToolTip="Progression indépendante, DLSS Qualité 1440p et génération désactivée";
-                if(test.SharedModes && !test.Dual)button.ToolTip="DirectX 12 par défaut. Présentation Vulkan disponible avec rendu 3D DirectX 12.";
+                if(test.SharedModes)button.ToolTip="DirectX 12 par défaut. Présentation Vulkan disponible avec rendu 3D DirectX 12.";
                 if(test==MoteurTest.V1922)button.ToolTip="Vulkan hybride + par défaut. FSR ×2 sur image partagée. DLSS-G disponible en DirectX 12.";
                 if(test.Dual)button.ToolTip=Gpt.ProfileName+" · Données séparées. "+(C1927.Small?"PC adaptatif en 1080p, textures allégées.":"Profil A Réactif.");
                 if(test==MoteurTest.V1926)button.ToolTip="Envois GPU adaptatifs, mémoire PC et comparaison avec le témoin.";
@@ -100,7 +100,7 @@ namespace Hnh {
         FrameworkElement Page191(bool jeu) {
             bool libre=E.Charge && !VerrouVersion;
             return Ui.Pile(jeu?null:Ui.Titre("Réglages   /   "+selection.Build),Profils191(libre),
-                jeu?Ui.BoutonJouer("JOUER  •  "+selection.Build,()=>Agir(()=>ContinuerPartie()),libre,haloJouer):null,OptionsRetour191());
+                jeu?Ui.BoutonJouer(LibellePartie(),()=>Agir(()=>ContinuerPartie()),libre,haloJouer):null,OptionsRetour191());
         }
         FrameworkElement ResultatEssai(bool compact) {
             string file=Path.Combine(selection.Logs,"resultat191.txt");
@@ -129,6 +129,10 @@ namespace Hnh {
                     "Les relevés ne permettent pas de confirmer la présentation.";
                 content.Children.Add(Ui.Note(report));
                 if(selection.SupportsSends){
+                    if(selection==MoteurTest.V1930)content.Children.Add(Ui.Note("Traduction RC2   ·   "+C1930.Summary(Val(meta,"traduction1930",""),Val(meta,"traduction_vue1930",""))));
+                    if(selection==MoteurTest.V1931B)content.Children.Add(Ui.Note("Profil RC2   ·   "+Val(meta,"architecture193102","inconnu")+"   ·   "+Val(meta,"architecture_vue193102","à vérifier")+"   ·   "+C1931B.Summary(Val(meta,"traduction193102",""),Val(meta,"traduction_vue193102",""))));
+                    if(selection==MoteurTest.V1931C)content.Children.Add(Ui.Note("Profil RC3   ·   "+Val(meta,"architecture193103","inconnu")+"   ·   "+Val(meta,"architecture_vue193103","à vérifier")+"   ·   "+C1931C.Summary(Val(meta,"traduction193103",""),Val(meta,"traduction_vue193103",""))));
+                    if(selection==MoteurTest.V1931)content.Children.Add(Ui.Note("Profil RC1   ·   "+Val(meta,"profil1931","inconnu")+"   ·   "+C1931.Summary(Val(meta,"traduction1931",""),Val(meta,"traduction_vue1931",""))));
                     if(selection.Dual)content.Children.Add(Ui.Note("Console demandée   ·   "+Val(meta,"console_demandee","—")+"    /    Observée   ·   "+Val(meta,"console_observee","—")));
                     content.Children.Add(Ui.Note("Envois GPU   ·   "+C1926.Summary(Val(meta,"envoi"+selection.Id,""),Val(meta,"envoi_vue"+selection.Id,""))));
                     content.Children.Add(Ui.Note("Mémoire PC   ·   "+C1925.Summary(Val(meta,"memoire"+selection.Id,""),Val(meta,"memoire_vue"+selection.Id,""))));

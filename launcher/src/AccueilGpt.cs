@@ -76,8 +76,8 @@ namespace Hnh {
             e.MouseEnter+=(s,a)=>go(amplitude);e.MouseLeave+=(s,a)=>go(0);
         }
         FrameworkElement HeroGpt(bool enabled,bool playing) {
-            bool versions=EnEssai || C1927.CanPrepare || MoteurTest.AnyAvailable;
-            var g=new Grid{Height=versions?336:288,Margin=new Thickness(-30,0,-30,0)};
+            bool versions=EnEssai || ProfilRC3.Offered || MoteurTest.AnyAvailable;
+            var g=new Grid{MinHeight=versions?336:288,Margin=new Thickness(-30,0,-30,0)};
             var mask=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
             mask.GradientStops.Add(new GradientStop(Color.FromArgb(229,15,9,36),0));
             mask.GradientStops.Add(new GradientStop(Color.FromArgb(154,18,8,44),.23));
@@ -88,7 +88,12 @@ namespace Hnh {
             var tag=new StackPanel{Orientation=Orientation.Horizontal};
             tag.Children.Add(new Ellipse {Width=7,Height=7,Fill=Ui.B(enabled?"Bon":"Alerte"),Margin=new Thickness(1,1,9,0)});
             tag.Children.Add(LabelGpt((playing?"PARTIE EN COURS":enabled?"PRÊT À JOUER":E.Charge?"VÉRIFICATION":"CHARGEMENT")+"      /      "+Gpt.ProfileName.ToUpperInvariant(),11.5,"Texte"));
-            group.Children.Add(tag);
+            bool libre=!playing && !E.Occupe && !E.JeuLance && E.Charge;
+            if(C21.Private)group.Children.Add(tag);
+            else {
+                tag.Margin=new Thickness(0,0,18,0);tag.VerticalAlignment=VerticalAlignment.Center;
+                group.Children.Add(Ui.RangeeCentree(tag,ChoixConsole(false,libre),ChoixConsole(true,libre),BoutonOnline(libre)));
+            }
             var heading=new StackPanel{HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(8,10,0,17),RenderTransform=new SkewTransform(-10,0)};
             var one=Ui.Etroit("RETOUR",61,"Texte",true);
             var two=Ui.Etroit("EN VILLE",61,"Neon",true);two.Margin=new Thickness(0,-16,0,0);
@@ -96,8 +101,10 @@ namespace Hnh {
             one.Foreground=Ink("#FFFAF1");
             heading.Children.Add(one);heading.Children.Add(two);
             group.Children.Add(heading);
-            if(versions)group.Children.Add(ChoixMoteur(!playing && !E.Occupe && !E.JeuLance && E.Charge));
-            var cta=Ui.BoutonJouer(playing?"PARTIE EN COURS":EnEssai?"JOUER  •  "+selection.Build:Gpt.Trial!="off"?"LANCER L’ESSAI":"CONTINUER MA PARTIE",()=>Agir(()=>ContinuerPartie()),enabled,haloJouer);
+            if(versions)group.Children.Add(ChoixMoteur(libre));
+            if(libre && EnEssai && selection.Dual && ProfilSansPartie(selection.Root))
+                group.Children.Add(LabelGpt("NOUVELLE PARTIE   /   Aucune sauvegarde sur ce profil "+Gpt.ProfileName,13,"Alerte").Marge(0,0,0,9));
+            var cta=Ui.BoutonJouer(playing?"PARTIE EN COURS":EnEssai?LibellePartie():Gpt.Trial!="off"?"LANCER L’ESSAI":C1927.Small?"JOUER  •  SERIES S":"CONTINUER MA PARTIE",()=>Agir(()=>ContinuerPartie()),enabled,haloJouer);
             SurvolGpt(cta,-3,true);group.Children.Add(cta);
             if(apparition){Ambiance.Entree(one,-18,0,270);Ambiance.Entree(two,-25,0,330,38);Ambiance.Entree(cta,0,10,300,75);}
             g.Children.Add(group);

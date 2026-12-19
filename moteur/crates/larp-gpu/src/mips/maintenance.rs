@@ -97,7 +97,7 @@ fn prepare(caller: Caller) {
     if !READY.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
-    let Some(sparse) = sparse_heaps() else { return };
+    let Some((sparse, budget)) = sparse_heaps() else { return };
     let Some(host) = crate::host::host() else {
         return;
     };
@@ -106,7 +106,7 @@ fn prepare(caller: Caller) {
     };
     #[cfg(feature = "replay")]
     let allocating = start.map(|_| std::time::Instant::now());
-    let placed = place(order, |source| {
+    let placed = place_budget(order, budget, |source| {
         let Some(old) = source.made() else {
             return Attempt::Skip;
         };
@@ -175,9 +175,10 @@ fn users_all_shown(store: &Store, g: &Group) -> bool {
 }
 
 fn candidates(lock: &Mutex<Option<Mips>>, sparse: &[u64], caller: Caller) -> Option<Vec<Group>> {
+    let ranks = c33_stream::Ranks::new(sparse, c33_stream::enabled());
     let mut guard = caller.acquire(lock)?;
     let m = guard.as_mut()?;
-    let rank = |heap: u64| sparse.iter().position(|&h| h == heap);
+    let rank = |heap: u64| ranks.find(heap);
     let dropped = m
         .store
         .drop_where(crate::frame::current(), |s| rank(s.hosted.heap()).is_some());
@@ -230,17 +231,22 @@ enum Attempt {
     Placed(Arc<Hosted>, u32, u64),
 }
 
-fn place(order: Vec<Group>, mut relocate: impl FnMut(&Hosted) -> Attempt) -> Vec<Placement> {
+#[cfg(test)]
+fn place(order: Vec<Group>, relocate: impl FnMut(&Hosted) -> Attempt) -> Vec<Placement> {
+    place_budget(order,c29_stream::FULL,relocate)
+}
+
+fn place_budget(order: Vec<Group>, budget: c29_stream::Budget, mut relocate: impl FnMut(&Hosted) -> Attempt) -> Vec<Placement> {
     let mut placed = Vec::new();
     let (mut total, mut refused) = (0, 0);
     for source in order {
-        if placed.len() >= COMPACT_MOST_TEXTURES
-            || total >= COMPACT_MOST_BYTES
+        if placed.len() >= budget.count
+            || total >= budget.bytes
             || refused >= COMPACT_MOST_REFUSED
         {
             break;
         }
-        let remaining = COMPACT_MOST_BYTES - total;
+        let remaining = budget.bytes - total;
         if source.hosted.bytes().is_some_and(|bytes| bytes > remaining) {
             continue;
         }
@@ -261,6 +267,7 @@ fn place(order: Vec<Group>, mut relocate: impl FnMut(&Hosted) -> Attempt) -> Vec
             }
         }
     }
+    c29_stream::record(budget, placed.len(), total);
     placed
 }
 

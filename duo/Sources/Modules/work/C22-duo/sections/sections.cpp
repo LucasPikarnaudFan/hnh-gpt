@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../acteurs/slot_state.inc"
+#include "auxiliary.hpp"
+#include "../acteurs/duo_files.hpp"
+#include "duo_section.hpp"
+#include <iostream>
+using namespace c22::duo;
+static int nib(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
+int main(){
+    const auto c=config();
+    if(!c)return 2;
+    Mailbox page(*c,true);
+    if(!page.good())return 3;
+    char line[128];
+    std::cout<<"ready"<<std::endl;
+    while(std::cin.getline(line,sizeof(line))){
+        if(std::strcmp(line,"quit")==0)break;
+        Bytes in{},out{};
+        if(std::strcmp(line,"-")!=0){
+            if(std::strlen(line)!=104)return 4;
+            for(std::size_t i=0;i<52;i++){
+                const auto a=nib(line[2*i]),b=nib(line[2*i+1]);
+                if(a<0||b<0)return 5;
+                out[i]=static_cast<unsigned char>(a*16+b);
+            }
+            if(!decode(*c,out,1,GetTickCount64()))out={};
+        }
+        if(!page.swap(true,out,in)){std::cout<<"busy"<<std::endl;continue;}
+        const auto now=GetTickCount64();
+        std::cout<<now<<" ";
+        if(!decode(*c,in,0,now))std::cout<<'-';
+        else for(auto v:in){const char* h="0123456789abcdef";std::cout<<h[v>>4]<<h[v&15];}
+        std::cout<<std::endl;
+    }
+    Bytes ignored{};page.swap(true,Bytes{},ignored);
+    return 0;
+}

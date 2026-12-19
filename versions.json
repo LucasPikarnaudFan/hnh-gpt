@@ -1,6 +1,6 @@
 {
-  "launcher": "1.10.2",
-  "moteur": "1.9.27",
-  "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1927",
-  "sha256": "08C77C7330D858D05339A65DFDF1AC70480AEA0F179E0D2B5992D93813C68C94"
+  "launcher": "1.10.3",
+  "moteur": "1.9.31 RC3",
+  "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3",
+  "sha256": "1EA7A79B9907FB18CA60BC0D6195FB65735ED6009E2A8D94B695844391A2DA62"
 }

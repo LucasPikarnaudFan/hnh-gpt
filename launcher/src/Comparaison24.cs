@@ -16,6 +16,9 @@ namespace Hnh {
         internal string Fps, Bas, Bas01, P95, Duree, Dense, BasDense, Gels, Omissions;
         internal string Envoi, Memoire, FilePrete, Pret, Vram, Ram, Prep, Attente, Plafond, Reflex, Camera, Gachette;
         internal double? Cadence, SecondesDenses;
+        internal string Deplacements, Retraits, Refus, Activite;
+        internal string Direct29, Differe29, Temps29, Echantillons29;
+        internal readonly string[] Flux=new string[Gestion29.Lanes.Length];
         internal DateTime Horodatage;
         internal bool Valide {get{return Etat==null;}}
         const string Vide="—";
@@ -161,6 +164,43 @@ namespace Hnh {
             var r=new Bilan24(t);
             r.Memoire=(t==MoteurTest.V1925||t.SupportsSends)?C1925.Summary(V(m,"memoire"+t.Id),V(m,"memoire_vue"+t.Id)):Vide;
             r.Envoi=t.SupportsSends?C1926.Summary(V(m,"envoi"+t.Id),V(m,"envoi_vue"+t.Id)):Vide;
+            if(t==MoteurTest.V1929 || t==MoteurTest.V1930 || t==MoteurTest.V1931 || t==MoteurTest.V1931B || t==MoteurTest.V1931C){
+                Func<string,double?> count=k=>Compte(Nombre(V(m,"pc29_"+k)));
+                Func<string,string> label=k=>F(count(k),"","N0");
+                var f=count("io_frames");
+                var total=count("io_announced");
+                var pairs=count("io_samples");
+                var q=count("io_copy10");
+                var e=count("io_flight10");
+                if(f>0 && pairs>0 && pairs<=total && pairs<=f && q.HasValue && e.HasValue && count("io_direct").HasValue && count("io_ns").HasValue){
+                    r.Direct29=F(count("io_direct")/f," / image","N0");
+                    r.Differe29=F((q+e)/(10*f)," / image","N1");
+                    r.Temps29=F(count("io_ns")/f/1000000," ms / image","F3");
+                    r.Echantillons29=label("io_samples")+" sur "+label("io_announced");
+                }
+                if(count("card_moved").HasValue && count("card_moved_mb").HasValue){
+                    r.Deplacements=label("card_moved")+" · "+label("card_moved_mb")+" Mio";
+                    r.Retraits=label("card_dropped");
+                    r.Refus=label("card_no_room");
+                }
+                var pc=V(m,"envoi_vue"+t.Id);
+                for(int i=0;i<Gestion29.Lanes.Length;i++){
+                    string key=Gestion29.Lanes[i];
+                    if(pc!="pc-flow" && pc!="pc-"+key)continue;
+                    var seen=count("route_"+key+"_seen");
+                    var avoided=count("route_"+key+"_avoided");
+                    r.Flux[i]=seen>0 && avoided<=seen ? F(avoided,"","N0")+" sur "+F(seen,"","N0")+" · "+F(100*avoided/seen," %","F1"):"Aucun relevé exploitable";
+                }
+                if(pc=="pc-stream" && count("stream_scans")>0 &&
+                   count("stream_busy")+count("stream_calm")<=count("stream_scans")){
+                    r.Activite=F(count("stream_busy")+count("stream_calm"),"","N0")+" passages limités sur "+
+                       label("stream_scans")+" · "+label("stream_busy")+" en forte charge";
+                }else if(pc=="pc-index" && count("index_small").HasValue && count("index_edge").HasValue){
+                    r.Activite=label("index_small")+" lots de 1 à 8 · "+label("index_edge")+" de 4 097 à 5 461";
+                }else if(pc=="pc-stream" || pc=="pc-index"){
+                    r.Activite="Aucun relevé exploitable";
+                }
+            }
             var api=V(m,"presentation"+t.Id);
             var profile=V(m,"profil"+t.Id);
             int mode=Array.IndexOf(t.Modes,profile),variant=Array.IndexOf(C1921.Ids,V(m,"essai"+t.Id));
@@ -264,6 +304,22 @@ namespace Hnh {
                 ligne("Attente de présentation",a.Attente,b.Attente,false);
                 ligne("Pic de VRAM relevé",a.Vram,b.Vram,false);
                 ligne("Pic de RAM résidente",a.Ram,b.Ram,false);
+                if(a.Version==MoteurTest.V1929 || b.Version==MoteurTest.V1929 || a.Version==MoteurTest.V1930 || b.Version==MoteurTest.V1930 || a.Version==MoteurTest.V1931 || b.Version==MoteurTest.V1931 || a.Version==MoteurTest.V1931B || b.Version==MoteurTest.V1931B || a.Version==MoteurTest.V1931C || b.Version==MoteurTest.V1931C){
+                    ligne("Textures déplacées¹",a.Deplacements,b.Deplacements,false);
+                    ligne("Retraits du cache¹",a.Retraits,b.Retraits,false);
+                    ligne("Déplacements refusés¹",a.Refus,b.Refus,false);
+                    if(a.Echantillons29!=null || b.Echantillons29!=null){
+                        ligne("Relevés appariés²",a.Echantillons29,b.Echantillons29,false);
+                        ligne("Plages directes²",a.Direct29,b.Direct29,false);
+                        ligne("Plages différées²",a.Differe29,b.Differe29,false);
+                        ligne("Attente des écritures²",a.Temps29,b.Temps29,false);
+                    }
+                    var labels=new[]{"Marquages GPU évités¹","Références CPU évitées¹","Réveils évités à la lecture¹","Recopies de commandes évitées¹"};
+                    for(int i=0;i<labels.Length;i++)if(a.Flux[i]!=null || b.Flux[i]!=null)
+                        ligne(labels[i],a.Flux[i],b.Flux[i],false);
+                    if(a.Activite!=null || b.Activite!=null)
+                        ligne("Activité de l’essai¹",a.Activite,b.Activite,false);
+                }
                 ligne("File de pipelines terminée",a.FilePrete,b.FilePrete,false);
                 ligne("Rendu prêt",a.Pret,b.Pret,false);
                 ligne("Image au départ",a.Image,b.Image,false);
@@ -280,7 +336,8 @@ namespace Hnh {
                 ligne("Génération observée",a.Observation,b.Observation,false);
             }
             return Ui.Pile(grid,Ui.Puce("Doux",Bilan24.Limites(a,b)),a.Valide||b.Valide?
-                Ui.Note("Le rendu 3D reste en DirectX 12. Les FPS réels excluent les images générées. La charge dense désigne les passages à partir de 8 000 appels de dessin par image, après les 30 premières secondes. Un tiret indique une valeur indisponible."):null);
+                Ui.Note("Le rendu 3D reste en DirectX 12. Les FPS réels excluent les images générées. La charge dense désigne les passages à partir de 8 000 appels de dessin par image, après les 30 premières secondes. Un tiret indique une valeur indisponible."+
+                    ((a.Version==MoteurTest.V1929 || b.Version==MoteurTest.V1929 || a.Version==MoteurTest.V1930 || b.Version==MoteurTest.V1930 || a.Version==MoteurTest.V1931 || b.Version==MoteurTest.V1931 || a.Version==MoteurTest.V1931B || b.Version==MoteurTest.V1931B || a.Version==MoteurTest.V1931C || b.Version==MoteurTest.V1931C)?" ¹ Cumul au dernier relevé depuis le lancement, chargements compris. Les déplacements concernent le rangement en VRAM. Les flux comptent des opérations de gestion. Les pourcentages ne mesurent aucun gain de FPS. ² Moyennes des relevés appariés sur la session entière, chargements compris. Les plages sont arrondies. Les attentes peuvent se recouvrir.":"")):null);
         }
         // Only the visible performance page reads snapshots. The local selectors
         // change neither the engine used for the next launch nor any settings.
@@ -297,7 +354,7 @@ namespace Hnh {
                     contenu.Children.Add(Ui.Note("Les bilans seront disponibles à la fermeture du jeu."));
                     return;
                 }
-                var titres=new[]{MoteurTest.V1919,MoteurTest.V1920,MoteurTest.V1921,MoteurTest.V1922,MoteurTest.V1923,MoteurTest.V1925,MoteurTest.V1926,MoteurTest.V1927}.Where(t=>t.AllowedPlatform).ToArray();
+                var titres=new[]{MoteurTest.V1919,MoteurTest.V1920,MoteurTest.V1921,MoteurTest.V1922,MoteurTest.V1923,MoteurTest.V1925,MoteurTest.V1926,MoteurTest.V1927,MoteurTest.V1929,MoteurTest.V1930,MoteurTest.V1931,MoteurTest.V1931B,MoteurTest.V1931C}.Where(t=>t.AllowedPlatform).ToArray();
                 int droite=Array.IndexOf(titres,selection);
                 if(droite<0)droite=titres.Length-1;
                 Bilan24[] donnees,precedentes;

@@ -209,6 +209,7 @@ struct ItemBlock {
 
 #[derive(Default)]
 struct Kepts {
+    filter30: super::c30_return::Index,
     by_resource: HashMap<usize, Arc<Kept>>,
     /// By the buffer's mapped address: what the check finds a reader's
     /// pointer in.
@@ -402,6 +403,7 @@ fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
             return Ok(data);
         }
         kepts.by_resource.insert(resource, k.clone());
+        kepts.filter30.insert(resource);
         #[cfg(feature = "diagnostics")]
         kepts.by_data.insert(data, k.clone());
         if before.is_some() {
@@ -431,6 +433,8 @@ pub(crate) fn forget(resource: usize) {
         let Some(k) = kepts.by_resource.remove(&resource) else {
             return;
         };
+        let empty = kepts.by_resource.is_empty();
+        kepts.filter30.erase(resource, empty);
         #[cfg(feature = "diagnostics")]
         kepts.by_data.remove(&k.data);
         kepts.first.retain(|(f, _)| !Arc::ptr_eq(f, &k));
@@ -445,6 +449,10 @@ pub(crate) fn forget(resource: usize) {
 /// up by [`written`], which alone drains the pending copies.
 pub(crate) fn will_copy(writes: &[usize]) -> bool {
     let kepts = kept();
+    if let Some(ix) = kepts.filter30.filter() {
+        return !kepts.first.is_empty() || (!kepts.by_resource.is_empty()
+            && writes.iter().any(|&r| ix.possible(r) && kepts.by_resource.contains_key(&r)));
+    }
     copies_written(writes, &kepts.by_resource, !kepts.first.is_empty())
 }
 
@@ -457,17 +465,39 @@ fn copies_written<T>(writes: &[usize], buffered: &HashMap<usize, T>, owed: bool)
 /// submission with a host copy already made.
 pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> {
     let mut work: Vec<(Arc<Kept>, Arc<HostTexture>)> = Vec::new();
+    let active = crate::c29_flow::active("RETURN");
+    let mut counts = (0, 0);
     let any_first = {
         let kepts = kept();
         if kepts.by_resource.is_empty() {
             return work;
         }
-        for run in runs {
-            for (resource, copy) in run.wrote() {
-                if let Some(k) = kepts.by_resource.get(&resource)
-                    && !work.iter().any(|(w, _)| Arc::ptr_eq(w, k))
-                {
-                    work.push((k.clone(), copy));
+        if active {
+            let mut plan = super::c29_return::Batch::new(&kepts.by_resource);
+            let mut absent = 0u64;
+            if let Some(ix) = kepts.filter30.filter() {
+                for run in runs {
+                    run.visit_return_writes(|resource, copy| {
+                        if ix.possible(resource) { plan.visit(resource, copy); }
+                        else { absent += 1; }
+                    });
+                }
+            } else {
+                for run in runs {
+                    run.visit_return_writes(|resource, copy| plan.visit(resource, copy));
+                }
+            }
+            let (selected, candidates, avoided) = plan.finish();
+            work = selected;
+            counts = (candidates + absent, avoided + absent);
+        } else {
+            for run in runs {
+                for (resource, copy) in run.wrote() {
+                    if let Some(k) = kepts.by_resource.get(&resource)
+                        && !work.iter().any(|(w, _)| Arc::ptr_eq(w, k))
+                    {
+                        work.push((k.clone(), copy));
+                    }
                 }
             }
         }
@@ -478,6 +508,9 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
         first.retain(|(f, _)| !work.iter().any(|(w, _)| Arc::ptr_eq(w, f)));
         add(FIRST_COPIES, first.len() as u64);
         work.extend(first);
+    }
+    if active && counts.0 != 0 {
+        crate::c29_flow::record("RETURN", counts.0, counts.1);
     }
     work
 }

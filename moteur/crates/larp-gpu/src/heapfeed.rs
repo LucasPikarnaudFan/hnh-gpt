@@ -64,6 +64,8 @@ use crate::staging::{Made, Piece, Staging, Want};
 mod direct;
 mod gpt198;
 mod c25_uploads;
+mod c30_upload;
+mod c32_upload;
 mod gpt1910;
 pub(crate) use gpt1910::report as report1910;
 pub(crate) use gpt198::report as report198;
@@ -104,8 +106,20 @@ pub(crate) fn cut(number: u64) {
     // before, since object-direct stamps read it).
     let mut cut1910 = gpt1910::Measure::begin();
     let epoch = if heap {
-        let _feed = feed();
-        direct::cut_locked(number)
+        let mut feed = feed();
+        let epoch = direct::cut_locked(number);
+        let (candidates, avoided) = std::mem::take(&mut feed.upload_stats);
+        // Same FEED handoff as UPLOAD. Only the diagnostic sums change
+        // ownership. Publish after unlocking, independently of the payload.
+        let local = feed.upload_meter.as_mut().map(std::mem::take);
+        drop(feed);
+        if let Some(local) = local {
+            local.publish(&COUNTS, &direct::COUNTS);
+        }
+        if candidates != 0 {
+            crate::c29_flow::record("UPLOAD", candidates, avoided);
+        }
+        epoch
     } else {
         direct::cut_locked(number)
     };
@@ -749,6 +763,9 @@ fn retain_unflushed_writes(writes: &mut Vec<SmallWrite>, first: usize, start: u6
 /// not yet made, the announcement lets the lock go, has it made, takes the
 /// lock again and goes on from that range ([`written`], [`fill`]).
 struct Feed {
+    admission: Option<c32_upload::Book>,
+    upload_stats: (u64, u64),
+    upload_meter: Option<c30_upload::Meter>,
     heap: Option<Heap>,
     /// Announcements before the heap was published. The unlocked first
     /// fill must be discarded if even one was dropped during its read.
@@ -781,6 +798,9 @@ struct Feed {
 }
 
 static FEED: Mutex<Feed> = Mutex::new(Feed {
+    admission: None,
+    upload_stats: (0, 0),
+    upload_meter: None,
     heap: None,
     before_fill: 0,
     direct: 0,
@@ -1218,11 +1238,10 @@ impl Feed {
         // Buffered small writes hold older bytes: queue them first (marked
         // pending, so `may` below holds the stripe if they overlap).
         self.flush_pending(made)?;
-        if !direct::may(from - start, to - start) {
+        if !direct::claim(from - start, to - start, &mut self.upload_stats, self.upload_meter.as_mut()) {
             return Ok(false);
         }
         let dst = (self.direct + (from - start)) as *mut u8;
-        direct::wrote(from - start, to - start);
         // With the check: take into the model first, then the card buffer
         // (write-combined: not read back).
         #[cfg(feature = "diagnostics")]
@@ -2196,6 +2215,11 @@ pub(crate) fn fill(shadow: &mut Arc<Shadow>) -> bool {
         if let Some(mapped) = shadow.fed_mapping() {
             feed.direct = mapped as usize;
             direct::start(end - start);
+            feed.upload_meter = c30_upload::for_mapped_heap();
+            if crate::c32_profile::selected("UPLOAD") && crate::c29_flow::active("UPLOAD") {
+                feed.admission = Some(c32_upload::Book::new());
+                tracing::info!("hnh c32 upload enabled=true");
+            }
             if filled {
                 direct::sent(std::iter::once((0, len)), 0);
                 direct::wrote(0, end - start);
@@ -2432,8 +2456,12 @@ pub fn written(address: usize, len: usize, event: Event) {
                 }
                 {
                     kept += b - a;
-                    count(2 * event as usize, 1);
-                    count(2 * event as usize + 1, (b - a) as u64);
+                    if let Some(meter) = &mut feed.upload_meter {
+                        meter.event(event, (b - a) as u64);
+                    } else {
+                        count(2 * event as usize, 1);
+                        count(2 * event as usize + 1, (b - a) as u64);
+                    }
                     // With the check: the differing runs this covers are stated.
                     #[cfg(feature = "diagnostics")]
                     if let Feed { follow, model: Some(model), .. } = &mut *feed {
@@ -2451,19 +2479,30 @@ pub fn written(address: usize, len: usize, event: Event) {
                 count(REFUSED + 1, (passed - kept) as u64);
             }
         }
-        // `LARP_HEAP_DIRECT`: the memcpy order taken while the feed's lock
-        // is still held (P1: concurrent announcements' bytes land in
-        // decision order, never interleaved), the epoch entered under it
-        // too so the cut waits for these bytes.
+        // Take the destination reservation and enter the epoch before
+        // dropping FEED. P1 still orders every overlapping announcement.
+        // On the mapped route the batch is a subset of [from, to), with
+        // alignment based on the actual mapped base address.
         let direct = if in_place.is_empty() {
             None
         } else {
-            Some((direct::write_order(), direct::writing(in_place.len())))
+            let mapped = feed.direct;
+            let order = if let Some(book) = &mut feed.admission {
+                book.acquire(&c32_upload::GATES, mapped + (from - start), mapped + (to - start))
+            } else {
+                direct::write_order()
+            };
+            Some((order, direct::writing(in_place.len())))
         };
+        let local = feed.upload_meter.is_some();
         drop(feed);
-        count(HELD_US, held.elapsed().as_micros() as u64);
+        let micros = held.elapsed().as_micros() as u64;
+        if !local || micros != 0 {
+            count(HELD_US, micros);
+        }
         // `LARP_HEAP_DIRECT`: the bytes taken in place, with no feed lock
-        // held but serialized against each other in announcement order.
+        // held. Disjoint lines may run concurrently. The reservation
+        // remains held through the WC store fence inside direct::written.
         if let Some((order, direct_epoch)) = direct {
             for &(from, dst, len) in in_place.iter() {
                 take(from, dst, len);
@@ -3484,6 +3523,12 @@ pub(crate) fn line(frames: f64) {
         lie_line(frames);
     }
     direct::line(frames);
+    if crate::c32_profile::selected("UPLOAD") {
+        let v = FEED.try_lock().ok().and_then(|feed|feed.admission.as_ref().map(|b|b.total));
+        if let Some(v)=v {
+            tracing::info!("hnh c32 upload cumulative calls={} parallel={} conflicts={} full={}",v.calls,v.parallel,v.conflicts,v.full);
+        }
+    }
 }
 
 /// How the copies of the sends since the last line lie in the card buffer

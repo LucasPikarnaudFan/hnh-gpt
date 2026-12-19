@@ -67,6 +67,8 @@ namespace Hnh {
             ProfileRoot=(File.Exists(pref) && File.ReadAllText(pref).Trim()=="S" && Exists(ProfileS)) ? ProfileS : Root;
             if(!LancementVodka.VodkaTourne()) {
                 Prepare(ProfileRoot); SyncOverlay(ProfileRoot);
+                try { PaquetDuo.Preparer(); }
+                catch(Exception e) { Journal.Erreur("Installation du salon Duo",e); }
                 try { PrepareEngine(ProfileRoot); }
                 catch(Exception e) { EngineStatus="Moteur GPT indisponible. "+e.Message; Journal.Erreur("Installation du moteur",e); }
             }

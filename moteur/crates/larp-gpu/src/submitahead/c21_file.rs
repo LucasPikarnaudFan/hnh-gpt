@@ -64,6 +64,9 @@ fn valid(t: u64, done: u64) -> bool {
 }
 
 #[inline]
+pub(super) fn direct_channel() -> bool { mode().direct() }
+
+#[inline]
 pub(super) fn notify() {
     if mode().direct() {
         crate::fence::wake_address(super::DONE.as_ptr().cast());
@@ -91,6 +94,7 @@ pub(super) fn finish(mut line: Locked, target: u64, why: u8, since: Option<Insta
     let fallback = if policy.direct() {
         let expected = line.done;
         line.wake.register(target);
+        if super::wake27::mode().track() { line.channels.address = true; }
         drop(line);
         waits += 1;
         // SAFETY: DONE is a static, aligned AtomicU64. expected is an aligned
@@ -118,6 +122,7 @@ pub(super) fn finish(mut line: Locked, target: u64, why: u8, since: Option<Insta
                 pending.wake.register(target);
             }
             waits += 1;
+            if super::wake27::mode().track() { pending.channels.ran = true; }
             pending = super::RAN.wait(pending).unwrap_or_else(|e| e.into_inner());
         }
     }

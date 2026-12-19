@@ -26,8 +26,24 @@ use crate::hostmem::Pool;
 mod cardwait;
 mod sweepfree;
 pub(crate) mod sendprep;
+mod c33_prep;
+#[inline]
+fn c33_prepare() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let request = std::env::var("LARP_HNH_C33_PREP").ok();
+        request.as_deref() == Some("1") && c33_prep::select(
+            request.as_deref(),
+            crate::c32_profile::selected("SCHED"),
+            c26::lean() && !c26::automatic(),
+            cfg!(feature="diagnostics"), larp_tracy::fine(),
+        )
+    })
+}
 pub(crate) mod c26;
 mod c27;
+mod c29_index;
+mod c29_dispatch;
 mod gpt_ranges;
 mod gpt193_host;
 mod gpt194_owners;
@@ -6343,7 +6359,9 @@ fn plan_card_order(runs: &[&HostList]) {
     if !(defer_index && recycle) && items.iter().any(|t| t.kind == 5) {
         return;
     }
-    if fill_late() {
+    let single_pass = c33_prepare();
+    let mut met_in_plan = 0u64;
+    if !single_pass && fill_late() {
         let met = items.iter().filter(|t| t.kind == 1 && any_written(t.from, t.to)).count();
         FILL_LATE[3].fetch_add(met as u64, Ordering::Relaxed);
     }
@@ -6381,6 +6399,8 @@ fn plan_card_order(runs: &[&HostList]) {
                 if !any_written(src, src + len) {
                     continue;
                 }
+                // Same immutable snapshot and same range as the standalone count.
+                if single_pass { met_in_plan += 1; }
                 if let Some(owner) = one_owner(src, src + len)
                     && let Some(shadow) = crate::shadow::find(src as u64, len as u64)
                     && key(&shadow) == owner
@@ -6544,6 +6564,9 @@ fn plan_card_order(runs: &[&HostList]) {
             }
             _ => {}
         }
+    }
+    if single_pass && met_in_plan != 0 {
+        FILL_LATE[3].fetch_add(met_in_plan, Ordering::Relaxed);
     }
     drop(shaders_write);
     release(items);
@@ -8982,11 +9005,7 @@ impl Host {
         let mut gpu_holds = Vec::new();
         // Pre-resolve every op's texture index once in O(1) so wave-batched
         // barriers can run without re-hashing or re-allocating.
-        enum ResolvedOp {
-            Upload { op_idx: usize, into: usize },
-            GpuUpload { op_idx: usize, into: usize },
-            Copy { op_idx: usize, from: usize, into: usize },
-        }
+        use c29_dispatch::ResolvedOp;
         let mut resolved: Vec<ResolvedOp> = Vec::with_capacity(ops.len());
         for (op_idx, op) in ops.iter().enumerate() {
             match op {
@@ -9023,27 +9042,19 @@ impl Host {
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
                 let mut barriers = Vec::new();
-                let mut wave_state: Vec<Option<D3D12_RESOURCE_STATES>> = vec![None; seen.len()];
-                let mut wave_touched: Vec<usize> = Vec::new();
-                let mut wave_ops: Vec<ResolvedOp> = Vec::new();
-                let flush_wave = |seen: &mut [Seen],
-                                  wave_state: &mut [Option<D3D12_RESOURCE_STATES>],
-                                  wave_touched: &mut Vec<usize>,
-                                  wave_ops: &mut Vec<ResolvedOp>,
-                                  barriers: &mut Vec<D3D12_RESOURCE_BARRIER>| {
-                    if wave_ops.is_empty() {
-                        return;
-                    }
+                let direct = crate::c29_flow::active("DISPATCH");
+                c29_dispatch::schedule(&resolved, seen.len(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_COPY_DEST, direct, |wave_state, wave_touched, wave_ops| {
                     for idx in wave_touched.drain(..) {
                         if let Some(want) = wave_state[idx].take() {
-                            move_to(seen, idx, want, barriers);
+                            move_to(&mut seen, idx, want, &mut barriers);
                         }
                     }
                     if !barriers.is_empty() {
-                        list.ResourceBarrier(barriers);
+                        list.ResourceBarrier(&barriers);
                         barriers.clear();
                     }
-                    for rop in wave_ops.drain(..) {
+                    for &rop in wave_ops {
                         match rop {
                             ResolvedOp::Upload { op_idx, into } => {
                                 if let Op::Upload { buffer, copies, .. } = &ops[op_idx] {
@@ -9106,51 +9117,12 @@ impl Host {
                             }
                         }
                     }
-                };
-                for rop in resolved {
-                    match rop {
-                        ResolvedOp::Upload { op_idx, into } => {
-                            if wave_state[into].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_DEST) {
-                                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
-                            }
-                            if wave_state[into].is_none() {
-                                wave_state[into] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
-                                wave_touched.push(into);
-                            }
-                            wave_ops.push(ResolvedOp::Upload { op_idx, into });
-                        }
-                        ResolvedOp::GpuUpload { op_idx, into } => {
-                            if wave_state[into].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_DEST) {
-                                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
-                            }
-                            if wave_state[into].is_none() {
-                                wave_state[into] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
-                                wave_touched.push(into);
-                            }
-                            wave_ops.push(ResolvedOp::GpuUpload { op_idx, into });
-                        }
-                        ResolvedOp::Copy { op_idx, from, into } => {
-                            let conflict = from == into
-                                || wave_state[from].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_SOURCE)
-                                || wave_state[into].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_DEST);
-                            if conflict {
-                                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
-                            }
-                            if from != into {
-                                if wave_state[from].is_none() {
-                                    wave_state[from] = Some(D3D12_RESOURCE_STATE_COPY_SOURCE);
-                                    wave_touched.push(from);
-                                }
-                                if wave_state[into].is_none() {
-                                    wave_state[into] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
-                                    wave_touched.push(into);
-                                }
-                            }
-                            wave_ops.push(ResolvedOp::Copy { op_idx, from, into });
-                        }
-                    }
+                });
+                if direct {
+                    let n = resolved.len() as u64;
+                    crate::c29_flow::record("DISPATCH", n, n);
                 }
-                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
+                drop(resolved);
                 for i in 0..seen.len() {
                     let rest = seen[i].hosted.rest();
                     move_to(&mut seen, i, rest, &mut barriers);
@@ -11124,12 +11096,10 @@ impl Host {
         // The profiler's zones of what is done here around the submission.
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Join);
         late_threads();
-        let sent = {
-            let runs: Vec<&HostList> = order.iter().map(|&i| lists[i].host()).collect();
-            // Every detached list occurs at least once in `order`. Any
-            // extra entry reuses the same native recording.
-            self.submit(&runs, true, false, queue, after, order.len() == lists.len(), submitted)
-        };
+        let sent = c33_prep::with_runs(&lists, &order, c33_prepare(),
+            crate::list::Detached::host, |runs| {
+                self.submit(runs, true, false, queue, after, order.len() == lists.len(), submitted)
+            });
         let Some((submitted, sent)) = sent else {
             // (Not reached: a submission sent ahead always comes back.)
             crate::list::recycle(lists, &order);
@@ -11434,7 +11404,9 @@ impl Host {
         self.object_send(this_submission, prelude_sends.as_mut());
         // The ranges shaders write are counted for it (with the relay).
         crate::shadow::preparing(this_submission);
+        let profile_prep = late && !own && duration197.is_none() && gpt197::choose_prep();
         let started = std::time::Instant::now();
+        if profile_prep {duration197=Some(gpt197::Sample::for_prep(runs.len(),started));}
         note_hitch_us(HITCH_PRE_PREP, (started - locked).as_micros() as u64);
         // HNH (K0): the coherence probe's preparation starts here.
         crate::hnh_sonde::mark(crate::hnh_sonde::stage::SENDS);
@@ -11840,6 +11812,7 @@ impl Host {
             false
         };
         let prepared = std::time::Instant::now();
+        if profile_prep && let Some(s)=duration197.as_mut(){s.stop_prep(prepared);}
         // HNH (K0): the coherence probe's preparation ends here.
         crate::hnh_sonde::mark(crate::hnh_sonde::stage::TOUCH);
         // What the lists touch, kept with the flight for the other queue's
@@ -11995,6 +11968,9 @@ impl Host {
                 sent_at: crate::cardzones::sent_at(),
             };
             sendprep::sent(&sent, runs.len());
+            if profile_prep && let Some(s)=duration197.as_ref() {
+                s.record(started,prepared,settled,sent.number,sent.queue,sent.fence,prep_us);
+            }
             working(was_working);
             return Some((submitted, sent));
         }
@@ -13642,6 +13618,12 @@ impl HostList {
         self.deferred().backs.push((buffer, dst as usize, [row, rows, pitch]));
     }
 
+    /// Borrow the write set only during the visitor. No allocation of a
+    /// transient array. The visitor must not block or reenter Deferred.
+    pub(crate) fn visit_return_writes(&self, mut visit: impl FnMut(usize, &std::sync::Arc<crate::resource::HostTexture>)) {
+        for (&key,texture) in self.deferred().wrote.iter() {visit(key,texture);}
+    }
+
     /// For `crate::copyback`: the textures the list moved into a write
     /// state since its reset, by resource, with their host copies.
     pub(crate) fn wrote(&self) -> Vec<(usize, std::sync::Arc<crate::resource::HostTexture>)> {
@@ -14508,6 +14490,7 @@ fn hnh_prep_index() -> bool {
 /// once, it is checked again only after a step that writes title memory.
 #[derive(Default)]
 struct Batch {
+    compact: bool,
     refreshes: Vec<Gathered>,
     // Reused only after the preceding parallel refresh has joined.
     wide_bytes: Option<std::sync::Arc<AtomicU64>>,
@@ -14544,7 +14527,7 @@ impl Batch {
             return Self::default();
         }
         let (refreshes, fast) = PREP_SCRATCH.take().unwrap_or_default();
-        Self { refreshes, fast: Some(fast), ..Self::default() }
+        Self { refreshes, fast: Some(fast), compact: c29_index::enabled(), ..Self::default() }
     }
 
     // Called after the final flush has joined all workers. Release oversized
@@ -14569,8 +14552,7 @@ impl Batch {
     fn entry(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> &mut Gathered {
         let key = std::sync::Arc::as_ptr(shadow) as usize;
         let count = self.refreshes.len();
-        let mut insert = || {
-            self.refreshes.push(Gathered {
+        let make = || Gathered {
                 shadow: shadow.clone(),
                 from: usize::MAX,
                 to: 0,
@@ -14579,7 +14561,14 @@ impl Batch {
                 members: Vec::new(),
                 #[cfg(feature = "diagnostics")]
                 exact_members: Vec::new(),
-            });
+            };
+        if self.compact && let Some(map) = self.fast.as_mut() {
+            let at=c29_index::slot(&mut self.refreshes, map, key,
+                |v| std::sync::Arc::as_ptr(&v.shadow) as usize, make);
+            return &mut self.refreshes[at];
+        }
+        let mut insert = || {
+            self.refreshes.push(make());
             self.refreshes.len() - 1
         };
         let at = if let Some(fast) = &mut self.fast {
@@ -14625,6 +14614,8 @@ impl Batch {
     fn has(&self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> bool {
         let key = std::sync::Arc::as_ptr(shadow) as usize;
         match &self.fast {
+            Some(map) if self.compact => c29_index::locate(&self.refreshes, map, key,
+                |v| std::sync::Arc::as_ptr(&v.shadow) as usize).is_some(),
             Some(fast) => fast.contains_key(&key),
             None => self.index.contains_key(&key),
         }
@@ -14634,6 +14625,13 @@ impl Batch {
     /// refresh is done, the others stay pending.
     fn flush_one(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) {
         let key = std::sync::Arc::as_ptr(shadow) as usize;
+        if self.compact && let Some(map) = self.fast.as_mut() {
+            if let Some(gathered)=c29_index::remove(&mut self.refreshes, map, key,
+                |v| std::sync::Arc::as_ptr(&v.shadow) as usize) {
+                Self::update::<false>(gathered, &PREPARING[1]);
+            }
+            return;
+        }
         let removed = match &mut self.fast {
             Some(fast) => fast.remove(&key),
             None => self.index.remove(&key),
@@ -14712,6 +14710,7 @@ impl Batch {
 
     fn flush(&mut self) {
         let _zone = larp_tracy::zone!("flush: refreshes");
+        if self.compact { c29_index::record(self.refreshes.len()); }
         self.clear_index();
         let _phase = crate::vmcalls::enter(if self.refreshes.len() >= WIDE_FROM {
             crate::vmcalls::Phase::RefreshWide
@@ -16059,6 +16058,7 @@ impl Meter {
         crate::shadow::object_direct_line(frames);
         crate::une_copie::line(frames);
         copy_line(frames);
+        c29_index::line();
         presents_ahead_line();
         crate::shadow::back_line(frames);
         {

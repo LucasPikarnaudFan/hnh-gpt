@@ -19,6 +19,7 @@ struct Options {
     gate: bool,
     direct: bool,
     trace: bool,
+    prep29: bool,
 }
 fn select(cpu: bool, mask: Option<&str>) -> (u8, &'static str) {
     match mask {
@@ -46,7 +47,22 @@ fn options() -> &'static Options {
             Err(_)=>"unset", _=>"invalid"
         };
         tracing::info!("hnh c27 controls requested={} cpu_mask={} origin={} bounded={} parts={} group_clock={}",requested,cpu,source,gate,direct,trace);
-        Options{cpu,gate,direct,trace}
+        // A single, unambiguous reading of the applied C27 flags. No per-frame log.
+        let scan=on("LARP_HNH_C27_THIN_DRAIN");
+        let wake=matches!(std::env::var("LARP_HNH_C27_DRAIN").as_deref(),Ok("filtre")|Ok("filtre+mesure"));
+        let selected=match (requested,cpu,gate,scan,wake,direct){
+            ("off",0,false,false,false,false)=>"off",
+            ("cpu",ALL,false,false,false,false)=>"cpu",
+            ("auto",ALL,false,false,false,false)=>"auto",
+            ("cpu",ALL,false,true,false,false)=>"reprise",
+            ("cpu",ALL,false,false,true,false)=>"reveil",
+            ("auto",ALL,true,false,false,false)=>"borne",
+            _=>"custom",
+        };
+        tracing::info!("hnh c27 applied={}",selected);
+        let prep29 = on("LARP_HNH_C29_PREP");
+        tracing::info!("hnh c29 prep enabled={} group_clock={}", prep29, trace);
+        Options{cpu,gate,direct,trace,prep29}
     })
 }
 #[inline]
@@ -56,6 +72,10 @@ pub(super) fn enabled(bit: u8) -> bool {
 #[inline]
 pub(super) fn direct() -> bool {
     options().direct
+}
+#[inline]
+pub(super) fn prep29() -> bool {
+    options().prep29
 }
 pub(super) fn bounded() -> bool {
     options().gate
@@ -123,6 +143,7 @@ pub(super) fn allow(auto: bool, age: u64, plan: Instant, access: impl FnOnce() -
     false
 }
 pub(super) fn report() {
+    crate::c29_flow::report();
     tracing::info!(
         "hnh c27 preserved cumulative base={} early={} late={} access={} stop_us={}",
         BASE.load(Relaxed),
@@ -139,6 +160,8 @@ pub(super) struct GroupClock {
     present: u64,
     frame: u64,
     planned: i64,
+    before_lock: i64,
+    locked: i64,
     source_groups: usize,
     join: bool,
 }
@@ -153,7 +176,14 @@ fn qpc() -> i64 {
     }
 }
 impl GroupClock {
-    pub(super) fn new(groups: usize, join: bool) -> Self {
+    // Same QPC domain as planned and after_signal. Never request a stamp
+    // without the bench-only group log. These are CPU milestones.
+    #[inline]
+    pub(super) fn stamp() -> i64 {
+        if options().trace { qpc() } else { 0 }
+    }
+
+    pub(super) fn new(groups: usize, join: bool, before_lock: i64, locked: i64) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         if !options().trace {
             return Self::default();
@@ -163,6 +193,8 @@ impl GroupClock {
             present: crate::queue::presented(),
             frame: crate::frame::current(),
             planned: qpc(),
+            before_lock,
+            locked,
             source_groups: groups,
             join,
         }
@@ -187,7 +219,7 @@ impl GroupClock {
                 .unwrap_or(-1)
         };
         tracing::info!(
-            "hnh c27 split call={} before={} frame={} original={} merged={} group={} queue={} submission={} fence={} planned_qpc={} after_signal_qpc={} first_ready_age_us={} last_ready_age_us={}",
+            "hnh c27 split call={} before={} frame={} original={} merged={} group={} queue={} submission={} fence={} planned_qpc={} after_signal_qpc={} first_ready_age_us={} last_ready_age_us={} before_lock_qpc={} locked_qpc={}",
             self.call,
             self.present,
             self.frame,
@@ -200,7 +232,9 @@ impl GroupClock {
             self.planned,
             sent,
             ago(first),
-            ago(last)
+            ago(last),
+            self.before_lock,
+            self.locked
         );
     }
 }
@@ -240,4 +274,62 @@ mod tests {
             Decision::Expired
         );
     }
+}
+
+// Exercises the production selectors in a fresh test process per case.
+// No simulated frame times. All time-dependent expectations concern rejection.
+#[test]
+#[ignore = "run one process per isolated configuration"]
+fn c27_matrix_actual_controls() {
+    let val = |s: &str| std::env::var(s).expect("isolation matrix");
+    let mask: u8 = val("HNH_B3_EXPECT_MASK").parse().unwrap();
+    let policy = val("HNH_B3_EXPECT_POLICY");
+    assert_eq!(super::c26::automatic(), policy != "aucun");
+    assert_eq!(bounded(), policy == "borne");
+    assert!(!direct());
+    assert!(!options().trace);
+    for bit in [PREFIX, WEIGHT, SUMMARY, TIMESTAMPS, COUNT, DETACHED] {
+        assert_eq!(enabled(bit), mask & bit != 0);
+    }
+    let schedule = |age,conflict,elapsed|{
+        let _scope = super::c26::enter(age);
+        let mut cuts = vec![0,3,7,10];
+        let stamp = Instant::now()-std::time::Duration::from_millis(elapsed);
+        super::c26::schedule(&mut cuts,10,stamp,||conflict);
+        cuts
+    };
+    let whole = vec![0,3,7,10];
+    let joined = vec![0,3,10];
+    assert_eq!(schedule(1499,false,0), whole);
+    for cuts in [schedule(1500,true,0), schedule(1500,false,3), schedule(u64::MAX,false,0)] {
+        assert_eq!(&cuts, if policy=="auto" {&joined} else {&whole});
+    }
+    if policy!="borne" {
+        assert_eq!(schedule(1500,false,0), if policy=="auto" {joined} else {whole});
+    } else {
+        assert_eq!(decide(true,1500,true,999,||false),Decision::Join);
+        assert_eq!(decide(true,1500,true,1000,||false),Decision::Expired);
+    }
+}
+
+
+
+#[test]
+fn c27_verified_candidat() {
+    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ends_with("1931-RC3/src/crates/larp-gpu"));
+}
+
+#[test]
+fn c29_group_stamps_follow_the_bench_switch() {
+    let pre = GroupClock::stamp();
+    let locked = GroupClock::stamp();
+    let clock = GroupClock::new(3, false, pre, locked);
+    if options().trace {
+        assert!(pre > 0 && pre <= locked && locked <= clock.planned);
+        assert_eq!((clock.before_lock, clock.locked), (pre, locked));
+    } else {
+        assert_eq!((pre, locked, clock.call, clock.planned), (0, 0, 0, 0));
+    }
+    assert_eq!(prep29(), std::env::var("LARP_HNH_C29_PREP").as_deref()==Ok("1"));
 }

@@ -726,7 +726,9 @@ impl Wanted<'_> {
         let record = READER.with(|cell| {
             let mut reader = cell.borrow_mut();
             let file = reader.file_for(&store.data).ok_or(Unread::NoReader)?;
-            let mut record = Scratch::read(need).map_err(|_| Unread::NoReader)?;
+            // Verification may run another decode while this record is live.
+            let scratch = if check() { Scratch::read(need) } else { Scratch::read_solo(need) };
+            let mut record = scratch.map_err(|_| Unread::NoReader)?;
             read_all_at(file, &mut record, loc.offset).map_err(|_| Unread::Bad)?;
             Ok(record)
         })?;

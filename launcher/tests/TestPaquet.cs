@@ -52,6 +52,18 @@ class TestPaquet {
                 Call(g,"Init");
                 string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
                 Check(Hash(engine)==expected,"Moteur absent");
+                var online=a.GetType("Hnh.DuoFiles",true);
+                string salon=Path.Combine(root,"online","Duo-C22-03");
+                Check((int)Call(online,"Verify",salon,true)==21,"Inventaire Duo");
+                string plugin=Path.Combine(salon,"acteurs","C22Duo.compat.dll");
+                var intact=File.ReadAllBytes(plugin);
+                File.AppendAllText(plugin,"test");
+                bool rejected=false;
+                try {Call(online,"Verify",salon,true);}
+                catch(TargetInvocationException ex) when (ex.InnerException is InvalidDataException){rejected=true;}
+                Check(rejected,"Module Duo modifié accepté");
+                File.WriteAllBytes(plugin,intact);
+                Console.WriteLine("Duo, 21 modules extraits et altération refusée.");
                 File.AppendAllText(engine,"test");
                 Call(g,"Init");
                 Check(Hash(engine)==expected,"Moteur non réparé");
@@ -59,9 +71,10 @@ class TestPaquet {
                 if(args.Length>1 && args[1]!="--public"){
                     string src=Path.GetFullPath(args[1]),game=Path.Combine(lab,"temoin");
                     var dual=a.GetType("Hnh.C1927",true);
-                    var sends=a.GetType("Hnh.C1926",true);
+                    var sends=a.GetType("Hnh.C1931C",true);
+                    var prepare=a.GetType("Hnh.ProfilRC3",true);
                     var model=a.GetType("Hnh.MoteurTest",true);
-                    var profile=model.GetField("V1927",Flags).GetValue(null);
+                    var profile=model.GetField("V1931C",Flags).GetValue(null);
                     var previous=model.GetField("V1926",Flags).GetValue(null);
                     const BindingFlags Instance=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
                     var inspect=model.GetMethod("Inspect",Instance);
@@ -85,26 +98,27 @@ class TestPaquet {
                         Check((bool)Call(dual,"Enter",serie),"Entrée dans le profil");
                         Check((int)Call(dual,"Initial",profile)==(small?6:1),"Mode initial");
                         Check((bool)model.GetProperty("AllowedPlatform",Instance).GetValue(previous)==!small,"Historique Series X");
-                        var folder=(string)Call(dual,"get_Workspace");
+                        var folder=(string)Call(sends,"get_Workspace");
                         Check(folder.StartsWith(dest+"\\",StringComparison.Ordinal) && folder!=lastFolder,"Profil non isolé");
                         var ordinary=(string)Call(g,"Data",dest);
                         string witness=Path.Combine(ordinary,"saves","test.txt");
                         Directory.CreateDirectory(Path.GetDirectoryName(witness));
                         File.WriteAllText(witness,"original");
-                        Check((bool)Call(dual,"get_CanPrepare"),"Préparation indisponible");
-                        Call(dual,"InstallLocal",serie);
-                        Check(!(bool)Call(dual,"get_CanPrepare") && (bool)Call(dual,"get_Ready"),"Profil non préparé");
+                        Check((bool)Call(prepare,"get_Offered"),"Préparation indisponible");
+                        Call(prepare,"Prepare",serie);
+                        Check(!(bool)Call(prepare,"get_Offered") && (bool)Call(sends,"get_Ready"),"Profil non préparé");
                         string data=Path.Combine(folder,"data",Path.GetFileName(ordinary));
                         Check(!File.Exists(Path.Combine(data,"saves","test.txt")),"Sauvegarde importée");
-                        Check((int)Call(sends,"Selection",true)==0,"Standard attendu");
-                        foreach(string policy in new[]{"auto","cpu","off"}) {
-                            Call(sends,"Save",policy,true);
+                        Check(File.ReadAllText(Path.Combine(folder,"envoi-193103.txt"))=="pc-flow" && (int)Call(sends,"get_Mode")==2,"Fluidité attendue");
+                        foreach(string policy in new[]{"pc-flow","auto","cpu","off"}) {
+                            Call(sends,"Save",policy);
                             for(int i=0;i<8;i++){
                                 var pack=inspect.Invoke(profile,new object[]{i});
                                 Call(a.GetType("Hnh.C21",true),"Launchable",pack,i);
                                 var spec=(ProcessStartInfo)command.Invoke(profile,new object[]{pack,i,null});
                                 var env=spec.EnvironmentVariables;
-                                Check(env["LARP_HNH_C26_SUBMIT"]==policy,"Mode d’envoi");
+                                Check(env["LARP_HNH_C26_SUBMIT"]==(policy=="pc-flow"?"cpu":policy),"Mode d’envoi");
+                                if(policy=="pc-flow")Check(env["LARP_HNH_C29_FLOW"]=="1" && env["LARP_HNH_C33_PREP"]=="1","Réglages Fluidité");
                                 Check(env["HNH_GPT_1925_MEMORY"]=="both","Mode mémoire");
                                 Check(env["HNH_GPT_1918_VULKAN"]==(i%2==1?"1":"0"),"Présentation");
                                 Check(env["HNH_GPT_SERIE"]==serie && spec.Arguments.Contains("--console series-"+serie.ToLowerInvariant()+" -- "),"Console");
@@ -120,10 +134,10 @@ class TestPaquet {
                         Check(File.ReadAllText(witness)=="original","Profil ordinaire modifié");
                         string marker=Path.Combine(folder,"serie.txt");
                         File.WriteAllText(marker,small?"X":"S");
-                        Check(!(bool)Call(dual,"get_Ready"),"Marqueur inversé accepté");
+                        Check(!(bool)Call(sends,"get_Ready"),"Marqueur inversé accepté");
                         File.WriteAllText(marker,serie);
                         lastFolder=folder;
-                        Console.WriteLine("Series "+serie+" isolée, Direct3D, 3 modes GPU et 8 profils de lancement OK. Aucune partie lancée.");
+                        Console.WriteLine("Series "+serie+" isolée, Direct3D, 4 modes GPU et 8 profils de lancement OK. Aucune partie lancée.");
                     }
                 }
             }

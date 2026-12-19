@@ -73,7 +73,7 @@ namespace Hnh {
                 && Gpt.Possible(p,g,mul);
         }
         internal static void Launchable(PaquetVodka p,int mode) {
-            if(C1927.Is(p)){
+            if(C1931C.Is(p)){if(C1931C.Retired)throw new IOException("Essai 1.9.31 RC3 suspendu.");}else if(C1931B.Is(p)){if(C1931B.Retired)throw new IOException("Essai 1.9.31 RC2 suspendu.");}else if(C1931.Is(p)){if(C1931.Retired)throw new IOException("Essai 1.9.31 suspendu.");}else if(C1930.Is(p)){if(C1930.Retired)throw new IOException("Essai 1.9.30 suspendu.");}else if(C1929.Is(p)){if(C1929.Retired)throw new IOException("Essai 1.9.29 suspendu.");}else if(C1927.Is(p)){
                 if(C1927.Retired)throw new IOException("Version suspendue pour ce profil.");
             }else if(C1926.Profile(p)){
                 if(C1926.Retired)throw new IOException("Essai suspendu. Sélectionne la 1.9.25.");
@@ -128,14 +128,38 @@ namespace Hnh {
                     bool v23=C1923.Profile(p);
                     bool combo=vk && C1922.Profile(p);
                     if(v23 && C1926.Suspended(MoteurTest.For(p)))throw new IOException("Essai suspendu.");
+                    if(key=="traduction31C"){
+                        if(!C1931C.Is(p))throw new IOException("Réglage réservé à la 1.9.31 RC3.");
+                        C1931C.VerifyRoot(p.Dossier);
+                        C1931C.SetDirect(v);
+                        return;
+                    }
+                    if(key=="traduction31B"){
+                        if(!C1931B.Is(p))throw new IOException("Réglage réservé à la 1.9.31 RC2.");
+                        C1931B.VerifyRoot(p.Dossier);
+                        C1931B.SetDirect(v);
+                        return;
+                    }
+                    if(key=="traduction31"){
+                        if(!C1931.Is(p))throw new IOException("Réglage réservé à la 1.9.31 RC1.");
+                        C1931.VerifyRoot(p.Dossier);
+                        C1931.SetDirect(v);
+                        return;
+                    }
+                    if(key=="traduction30"){
+                        if(!C1930.Is(p))throw new IOException("Réglage réservé à la 1.9.30 RC2.");
+                        C1930.VerifyRoot(p.Dossier);
+                        C1930.SetDirect(v);
+                        return;
+                    }
                     if(key=="envoi26"){
                         if(!C1926.Profile(p))throw new IOException("Version 1.9.26 ou plus récente requise.");
-                        C1926.Save(v,C1927.Is(p));
+                        if(C1931C.Is(p))C1931C.Save(v);else if(C1931B.Is(p))C1931B.Save(v);else if(C1931.Is(p))C1931.Save(v);else if(C1930.Is(p))C1930.Save(v);else if(C1929.Is(p))C1929.Save(v);else C1926.Save(v,C1927.Is(p));
                         return;
                     }
                     if(key=="memoire25"){
                         if(!C1925.Profile(p)&&!C1926.Profile(p))throw new IOException("Version 1.9.25 ou plus récente requise.");
-                        C1925.Save(v,C1926.Profile(p),C1927.Is(p));
+                        C1925.Save(v,C1926.Profile(p),C1927.Is(p),C1929.Is(p),C1930.Is(p),C1931.Is(p),C1931B.Is(p),C1931C.Is(p));
                         return;
                     }
                     if(key=="camera24"||key=="ramp24"||key=="pin24"){
@@ -162,7 +186,7 @@ namespace Hnh {
                     }
                     if(key=="essai1921"){
                         if((MoteurTest.For(p)!=MoteurTest.V1921 && !C1922.Profile(p) && !v23) || vk)throw new IOException("Essai réservé à DirectX 12.");
-                        C1921.Save(v,C1922.Profile(p),v23,C1925.Profile(p),C1926.Profile(p),C1927.Is(p));
+                        C1921.Save(v,C1922.Profile(p),v23,C1925.Profile(p),C1926.Profile(p),C1927.Is(p),C1929.Is(p),C1930.Is(p),C1931.Is(p),C1931B.Is(p),C1931C.Is(p));
                         return;
                     }
                     switch(key){
@@ -326,6 +350,10 @@ namespace Hnh {
             if(v23)settings=Tabs24(settings,p,ini,libre,vk,set);
             if(chosen!=null && chosen.SupportsSends)settings=Ui.Pile(Envois26(libre,set),Memoire25(libre,set),settings);
             else if(chosen==MoteurTest.V1925)settings=Ui.Pile(Memoire25(libre,set),settings);
+            if(chosen==MoteurTest.V1930)settings=Ui.Pile(Traduction30(libre,set),settings);
+            if(chosen==MoteurTest.V1931)settings=Ui.Pile(Traduction31(libre,set),settings);
+            if(chosen==MoteurTest.V1931B)settings=Ui.Pile(Traduction31B(libre,set),settings);
+            if(chosen==MoteurTest.V1931C)settings=Ui.Pile(Traduction31C(libre,set),settings);
             if(chosen==MoteurTest.V1921 || ((chosen==MoteurTest.V1922 || v23) && !vk))return Ui.Pile(Essais1921(libre,set),settings);
             return settings;
         }

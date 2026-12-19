@@ -15,6 +15,15 @@
 //! share, [`console`] which console model the title sees. Planned:
 //! `present` (swap chain).
 
+pub(crate) use larp_core::c29_flow;
+mod c29_profile;
+mod c31_profile;
+mod c32_profile;
+/// Active only after the PC profile's common controls have been checked.
+pub fn hnh_pc_active() -> bool {
+    c32_profile::selected("PC")
+}
+mod c32_bind;
 mod submitzones;
 mod submitahead;
 // HNH build: `LARP_HNH_DEUX_ETAGES` (P1).

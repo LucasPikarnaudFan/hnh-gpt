@@ -11,7 +11,7 @@ using System.Collections.Generic;
 
 namespace Hnh {
     // The local mod is a separate host. Never copy loaders or settings into the solo engine.
-    static class CoopGpt {
+    static partial class CoopGpt {
         internal const string Flag="--session-coop-locale";
         internal const string Package="4PlayersCoop-1.1.0";
         internal static string Root {get{return Path.Combine(Gpt.Root,Package);}}
@@ -41,11 +41,16 @@ namespace Hnh {
                 f.ReadUInt16();
                 if(f.ReadUInt32()!=1794606036U)throw new IOException("4PlayersCoop 1.1.0 nécessite le jeu Xbox 1.0.2.1.");
             }
+            VerifyFiles(root);
+        }
+        internal static void VerifyFiles(string root) {
+            Plain(root);
             Tree(Path.Combine(root,"bin"));Tree(Path.Combine(root,"runtime"));
             string manifest=Encoding.UTF8.GetString(Gpt.Resource("coop-110.sha256")).TrimStart('\uFEFF');
             var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(string l in manifest.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries)) {
                 var name=l.Substring(66);
+                if(name=="runtime/shvi/coop.ini")continue; // Le joueur peut régler sa coop locale.
                 var p=Path.Combine(root,name.Replace('/','\\'));
                 if(!files.Add(p)||!File.Exists(p)||!String.Equals(Hachage.Fichier(p,null,CancellationToken.None),l.Substring(0,64),StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Fichier coop absent ou modifié — "+name);
@@ -151,6 +156,9 @@ namespace Hnh {
             var label=Ui.Pile(LabelGpt("4PLAYERSCOOP     /     2 À 4 JOUEURS",13,"Cyan"),
                 Ui.Txt(ready?"Mode histoire à caméra commune   ·   Progression séparée":"Module local 1.1.0 requis",14,"Doux").Marge(0,3,0,0));
             var contents=Ui.Pile(Split(label,toggle));
+            if(!ready)contents.Children.Add(Ui.Rangee(Ui.Bouton("Installer la coop",()=>Agir(InstallerCoop),"Principal",idle),
+                Ui.Note("4PlayersCoop 1.1.0   ·   Base LarpCity 1.2.4 requise")));
+
             if(coopDetails) {
                 contents.Children.Add(LineGpt());
                 contents.Children.Add(Ui.Note("Une caméra commune, un périphérique par joueur. En jeu, ouvre le menu avec F8 ou les deux sticks, puis choisis P2 → Create P2. Répète pour P3 et P4."));

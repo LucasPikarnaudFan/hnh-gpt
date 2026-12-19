@@ -140,9 +140,14 @@ impl Marks {
     /// `[from, to)` written in place with submissions up to `cut` cut: the
     /// next one is the first to see it.
     fn wrote(&self, from: usize, to: usize, cut: u64) {
+        let fast = c29_marks::enabled();
         for s in stripes_of(from, to) {
             if let Some(d) = self.direct.get(s) {
-                d.fetch_max(cut + 1, Relaxed);
+                if fast {
+                    c29_marks::advance(d, cut + 1);
+                } else {
+                    d.fetch_max(cut + 1, Relaxed);
+                }
             }
         }
     }
@@ -200,7 +205,7 @@ static WRITING: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Writes in place and bytes; announcements queued instead because of a
 /// mark (copy pending, submission in flight) and bytes; since the last line.
-static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+pub(super) static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 /// Whether writes in place are in use (the heap is in card memory the CPU
 /// maps and was filled): one load.
@@ -211,6 +216,7 @@ pub(super) fn in_use() -> bool {
 /// The heap's `heap_len` bytes went up whole by a queued copy (the first
 /// fill): every stripe waits for its cut.
 pub(super) fn start(heap_len: usize) {
+    let _ = c29_marks::enabled();
     let _ = MARKS.set(Marks::new(heap_len));
 }
 
@@ -232,7 +238,11 @@ pub(super) fn may(from: usize, to: usize) -> bool {
         return false;
     }
     let verdict = m.check(from, to, crate::host::finished(), CUT.load(Relaxed));
-    let bytes = (to - from) as u64;
+    count_verdict(verdict, (to - from) as u64)
+}
+
+#[inline]
+fn count_verdict(verdict: Verdict, bytes: u64) -> bool {
     match verdict {
         Verdict::InPlace => {}
         Verdict::CopyPending => {
@@ -745,5 +755,127 @@ mod tests {
         // Leave no trace: close the second cut's window again.
         super::executed(super::CUT.load(Relaxed));
         assert!(!super::post_cut());
+    }
+}
+
+mod c29_marks;
+mod c29_upload;
+
+/// Caller owns FEED from pending flush through write registration.
+/// Do not publish a partial claim on a multi-stripe range.
+#[inline]
+pub(super) fn claim(
+    from: usize,
+    to: usize,
+    stats: &mut (u64, u64),
+    local: Option<&mut super::c30_upload::Meter>,
+) -> bool {
+    // A local accumulator exists only for a mapped, active UPLOAD feed.
+    if (local.is_none() && !crate::c29_flow::active("UPLOAD")) || !c29_upload::single(from, to) {
+        if !may(from, to) { return false; }
+        wrote(from, to);
+        return true;
+    }
+    let Some(m) = MARKS.get() else { return false };
+    let s = from / SPAN;
+    if let Some(local) = local {
+        // CUT cannot change while this mapped feed is locked. EXECUTED
+        // and FINISHED are still sampled afresh for every announcement.
+        let cut = CUT.load(Acquire);
+        return claim_local(m, s, (to - from) as u64, cut, EXECUTED.load(Acquire), crate::host::finished, stats, local);
+    }
+    let verdict = if post_cut() {
+        Verdict::InFlight
+    } else if let (Some(c), Some(d)) = (m.copy.get(s), m.direct.get(s)) {
+        c29_upload::commit(c, d, crate::host::finished(), CUT.load(Relaxed), stats)
+    } else {
+        Verdict::CopyPending
+    };
+    let bytes = (to - from) as u64;
+    if !count_verdict(verdict, bytes) { return false; }
+    COUNTS[0].fetch_add(1, Relaxed);
+    COUNTS[1].fetch_add(bytes, Relaxed);
+    true
+}
+
+#[inline]
+fn claim_local(
+    marks: &Marks,
+    stripe: usize,
+    bytes: u64,
+    cut: u64,
+    executed: u64,
+    finished: impl FnOnce() -> u64,
+    stats: &mut (u64, u64),
+    local: &mut super::c30_upload::Meter,
+) -> bool {
+    let verdict = if cut != executed {
+        Verdict::InFlight
+    } else if let (Some(c), Some(d)) = (marks.copy.get(stripe), marks.direct.get(stripe)) {
+        c29_upload::commit(c, d, finished(), cut, stats)
+    } else {
+        Verdict::CopyPending
+    };
+    let slot = match verdict {
+        Verdict::InPlace => 0,
+        Verdict::CopyPending => 2,
+        Verdict::InFlight => 4,
+    };
+    local.decision(slot, bytes);
+    verdict == Verdict::InPlace
+}
+
+#[cfg(test)]
+mod c30_tests {
+    use super::*;
+    use super::super::c30_upload::Meter;
+
+    #[test]
+    fn c30_upload_cut_gate_and_invalid_ranges_do_not_touch_marks() {
+        let marks = Marks::new(SPAN);
+        marks.sent([(0, 1)].into_iter(), 0);
+        let mut stats = (0, 0);
+        let mut meter = Meter::default();
+        for (stripe, cut, executed) in [(0, 3, 2), (0, 2, 3), (1, 3, 3)] {
+            assert!(!claim_local(&marks, stripe, 23, cut, executed,
+                || panic!("not eligible"), &mut stats, &mut meter));
+        }
+        assert_eq!(marks.direct[0].load(Relaxed), 0);
+        assert_eq!(stats, (0, 0));
+        let events = [const { AtomicU64::new(0) }; super::super::EVENTS * 2 + 6];
+        let counters = [const { AtomicU64::new(0) }; 6];
+        meter.publish(&events, &counters);
+        assert_eq!(counters.each_ref().map(|n| n.load(Relaxed)), [0, 0, 1, 23, 2, 46]);
+    }
+
+    #[test]
+    fn c30_upload_interleaved_announcements_match_rc3() {
+        let marks = Marks::new(4 * SPAN);
+        let reference = Marks::new(4 * SPAN);
+        let mut totals = (0, 0);
+        let mut expected = (0, 0);
+        let mut meter = Meter::default();
+        for i in 0..16_384usize {
+            let stripe = i % 4;
+            let from = stripe * SPAN;
+            let cut = (i / 91) as u64;
+            let executed = if i % 13 == 0 { cut.saturating_sub(1) } else { cut };
+            let done = cut.saturating_sub((i % 3) as u64);
+            for m in [&marks, &reference] {
+                if i % 19 == 0 { m.queued(from, from + 1); }
+                if i % 23 == 0 { m.sent([(from as u64, 1)].into_iter(), cut); }
+            }
+            let verdict = if executed != cut {
+                Verdict::InFlight
+            } else {
+                c29_upload::commit(&reference.copy[stripe], &reference.direct[stripe], done, cut, &mut expected)
+            };
+            let fast = claim_local(&marks, stripe, 1, cut, executed, || done, &mut totals, &mut meter);
+            assert_eq!(fast, verdict == Verdict::InPlace);
+            assert_eq!(totals, expected);
+            assert_eq!(marks.direct[stripe].load(Relaxed), reference.direct[stripe].load(Relaxed));
+            assert_eq!(marks.copy[stripe].load(Relaxed), reference.copy[stripe].load(Relaxed));
+        }
+        assert!(totals.0 > totals.1 && totals.1 > 0);
     }
 }

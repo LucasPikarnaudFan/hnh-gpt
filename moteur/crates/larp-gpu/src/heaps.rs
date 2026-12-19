@@ -299,12 +299,83 @@ static UPLOAD_GROWTH: crate::refill::Refill = crate::refill::Refill::new();
 const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 mod gpt195;
+mod c29;
+mod c31;
+
+// C33: use C29's physical pressure hysteresis independently of its
+// range-selection experiment. Keep manual settings and the C29 path intact.
+fn c33_ram_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("LARP_HNH_C33_RAM").as_deref() == Ok("1"))
+}
+
+fn c33_ram_candidate(on: bool, adaptive: bool, retain: bool, compact: bool, c29: bool) -> bool {
+    on && adaptive && retain && compact && !c29
+}
+
+static C33_LOW_TICKS: AtomicU64 = AtomicU64::new(0);
+static C33_COLD_BYTES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn c33_ram_report() -> Option<[u64; 2]> {
+    c33_ram_enabled().then(|| [
+        C33_LOW_TICKS.load(Ordering::Relaxed),
+        C33_COLD_BYTES.load(Ordering::Relaxed),
+    ])
+}
+
+static C31_EXACT: AtomicU64 = AtomicU64::new(0);
+static C31_SMALLER: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn c31_vram() -> (bool, bool) {
+    static ENABLED: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let value = std::env::var_os("LARP_HNH_C31_VRAM");
+        let on = c31::requested(value.as_deref().map(|s| s.to_str().unwrap_or("")));
+        let value = std::env::var_os("LARP_HNH_C31_VRAM_SCAN");
+        let scan = c31::scan_enabled(
+            on, c29_memory(), value.as_deref().map(|s| s.to_str().unwrap_or("")),
+            value.is_none() && crate::c32_profile::selected("VRAM"),
+        );
+        tracing::info!("hnh c31 vram enabled={}", on);
+        tracing::info!("hnh c31 vram scan enabled={}", scan);
+        (on, scan)
+    })
+}
+
+#[inline]
+fn c29_memory() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let on = std::env::var("LARP_HNH_C29_MEMORY").as_deref() == Ok("1");
+        if on {
+            tracing::info!("hnh c29 memory=1");
+        }
+        on
+    })
+}
+
+fn c29_pressure(now: u64, free: Option<u64>) -> bool {
+    static STATE: std::sync::OnceLock<Mutex<c29::Pressure>> = std::sync::OnceLock::new();
+    let state = STATE.get_or_init(|| Mutex::new(c29::Pressure::default()));
+    state.lock().unwrap_or_else(|e| e.into_inner()).sample(now, free)
+}
+
 const UPLOAD_IDLE_MS: u64 = 10_000;
 static PRESSURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn needs_room(pool: &Pool) -> bool {
-    pool.growth == Growth::Ready && !PRESSURE.load(Ordering::Relaxed)
-        && pool.heaps.iter().flatten().flat_map(|h| h.free.values()).map(|n| n / MOST).sum::<u64>() < 2
+    if pool.growth != Growth::Ready || PRESSURE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let heaps = pool.heaps.iter().flatten();
+    if c29_memory() {
+        return !c29::two_fit(
+            heaps.filter(|h| h.free_bytes >= MOST).flat_map(|h| h.free.values().copied()),
+            MOST,
+        );
+    }
+    heaps.flat_map(|h| h.free.values()).map(|n| n / MOST).sum::<u64>() < 2
 }
 
 fn request_growth(device: &ID3D12Device) {
@@ -338,6 +409,13 @@ fn trim_upload(empty: usize, since: Option<u64>, now: u64, pressure: bool) -> bo
 /// Freeing a heap can enter the driver, so release after unlocking the table.
 pub(crate) fn second() {
     lane_report();
+    if c31_vram().0 {
+        static SECONDS: AtomicU64 = AtomicU64::new(0);
+        if SECONDS.fetch_add(1, Ordering::Relaxed) % 10 == 0 {
+            tracing::info!("hnh c31 vram cumulative exact={} smaller={}",
+                C31_EXACT.load(Ordering::Relaxed), C31_SMALLER.load(Ordering::Relaxed));
+        }
+    }
     // Recover only unused staging space, after a long quiet period. The
     // slot is detached while locked, then dropped outside all heap locks.
     if compact_ram() {
@@ -361,8 +439,20 @@ pub(crate) fn second() {
     let pressure = crate::host::host().and_then(|h| h.video_memory())
         .is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 4 * 3);
     let now = crate::host::now_ms();
-    let cold = gpt195::poll(crate::perf_flags::upload_heap_retain() && crate::cardmem::adaptatif::ram(),
-        now, crate::host::available_physical_ram);
+    // No OS query on allocation. Both policies use a single sample per second.
+    let adaptive = crate::cardmem::adaptatif::ram();
+    let allow_cold = crate::perf_flags::upload_heap_retain() && adaptive;
+    let extra = c33_ram_candidate(c33_ram_enabled(), adaptive, allow_cold, compact_ram(), c29_memory());
+    let cold = if (c29_memory() && adaptive) || extra {
+        let free = crate::host::available_physical_ram();
+        let base = gpt195::poll(allow_cold, now, || free);
+        c29_pressure(now, free) || base
+    } else {
+        gpt195::poll(allow_cold, now, crate::host::available_physical_ram)
+    };
+    if extra && cold {
+        C33_LOW_TICKS.fetch_add(1, Ordering::Relaxed);
+    }
     PRESSURE.store(pressure || cold, Ordering::Relaxed);
     if !crate::perf_flags::upload_heap_retain() {
         return;
@@ -376,6 +466,13 @@ pub(crate) fn second() {
         for slot in &mut pool.heaps {
             if slot.as_ref().is_some_and(|h| h.empty()
                 && (trim_upload(empty + usize::from(keep_one), h.empty_since, now, pressure) || gpt195::cold(cold, h.empty_since, now))) {
+                // Count only detached idle uploads eligible under cold
+                // pressure but not already due to normal age or DXGI budget.
+                if extra && cold && let Some(h) = slot.as_ref()
+                    && !trim_upload(empty + usize::from(keep_one), h.empty_since, now, pressure)
+                {
+                    C33_COLD_BYTES.fetch_add(h.size, Ordering::Relaxed);
+                }
                 retired.extend(slot.take());
                 if !pressure {
                     break;
@@ -414,8 +511,8 @@ fn retire_uploads(heaps: Vec<Heap>) {
 
 /// A piece of `len` bytes of a heap of `kind`: the heap, its number and the
 /// offset. Taken from the fullest heap with a free piece that long (module
-/// comment, "Heaps go back"), first fit within it; a heap is made when none
-/// has room.
+/// comment, "Heaps go back"). C31 may replace its first fit by a nearby
+/// tighter fit on the same card heap. A heap is made when none has room.
 ///
 /// `POOLS` protects the table only: the heap is made outside the pool lock, so
 /// that a creation (a driver call of 128 MiB) never holds up the buffers the
@@ -427,23 +524,41 @@ fn retire_uploads(heaps: Vec<Heap>) {
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
     let one = crate::perf_flags::heap_grow_one();
+    let c29_on = c29_memory();
+    let (c31_on, scan) = if kind == Kind::Card { c31_vram() } else { (false, false) };
     // Some(None) is a refusal, not a request for more space.
     let available = || {
         let mut guard = locked(kind);
         let pool = &mut *guard;
-        let fullest = pool
-            .heaps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, h)| {
-                let h = h.as_ref()?;
-                let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
-                Some((h.free_bytes, i, at, n))
-            })
-            .min_by_key(|&(free, ..)| free);
-        if let Some((_, i, at, n)) = fullest
+        let pieces = pool.heaps.iter().enumerate().filter_map(|(i, h)| {
+            h.as_ref().map(|h| (i, h.free_bytes, &h.free))
+        });
+        let fullest = if scan {
+            c31::scan(pieces, len)
+        } else {
+            let first = if c29_on {
+                c29::choose(pieces, len)
+            } else {
+                pieces.filter_map(|(i, free, ranges)| {
+                    let (&at, &n) = ranges.iter().find(|&(_, &n)| n >= len)?;
+                    Some((free, i, at, n))
+                }).min_by_key(|&(free, ..)| free)
+            };
+            first.map(|(free, i, at, n)| (free, i, at, n, false))
+        };
+        if let Some((_, i, at, n, changed)) = fullest
             && let Some(h) = pool.heaps[i].as_mut()
         {
+            let (at, n, changed) = if c31_on && !scan {
+                let choice = c31::reuse(&h.free, h.free_bytes, (at, n), len);
+                (choice.0, choice.1, choice.0 != at)
+            } else {
+                (at, n, changed)
+            };
+            if changed {
+                let counter = if n == len { &C31_EXACT } else { &C31_SMALLER };
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
             h.free.remove(&at);
             if n > len {
                 h.free.insert(at + len, n - len);
@@ -462,7 +577,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         Some((made, ahead))
     };
     let (piece, ahead) = take_or_grow(kind, one, available, make)?;
-    if ahead {
+    if ahead && (!c29_on || !PRESSURE.load(Ordering::Relaxed)) {
         request_growth(device);
     }
     Some(piece)

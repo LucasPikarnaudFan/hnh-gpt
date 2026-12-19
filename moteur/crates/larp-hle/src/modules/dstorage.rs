@@ -34,6 +34,7 @@ use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
 mod c21_mip;
+mod c29_storage;
 mod inflate_cache;
 mod scratch;
 mod stats;
@@ -441,6 +442,7 @@ struct Lane {
     /// address ([`Request::address_destination`]).
     running: BTreeMap<u64, Option<(usize, usize)>>,
     failures: BTreeMap<u64, HRESULT>,
+    receivers: c29_storage::Receivers,
     closed: bool,
 }
 
@@ -670,9 +672,11 @@ fn work(scheduler: &'static Scheduler) {
         // `Lanes::finish` publishes status completion (larp #5461).
         job.request.release_file();
         lanes = scheduler.lock();
-        lanes.finish(&job, result.map(drop));
+        let notify = lanes.finish(&job, result.map(drop));
         scheduler.wake_staging(&mut lanes);
-        scheduler.finished.notify_all();
+        if notify {
+            scheduler.finished.notify_all();
+        }
     }
 }
 
@@ -768,7 +772,9 @@ impl Lanes {
         self.staged -= std::mem::take(&mut job.staging);
     }
 
-    fn finish(&mut self, job: &Job, result: Result<(), HRESULT>) {
+    // The returned decision only gates the producer/close condvar. Always
+    // publish statuses in order and process staging independently.
+    fn finish(&mut self, job: &Job, result: Result<(), HRESULT>) -> bool {
         self.staged -= job.staging;
         if let Some(lane) = self.lanes.get_mut(&job.lane) {
             lane.running.remove(&job.seq);
@@ -776,7 +782,9 @@ impl Lanes {
                 lane.failures.insert(job.seq, hr);
             }
             lane.flush();
+            return lane.receivers.complete(c29_storage_record);
         }
+        true
     }
 
     /// Moves a queue's enqueued commands to the workers (on the title's
@@ -828,6 +836,10 @@ impl Lanes {
     }
 }
 
+fn c29_storage_record(candidates: u64, avoided: u64) {
+    larp_core::c29_flow::record("STORAGE", candidates, avoided);
+}
+
 impl Lane {
     fn new(priority: i8, capacity: u16) -> Lane {
         Lane {
@@ -841,6 +853,7 @@ impl Lane {
             statuses: VecDeque::new(),
             running: BTreeMap::new(),
             failures: BTreeMap::new(),
+            receivers: c29_storage::Receivers::new(larp_core::c29_flow::active("STORAGE")),
             closed: false,
         }
     }
@@ -937,7 +950,8 @@ impl Scheduler {
         // the reads already running.
         let hnh = larp_gpu::hnh_chargements::debut();
         let mut waited = false;
-        while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
+        while let Some(lane) = lanes.lanes.get_mut(&id).filter(|l| !l.running.is_empty()) {
+            lane.receivers.register();
             waited = true;
             lanes = self
                 .finished
@@ -947,7 +961,9 @@ impl Scheduler {
         if waited {
             larp_gpu::hnh_chargements::file_fin(hnh, true);
         }
-        lanes.lanes.remove(&id);
+        if let Some(mut lane) = lanes.lanes.remove(&id) {
+            lane.receivers.flush(c29_storage_record);
+        }
         self.finished.notify_all();
         drop(lanes);
         drop(dropped_requests);
@@ -1170,7 +1186,7 @@ fn queue(this: QueueRef, command: Command) {
     };
     let mut lanes = scheduler.lock();
     loop {
-        let Some(lane) = lanes.lanes.get(&id).filter(|l| !l.closed) else {
+        let Some(lane) = lanes.lanes.get_mut(&id).filter(|l| !l.closed) else {
             drop(lanes);
             drop_unrun(command);
             return; // closed: dropped (a status releases its array; mip reads land failed)
@@ -1188,6 +1204,7 @@ fn queue(this: QueueRef, command: Command) {
         }
         // HNH, G0 (`LARP_HNH_SONDE_CHARGEMENTS`): the title's thread waits for
         // room in its queue.
+        lane.receivers.register();
         let hnh = larp_gpu::hnh_chargements::debut();
         lanes = scheduler
             .finished
@@ -1583,13 +1600,17 @@ fn load_bcpack_tables() -> Result<Tables, String> {
 /// end fails with [`END_OF_FILE`] instead of allocating the size it asked for
 /// (a title ask can be `u32::MAX`, 4 GiB) on the way to failing.
 fn read_file_bytes(request: &Request) -> Result<Scratch, HRESULT> {
+    read_file_with_scratch(request, request.options & ZLIB == 0)
+}
+
+fn read_file_with_scratch(request: &Request, solo: bool) -> Result<Scratch, HRESULT> {
     let size = request.source_size as usize;
     if size == 0 {
         return Scratch::read(0).map_err(|_| E_OUTOFMEMORY);
     }
     checked_file_span(request)?;
-    let mut bytes = Scratch::read(size)
-        .map_err(|_| fail_with_read(request, E_OUTOFMEMORY, "allocating source", Some(0)))?;
+    let scratch = if solo { Scratch::read_solo(size) } else { Scratch::read(size) };
+    let mut bytes = scratch.map_err(|_| fail_with_read(request, E_OUTOFMEMORY, "allocating source", Some(0)))?;
     read_into(request, &mut bytes)?;
     Ok(bytes)
 }
@@ -1620,6 +1641,10 @@ fn checked_file_span(request: &Request) -> Result<(), HRESULT> {
 /// A compressed request's source: borrowed from memory, or read from the
 /// file.
 fn read_source(request: &Request) -> Result<SourceBytes<'_>, HRESULT> {
+    read_source_with_scratch(request, request.options & ZLIB == 0)
+}
+
+fn read_source_with_scratch(request: &Request, solo: bool) -> Result<SourceBytes<'_>, HRESULT> {
     let _zone = larp_tracy::zone!("dstorage: read the source");
     let size = request.source_size as usize;
     if request.options & MEMORY_SOURCE != 0 {
@@ -1627,7 +1652,7 @@ fn read_source(request: &Request) -> Result<SourceBytes<'_>, HRESULT> {
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
         return Ok(SourceBytes::Memory(bytes));
     }
-    Ok(SourceBytes::Buffered(read_file_bytes(request)?))
+    Ok(SourceBytes::Buffered(read_file_with_scratch(request, solo)?))
 }
 
 /// Fills `out` (the source size) from the request's file or memory.
@@ -1840,6 +1865,37 @@ mod queue_tests {
             .unsubmitted
             .push(Command::Read(QueuedRequest::new(test_req(source_size, ZLIB)), None));
         lanes.submit(id);
+    }
+
+    #[test]
+    fn c29_storage_does_not_gate_status_failures_or_staging() {
+        let mut lanes = test_lanes(8 << 20);
+        let mut lane = Lane::new(2, 8);
+        lane.receivers = c29_storage::Receivers::new(true);
+        for _ in 0..2 {
+            lane.unsubmitted.push(Command::Read(QueuedRequest::new(test_req(2 << 20, ZLIB)), None));
+        }
+        let array: Array = Instance::create(
+            Object::new("dstorage status array", &STATUS_VTABLE),
+            StatusArray { entries: Box::new([AtomicI32::new(E_PENDING)]) },
+        ).cast();
+        let status = || Status { array, index: 0, submitted: Stamp::now(), hnh_soumis: 0 };
+        let observer = status();
+        add_ref_instance(array);
+        lane.unsubmitted.push(Command::Status(status()));
+        lanes.lanes.insert(1, lane);
+        lanes.submit(1);
+        let first = lanes.start().unwrap();
+        let second = lanes.start().unwrap();
+        assert_eq!(lanes.staged, 4 << 20);
+        assert!(!lanes.finish(&second, Err(E_INVALIDARG)));
+        assert_eq!(lanes.staged, 2 << 20);
+        assert_eq!(status_result(observer.array, 0), E_PENDING);
+        lanes.lanes.get_mut(&1).unwrap().receivers.register();
+        assert!(lanes.finish(&first, Err(END_OF_FILE)));
+        assert_eq!(lanes.staged, 0);
+        assert_eq!(status_result(observer.array, 0), END_OF_FILE);
+        assert_eq!(lanes.lanes[&1].entries(), 0);
     }
 
     #[test]

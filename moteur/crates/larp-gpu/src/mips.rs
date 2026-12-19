@@ -237,6 +237,12 @@
 
 mod c21_residence;
 mod c24_pending;
+mod c29_stream;
+mod c33_stream;
+
+pub(crate) fn c33_stream_report() -> Option<[u64; 2]> {
+    c33_stream::enabled().then(c33_stream::counters)
+}
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
@@ -2664,7 +2670,7 @@ fn current_compaction_mode() -> CompactionMode {
 
 /// Heap statistics take allocator locks. Check pressure first and sample
 /// fragmentation without holding up streaming workers on the handles lock.
-fn sparse_heaps() -> Option<Vec<u64>> {
+fn sparse_heaps() -> Option<(Vec<u64>, c29_stream::Budget)> {
     let always = match current_compaction_mode() {
         CompactionMode::Off => return None,
         CompactionMode::UnderPressure | CompactionMode::Worker => false,
@@ -2681,13 +2687,31 @@ fn sparse_heaps() -> Option<Vec<u64>> {
             crate::rr::ready() || crate::dlssfg::generated_each() > 0) {
         return None;
     }
+    // Pace *only* early automatic work on cards with ample headroom.
+    // The true pressure, forced and worker paths keep their original timing.
+    if !always && !card_over && c33_stream::enabled()
+        && let Some((f, _)) = figures
+        && let Some(p) = crate::cardmem::adaptive(f)
+        && c33_stream::defer(f.budget, f.used, crate::cardmem::compaction_threshold_for(
+            f, crate::rr::ready() || crate::dlssfg::generated_each() > 0), p.goal)
+    {
+        return None;
+    }
     let [_, pooled, all, taken_all] = crate::texheap::block_usage()?;
     let taken = taken_all.saturating_sub(all.saturating_sub(pooled));
     if !crate::texheap::compaction_wanted(pooled, taken, crate::texheap::block(), card_over) {
         return None;
     }
-    let (sparse, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
-    (!sparse.is_empty() && free > 0).then_some(sparse)
+    let (mut sparse, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
+    if sparse.is_empty() || free == 0 { return None; }
+    // Normal pressure, classic mode, forced scans and missing figures retain
+    // the original limits. Do not query DXGI or allocate a second list.
+    let early = !always && !card_over && c29_stream::enabled()
+        && figures.is_some_and(|(f, _)| crate::cardmem::adaptive(f).is_some_and(|p|
+            c29_stream::eligible(always, card_over, f.used, p.goal, crate::cardmem::compaction_threshold_for(f,
+                crate::rr::ready() || crate::dlssfg::generated_each() > 0))));
+    let budget = c29_stream::schedule(&mut sparse, early);
+    Some((sparse, budget))
 }
 
 /// Arkenoz's VODKA #1008 moves the scan earlier. Only crossing the actual
@@ -3861,6 +3885,7 @@ pub(crate) fn remade(n: u64) {
 /// premises found wrong since the start, when one of the counts moved since
 /// the line last said them.
 pub(crate) fn line(frames: f64) {
+    c29_stream::line();
     let mode = HnhMipMode::default();
     if mode != HnhMipMode::Off {
         let c = &HNH_MIPS;

@@ -214,6 +214,24 @@ pub(crate) fn note_drawn(key: &str) {
     }
 }
 
+/// A real first draw of a base or quad PSO. Keep the two distinct keys
+/// together across save() snapshots and avoid allocating on duplicate notes.
+pub(super) fn note_use(key: &str, base: Option<&str>) {
+    if super::blobs::dir().is_none() {
+        return;
+    }
+    let mut guard = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+    let noted = guard.get_or_insert_with(Noted::default);
+    if !noted.drawn.contains(key) {
+        noted.drawn.insert(key.to_owned());
+        noted.fresh_drawn.push(key.to_owned());
+    }
+    if let Some(base) = base && !noted.quads.contains(base) {
+        noted.quads.insert(base.to_owned());
+        noted.fresh_quads.push(base.to_owned());
+    }
+}
+
 /// Whether anything waits for a save.
 pub(crate) fn waiting() -> bool {
     NOTED
@@ -593,6 +611,12 @@ impl StoredShader {
             }
         }
     }
+}
+
+/// A change invalidates the concurrent read and forces a normal reread.
+pub(super) fn container_stamp() -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(super::blobs::dir()?.join(SHADERS_FILE)).ok()?;
+    Some((m.len(), m.modified().ok()?))
 }
 
 /// The container of every shader a listed creation names, by its hash as

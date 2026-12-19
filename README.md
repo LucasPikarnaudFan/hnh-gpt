@@ -2,7 +2,7 @@
 
 [**Télécharger HNH GPT pour Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Versions et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases)
 
-Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
+Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. Le salon en ligne Duo est intégré. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
 
 ## Première installation
 
@@ -14,24 +14,35 @@ Il faut Windows 10 ou 11 x64 avec .NET Framework 4.8, un processeur x86-64-v3 av
 
 Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur GPT s’installe dans un sous-dossier distinct. Le launcher vérifie le moteur et utilise le composant Direct3D de l’installation locale. Le profil de jeu, les réglages et les sauvegardes restent sur le PC.
 
-## Moteur 1.9.27
+## Coop et salon Online
 
-Le launcher 1.10.2 intègre le moteur 1.9.27. Pour continuer ta partie avec les mêmes réglages et sauvegardes, choisis **Habituel**. Si tu avais un profil avancé Series X en 1.9.26, il reste accessible avec son moteur et sa progression.
+Les deux joueurs utilisent le launcher public 1.10.3. Les 21 modules du salon Duo C22-03 s’installent à l’ouverture du launcher, hors partie.
 
-Tu peux associer Series S seule. Pour utiliser les deux profils, associe deux installations locales distinctes de l’édition correspondante. Le choix du profil ne convertit pas les fichiers du jeu.
+### Tester la connexion à deux
 
-Sur l’accueil, **Préparer 1.9.27** crée un profil avancé pour la console sélectionnée. Il démarre avec des sauvegardes et un cache vides. Le premier lancement peut être plus lent. Chaque console a ses propres réglages et sa propre progression.
+Le diagnostic fonctionne avant d’associer le jeu. Sur chaque PC, installe les bibliothèques Visual C++ x64, Node.js 24 x64 ou plus récent et Git pour Windows x64 avec OpenSSL dans leurs dossiers par défaut.
 
-| Réglage initial du nouveau profil | Series X | Series S |
-| --- | --- | --- |
-| Mode | A Réactif | PC adaptatif |
-| Présentation | Vulkan hybride + | DirectX 12 |
-| Résolution demandée | 2560 × 1440 | 1920 × 1080 |
-| Textures | Niveau complet | Un niveau en dessous |
+1. L’hôte clique sur **Online → Héberger**, choisit **Internet** ou **Réseau local ou VPN**, puis lance **Tester la connexion à deux sans le jeu**.
+2. L’hôte transmet l’invitation en privé. Elle expire après deux minutes. L’invité ouvre **Online → Rejoindre → Coller l’invitation**, puis **Rejoindre le test**.
+3. Comparez les six chiffres de vive voix avant d’accepter. Vérifiez le résultat des deux côtés.
 
-La génération d’images est désactivée au départ et les envois GPU utilisent le mode Standard. **Réglages du jeu** permet de choisir la présentation, la mémoire, les commandes et les profils A/B. La reconstruction dépend de la carte et des modules disponibles.
+Le mode Internet peut utiliser les relais de test iroh de n0, qui voient les adresses IP et le trafic chiffré. Une connexion directe peut révéler ton adresse IP à ton partenaire. Ne publie jamais tes invitations ou tes dossiers de session.
 
-Pour changer de console, reviens à **Partie habituelle**, puis ouvre **Profils**. Le nouveau profil Series S a été testé hors jeu. Le rendu, la stabilité et les sauvegardes en partie restent à valider.
+### Installer la coop pour jouer
+
+Sur chaque PC utilisé pour jouer, il faut une base LarpCity **1.2.4** compatible, une installation HNH associée et ta propre copie locale du jeu en version **1.0.2.1**.
+
+1. Clique sur **Installer la coop** à l’accueil. Dans le dossier `bin` de LarpCity 1.2.4, sélectionne l’exécutable ou `msvcp140.dll`. Le launcher télécharge [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0) depuis le dépôt d’origine, vérifie le ZIP et prépare un dossier indépendant. Les fichiers de la base locale restent sur ton PC. Si la coop est déjà installée, elle est conservée.
+2. **Coop locale** permet de jouer à 2, 3 ou 4 sur le même PC, avec une seule caméra et un périphérique par joueur. Ouvre le menu en jeu avec F8 ou en cliquant sur les deux sticks. Utilise **P2 → Create P2** pour ajouter le deuxième joueur.
+3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
+
+Le diagnostic a réussi entre deux salons sur un même ordinateur. La connexion entre deux réseaux Internet et l’apparition du partenaire en jeu restent à vérifier. Le mode Duo vise les déplacements à pied. Il ne synchronise ni missions, ni véhicules, ni combats, ni sauvegardes.
+
+## Moteur solo 1.9.31 RC3
+
+Pour reprendre ta progression, reste sur **Habituel** ou sur ton profil avancé 1.9.26 ou 1.9.27 déjà préparé. **Préparer 1.9.31 RC3** crée un profil avancé séparé avec un cache et des sauvegardes vides. Les profils Series X et Series S utilisent des installations locales distinctes.
+
+Le nouveau profil démarre en mode **Fluidité**. La Series X demande une sortie 1440p en Vulkan hybride + et la Series S utilise le mode PC adaptatif en 1080p avec DirectX 12. Les réglages de présentation, de mémoire et d’envoi au GPU restent modifiables. Les performances de la RC3 en jeu restent à mesurer.
 
 ## Mises à jour
 
@@ -43,13 +54,14 @@ Le fichier `version.txt` identifie une version stable au format `vX.Y.Z`. Le lau
 
 ## Sources et compilation
 
-Les sources sont disponibles au tag de chaque version. [versions.json](versions.json) donne la version du launcher, la version du moteur et l’empreinte du moteur officiel. Les profils expérimentaux de développement dépendent de dossiers privés qui ne sont pas distribués.
+Les sources sont disponibles au tag de chaque version. [versions.json](versions.json) donne la version du launcher, la version du moteur et l’empreinte du moteur officiel. Les [sources de Duo et les instructions de compilation](duo/README.md) sont incluses. La reconstruction des modules demande également Python 3 et Node.js 24.
 
 Avec PowerShell 7, Visual Studio 2022 et ses outils C++ et .NET Framework 4.8, le SDK Windows et Rust MSVC indiqué dans [rust-toolchain.toml](moteur/rust-toolchain.toml), exécute depuis la racine du dépôt les commandes suivantes.
 
 ```powershell
 .\Compiler-Moteur.ps1
-.\launcher\compiler.ps1
+.\duo\Compiler-Duo.ps1
+.\launcher\compiler.ps1 -DuoLocal
 .\launcher\tests\Test-GptUpdate.ps1
 ```
 

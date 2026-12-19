@@ -36,6 +36,7 @@ namespace Hnh {
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     var f = new Fenetre();
                     if(args.Length==0)f.Vue.RestoreHome24();
+                    if(args.Length==1 && args[0]=="--essai-193103" && !C21.Private)f.Vue.ShowRC3_193103();
                     if(args.Length==1 && args[0]=="--essai-1926" && !LancementVodka.VodkaTourne() && MoteurTest.V1926.Available && !C1926.Retired)f.Vue.OpenPrivateC26();
                     Horizon.Contexte(f.Vue.E, new Arguments(new string[0]));
                     app.DispatcherUnhandledException += (s,e) => {

@@ -36,7 +36,7 @@ namespace Hnh {
                         if(test==null)return 42;
                         int mode=test.Parse(args);
                         if(mode<0)return 42;
-                        if(test.Dual && !C1927.Ready)return 43;
+                        if(!test.ProfileReady)return 43;
                         return test.Run(mode);
                     }
                     Gpt.Init();
@@ -233,7 +233,23 @@ namespace Hnh {
                     rows.Add(key+"="+cmd.EnvironmentVariables[key]);
                 if(MoteurTest.IsModern(test))rows.AddRange(C21.Log(ini,cmd));
                 if(test==MoteurTest.V1925 || test?.SupportsSends==true)rows.Add("memoire"+test.Id+"="+cmd.EnvironmentVariables[C1925.Request]);
-                if(test?.SupportsSends==true)rows.Add("envoi"+test.Id+"="+cmd.EnvironmentVariables[C1926.Switch]);
+                if(test==MoteurTest.V1930)rows.Add("traduction1930="+cmd.EnvironmentVariables[C1930.External]);
+                if(test==MoteurTest.V1931C){
+                    rows.Add("traduction193103="+cmd.EnvironmentVariables[C1931C.External]);
+                    rows.Add("architecture193103="+C1931C.Requested(cmd));
+                    foreach(string k in C1931C.Flags)rows.Add(k+"="+cmd.EnvironmentVariables[k]);
+                }
+                if(test==MoteurTest.V1931B){
+                    rows.Add("traduction193102="+cmd.EnvironmentVariables[C1931B.External]);
+                    rows.Add("architecture193102="+C1931B.Requested(cmd));
+                    foreach(string k in C1931B.Flags)rows.Add(k+"="+cmd.EnvironmentVariables[k]);
+                }
+                if(test==MoteurTest.V1931){
+                    rows.Add("traduction1931="+cmd.EnvironmentVariables[C1931.External]);
+                    rows.Add("profil1931="+(cmd.EnvironmentVariables[C1931.Flags[0]]=="1"?"complet":cmd.EnvironmentVariables[C1931.External]=="1"?"direct":"temoin"));
+                    foreach(string k in C1931.Flags)rows.Add(k+"="+cmd.EnvironmentVariables[k]);
+                }
+                if(test?.SupportsSends==true)rows.Add("envoi"+test.Id+"="+cmd.EnvironmentVariables[test.Dual?C1926.Requested:C1926.Switch]);
                 if(test!=null && test.Choices)rows.AddRange(new[]{
                     "essai"+test.Id+"="+cmd.EnvironmentVariables["HNH_GPT_1921_VARIANT"],
                     "reconstruction"+test.Id+"="+ini.Valeur("upscaler"),
@@ -277,10 +293,16 @@ namespace Hnh {
                     try {
                         var api=Presentation1918(File.ReadLines(log));
                         if(test.Dual)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"console_observee="+ProfilConsole.Observe(log)});
-                        if(test==MoteurTest.V1925 || test?.SupportsSends==true){
+                        if(test==MoteurTest.V1929 || test==MoteurTest.V1930 || test==MoteurTest.V1931 || test==MoteurTest.V1931B || test==MoteurTest.V1931C){
+                            File.AppendAllLines(Path.Combine(logs,"session.ini"),Gestion29.Analyse(File.ReadLines(log),test.Id));
+                            if(test==MoteurTest.V1930)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"traduction_vue1930="+C1930.Observed(File.ReadLines(log))});
+                            if(test==MoteurTest.V1931B)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"traduction_vue193102="+C1931B.Observed(File.ReadLines(log)),"architecture_vue193102="+C1931B.Seen(File.ReadLines(log))});
+                            if(test==MoteurTest.V1931C)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"traduction_vue193103="+C1931C.Observed(File.ReadLines(log)),"architecture_vue193103="+C1931C.Seen(File.ReadLines(log))});
+                if(test==MoteurTest.V1931)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"traduction_vue1931="+C1931.Observed(File.ReadLines(log))});
+                        }else if(test==MoteurTest.V1925 || test?.SupportsSends==true){
                             string seen=C1925.Observed(File.ReadLines(log));
                             File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"memoire_vue"+test.Id+"="+seen});
-                            if(test?.SupportsSends==true)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"envoi_vue"+test.Id+"="+C1926.Observed(File.ReadLines(log))});
+                            if(test?.SupportsSends==true)File.AppendAllLines(Path.Combine(logs,"session.ini"),new[]{"envoi_vue"+test.Id+"="+(test.Dual?C1926.Observed27(File.ReadLines(log)):C1926.Observed(File.ReadLines(log)))});
                         }
                         if(test.Choices && cmd.EnvironmentVariables["LARP_HNH_C22_VK_FSR"]=="1"){
                             var fsr=api=="vulkan-image"?C1922.Evidence(File.ReadLines(log)):"sortie-non-confirmee";

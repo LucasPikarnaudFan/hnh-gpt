@@ -73,13 +73,19 @@ namespace Hnh {
         internal static readonly MoteurTest V1926=new MoteurTest("1.9.26","1926",C1926.EngineHash,
             V1919.Modes,V1919.Labels,V1919.Details);
         internal static readonly MoteurTest V1927=new MoteurTest(C1927.Build,C1927.Id,C1927.Hash,V1919.Modes,V1919.Labels,V1919.Details);
-        internal bool Dual {get{return this==V1927;}}
+        internal static readonly MoteurTest V1929=new MoteurTest(C1929.Build,C1929.Id,C1929.Hash,V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1930=new MoteurTest(C1930.Build,C1930.Id,C1930.Hash,V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1931=new MoteurTest(C1931.Build,C1931.Id,C1931.Hash,V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1931B=new MoteurTest(C1931B.Build,C1931B.Id,C1931B.Hash,V1919.Modes,V1919.Labels,V1919.Details);
+        internal static readonly MoteurTest V1931C=new MoteurTest(C1931C.Build,C1931C.Id,C1931C.Hash,V1919.Modes,V1919.Labels,V1919.Details);
+        internal bool Dual {get{return this==V1927 || this==V1929 || this==V1930 || this==V1931 || this==V1931B || this==V1931C;}}
+        internal bool ProfileReady {get{return this==V1931C?C1931C.Ready:this==V1931B?C1931B.Ready:this==V1931?C1931.Ready:this==V1930?C1930.Ready:this==V1929?C1929.Ready:this!=V1927||C1927.Ready;}}
         internal bool SupportsSends {get{return this==V1926 || Dual;}}
         internal bool AllowedPlatform {get{return Gpt.ProfileRoot==Gpt.Root || (C1927.Small && Dual);}}
         internal bool Choices {get{return this==V1923 || this==V1925 || SupportsSends;}}
         internal bool Modern {get{return this==V1920 || this==V1921 || this==V1922 || Choices;}}
         internal static bool IsModern(MoteurTest m){return m!=null && m.Modern;}
-        internal static readonly MoteurTest[] All={V191,V193,V195,V1916,V1918,V1919,V1920,V1921,V1922,V1923,V1925,V1926,V1927};
+        internal static readonly MoteurTest[] All={V191,V193,V195,V1916,V1918,V1919,V1920,V1921,V1922,V1923,V1925,V1926,V1927,V1929,V1930,V1931,V1931B,V1931C};
         internal static bool AnyAvailable {get{return All.Any(m=>m.Available);}}
         internal static int Mode1918(bool vulkan,int profile){return 2*profile+(vulkan?1:0);}
         internal static bool Vulkan1918(int mode){return mode==1 || mode==3 || mode==5 || mode==7;}
@@ -89,7 +95,7 @@ namespace Hnh {
         MoteurTest(string build,string id,string sha,string[] modes,string[] labels,string[] details) {
             Build=build;Id=id;EngineHash=sha;Modes=modes;Labels=labels;Details=details;
         }
-        internal string Root {get{if(Dual)return C1927.Workspace;if(this==V1926)return C1926.Workspace;if(this==V1925)return C1925.Workspace;if(this==V1923)return C1923.Workspace;if(this==V1922)return C1922.Workspace;if(this==V1921)return C1921.Workspace;if(this==V1920)return C21.Workspace;return Path.Combine(Gpt.Root,"profils-gpt",Id);}}
+        internal string Root {get{if(this==V1931C)return C1931C.Workspace;if(this==V1931B)return C1931B.Workspace;if(this==V1931)return C1931.Workspace;if(this==V1930)return C1930.Workspace;if(this==V1929)return C1929.Workspace;if(Dual)return C1927.Workspace;if(this==V1926)return C1926.Workspace;if(this==V1925)return C1925.Workspace;if(this==V1923)return C1923.Workspace;if(this==V1922)return C1922.Workspace;if(this==V1921)return C1921.Workspace;if(this==V1920)return C21.Workspace;return Path.Combine(Gpt.Root,"profils-gpt",Id);}}
         internal string Key {get{return "test"+Id;}}
         internal bool SharedModes {get{return this==V1918 || this==V1919 || Modern;}}
         internal bool NewEngine {get{return this==V193 || this==V195 || this==V1916 || SharedModes;}}
@@ -120,7 +126,7 @@ namespace Hnh {
         }
         internal PaquetVodka Inspect(int mode=0) {
             Check(AllowedPlatform,"Cette version ne prend pas en charge le profil actif.");
-            if(Dual)C1927.VerifyRoot(Root);
+            if(this==V1931C)C1931C.VerifyRoot(Root);else if(this==V1931B)C1931B.VerifyRoot(Root);else if(this==V1931)C1931.VerifyRoot(Root);else if(this==V1930)C1930.VerifyRoot(Root);else if(this==V1929)C1929.VerifyRoot(Root);else if(Dual)C1927.VerifyRoot(Root);
             Check(!Equal(Root,Original) && !Equal(Root,Gpt.Root),"La copie de test doit rester séparée.");
             Real(Root);
             foreach(string extra in new[]{"logs","avant-test"}) {
@@ -185,8 +191,8 @@ namespace Hnh {
             env["LARP_STREAMLINE_DIR"]=Gpt.StreamlinePath;
             env["LARP_HNH_TRIGGER_RAMP_MS"]="40";
             if(Modern) C21.Player(cmd,mode);
-            if(Dual)env["HNH_GPT_SERIE"]=C1927.Platform;
             else env["LARP_FRAME_GENERATION"]="0";
+            if(Dual)env["HNH_GPT_SERIE"]=C1927.Platform;
             env["LARP_IN_WORLD_PIPELINE_WORKERS"]="4";
             env["LARP_HNH_VRAM"]="auto";
             env["LARP_HNH_RAM_ZLIB"]="eco";
@@ -260,12 +266,22 @@ namespace Hnh {
                 foreach(string key in new[]{"LARP_HNH_SONDE_CHARGEMENTS","LARP_HNH_LATENCE","LARP_HNH_LATENCE_CSV",
                     "LARP_HITCH_MS","LARP_MEM_LOG","HNH_GPT_1917_TIMES","HNH_GPT_1919_TIMINGS"})env.Remove(key);
             }
-            C1921.Configure(cmd,this==V1921 || this==V1922 || Choices,mode,this==V1922,this==V1923,this==V1925,this==V1926,Dual);
+            C1921.Configure(cmd,this==V1921 || this==V1922 || Choices,mode,this==V1922,this==V1923,this==V1925,this==V1926,this==V1927,this==V1929,this==V1930,this==V1931,this==V1931B,this==V1931C);
             C1922.Configure(cmd,this==V1922 || Choices,mode);
             C1923.Configure(cmd,p,mode);
             if(Choices)Controls24.Configure(cmd,Root);
-            C1925.Configure(cmd,this==V1925 || SupportsSends,this==V1926,Dual);
-            C1926.Configure(cmd,SupportsSends,Dual);
+            C1925.Configure(cmd,this==V1925 || SupportsSends,this==V1926,this==V1927,this==V1929,this==V1930,this==V1931,this==V1931B,this==V1931C);
+            C1929.Clear(cmd);
+            C1930.Clear(cmd);
+            C1931.Clear(cmd);
+            C1931B.Clear(cmd);
+            C1931C.Clear(cmd);
+            if(this==V1931C)C1931C.Configure(cmd);
+            else if(this==V1931B)C1931B.Configure(cmd);
+            else if(this==V1931)C1931.Configure(cmd);
+            else if(this==V1930)C1930.Configure(cmd);
+            else if(this==V1929)C1929.Configure(cmd,C1929.Ids[C1929.Selection()]);
+            else C1926.Configure(cmd,SupportsSends,Dual);
         }
         static void Guard() {
             Check(!LancementVodka.VodkaTourne(),"Une autre partie est déjà en cours.");
@@ -288,7 +304,7 @@ namespace Hnh {
             foreach(string d in Directory.GetDirectories(from))CopyTree(d,Path.Combine(to,Path.GetFileName(d)));
         }
         internal bool Available {
-            get {return EngineHash.Length==64 && AllowedPlatform && (!Dual||C1927.Ready) && File.Exists(Path.Combine(Root,"VODKA","vodka.exe")) && Directory.Exists(Path.Combine(Root,"data")) && Directory.Exists(Path.Combine(Root,"cache"));}
+            get {return EngineHash.Length==64 && AllowedPlatform && ProfileReady && File.Exists(Path.Combine(Root,"VODKA","vodka.exe")) && Directory.Exists(Path.Combine(Root,"data")) && Directory.Exists(Path.Combine(Root,"cache"));}
         }
         internal string Logs {get{return Path.Combine(Root,"logs");}}
         internal string SessionArguments(int mode) {

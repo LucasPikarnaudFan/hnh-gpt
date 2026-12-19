@@ -17,6 +17,13 @@ pub(crate) enum Cause {
     Geometry,
     NoColor,
     Other,
+    Unsupported,
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Site { Other, Mesh, Indexed }
+impl Site {
+    pub(crate) fn plain(mesh:bool)->Self{ if mesh {Self::Mesh} else {Self::Other} }
 }
 
 impl Cause {
@@ -113,15 +120,26 @@ impl Sample {
     }
 }
 static SAMPLE: Sample = Sample::new();
+static INDEXED: Sample = Sample::new();
+
+fn destination(site:Site)->Option<&'static Sample>{
+    match site {Site::Mesh=>Some(&SAMPLE), Site::Indexed=>Some(&INDEXED), Site::Other=>None}
+}
 
 #[cold]
-pub(crate) fn mesh(cause: Cause) {
-    if enabled() {
-        SAMPLE.note(crate::frame::current(), crate::queue::presented(), cause);
+pub(crate) fn note(site:Site,cause:Cause) {
+    if let Some(s)=destination(site) && enabled() {
+        s.note(crate::frame::current(), crate::queue::presented(), cause);
     }
 }
 
 pub(crate) fn report() {
+    if enabled() && let Some((q,lost))=INDEXED.take(){
+        for r in q.entries[..q.used].iter().flatten(){
+            tracing::info!(begun=r.begun, presented=r.presented, reason=?r.cause, n=r.count, "hnh c27 indexed refused");
+        }
+        if lost!=0 {tracing::warn!(lost, "hnh c27 indexed lost");}
+    }
     if enabled()
         && let Some((q, lost)) = SAMPLE.take()
     {
@@ -191,5 +209,25 @@ mod tests {
             q.entries.iter().flatten().map(|r| r.count).sum::<u64>() + lost,
             2048
         );
+    }
+}
+
+#[cfg(test)]
+mod tests27 {
+    use super::*;
+    #[test]fn indexed_accounting_is_separate(){
+        assert_eq!(Site::plain(false),Site::Other);
+        assert_eq!(Site::plain(true),Site::Mesh);
+        assert!(destination(Site::Other).is_none());
+        let index=destination(Site::Indexed).unwrap();
+        let mesh=destination(Site::Mesh).unwrap();
+        assert!(!std::ptr::eq(index,mesh));
+        assert_eq!(Cause::lookup(2),Cause::Variant);
+        assert_eq!(Cause::lookup(3),Cause::Geometry);
+        let sample=Sample::new();
+        for _ in 0..8{sample.note(9,8,Cause::Variant)}
+        sample.note(9,8,Cause::Unsupported);
+        let (q,lost)=sample.take().unwrap();
+        assert_eq!((q.used,lost,q.entries[0].unwrap().count),(2,0,8));
     }
 }

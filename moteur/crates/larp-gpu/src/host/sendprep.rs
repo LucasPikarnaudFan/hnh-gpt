@@ -20,6 +20,24 @@ use std::time::Instant;
 
 use crate::object::This;
 
+mod early_cap;
+mod scratch;
+static EARLY_CAP: early_cap::Cap = early_cap::Cap::new();
+
+#[inline]
+fn early_limit() -> u64 {
+    static LIMIT: OnceLock<u64> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let request = std::env::var("LARP_HNH_C33_EARLY_CAP").ok();
+        if request.is_none() { return 0; }
+        early_cap::select(
+            request.as_deref(), crate::c32_profile::selected("SCHED"),
+            super::c26::lean() && !super::c26::automatic(),
+            cfg!(feature = "diagnostics"), larp_tracy::fine(),
+        )
+    })
+}
+
 const OFF: u8 = 0;
 const REPORT: u8 = 1;
 const LIVE: u8 = 2;
@@ -188,8 +206,19 @@ fn summary<'a>(
     line: Option<(&[(usize, usize)], &[(usize, usize, usize)])>,
     textures: &mut TextureWrites,
 ) -> Summary {
-    use super::Step;
     let mut s = Summary::default();
+    fill_summary(&mut s, hosts, line, textures);
+    s
+}
+
+#[inline]
+fn fill_summary<'a>(
+    s: &mut Summary,
+    hosts: impl IntoIterator<Item = &'a super::HostList>,
+    line: Option<(&[(usize, usize)], &[(usize, usize, usize)])>,
+    textures: &mut TextureWrites,
+) {
+    use super::Step;
     for h in hosts {
         let d = h.deferred();
         // HostList::wrote would lock again and clone every host texture.
@@ -242,7 +271,6 @@ fn summary<'a>(
             }
         }
     }
-    s
 }
 
 /// The prefix's writes and reads, joined, for the checks of what follows.
@@ -537,7 +565,10 @@ thread_local! {
 struct Clear;
 impl Drop for Clear {
     fn drop(&mut self) {
-        CALL.with(|c| *c.borrow_mut() = None);
+        let old = CALL.with(|c| c.borrow_mut().take());
+        if let Some(call) = old && call.mode == LIVE && super::c33_prepare() {
+            scratch::put(call.summaries);
+        }
     }
 }
 
@@ -730,6 +761,42 @@ pub(super) fn blocked() {
     });
 }
 
+// C29. The post-send audit uses the current group, never the running
+// prefix used when choosing cuts. Fold the additional ranges directly into
+// the per-owner union. Flattening that union yields the exact same written
+// set because join_copy_ranges discards empty ranges and closes only
+// touching/overlapping ranges of a single owner. Keep owner zero intact.
+fn audit_after_send(
+    group: &[Summary],
+    rest: &[Summary],
+    actual: impl Iterator<Item = (usize, usize, usize)>,
+    fused: bool,
+) -> Option<usize> {
+    let mut p = Prefix::default();
+    if !fused {
+        p.take_for_rest(group, rest);
+        let more: Vec<_> = actual.collect();
+        super::join_ranges(&mut p.written, more.iter().map(|&(_, a, b)| (a, b)));
+        super::join_copy_ranges(&mut p.by_copy, more);
+    } else {
+        if rest.iter().any(|s| s.run) {
+            return Some(CUT_RUN);
+        }
+        if rest.iter().any(|s| !s.title_writes.is_empty()) {
+            super::join_ranges(
+                &mut p.read,
+                group.iter().flat_map(|s| s.reads.iter().map(|&(_, a, b, _)| (a, b))),
+            );
+        }
+        if rest.iter().any(|s| !s.reads.is_empty()) {
+            let writes = group.iter().flat_map(|s| s.writes.iter().copied());
+            super::join_copy_ranges(&mut p.by_copy, writes.chain(actual));
+            super::join_ranges(&mut p.written, p.by_copy.iter().map(|&(_, a, b)| (a, b)));
+        }
+    }
+    rest_reason(&p, rest)
+}
+
 /// `Host::submit`: the group was sent with its fence signalled behind it.
 pub(super) fn sent(sent: &super::Sent, runs: usize) {
     if mode() == OFF {
@@ -789,20 +856,16 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
         }
         // Check against this group's actual write ranges, including
         // the card copies that preparation added.
-        let mut p = Prefix::default();
-        p.take_for_rest(&call.summaries[call.bounds[g]..end], rest);
-        let more: Vec<(usize, usize, usize)> = back
+        let group = &call.summaries[call.bounds[g]..end];
+        let more = back
             .iter()
             .flat_map(|(s, r)| {
                 let o = std::sync::Arc::as_ptr(s) as usize;
                 r.iter().map(move |&(a, b)| (o, a, b))
             })
             .chain(backs.iter().map(|&(a, b)| (0, a, b)))
-            .chain(super::closed_in_line(closed))
-            .collect();
-        super::join_ranges(&mut p.written, more.iter().map(|&(_, a, b)| (a, b)));
-        super::join_copy_ranges(&mut p.by_copy, more);
-        if let Some(why) = rest_reason(&p, rest) {
+            .chain(super::closed_in_line(closed));
+        if let Some(why) = audit_after_send(group, rest, more, super::c27::prep29()) {
             add(DEP_UNSENT, 1);
             said("sent_with_unsent_dependency", format_args!("group {g} of {}: {}", call.bounds.len() - 1, reason_name(why)));
         }
@@ -831,6 +894,12 @@ fn line_due(ahead: bool) {
         (d, frame.saturating_sub(since).max(1) as f64, secs)
     };
     if ahead {
+        let cap = early_limit();
+        if cap != 0 || super::c33_prepare() {
+            let [whole, extra] = EARLY_CAP.counters();
+            tracing::info!("hnh c33 prep={} early_cap={} cumulative kept_whole={} boundaries_avoided={}",
+                super::c33_prepare(), cap, whole, extra);
+        }
         say(&d, frames, &format!("under LARP_SUBMIT_AHEAD with LARP_HNH_ENVOI_COUPE=1, last {secs:.0} s"));
     } else {
         say(&d, frames, &format!("last {secs:.0} s"));
@@ -1016,29 +1085,47 @@ fn c27_parts_order_empty_groups_and_fallback(){
 /// (CUWF #1048: a texture the title reads back keeps the call whole), and
 /// each title list's summary.
 fn plan_detached(taken: &[crate::list::Detached], lists: &[(usize, bool)], threshold: u64) -> (Cuts, Vec<Summary>) {
-    let (written, by_copy) = {
-        let line = super::line();
-        (line.written.clone(), line.by_copy.clone())
-    };
+    let reuse = super::c33_prepare() && super::c27::enabled(super::c27::DETACHED);
     let mut textures = TextureWrites::new();
-    let lean = super::c27::enabled(super::c27::DETACHED);
-    let mut at = 0;
-    let sums: Vec<Summary> = lists
-        .iter()
-        .map(|&(count, sync)| {
+    let sums = if reuse {
+        let snapshot = {
+            let line = super::line();
+            super::gpt_watch_scratch::Snapshot::capture(&line.written, &line.by_copy, true)
+        };
+        let mut sums = scratch::take(lists.len());
+        let mut at = 0;
+        for (&(count, sync), s) in lists.iter().zip(sums.iter_mut()) {
             let hosts = taken.get(at..at + count).unwrap_or(&[]).iter().map(crate::list::Detached::host);
             at += count;
-            let mut summary = if lean {
-                summary(hosts, Some((&written, &by_copy)), &mut textures)
-            } else {
-                let saved: Vec<_> = hosts.collect();
-                summary(saved.iter().copied(), Some((&written, &by_copy)), &mut textures)
-            };
-            // Setup syncs stay in the first group, as in `plan_with`.
-            summary.run |= sync;
-            summary
-        })
-        .collect();
+            fill_summary(s, hosts, Some((&snapshot.written, &snapshot.by_copy)), &mut textures);
+            s.run |= sync;
+        }
+        sums
+    } else {
+        let (written, by_copy) = {
+            let line = super::line();
+            (line.written.clone(), line.by_copy.clone())
+        };
+        let lean = super::c27::enabled(super::c27::DETACHED);
+        let mut at = 0;
+        let sums: Vec<Summary> = lists
+            .iter()
+            .map(|&(count, sync)| {
+                let hosts = taken.get(at..at + count).unwrap_or(&[]).iter().map(crate::list::Detached::host);
+                at += count;
+                let mut summary = if lean {
+                    summary(hosts, Some((&written, &by_copy)), &mut textures)
+                } else {
+                    let saved: Vec<_> = hosts.collect();
+                    summary(saved.iter().copied(), Some((&written, &by_copy)), &mut textures)
+                };
+                // Setup syncs stay in the first group, as in `plan_with`.
+                summary.run |= sync;
+                summary
+            })
+            .collect();
+        sums
+    };
     // The readback check last, under host.submitted, as in `plan_with`.
     let cuts = cut_bounds_with(&sums, parts(), threshold, || crate::copyback::buffers::will_copy(&textures));
     (cuts, sums)
@@ -1060,7 +1147,9 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
         return;
     }
     let planning = Instant::now();
+    let before_lock = super::c27::GroupClock::stamp();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
+    let locked = super::c27::GroupClock::stamp();
     let (cuts, summaries) = plan_detached(&taken, &cut.lists, cut.threshold);
     add(PLAN_US, planning.elapsed().as_micros() as u64);
     // No usable cut, one group, or a texture read back (`Cuts::Whole`, as
@@ -1068,6 +1157,7 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
     let bounds = match cuts {
         Cuts::Split(bounds) if bounds.len() > 2 => bounds,
         Cuts::Fallback | Cuts::Whole | Cuts::Split(_) => {
+            if super::c33_prepare() { scratch::put(summaries); }
             drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
             return;
         }
@@ -1080,8 +1170,17 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
         summaries[first..].iter().any(|s| s.run || !s.writes.is_empty()
             || !s.title_writes.is_empty() || !s.reads.is_empty())
     });
-    let clock = super::c27::GroupClock::new(original, original != bounds.len()-1);
-    let parts = Parts27::new(taken, &cut.lists, &bounds, super::c27::direct());
+    let cap = early_limit();
+    if cap != 0 && EARLY_CAP.keep_whole(cap, crate::frame::current(), &bounds) {
+        if super::c33_prepare() { scratch::put(summaries); }
+        drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
+        return;
+    }
+    let reuse = super::c33_prepare();
+    let group_count = bounds.len() - 1;
+    let mut spare = reuse.then_some(order);
+    let clock = super::c27::GroupClock::new(original, original != bounds.len()-1, before_lock, locked);
+    let parts = Parts27::new(taken, &cut.lists, &bounds, reuse || super::c27::direct());
     let _clear = Clear;
     CALL.with(|c| {
         *c.borrow_mut() = Some(Call {
@@ -1102,7 +1201,7 @@ pub(crate) fn execute_ahead(host: &super::Host, taken: Vec<crate::list::Detached
                 call.group = g;
             }
         });
-        let order: Vec<usize> = (0..part.len()).collect();
+        let order = super::c33_prep::order(&mut spare, part.len(), g + 1 == group_count);
         submitted = host.execute_late_group(part, order, queue, [0; 2], submitted);
     }
     drop(submitted);
@@ -1161,6 +1260,47 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c29_fused_audit_keeps_dependency_reason_and_owner() {
+        let writes = [
+            (7, 0, 4), (7, 4, 6), (0, 2, 4), (8, 3, 5),
+            (8, 5, 5), (0, 7, 4), (0, usize::MAX - 1, usize::MAX), (7, 2, 3),
+        ];
+        for mask in 0..256 {
+            let mut group = [Summary::default(), Summary::default()];
+            group[0].reads.push((7, 7, 9, K_REFRESH));
+            let mut extra = Vec::new();
+            for (i, w) in writes.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    if i % 2 == 0 { group[i % 3 / 2].writes.push(w); }
+                    else { extra.push(w); }
+                }
+            }
+            for (a, b) in [(0, 1), (2, 5), (5, 6), (6, 8), (9, 8), (3, 3), (usize::MAX - 1, usize::MAX)] {
+                for kind in [K_REFRESH, K_FILL, K_HOST, K_COPY] {
+                    for flags in 0..8 {
+                        let mut rest = [Summary::default(), Summary::default()];
+                        rest[1].run = flags & 1 != 0;
+                        if flags & 2 != 0 { rest[1].title_writes.push((a, b)); }
+                        if flags & 4 != 0 { rest[0].reads.push((7, a, b, kind)); }
+                        let check = |fused| audit_after_send(&group, &rest, extra.iter().copied(), fused);
+                        assert_eq!(check(true), check(false), "{mask} {a} {b} {kind} {flags}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c29_no_write_scan_when_only_title_writes_consult_the_prefix() {
+        let mut group = Summary::default();
+        group.reads.push((0, 3, 12, K_HOST));
+        let mut rest = Summary::default();
+        rest.title_writes.push((0, 4));
+        let never = std::iter::from_fn(|| panic!("irrelevant write set visited"));
+        assert_eq!(audit_after_send(&[group], &[rest], never, true), Some(CUT_TITLE_WRITE));
+    }
 
     #[test]
     fn c26_skip_unused_reads_only_for_a_safe_suffix() {

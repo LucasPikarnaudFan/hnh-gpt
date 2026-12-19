@@ -32,6 +32,7 @@ struct Span { start:u64,end:u64,kind:u8 }
 #[derive(Clone,Copy,Default)]
 struct Sample {
     id:u64, delay:u64, pending:u64, count:usize, spans:[Span;SPANS],
+    close_us:u64, pruned_slots:u64, skipped_promotions:u64,
     ready_peak:u64, idle_at_peak:u64, last_free_age:u64, timed_out:u64,
     deps:u64, threads:u64, peak_us:u64,
 }
@@ -52,8 +53,16 @@ pub(super) fn end(){
     if let Ok(mut ring)=RING.try_lock(){ring[s.id as usize%SLOTS]=Some(s);}
     else {LOST.fetch_add(1,Relaxed);}
 }
-pub(crate) fn pending(n:usize){
-    CURRENT.with(|x|x.borrow_mut().pending+=n as u64);
+pub(crate) fn pending(n:usize, left:usize, closed_us:u64){
+    // Producer wall time belongs to the ticket. It is not a consumer span
+    // and must never be added to the measured drain overlap.
+    CURRENT.with(|x|{
+        let mut s=x.borrow_mut();
+        s.pending+=n as u64;
+        s.close_us+=closed_us;
+        s.pruned_slots+=n.saturating_sub(left) as u64;
+        s.skipped_promotions+=u64::from(n!=0 && left==0);
+    });
 }
 pub(crate) fn claim(start:Instant,first:bool,ready:u64){
     let end=us(Instant::now());let start=us(start);
@@ -83,12 +92,16 @@ pub(crate) fn snapshot(){
 #[derive(Default)]
 struct Totals {
     missing:u64,truncated:u64,peak:Sample,total:[u64;3],overlap:[u64;3],counts:[u64;3],
+    close_us:u64, pruned_slots:u64, skipped_promotions:u64,
     pending:u64,timed_out:u64,deps:u64,delay:u64,ready:u64,
 }
 impl Totals {
     fn add(&mut self,s:Sample,from:u64,to:u64) {
         self.truncated+=s.count.saturating_sub(SPANS) as u64;
         self.pending+=s.pending;
+        self.close_us+=s.close_us;
+        self.pruned_slots+=s.pruned_slots;
+        self.skipped_promotions+=s.skipped_promotions;
         self.timed_out+=s.timed_out;
         self.deps=self.deps.max(s.deps);
         self.delay=self.delay.max(s.delay);
@@ -117,13 +130,25 @@ pub(super) fn report(first:u64,last:u64,began:Instant,ended:Instant){
         }
     } else { m.missing=last.saturating_sub(first)+1; }
     let lost=LOST.load(Relaxed);
-    tracing::info!("hnh c27 thin frame={} first={} last={} from_us={} drain_us={} calls={:?} task_us={:?} drain_overlap_us={:?} pending={} deps_max={} timeouts={} max_delay_us={} ready_max_us={} peak_ticket={} peak_us={} workers={} outside_slice={} last_free_age_us={} missing={} truncated={} dropped_total={}",
+    tracing::info!("hnh c27 thin frame={} first={} last={} from_us={} drain_us={} calls={:?} task_us={:?} drain_overlap_us={:?} pending={} deps_max={} timeouts={} max_delay_us={} ready_max_us={} peak_ticket={} peak_us={} workers={} outside_slice={} last_free_age_us={} missing={} truncated={} dropped_total={} producer_close_us={} c29_pruned_slots={} c29_skipped_promotions={}",
         frame,first,last,from,to.saturating_sub(from),m.counts,m.total,m.overlap,m.pending,m.deps,m.timed_out,m.delay,m.ready,
-        m.peak.id,m.peak.peak_us,m.peak.threads,m.peak.idle_at_peak,m.peak.last_free_age,m.missing,m.truncated,lost);
+        m.peak.id,m.peak.peak_us,m.peak.threads,m.peak.idle_at_peak,m.peak.last_free_age,m.missing,m.truncated,lost,
+        m.close_us,m.pruned_slots,m.skipped_promotions);
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn c29_producer_and_pruning_are_not_consumer_work(){
+        begin(147,50);
+        pending(3,0,200);
+        pending(4,3,100);
+        pending(0,0,50);
+        let s=CURRENT.with(|x|std::mem::take(&mut *x.borrow_mut()));
+        let mut m=Totals::default();m.add(s,0,999);
+        assert_eq!((m.pending,m.close_us,m.pruned_slots,m.skipped_promotions),(7,350,4,1));
+        assert_eq!(m.total,[0;3]);
+        assert_eq!(m.overlap,[0;3]);
+    }
     #[test] fn overlap_only_with_actual_drain(){
         let mut s=Sample{id:42,..Default::default()};
         s.push(0,10,20);s.push(1,20,40);s.push(2,50,80);
@@ -137,4 +162,10 @@ mod tests{
         let mut m=Totals::default();m.add(s,0,100);
         assert_eq!(m.truncated,3);assert_eq!(m.counts,[0,0,12]);
     }
+}
+
+// Clock shared with the drain intervals. A zero ticket explicitly means unavailable.
+pub(crate) fn prep_window(start:Instant,end:Instant)->(u64,u64,u64){
+    let ticket=if enabled(){CURRENT.with(|v|v.borrow().id)}else{0};
+    (ticket,us(start),us(end))
 }

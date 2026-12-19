@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::TryReserveError;
 use std::ops::{Deref, DerefMut};
+use std::sync::OnceLock;
 
 pub(super) const RETAIN_CAP: usize = 8 << 20;
 
@@ -14,8 +15,31 @@ enum Slot {
     Intermediate,
 }
 
+// C31: only consult the environment on a genuine candidate for borrowing.
+// An explicit unknown setting keeps the original routing.
+fn c31_ram() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| match std::env::var("LARP_HNH_C31_RAM") {
+        Err(std::env::VarError::NotPresent) => true,
+        Ok(raw) => matches!(raw.trim(), "1" | "on" | "true"),
+        _ => false,
+    })
+}
+
+// Per-worker, no shared counter on the hot path. The same allocation can
+// serve thousands of reads. Never add those byte counts up as RAM saved.
+#[derive(Clone, Copy, Default)]
+struct Loans {
+    reads: u64,
+    served: u64,
+    largest_growth: usize,
+}
+
 thread_local! {
     static IDLE: RefCell<[Vec<u8>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
+    static LOANS: std::cell::Cell<Loans> = const {
+        std::cell::Cell::new(Loans { reads: 0, served: 0, largest_growth: 0 })
+    };
 }
 
 /// A request owns its bytes until its last use, including on decoder replay.
@@ -29,18 +53,35 @@ pub(super) struct Scratch {
 
 impl Scratch {
     pub(super) fn read(len: usize) -> Result<Self, TryReserveError> {
-        Self::take(Slot::Read, len)
+        Self::take(Slot::Read, len, false)
+    }
+
+    /// Full file reads that will not need another Scratch before release.
+    /// Source bytes are still filled and checked by the original reader.
+    pub(super) fn read_solo(len: usize) -> Result<Self, TryReserveError> {
+        Self::take(Slot::Read, len, true)
     }
 
     pub(super) fn intermediate(len: usize) -> Result<Self, TryReserveError> {
-        Self::take(Slot::Intermediate, len)
+        Self::take(Slot::Intermediate, len, false)
     }
 
-    fn take(slot: Slot, len: usize) -> Result<Self, TryReserveError> {
+    fn take(mut slot: Slot, len: usize, solo: bool) -> Result<Self, TryReserveError> {
+        let mut growth = 0;
         let mut bytes = if (1..=RETAIN_CAP).contains(&len) {
             IDLE.with_borrow_mut(|idle| {
                 let index = slot as usize;
                 if len + idle[1 - index].capacity() <= RETAIN_CAP {
+                    // RC2 would grow the read buffer. Borrow the already
+                    // initialized donor instead, preserving both home slots.
+                    // A live decoder has moved its vector out of IDLE.
+                    if solo && matches!(slot, Slot::Read) && idle[index].capacity() < len
+                        && idle[1 - index].len() >= len && c31_ram()
+                    {
+                        growth = len - idle[index].capacity();
+                        slot = Slot::Intermediate;
+                        return std::mem::take(&mut idle[1 - index]);
+                    }
                     std::mem::take(&mut idle[index])
                 } else if matches!(slot, Slot::Read) && idle[Slot::Intermediate as usize].len() >= len {
                     // A previous two-stage decode may occupy the entire allowance.
@@ -54,6 +95,23 @@ impl Scratch {
         } else {
             Vec::new()
         };
+        if growth != 0 {
+            LOANS.with(|cell| {
+                let mut m = cell.get();
+                m.reads += 1;
+                m.served += len as u64;
+                m.largest_growth = m.largest_growth.max(growth);
+                cell.set(m);
+                #[cfg(not(test))]
+                if m.reads == 1 || m.reads % 8192 == 0 {
+                    tracing::info!(
+                        loans = m.reads, served_bytes = m.served,
+                        largest_growth_bytes = m.largest_growth,
+                        "hnh c31 ram worker cumulative"
+                    );
+                }
+            });
+        }
         if bytes.len() < len {
             bytes.try_reserve_exact(len - bytes.len())?;
             bytes.resize(len, 0);
@@ -101,6 +159,87 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn held() -> usize {
+        IDLE.with_borrow(|idle| idle.iter().map(Vec::capacity).sum())
+    }
+
+    #[test]
+    fn c31_solo_stream_keeps_the_two_home_buffers_and_never_resizes_the_donor() {
+        const SMALL: usize = 64 << 10;
+        const DONOR: usize = 4 << 20;
+        let mut read = Scratch::read(SMALL).unwrap();
+        read.fill(0x10);
+        let mut middle = Scratch::intermediate(DONOR).unwrap();
+        middle.fill(0xb7);
+        let donor = middle.as_ptr();
+        let own = read.as_ptr();
+        drop((read, middle));
+        let start = held();
+        let mut checksum = 0u64;
+        for i in 1..=64usize {
+            let len = (1 + (i - 1) % 4) << 20;
+            let mut s = Scratch::read_solo(len).unwrap();
+            if c31_ram() {
+                assert_eq!(s.as_ptr(), donor);
+            }
+            assert_eq!(s.len(), len);
+            // The caller must fill every requested byte before consuming it.
+            s.fill(i as u8);
+            checksum += u64::from(s[0]) + u64::from(s[len - 1]);
+        }
+        assert_eq!(checksum, 4160);
+        let m = LOANS.with(std::cell::Cell::get);
+        let end = held();
+        assert_eq!(m.reads, if c31_ram() { 64 } else { 0 });
+        assert_eq!(m.largest_growth, if c31_ram() { DONOR - SMALL } else { 0 });
+        assert_eq!(end, if c31_ram() { start } else { 2 * DONOR });
+        let small = Scratch::read(64).unwrap();
+        let middle = Scratch::intermediate(DONOR).unwrap();
+        assert_eq!(middle.as_ptr(), donor);
+        if c31_ram() {
+            assert_eq!(small.as_ptr(), own);
+            assert_eq!(&*small, &[0x10; 64]);
+        }
+        println!(
+            "c31_synthetic on={} reads=64 loans={} served_bytes={} start_bytes={start} end_bytes={end} checksum={checksum}",
+            c31_ram(), m.reads, m.served
+        );
+    }
+
+    #[test]
+    fn c31_live_paired_small_and_outlier_requests_do_not_borrow() {
+        let mut middle = Scratch::intermediate(16384).unwrap();
+        middle.fill(0x88);
+        let donor = middle.as_ptr();
+        let mut read = Scratch::read_solo(2048).unwrap();
+        read.fill(0x11);
+        assert_eq!(&*middle, &[0x88; 16384]);
+        let own = read.as_ptr();
+        drop((middle, read));
+        assert_eq!(Scratch::read_solo(1024).unwrap().as_ptr(), own);
+        assert!(Scratch::read_solo(0).unwrap().is_empty());
+        assert_ne!(Scratch::read(4096).unwrap().as_ptr(), donor);
+        assert_ne!(Scratch::read_solo(32768).unwrap().as_ptr(), donor);
+        assert_ne!(Scratch::read_solo(RETAIN_CAP + 1).unwrap().as_ptr(), donor);
+        assert_eq!(Scratch::intermediate(16384).unwrap().as_ptr(), donor);
+        assert_eq!(LOANS.with(std::cell::Cell::get).reads, 0);
+        assert!(held() <= RETAIN_CAP);
+    }
+
+    #[test]
+    fn c31_failed_partial_read_returns_the_donor_without_publishing_a_tail() {
+        drop(Scratch::intermediate(8192).unwrap());
+        let mut partial = Scratch::read_solo(4096).unwrap();
+        partial[..4].fill(0x99);
+        drop(partial);
+        let mut next = Scratch::read_solo(128).unwrap();
+        next.fill(0x77);
+        next.truncate(3);
+        assert_eq!(&*next, &[0x77; 3]);
+        drop(next);
+        assert_eq!(LOANS.with(std::cell::Cell::get).reads, if c31_ram() { 2 } else { 0 });
+    }
 
     #[test]
     fn simultaneous_stages_expose_only_their_prefix_and_reuse_initialized_bytes() {

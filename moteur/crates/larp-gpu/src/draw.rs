@@ -34,18 +34,8 @@ mod water;
 /// instead drop the bind so the next draw can retry it.
 type Lookup<T> = Result<Option<T>, UploadUnavailable>;
 
-/// A root argument as the title set it.
-#[derive(Debug, Clone, Default)]
-enum Root {
-    #[default]
-    None,
-    /// A descriptor table's first descriptor (an address in a heap).
-    Table(u64),
-    Constants(Vec<u32>),
-    /// A root view's GPU address, and the size the engine's setter stored
-    /// for it right before the bind (`crate::rootsize`; 0: none).
-    View(u64, u64),
-}
+mod c32_words;
+use c32_words::Root;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -3249,25 +3239,35 @@ impl Sent {
     /// An open list with the root signature of `param` set; `values` covers
     /// the parameter.
     #[inline]
-    unsafe fn constants(&mut self, list: &HostList, compute: bool, param: u32, values: &[u32]) {
+    unsafe fn constants(&mut self, list: &HostList, compute: bool, param: u32, values: &[u32], grouped: bool) {
         use crate::tablefill::{N, add};
         let had = self.at(compute, param);
         if had.kind == Arg::Constants as u8 {
             let prev = had.words();
             if prev.len() == values.len() {
-                let mut lo = 0usize;
-                while lo < values.len() && prev[lo] == values[lo] {
-                    lo += 1;
-                }
-                if lo == values.len() {
+                let bounds = if grouped && values.len() >= 8 {
+                    crate::c32_bind::changed(prev, values)
+                } else {
+                    let mut lo = 0usize;
+                    while lo < values.len() && prev[lo] == values[lo] {
+                        lo += 1;
+                    }
+                    if lo == values.len() {
+                        None
+                    } else {
+                        let mut end = values.len();
+                        while end > lo + 1 && prev[end - 1] == values[end - 1] {
+                            end -= 1;
+                        }
+                        Some((lo, end))
+                    }
+                };
+                let Some((lo, end)) = bounds else {
                     add(N::RootConstantsSame, 1);
                     return;
-                }
-                let mut hi = values.len() - 1;
-                while hi > lo && prev[hi] == values[hi] {
-                    hi -= 1;
-                }
-                let span = (hi - lo + 1) as u32;
+                };
+                let hi = end - 1;
+                let span = (end - lo) as u32;
                 had.words_mut()[lo..=hi].copy_from_slice(&values[lo..=hi]);
                 add(N::RootConstants, 1);
                 let l = &list.list;
@@ -3869,16 +3869,10 @@ impl State {
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
         let roots = self.roots(compute);
         let s = slot as usize;
-        if !matches!(roots.get(s), Some(Root::Constants(_))) {
-            set(roots, slot, Root::Constants(Vec::new()));
+        if roots.len() <= s {
+            roots.resize(s + 1, Root::None);
         }
-        if let Root::Constants(c) = &mut roots[s] {
-            let end = offset as usize + values.len();
-            if c.len() < end {
-                c.resize(end, 0);
-            }
-            c[offset as usize..end].copy_from_slice(values);
-        }
+        roots[s].write(values, offset as usize, || crate::c32_profile::selected("BIND"));
     }
 
     pub(crate) fn set_vertex_buffers(&mut self, start: u32, views: &[VertexView]) {
@@ -4202,8 +4196,8 @@ impl State {
                     0
                 }
             },
-            (Some(Root::Constants(c)), RootType::Constants) => {
-                c.get(dword as usize).copied().unwrap_or(0)
+            (Some(root @ (Root::Constants(_) | Root::Local(..) | Root::Quad(_))), RootType::Constants) => {
+                root.words().and_then(|c| c.get(dword as usize)).copied().unwrap_or(0)
             }
             // The host's own ([`Self::host_word`]): no root argument.
             (_, RootType::Other(_)) => 0,
@@ -4317,7 +4311,9 @@ impl State {
         for root in self.roots_ref(compute) {
             match root {
                 Root::View(address, _) => addresses.push(*address),
-                Root::Constants(values) => constants.extend_from_slice(values),
+                Root::Constants(_) | Root::Local(..) | Root::Quad(_) => {
+                    constants.extend_from_slice(root.words().unwrap());
+                }
                 _ => {}
             }
         }
@@ -4338,21 +4334,22 @@ impl State {
 
     /// Requests the bound pipeline once, before deciding which inputs a
     /// direct draw or mesh dispatch needs. Its lifetime is the title pipeline's.
-    fn direct_pipeline<'p>(pipeline: This, mesh: bool) -> Option<&'p HostPipeline> {
+    fn direct_pipeline<'p>(pipeline: This, site: crate::c21_omissions::Site) -> Option<&'p HostPipeline> {
         if crate::pipeline::is_skipped(pipeline) {
             crate::pipeline::gpt196::miss(0);
-            if mesh { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Skipped); }
+            crate::c21_omissions::note(site,crate::c21_omissions::Cause::Skipped);
             return None;
         }
-        let Some(p) = crate::pipeline::direct_host_pipeline(pipeline, mesh) else {
+        let Some(p) = crate::pipeline::direct_host_pipeline(pipeline, site) else {
             crate::pipeline::gpt196::miss(if pipeline.is_null() {1} else {2});
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Pipeline);
             return None;
         };
+        let mesh = site==crate::c21_omissions::Site::Mesh;
         if p.compute || p.mesh != mesh {
             crate::pipeline::gpt196::miss(3);
-            if mesh { crate::c21_omissions::mesh(crate::c21_omissions::Cause::OtherKind); }
+            crate::c21_omissions::note(site,crate::c21_omissions::Cause::OtherKind);
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Setup);
             once!(mesh, "draw: a draw or mesh dispatch with another kind of pipeline is dropped");
@@ -4363,14 +4360,14 @@ impl State {
 
     /// Brings the host list up to date for a non-indexed draw or mesh dispatch.
     fn prepare_for(&mut self, list: &HostList, mesh: bool) -> bool {
-        let Some(p) = Self::direct_pipeline(self.pipeline as This, mesh) else {
+        let Some(p) = Self::direct_pipeline(self.pipeline as This, crate::c21_omissions::Site::plain(mesh)) else {
             return false;
         };
         self.prepare_with(
             list,
             p,
             false,
-            mesh,
+            crate::c21_omissions::Site::plain(mesh),
             #[cfg(feature = "diagnostics")]
             PrepPath::Direct,
         )
@@ -4383,7 +4380,7 @@ impl State {
         list: &HostList,
         p: &HostPipeline,
         indexed: bool,
-        site4: bool,
+        site: crate::c21_omissions::Site,
         #[cfg(feature = "diagnostics")] path: PrepPath,
     ) -> bool {
         if p.rects != crate::pipeline::host::RectMode::None && self.topology != RECTANGLES {
@@ -4393,14 +4390,14 @@ impl State {
         let p = self.quad_pipeline(p);
         if !self.bind(list, p, false) {
             crate::pipeline::gpt196::miss(4);
-            if site4 { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Bind); }
+            crate::c21_omissions::note(site,crate::c21_omissions::Cause::Bind);
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Bind);
             return false;
         }
         if !self.input_buffers(list, p.slots, indexed) {
             crate::pipeline::gpt196::miss(5);
-            if site4 { crate::c21_omissions::mesh(crate::c21_omissions::Cause::Inputs); }
+            crate::c21_omissions::note(site,crate::c21_omissions::Cause::Inputs);
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Geometry);
             return false;
@@ -4776,53 +4773,76 @@ impl State {
             };
             if let Some((param, dwords)) = stage.user_data {
                 let dwords = dwords as usize;
-                let mut stack_values = [0u32; 64];
-                let mut heap_values = if dwords > stack_values.len() {
-                    let mut v = std::mem::take(&mut self.scratch.values);
-                    v.clear();
-                    v.resize(dwords, 0);
-                    Some(v)
+                // Direct binding reads only ordinary contiguous constants from
+                // this list, and only while recording this command. No table,
+                // descriptor, address or variable host data can take this path.
+                let roots = if compute { &self.compute } else { &self.graphics };
+                let direct = plan.packet.as_ref().and_then(|program| {
+                    program.direct(dwords, |slot| roots.get(usize::from(slot)).and_then(Root::words))
+                });
+                if let Some(words) = direct {
+                    // SAFETY: the live slice covers exactly the whole parameter.
+                    // Command-list signature and sent-state checks are unchanged.
+                    unsafe { self.sent.constants(list, compute, param, words, true) };
                 } else {
-                    None
-                };
-                let values: &mut [u32] = match heap_values.as_mut() {
-                    Some(v) => v.as_mut_slice(),
-                    None => &mut stack_values[..dwords],
-                };
-                for u in &t.host.user_data {
-                    if u.root == RootType::Other(larp_shader::emit::USER_VIEW_BIAS) {
-                        let roots = if compute { &self.compute } else { &self.graphics };
-                        let Ok(bias) = view_bias(roots, &self.upload_blocks, u.slot, |a| {
-                            Ok(self.memo.find_ref(a, 1, Asker::ViewBias)?.map(|s| (s.offset(a) & 15) as u32))
-                        }) else {
-                            if let Some(v) = heap_values {
-                                self.scratch.values = v;
-                            }
-                            self.scratch.made = made;
-                            return false;
-                        };
-                        values[u.index as usize] = bias;
-                        continue;
-                    }
-                    if let RootType::Other(kind) = u.root {
-                        values[u.index as usize] =
-                            self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
-                        continue;
-                    }
-                    let listed = if u.root == RootType::Table {
-                        made.iter().find(|m| m.0 == u.slot)
+                    let mut stack_values = [0u32; 64];
+                    let mut heap_values = if dwords > stack_values.len() {
+                        let mut v = std::mem::take(&mut self.scratch.values);
+                        v.clear();
+                        v.resize(dwords, 0);
+                        Some(v)
                     } else {
                         None
                     };
-                    values[u.index as usize] = match listed {
-                        Some(&(_, offset)) => offset,
-                        None => self.user_value(compute, u.slot, u.root, u.dword),
+                    let values: &mut [u32] = match heap_values.as_mut() {
+                        Some(v) => v.as_mut_slice(),
+                        None => &mut stack_values[..dwords],
                     };
-                }
-                // SAFETY: an open list; `values` covers the parameter.
-                unsafe { self.sent.constants(list, compute, param, values) };
-                if let Some(v) = heap_values {
-                    self.scratch.values = v;
+                    if let Some(program) = &plan.packet {
+                        program.fill(values, |slot| roots.get(usize::from(slot)).and_then(Root::words), |slot, kind, dword| {
+                            if kind == RootType::Table
+                                && let Some(&(_, at)) = made.iter().find(|m| m.0 == slot) {
+                                return at;
+                            }
+                            self.user_value(compute, slot, kind, dword)
+                        });
+                    } else {
+                        for u in &t.host.user_data {
+                            if u.root == RootType::Other(larp_shader::emit::USER_VIEW_BIAS) {
+                                let roots = if compute { &self.compute } else { &self.graphics };
+                                let Ok(bias) = view_bias(roots, &self.upload_blocks, u.slot, |a| {
+                                    Ok(self.memo.find_ref(a, 1, Asker::ViewBias)?.map(|s| (s.offset(a) & 15) as u32))
+                                }) else {
+                                    if let Some(v) = heap_values {
+                                        self.scratch.values = v;
+                                    }
+                                    self.scratch.made = made;
+                                    return false;
+                                };
+                                values[u.index as usize] = bias;
+                                continue;
+                            }
+                            if let RootType::Other(kind) = u.root {
+                                values[u.index as usize] =
+                                    self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
+                                continue;
+                            }
+                            let listed = if u.root == RootType::Table {
+                                made.iter().find(|m| m.0 == u.slot)
+                            } else {
+                                None
+                            };
+                            values[u.index as usize] = match listed {
+                                Some(&(_, offset)) => offset,
+                                None => self.user_value(compute, u.slot, u.root, u.dword),
+                            };
+                        }
+                    }
+                    // SAFETY: an open list; `values` covers the parameter.
+                    unsafe { self.sent.constants(list, compute, param, values, plan.packet.is_some()) };
+                    if let Some(v) = heap_values {
+                        self.scratch.values = v;
+                    }
                 }
             }
             self.scratch.made = made;
@@ -5446,7 +5466,8 @@ impl State {
                     Root::Table(a) => {
                         let _ = write!(text, " {slot}=table {a:#x}");
                     }
-                    Root::Constants(v) => {
+                    Root::Constants(_) | Root::Local(..) | Root::Quad(_) => {
+                        let v = root.words().unwrap();
                         let _ = write!(text, " {slot}=constants {:x?}", &v[..v.len().min(48)]);
                     }
                     Root::View(a, size) => {
@@ -8525,11 +8546,12 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
         let draw = resolve_indexed(self.topology, || {
-            Self::direct_pipeline(self.pipeline as This, false).map(|p| (p, p.rects))
+            Self::direct_pipeline(self.pipeline as This, crate::c21_omissions::Site::Indexed).map(|p| (p, p.rects))
         });
         let prepared = match draw {
             IndexedDraw::Unavailable => None,
             IndexedDraw::Unsupported => {
+                crate::c21_omissions::note(crate::c21_omissions::Site::Indexed,crate::c21_omissions::Cause::Unsupported);
                 crate::pipeline::gpt196::miss(7);
                 #[cfg(feature = "diagnostics")]
                 my_counter_shard().failed(PrepPath::Direct, PrepFailure::Setup);
@@ -8546,7 +8568,7 @@ impl State {
                     list,
                     pipeline,
                     !expand_rects,
-                    false,
+                    crate::c21_omissions::Site::Indexed,
                     #[cfg(feature = "diagnostics")]
                     PrepPath::Direct,
                 )
@@ -8837,7 +8859,7 @@ impl State {
                 list,
                 p,
                 exec_kind == INDEXED,
-                false,
+                crate::c21_omissions::Site::Other,
                 #[cfg(feature = "diagnostics")]
                 PrepPath::Indirect,
             ),

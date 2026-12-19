@@ -50,6 +50,7 @@
 //! Logs a periodic summary line alongside the frame line ([`line`]).
 
 mod c21_file;
+mod wake27;
 pub(crate) mod c27_thin;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -96,6 +97,7 @@ enum Work {
 
 /// Pending calls in FIFO order, plus monotonic pushed/done counters.
 struct Line {
+    channels: wake27::Channels,
     wake: Wake193,
     queue: VecDeque<(Work, Instant)>,
     pushed: u64,
@@ -128,7 +130,7 @@ fn fifo193() -> bool {
     *FAST.get_or_init(|| std::env::var("HNH_GPT_193_FIFO").as_deref()==Ok("1"))
 }
 
-static LINE: Mutex<Line> = Mutex::new(Line { wake: Wake193 { target: None, room: false }, queue: VecDeque::new(), pushed: 0, done: 0 });
+static LINE: Mutex<Line> = Mutex::new(Line { channels: wake27::Channels::new(), wake: Wake193 { target: None, room: false }, queue: VecDeque::new(), pushed: 0, done: 0 });
 /// Signalled when work is pushed to [`LINE`].
 static GIVEN: Condvar = Condvar::new();
 /// Signalled when the worker completes work (wakes drains and full-queue waiters).
@@ -214,6 +216,8 @@ fn worker_thread() -> std::thread::Builder {
 /// Spawns `larp-submit-ahead` once; returns false if spawning failed (calls run inline).
 fn started() -> bool {
     c21_file::prime();
+    // Resolve the process-wide option outside LINE.
+    let _ = wake27::mode();
     static STARTED: OnceLock<bool> = OnceLock::new();
     *STARTED.get_or_init(|| match worker_thread().spawn(worker) {
         Ok(_) => true,
@@ -238,6 +242,7 @@ fn push(work: Work) -> u64 {
         let began = Instant::now();
         while line.queue.len() >= MOST_QUEUED {
             if fifo193() { line.wake.room = true; }
+            if wake27::mode().track() { line.channels.ran = true; }
             line = RAN.wait(line).unwrap_or_else(|e| e.into_inner());
         }
         add(FULL, 1);
@@ -245,6 +250,7 @@ fn push(work: Work) -> u64 {
     }
     // If a ticket is in flight, its worker will pop the next one before parking.
     let wake = !fifo193() || line.done == line.pushed;
+    let wake = if wake { line.channels.given(wake27::mode()) } else { false };
     line.queue.push_back((work, Instant::now()));
     line.pushed += 1;
     let place = line.pushed;
@@ -357,6 +363,8 @@ fn worker() {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
     let streamlined = fifo193();
+    let mode27 = wake27::mode();
+    let direct27 = c21_file::direct_channel();
     let mut next = None;
     if streamlined {
         tracing::info!("hnh gpt193 single-consumer queue active, capacity={MOST_QUEUED}");
@@ -365,7 +373,9 @@ fn worker() {
         let (work, at) = if let Some(item) = next.take() { item } else {
             let mut line = lock();
             while line.queue.is_empty() {
+                if mode27.track() { line.channels.sleeping = true; }
                 line = GIVEN.wait(line).unwrap_or_else(|e| e.into_inner());
+                if mode27.track() { line.channels.sleeping = false; }
             }
             let Some((work, at)) = line.queue.pop_front() else { continue };
             (work, at)
@@ -400,12 +410,12 @@ fn worker() {
         } else {
             add(NON_PRESENT_US, elapsed);
         }
-        let notify = {
+        let (address, ran) = {
             let mut line = lock();
             line.done += 1;
             c21_file::completing(line.done);
             DONE.store(line.done, SeqCst);
-            if streamlined {
+            let notify = if streamlined {
                 // Commit completion before taking the next item. Never run callbacks
                 // with LINE held. Only pop one item to keep the backpressure bound.
                 next = line.queue.pop_front();
@@ -414,9 +424,11 @@ fn worker() {
                 line.wake.reached(done, available)
             } else {
                 true
-            }
+            };
+            line.channels.completion(mode27, notify, direct27)
         };
-        if notify { c21_file::notify(); RAN.notify_all(); }
+        if address { c21_file::notify(); }
+        if ran { RAN.notify_all(); }
     }
 }
 
@@ -427,6 +439,15 @@ pub(crate) fn line(frames: f64) {
     }
     let s: [u64; N] = std::array::from_fn(|i| STATS[i].swap(0, Relaxed));
     crate::host::c26::report();
+    if wake27::mode().measure() {
+        // No blocking lock and no logging while holding LINE.
+        let report = LINE.try_lock().ok().map(|line| line.channels.stats);
+        if let Some([given, given_idle, ran, ran_idle, address, address_idle]) = report {
+            let filtering = wake27::mode().filter();
+            tracing::info!(filtering, given, given_idle, ran, ran_idle, address, address_idle,
+                "hnh c27 notification candidates cumulative");
+        }
+    }
     let per = |v: u64| v as f64 / frames;
     let ms = |us: u64| us as f64 / 1e3 / frames;
     // Independent atomic drains can straddle a worker completion. Record the

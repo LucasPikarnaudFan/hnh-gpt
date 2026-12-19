@@ -1,0 +1,16 @@
+# Transport HNH Duo · contrôle local du 19 décembre 2026
+
+Module Node 24.19.0 et OpenSSL présent dans Git pour Windows. Les références A1 et A6 ont été lues, y compris les scripts, les profils et les résultats antérieurs. Réutilisation de leur admission TLS 1.3 mutuelle et adaptation du format CM02/HNHC. Les dépendances de test Rust de A1 ne sont pas nécessaires à cette exécution. Le sélecteur d'adresse attend une IP numérique explicite et un port. Hors boucle locale il faut l'accord explicite allowRemote. Aucun service externe ou changement de pare-feu, aucune sauvegarde. Aucun fichier de jeu dans les essais.
+
+## Contrôle reproductible
+
+Depuis ce dossier, exécuter `node.exe tester.cjs`. Deux processus à basse priorité, sur la boucle IPv4 locale uniquement. Le script ne prend aucun paramètre réseau. Les invitations publiques passent entre processus par le canal IPC du banc et les états sur la connexion TLS. Les données proviennent de scénarios de test. La sortie filtrée est `preuve.json`.
+
+- TLS mutuel vérifié, autre certificat refusé, deux admissions avec identifiants renouvelés et un abandon explicite. Une suspension de 5,5 s du processus invité, connexion ouverte, déclenche également le retrait sur le poste hôte. Contrôle du silence à intervalles de 500 ms, seuil 4,5 s. Le masquage de l'auxiliaire a son propre seuil de 250 ms.
+- 6 poses synthétiques effectivement reçues, dans les deux sens. La rafale de 200 observations a produit 2 émissions et en a remplacé 198. Pas de retransmission automatique après la reprise. La prochaine transition doit couper le lien si la génération des objets du monde change.
+- Contrôles unitaires indépendants du trajet TLS. 10 états invalides, 124 découpes de flux et un fragment de 9 octets à jeter. Les contrôles de format n'admettent que les poses à pied et un retrait aux données toutes nulles. Une pose comprend un acteur lié à sa place, une séquence, une date relative et ses paramètres physiques. Aucun menu, choix, commande de mission ou contrôle de caméra.
+- Aucun champ libre du pair dans report(). Les invitations contiennent le certificat public, jamais la clé. Ne pas les mettre dans des journaux, arguments de processus ou rapports. Les clés ont une durée maximale de 24 h et sont créées en mémoire. Chaque côté doit vérifier l'invitation de l'autre par un canal authentifié avant la première admission. Pour changer de partenaire ou après expiration, fermer les deux instances et recréer les invitations.
+
+## Limites
+
+L'essai porte sur une machine. Il ne valide pas les étapes B et C, ne mesure ni latence Internet, ni effet sur les FPS. Il faut une adresse joignable par connexion directe pour deux machines. Aucun routage NAT automatique, relais, découverte de serveurs, partage d'écran ou service officiel. TCP peut subir une attente en tête de file. L'émission ne conserve que l'observation en attente la plus récente, le rythme maximal est 30 Hz et aucune file d'attente de captures ne s'accumule. Les traitements de pose et les seuils de fraîcheur du moteur demeurent nécessaires, en particulier lors d'un retard réseau. Le banc ne teste pas le passage d'une date de validité ni les interruptions de connexion réelles entre deux réseaux.

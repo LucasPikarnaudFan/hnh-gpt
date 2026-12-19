@@ -50,6 +50,8 @@ use crate::host::{Host, HostList, SubmissionTail};
 use crate::resource::HostTexture;
 
 pub mod buffers;
+mod c29_return;
+mod c30_return;
 pub(crate) mod readbacks;
 
 macro_rules! once {
