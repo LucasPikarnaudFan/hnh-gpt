@@ -53,7 +53,7 @@ class TestPaquet {
                 string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
                 Check(Hash(engine)==expected,"Moteur absent");
                 var online=a.GetType("Hnh.DuoFiles",true);
-                string salon=Path.Combine(root,"online","Duo-C22-03");
+                string salon=Path.Combine(root,"Duo-05","online","Duo-C22-05");
                 Check((int)Call(online,"Verify",salon,true)==21,"Inventaire Duo");
                 string plugin=Path.Combine(salon,"acteurs","C22Duo.compat.dll");
                 var intact=File.ReadAllBytes(plugin);
@@ -63,7 +63,8 @@ class TestPaquet {
                 catch(TargetInvocationException ex) when (ex.InnerException is InvalidDataException){rejected=true;}
                 Check(rejected,"Module Duo modifié accepté");
                 File.WriteAllBytes(plugin,intact);
-                Console.WriteLine("Duo, 21 modules extraits et altération refusée.");
+                Call(a.GetType("Hnh.MoteurDuo",true),"VerifierRessource");
+                Console.WriteLine("Duo C22-05, moteur vérifié, 21 modules extraits et altération refusée.");
                 File.AppendAllText(engine,"test");
                 Call(g,"Init");
                 Check(Hash(engine)==expected,"Moteur non réparé");

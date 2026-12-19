@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 
 namespace Hnh {
  internal static class DuoFiles {
-  internal const string Package="Duo-C22-03",Plugin="acteurs/C22Duo.compat.dll";
+  internal const string Package="Duo-C22-05",Plugin="acteurs/C22Duo.compat.dll";
   internal static string Node{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");}}
   static void Plain(string p){
    if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Dossier ou fichier Online redirigé.");
@@ -50,43 +50,27 @@ namespace Hnh {
     string file=dir;
     foreach(var part in kv.Key.Split('/')){
      file=Path.Combine(file,part);
-     if(!File.Exists(file)&&!Directory.Exists(file))throw new InvalidDataException("Fichier Duo manquant • "+kv.Key+". Restaure le paquet C22-03.");
+     if(!File.Exists(file)&&!Directory.Exists(file))throw new InvalidDataException("Fichier Duo manquant • "+kv.Key+". Restaure le paquet C22-05.");
      Plain(file);
     }
-    if(Hash(file)!=kv.Value)throw new InvalidDataException("Fichier Duo incompatible • "+kv.Key+". Restaure le paquet C22-03.");
+    if(Hash(file)!=kv.Value)throw new InvalidDataException("Fichier Duo incompatible • "+kv.Key+". Restaure le paquet C22-05.");
     ++count;
    }
    Tree(dir,"",files);return count;
   }
   internal static string Check(string dir,bool game,string root,string serie="X"){
    try{
-    if(!Directory.Exists(dir))return "Paquet Online C22-03 absent. Vérifie que le launcher et son dossier online se trouvent ensemble.";
-    if(game&&!File.Exists(Path.Combine(dir,Plugin)))return "Le module de jeu Duo est absent. Le diagnostic reste disponible. Vérifie ton installation HNH Series X.";
+    if(!Directory.Exists(dir))return "Paquet Online C22-05 absent. Rouvre le launcher hors partie.";
+    if(game&&!File.Exists(Path.Combine(dir,Plugin)))return "Le module de jeu Duo est absent. Le diagnostic reste disponible. Vérifie ton installation HNH GPT.";
     Verify(dir,game);
     string why=DuoWindow.Runtime(Node);if(why!=null)return why;
-    if(game&&!Directory.Exists(Path.Combine(root,"4PlayersCoop-1.1.0")))return "À l’accueil, clique sur Installer la coop pour ajouter 4PlayersCoop. Le diagnostic reste disponible.";
+    if(game&&!CoopGpt.Ready)return "Clique sur « Installer la coop » à l’accueil du launcher. Le diagnostic reste disponible.";
     if(serie!="X"&&serie!="S")return "Choisis une console pour ce poste.";
-    string profile=serie=="S"?Path.Combine(root,"Series-S"):root;
-    if(game&&!File.Exists(Path.Combine(profile,"outil","hnh-vodka","game-dir.txt")))return "Associe ta Series "+serie+" dans HNH. Le diagnostic reste disponible.";
+    if(game&&!DuoSetup.Linked(root,serie))return "Associe ta Series "+serie+" via « Dossier du jeu ».";
     return null;
    }catch(InvalidDataException ex){return ex.Message;}
     catch(UnauthorizedAccessException){return "Accès au dossier Online refusé. Vérifie les droits du dossier local.";}
-    catch{return "Contrôle des fichiers impossible. Vérifie le dossier Online et extrais à nouveau le paquet complet.";}
-  }
-  internal static bool Import(string root,string dir){
-   Verify(dir,false);
-   var target=Path.Combine(dir,Plugin);
-   if(File.Exists(target))return false;
-   var expected=Inventory()[Plugin];
-   foreach(var name in new[]{Package,"Duo-C22-01"}){
-    string input=Path.Combine(root,"online",name,Plugin);
-    if(!File.Exists(input))continue;
-    Plain(root);Plain(Path.Combine(root,"online"));Plain(Path.Combine(root,"online",name));Plain(Path.GetDirectoryName(input));Plain(input);
-    if(Hash(input)!=expected)continue;
-    File.Copy(input,target,false);
-    Verify(dir,true);return true;
-   }
-   return false;
+    catch{return "Contrôle des fichiers impossible. Vérifie les droits du dossier Duo.";}
   }
  }
 }

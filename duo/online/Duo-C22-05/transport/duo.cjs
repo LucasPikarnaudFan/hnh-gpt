@@ -5,30 +5,32 @@
 const tls=require('node:tls');
 const {isIP}=require('node:net');
 const {EventEmitter}=require('node:events');
-const {spawnSync}=require('node:child_process');
+const {createPrivateKey}=require('node:crypto');
 const {X509Certificate,randomInt,randomBytes,timingSafeEqual}=require('node:crypto');
 const {SIZE,valid,encode,Receiver,Frames}=require('./states.cjs');
-const ALPN='hnh-c22-duo/2',NAMES=['hnh-p1.local','hnh-p2.local'];
+const ALPN='hnh-c22-duo/3',NAMES=['hnh-p1.local','hnh-p2.local'];
 const BASE={minVersion:'TLSv1.3',maxVersion:'TLSv1.3',ALPNProtocols:[ALPN],rejectUnauthorized:true};
 const DEAD=4500,STALE=250,PERIOD=1000/30,now=()=>performance.now();
-function identity(slot) {
-  // A1's helper, one time before starting the game. Private key stays in the pipe.
-  const exe='C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe';
-  const name=NAMES[slot];
-  const r=spawnSync(exe,['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1',
-    '-noenc','-subj','/CN='+name,'-days','1','-addext','subjectAltName=DNS:'+name,
-    '-addext','basicConstraints=critical,CA:FALSE','-addext','keyUsage=critical,digitalSignature',
-    '-addext','extendedKeyUsage='+(slot?'clientAuth':'serverAuth'),'-keyout','-','-out','-'],
-    {windowsHide:true,timeout:5000,maxBuffer:16384});
-  if(r.status!==0) throw Error('identity');
-  try {
-    const key=r.stdout.subarray(r.stdout.indexOf('-----BEGIN PRIVATE KEY-----'),
-      r.stdout.indexOf('-----END PRIVATE KEY-----')+'-----END PRIVATE KEY-----'.length);
-    const cert=new X509Certificate(r.stdout.subarray(r.stdout.indexOf('-----BEGIN CERTIFICATE-----')));
-    if(!cert.checkHost(name) || !key.length) throw Error();
-    return {key:Buffer.from(key),cert:cert.toString(),ticket:'CM02.2.'+slot+'.'+cert.raw.toString('base64url')};
-  } catch {throw Error('identity');}
-  finally {r.stdout.fill(0);}
+// WPF passes only fresh per-session credentials over the anonymous input pipe.
+const ephemeral=new Map();
+function prepareIdentity(slot,record){
+  if((slot!==0&&slot!==1)||ephemeral.has(slot)||!record||
+    typeof record.cert!=='string'||typeof record.key!=='string'||
+    record.cert.length>1100||record.key.length>512)throw Error('identity');
+  const raw=Buffer.from(record.key,'base64');
+  try{
+    const cert=new X509Certificate(Buffer.from(record.cert,'base64'));
+    const priv=createPrivateKey({key:raw,format:'der',type:'pkcs8'});
+    if(!cert.checkHost(NAMES[slot])||cert.ca||!cert.verify(cert.publicKey)||!cert.checkPrivateKey(priv))throw Error();
+    const key=Buffer.from(priv.export({type:'pkcs8',format:'pem'}));
+    ephemeral.set(slot,{key,cert:cert.toString(),ticket:'CM02.2.'+slot+'.'+cert.raw.toString('base64url')});
+  }catch{throw Error('identity');}
+  finally{raw.fill(0);record.key='';}
+}
+function identity(slot){
+  const out=ephemeral.get(slot);ephemeral.delete(slot);
+  if(!out)throw Error('identity');
+  return out;
 }
 function parse(ticket,peer) {
   try {
@@ -78,7 +80,7 @@ function roomDecode(code) {
   if(typeof code!=='string'||code.length>1500||!/^[A-Za-z0-9._-]+$/.test(code))throw Error('invitation');
   const fields=code.split('.');
   const [prefix,mode,rawHost,rawPort,until,nonce,der]=fields;
-  if(fields.length!==7 || prefix!=='HNH3'||!['diagnostic','partie'].includes(mode)||
+  if(fields.length!==7 || prefix!=='HNH5'||!['diagnostic','partie'].includes(mode)||
      !/^\d{4,5}$/.test(rawPort)||!/^\d{13}$/.test(until)||nonce.length!==43)throw Error('invitation');
   const host=Buffer.from(rawHost,'base64url').toString('utf8'),port=Number(rawPort),expires=Number(until);
   if(Buffer.from(host).toString('base64url')!==rawHost||String(port)!==rawPort||
@@ -118,7 +120,7 @@ class Duo extends EventEmitter {
   }
   invitation(){if(this.#closed) throw Error('closed');return this.#id.ticket;}
   get connected(){return this.#link?.ready===true;}
-  report(){return {transport:'TLSv1.3',protocol:'CM02/HNHC-v1',mutual:true,slot:this.#slot,
+  report(){return {transport:'TLSv1.3',protocol:'C22-05',mutual:true,slot:this.#slot,
       local_only:this.#local,connected:this.connected,...this.#stats};}
   #options(cert){return {...BASE,ALPNProtocols:[this.#alpn],key:this.#id.key,cert:this.#id.cert,ca:[cert.toString()]};}
   #roomReady(slot) {
@@ -152,7 +154,7 @@ class Duo extends EventEmitter {
     if(typeof onCode!=='function'||typeof confirm!=='function')throw Error('refused');
     const opts=roomAddress(host,port,allowRemote,true);
     const expires=Date.now()+ROOM_MS,nonce=randomBytes(32);
-    const alpn='hnh-c22-pair/1-'+this.#mode;
+    const alpn='hnh-c22-pair/2-'+this.#mode;
     return this.#roomFlow(expires,(gate,finish)=>{
       let claimed=false,attempts=0;
       const server=gate.server=tls.createServer({...BASE,ALPNProtocols:[alpn],
@@ -209,7 +211,7 @@ class Duo extends EventEmitter {
       server.listen({host,port,exclusive:true},()=>{
         if(!gate.active){server.close();return;}
         opts.port=server.address().port;
-        const code=['HNH3',this.#mode,Buffer.from(host).toString('base64url'),opts.port,
+        const code=['HNH5',this.#mode,Buffer.from(host).toString('base64url'),opts.port,
           expires,nonce.toString('base64url'),this.invitation().slice(9)].join('.');
         try{onCode(code);}catch{finish('refused');}
       });
@@ -221,7 +223,7 @@ class Duo extends EventEmitter {
     const {host,port,mode,expires,nonce,ticket,cert}=roomDecode(code);
     if(mode!==this.#mode)throw Error('mode');
     const opts=roomAddress(host,port,allowRemote);
-    const alpn='hnh-c22-pair/1-'+mode;
+    const alpn='hnh-c22-pair/2-'+mode;
     return this.#roomFlow(expires,(gate,finish)=>{
       const s=tls.connect({...BASE,ALPNProtocols:[alpn],ca:[cert.toString()],host,port,servername:NAMES[0]});
       gate.sockets.add(s);
@@ -457,4 +459,4 @@ class Duo extends EventEmitter {
     this.#id.key.fill(0);this.#id=null;this.#pin=null;
   }
 }
-module.exports={Duo,previewSalon};
+module.exports={Duo,previewSalon,prepareIdentity};

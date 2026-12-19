@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 namespace Hnh {
     static class PaquetDuo {
         internal static string Preparer() {
-            string parent=Path.Combine(Gpt.Root,"online"),target=Path.Combine(parent,DuoFiles.Package);
+            string parent=Path.Combine(DuoSetup.Base,"online"),target=Path.Combine(parent,DuoFiles.Package);
             Gpt.MakeFolder(parent);
             if(!Directory.Exists(target)) {
                 if(LancementVodka.VodkaTourne())throw new IOException("Ferme la partie avant de préparer Online.");

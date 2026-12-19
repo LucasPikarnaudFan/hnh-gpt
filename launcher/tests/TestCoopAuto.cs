@@ -97,12 +97,14 @@ class CheckWpf {
             lines.Sort(StringComparer.Ordinal);
             using(var sha=System.Security.Cryptography.SHA256.Create()){
                 var hash=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",lines)))).Replace("-","").ToLowerInvariant();
-                if(lines.Count!=261||hash!="96d132236e4d5d77effb1db913e2e8325a12ff8cc54df5a51583dc836cd0fe66")throw new Exception("Paquet incompatible avec Duo");
+                if(lines.Count!=261||hash!="96d132236e4d5d77effb1db913e2e8325a12ff8cc54df5a51583dc836cd0fe66")throw new Exception("Archive de la coop locale non conforme");
             }
             if(Directory.GetFiles(installed,"*",SearchOption.AllDirectories).Any(f=>f.EndsWith(".bat")||f.EndsWith(".cmd")||f.EndsWith(".ps1")||Path.GetFileName(f)=="larp.exe"))
                 throw new Exception("Fichier superflu");
-            Console.WriteLine("Clic validé. 261 fichiers conformes à Duo, sans scripts ni lanceur annexe.");
+            Console.WriteLine("Clic validé. 261 fichiers de la coop locale vérifiés, sans scripts ni lanceur annexe.");
             Console.WriteLine(lab);
+            string bin=Environment.GetEnvironmentVariable("HNH_TEST_DUO_BIN");
+            if(!string.IsNullOrEmpty(bin))Hnh.DuoTest.Test(impl,lab,bin);
             return 0;
         }catch(Exception e){Console.WriteLine(e.GetBaseException());return 4;}
     }

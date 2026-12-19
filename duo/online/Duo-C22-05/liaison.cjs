@@ -5,6 +5,7 @@ const readline=require('node:readline');
 const path=require('node:path');
 const {performance}=require('node:perf_hooks');
 const snap=require('./snapshots.cjs');
+const {world}=require('./transport/states.cjs');
 const {Duo}=require('./transport/duo.cjs');
 class Rust {
   constructor(ctx) {
@@ -20,7 +21,7 @@ class Rust {
     this.process.stdin.on('error',()=>this.fail());
     readline.createInterface({input:this.process.stdout,crlfDelay:Infinity}).on('line',s=>{
       const pending=this.pending;
-      if(!pending||s.length>256)return this.fail();
+      if(!pending||s.length>384)return this.fail();
       this.pending=null;clearTimeout(pending.timer);pending.resolve(s);
     });
   }
@@ -34,7 +35,7 @@ class Rust {
     if(this.process.exitCode===null)this.process.kill();
   }
   async ask(line){
-    if(this.closed||this.pending||line.length>300||line.includes('\n'))throw Error('État du relais');
+    if(this.closed||this.pending||line.length>384||line.includes('\n'))throw Error('État du relais');
     return new Promise((resolve,reject)=>{
       this.pending={resolve,reject,timer:setTimeout(()=>this.fail(),1800)};
       this.process.stdin.write(line+'\n');
@@ -50,7 +51,7 @@ class Pair {
     this.output=0n;this.lastSeq=0n;this.lastStamp=0n;
     this.active=null;this.link=null;this.packet=null;this.visible=false;
     this.retrait=false;this.started=false;this.running=false;this.stop=false;this.revision=0;
-    this.stats={openings:0,losses:0,tx:0,rx:0,written:0,removed:0,discarded:0,writeErrors:0,fatal:0};
+    this.stats={vehicle:0,combat:0,combatActive:0,mission:0,passenger:0,invalidWorld:0,openings:0,losses:0,tx:0,rx:0,written:0,removed:0,discarded:0,writeErrors:0,fatal:0};
     this.transport.on('up',link=>{
       this.reset(); this.link=link; this.stats.openings++;
     });
@@ -67,7 +68,7 @@ class Pair {
   }
   hide(){
     this.range='sans position';
-    this.revision++;this.packet=null;this.freshUntil=0;
+    this.revision++;this.world=null;this.packet=null;this.freshUntil=0;
     if(this.visible){this.stats.removed++;this.visible=false;}
     this.next='-';this.retrait=true;
   }
@@ -97,12 +98,21 @@ class Pair {
       this.active=link;
     }
     if(!link||this.link!==link||this.stop)return;
-    const pkt=this.packet;this.packet=null;
+    const pkt=this.packet, revision=this.revision;this.packet=null;
     if(pkt){
       if(now()-pkt.at>250000){this.stats.discarded++;this.hide();}
       else{
-        const ans=await r.ask(['rx',now(),link.peer,pkt.frame.toString('hex')].join(' '));
+        const ans=await r.ask(['rx',now(),link.peer,pkt.frame.toString('hex',0,58)].join(' '));
+        if(this.stop||link!==this.link||revision!==this.revision)return;
         if(ans==='ok'){
+          this.world=pkt.flags?pkt.frame.subarray(58):null;
+          if(this.world){
+            if(this.world[0])this.stats.vehicle++;
+            if([2,4].includes(this.world[0]))this.stats.passenger++;
+            if(this.world[48])this.stats.combat++;
+            if(this.world[48]&&(this.world[49]&15))this.stats.combatActive++;
+            if(this.world[80]&&this.world[81]>=1&&this.world[81]<=3)this.stats.mission++;
+          }
           this.stats.rx++;
           this.freshUntil=pkt.flags?pkt.at+250000:0;
         }else{this.stats.discarded++;this.hide();}
@@ -112,12 +122,14 @@ class Pair {
     if(this.visible&&now()>=this.freshUntil)this.hide();
     const exchange=await this.io.ask(this.next);
     if(link!==this.link||this.stop||exchange==='busy')return;
-    if(!/^\d+ (?:-|[0-9a-f]{104})$/.test(exchange))throw Error('Échange local');
+    if(!/^\d+ (?:-|[0-9a-f]{336})$/.test(exchange))throw Error('Échange local');
     const [ts,raw]=exchange.split(' ');
     const tick=BigInt(ts);
-    let sample;
+    let sample,localWorld;
     if(raw!=='-'){
-      const buf=Buffer.from(raw,'hex');
+      const buf=Buffer.from(raw.slice(0,104),'hex');
+      localWorld=Buffer.from(raw.slice(104),'hex');
+      if(!world(localWorld,this.ctx.slot)){this.stats.invalidWorld++;localWorld.fill(0);}
       if(buf.readBigUInt64LE(16)>this.lastSeq)sample=snap.unpack(this.ctx,buf,0,tick,this.lastSeq);
     }
     if(sample&&sample.t>=this.lastStamp&&sample.t>this.since&&tick-sample.t<=200n){
@@ -125,7 +137,7 @@ class Pair {
       const sent=await r.ask(['tx',now(),...p.pos,p.heading,p.speed,p.gait].join(' '));
       if(link!==this.link||this.stop)return;
       if(/^frame [0-9a-f]{116}$/.test(sent)){
-        if(!this.transport.publishFrame(Buffer.from(sent.slice(6),'hex')))throw Error('Pose locale refusée');
+        if(!this.transport.publishFrame(Buffer.concat([Buffer.from(sent.slice(6),'hex'),localWorld],174)))throw Error('Pose locale refusée');
         this.origin=p.pos;this.lastSeq=sample.seq; this.lastStamp=sample.t;
         this.hadLocal=true; this.stats.tx++;
       }else if(sent!=='none')throw Error('Pose invalide');
@@ -147,7 +159,8 @@ class Pair {
       const [u,v,w]=this.origin;
       this.range=(Math.hypot(u-x,v-y)>60||Math.abs(w-z)>8)?'hors de portée':'à proximité';
     }
-    this.next=snap.pack(this.ctx,1,++this.output,tick,pose).toString('hex');
+    if(!this.world){this.hide();return;}
+    this.next=snap.pack(this.ctx,1,++this.output,tick,pose).toString('hex')+this.world.toString('hex');
     this.visible=true; this.stats.written++;
   }
   async poll(){

@@ -56,7 +56,7 @@ try{
             & .\Section.ps1
             if($TestsLocaux){& .\Modele.ps1}
         }else{
-            $command='call "'+$vc+'" >nul && py.exe -3 -B section_build.py --test-only'
+            $command='call "'+$vc+'" >nul && cl.exe /nologo /std:c++17 /EHsc /permissive- /W4 /WX /utf-8 /O2 /MD /I../../C22-reprise-19/A2 duo_section_test.cpp /Fe:duo_section_test.exe /link /INCREMENTAL:NO /Brepro'
             & "$env:SystemRoot\System32\cmd.exe" /d /c $command
             if($LASTEXITCODE){throw 'Compilation du simulateur de section'}
         }

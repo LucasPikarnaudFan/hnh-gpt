@@ -17,8 +17,8 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
 namespace Hnh {
- internal sealed class DuoWindow:Window {
-  readonly string dir,node,install;
+ internal sealed partial class DuoWindow:Window {
+  readonly string dir,node;
   readonly Func<bool,string,string> check;
   readonly StackPanel body=new StackPanel();
   readonly TextBlock notice=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=14,LineHeight=21};
@@ -52,20 +52,22 @@ namespace Hnh {
    if(SystemParameters.ClientAreaAnimation)body.BeginAnimation(OpacityProperty,new DoubleAnimation(.55,1,TimeSpan.FromMilliseconds(150)));
   }
   internal DuoWindow(string moduleDir,string nodePath,string baseDir,Func<bool,string,string> validate,bool guest=false,bool small=false){
-   serie=small?"S":"X";dir=moduleDir;node=nodePath;install=baseDir;check=validate;
-   Title="HNH  ·  Online à deux";Width=Math.Min(670,SystemParameters.WorkArea.Width);Height=Math.Min(738,SystemParameters.WorkArea.Height);
+   setup=new DuoSetup(baseDir);
+   serie=small?"S":"X";dir=moduleDir;node=nodePath;check=validate;
+   Title="HNH Duo  ·  C22-05  ·  RC3   ·   Series X + S";Width=Math.Min(670,SystemParameters.WorkArea.Width);Height=Math.Min(738,SystemParameters.WorkArea.Height);
    MinWidth=Math.Min(515,Width);MinHeight=Math.Min(420,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;UseLayoutRounding=true;
    FontFamily=new FontFamily("Segoe UI");Background=new LinearGradientBrush(B("#101424").Color,B("#22162D").Color,45);
    var panel=new StackPanel{Margin=new Thickness(30,26,30,22)};
-   var badge=T("H N H     /     O N L I N E                                      DUO    •    EXPÉRIMENTAL",13,cyan,true);
+   var badge=T("H N H     /     O N L I N E                                      RC3    •    DUO 05",13,cyan,true);
    var bar=new Border{Height=3,Background=new LinearGradientBrush(pink.Color,cyan.Color,0),Margin=new Thickness(0,2,0,16)};
    panel.Children.Add(badge);panel.Children.Add(bar);
    panel.Children.Add(body);notice.Margin=new Thickness(0,9,0,8);panel.Children.Add(notice);
    panel.Children.Add(new Border{Height=1,Background=B("#46425C"),Margin=new Thickness(0,14,0,12)});
-   panel.Children.Add(T("Chaque PC garde sa caméra et son propre profil de test. Déplacements à pied uniquement. Missions, véhicules et sauvegardes non synchronisés.",13,muted));
+   panel.Children.Add(T("Essai HNH à deux en jeu libre. La conduite et les indicateurs de combat sont expérimentaux. Histoire, dégâts et sauvegardes restent locaux.",13,muted));
    Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+   Closed+=(s,e)=>closed=true;
    Closing+=(s,e)=>{if(active){e.Cancel=true;if(inGame){Status("Ferme la partie normalement avant de fermer le salon.",alert);}else{closeAfter=true;Cancel();}}};
-   Home(guest?1:0);
+   tab=guest?1:0;if(NeedSetup())SetupPage();else Home(tab);
   }
   sealed class Route{
    internal string ip,name;internal int order;
@@ -91,7 +93,7 @@ namespace Hnh {
   int tab; string selected,serie;
   bool byInternet=true,previewInternet;
   void SwitchTransport(bool value){byInternet=value;Home(0);}
-  void ToggleSerie(){serie=serie=="X"?"S":"X";Home(tab);}
+  void ToggleSerie(){serie=serie=="X"?"S":"X";if(NeedSetup())SetupPage();else Home(tab);}
   const string Privacy="Internet utilise les relais de test iroh (n0). Le service voit ton adresse IP et le trafic chiffré. Une liaison directe peut révéler ton IP à ton ami.";
 
   void Home(int n){
@@ -127,7 +129,7 @@ namespace Hnh {
    }else if(n==1){
     var input=new PasswordBox{FontSize=17,MaxLength=1810,Padding=new Thickness(12,10,12,10),Background=card,Foreground=white,CaretBrush=cyan,BorderBrush=B("#666787"),Margin=new Thickness(1,3,1,10)};
     System.Windows.Automation.AutomationProperties.SetName(input,"Invitation privée");
-    Action read=()=>{string code=input.Password.Trim();if(code.Length<10||code.Length>1800||!System.Text.RegularExpressions.Regex.IsMatch(code,@"\AHNH[34]\.[A-Za-z0-9._-]+\z")){Status("Invitation illisible. Copie le code entier depuis le salon de ton ami.",alert);return;}input.Clear();Start("apercu","",null,code);};
+    Action read=()=>{string code=input.Password.Trim();if(code.Length<10||code.Length>1800||!System.Text.RegularExpressions.Regex.IsMatch(code,@"\AHNH[56]\.[A-Za-z0-9._-]+\z")){Status("Utilisez tous les deux le salon Duo C22-05 et copiez le code entier.",alert);return;}input.Clear();Start("apercu","",null,code);};
     Add(T("Tu as reçu une invitation ?",21,white,true),T("Colle le code de ton ami. Tu verras le type de session avant de te connecter.",15,muted),input,
      Btn("Coller l’invitation",()=>{try{var s=Clipboard.GetText().Trim();input.Password=s.Length<=1800?s:"";read();}catch{Status("Presse-papiers occupé. Colle le code avec Ctrl + V dans le champ.",alert);}},pink),
      Btn("Vérifier le code saisi",read));
@@ -136,8 +138,21 @@ namespace Hnh {
     Add(T("Contrôler ce PC",21,white,true),T("Vérifie les fichiers sans lancer le jeu, ou lance un essai à pied avec un partenaire simulé. Ta partie solo reste séparée.",15,muted),
      Btn("Vérifier les fichiers",()=>Start("controle","",null,null),cyan),Btn("Lancer le jeu avec un partenaire simulé",()=>Start("temoin","temoin",null,null)));
    }
-   string why=check(false,serie);if(String.IsNullOrEmpty(why))why=check(true,serie);
+   Add(Row(Btn("Dossier du jeu",()=>SetupPage()),Btn("Commandes du Duo",Help)));
+   string why=check(!NeedSetup(),serie);
    if(!String.IsNullOrEmpty(why))Status(why,alert);
+  }
+  void Help(){
+   Reset();
+   Add(T("Commandes du Duo",28,white,true),
+       T("VOITURE    /    EN JEU LIBRE",14,cyan,true),
+       T("Choisissez le même modèle de voiture, vide et garé au même endroit dans les deux jeux. L’hôte monte au volant et attend.",15,muted),
+       T("L’invité s’approche à pied, appuie sur Fin puis monte côté passager avant. Attendez la confirmation des deux places avant de rouler doucement. Arrêtez-vous avant de sortir.",15,white),
+       T("DÉFI    /    ALLER-RETOUR",14,cyan,true),
+       T("À moins de 10 m, l’hôte lance le défi avec Page précédente (PgUp). L’invité confirme avec PgUp au départ, à 80 m puis au retour. Page suivante (PgDn) interrompt le défi.",15,white),
+       T("COMBAT    /    INDICATEURS",14,cyan,true),
+       T("À pied, surveillez la santé et l’activité de l’autre joueur. Chacun garde ses ennemis et ses dégâts locaux.",15,muted),
+       Btn("Retour au salon",()=>Home(tab),pink));
   }
   Process proc;
   bool active,inGame,closeAfter,cancelling,ok,finished;
@@ -174,7 +189,7 @@ namespace Hnh {
       invitation=null;ShowProgress("Vos numéros sont identiques ?",Btn("Oui, accepter mon ami",()=>{
        ShowProgress("Connexion…"); Send(new{action="accepter"});},pink));Status(text,white);break;
      case "connected":invitation=guestCode=null;ShowProgress("Vous êtes connectés");break;
-     case "jeu":inGame=true;closeAfter=false;ShowProgress("Partie en cours");Status("Laisse ce salon ouvert. Ferme le jeu normalement pour terminer.");break;
+     case "jeu":inGame=true;closeAfter=false;ShowProgress("Partie en cours");Status("Laisse ce salon ouvert. PgUp pour le défi, Fin pour choisir la voiture côté invité. Quitte le jeu normalement pour terminer.");break;
      case "erreur":Status(text,alert);break;
      case "fin":finished=true;finalText=text;ok=d.ContainsKey("ok")&&true.Equals(d["ok"]);break;
     }
@@ -196,22 +211,47 @@ namespace Hnh {
    }
    guestCode=null;Reset();bool success=exit==0&&finished&&ok;
    Add(T(success?"Terminé":"Salon fermé",27,white,true),
-    T(finished?finalText:"Le relais s’est arrêté avant le résultat. Vérifie Node.js 24 et les modules du Duo.",16,success?cyan:alert),
+    T(finished?finalText:"Le relais s’est arrêté avant le résultat. Vérifie le dossier Duo et réessaie.",16,success?cyan:alert),
     Btn("Retour au Duo",()=>Home(tab),cyan));
   }
+  bool preparing,closed;
   void Start(string action,string mode,string host,string code){
-   if(active)return;
+   if(active||preparing||closed)return;
    bool game=action=="controle"||mode=="partie"||mode=="temoin";
    var issue=check(game,serie);
-   if(!String.IsNullOrEmpty(issue)){Status(issue,alert);return;}
+   if(!String.IsNullOrEmpty(issue)){SetupPage(issue,true);return;}
+   if(game){PrepareGame(action,mode,host,code);return;}
+   StartRelay(action,mode,host,code,false);
+  }
+  async void PrepareGame(string action,string mode,string host,string code){
+   string selectedSerie=serie;
+   preparing=true;body.IsEnabled=false;
+   Status("Préparation et vérification du moteur HNH Duo…");
+   try{
+    await Task.Run(()=>MoteurDuo.Preparer(selectedSerie));
+    if(closed)return;
+    var issue=check(true,selectedSerie);
+    if(issue!=null){Status(issue,alert);return;}
+    StartRelay(action,mode,host,code,true);
+   }catch(InvalidDataException e){Status(e.Message,alert);}
+    catch{Status("Préparation du Duo impossible. Vérifie l’espace libre, les droits et les fichiers de la coop.",alert);}
+   finally{preparing=false;body.IsEnabled=true;}
+  }
+  void StartRelay(string action,string mode,string host,string code,bool game){
+   object ephemeral=null,partner=null;
+   if(action=="hote"||action=="invite"||action=="temoin"){
+    try{ephemeral=DuoIdentity.Create(action=="invite");if(action=="temoin")partner=DuoIdentity.Create(true);}
+    catch{Status("Windows ne peut pas créer la session privée. Vérifie .NET Framework 4.8.",alert);return;}
+   }
    var p=new ProcessStartInfo(node,"salon.cjs"){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
     RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
    foreach(var k in p.EnvironmentVariables.Keys.Cast<string>().Where(k=>new[]{"LARP_","VICTORY_","HNH_","C22_","NODE_","OPENSSL_","SSLKEYLOGFILE"}.Any(pre=>k.StartsWith(pre,StringComparison.OrdinalIgnoreCase))).ToArray())
     p.EnvironmentVariables.Remove(k);
-   p.EnvironmentVariables["HNH_DUO_INSTALL"]=install;
+   p.EnvironmentVariables["HNH_DUO_INSTALL"]=setup.Root(serie);
+   p.EnvironmentVariables["PATH"]=Environment.SystemDirectory+";"+Environment.GetFolderPath(Environment.SpecialFolder.Windows)+(game?";"+DuoSetup.CoopBin:"");
    try{
     proc=Process.Start(p);
-   }catch{Status("Impossible de démarrer le relais local. Vérifie Node.js 24 et les droits du dossier Duo.",alert);return;}
+   }catch{Status("Impossible de démarrer le relais local. Vérifie que le dossier Duo est complet et accessible.",alert);return;}
    active=true;finished=ok=inGame=cancelling=closeAfter=false;finalText=preview=invitation=null;guestCode=action=="apercu"?code:null;
    role=action;modeName=mode;ShowProgress(action=="apercu"?"Lecture de l’invitation…":action=="controle"?"Contrôle en cours…":"Préparation du salon…");
    var child=proc;
@@ -228,13 +268,12 @@ namespace Hnh {
     Dispatcher.Invoke(()=>End(rc));
    });
    bool internet=(action=="hote"&&host==null&&byInternet)||(action=="invite"&&previewInternet);
-   if(internet)Send(new{action,mode,code,serie,internet});
-   else Send(new{action,mode,host,code,serie,internet});
+   if(internet)Send(new{action,mode,code,serie,internet,ephemeral,partner});
+   else Send(new{action,mode,host,code,serie,internet,ephemeral,partner});
   }
   internal static string Runtime(string node){
    if(!File.Exists(node))return "Node.js 24 x64 est absent. Installe-le dans Program Files pour utiliser le Duo.";
    try{if(FileVersionInfo.GetVersionInfo(node).FileMajorPart<24)return "Node.js 24 x64 ou plus récent est nécessaire.";}catch{return "Version de Node.js illisible.";}
-   if(!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Git\mingw64\bin\openssl.exe")))return "OpenSSL est absent. Installe Git pour Windows x64 dans Program Files.";
    return null;
   }
  }

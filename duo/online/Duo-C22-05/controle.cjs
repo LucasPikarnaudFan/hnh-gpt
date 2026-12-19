@@ -29,25 +29,24 @@ async function verify(game=false){
   if(!Object.entries(check).every(([k,v])=>v===known[k]))throw Error('compilation');
   return check;
 }
-// The digest covers all 261 installed mod files in the distribution and runtime.
-// It is derived from the verified launcher list plus the stock ini and support index.
-const REF='96d132236e4d5d77effb1db913e2e8325a12ff8cc54df5a51583dc836cd0fe66';
+// Exact HNH RC3 engine, matching graphics files and the local mod runtime.
+const REFS=['90c98ad67af867398bd561bacab54d1002b60669c89a1384729ef87b0bf1baff','72cec617d9124f1d0a951db842de5dff80c5cd9ce0bf4671a46122d466651b01'];
 async function original(base){
-  const root=plain(path.join(base,'4PlayersCoop-1.1.0'),true);
+  const root=plain(path.join(base,'Moteur-HNH'),true);
   const known=new Map();
   async function visit(name){
     const p=path.join(root,name),info=fs.lstatSync(p);
-    if(info.isSymbolicLink())throw Error('chemin');
+    if(info.isSymbolicLink()||name.length>200)throw Error('chemin');
     if(info.isDirectory()){
       for(const child of fs.readdirSync(p))await visit(name+'/'+child);
     }else{
       const k=name.toLowerCase();
-      if(known.has(k)||known.size>=261)throw Error('paquet');
+      if(!info.isFile()||known.has(k)||known.size>=179)throw Error('paquet');
       known.set(k,await file(plain(p)));
     }
   }
-  for(const name of ['bin','runtime','SHA256SUMS.txt','PROVENANCE.json'])await visit(name);
-  if(known.size!==261||hash([...known].map(([n,h])=>h+'  '+n).sort().join('\n'))!==REF)throw Error('paquet');
+  for(const name of fs.readdirSync(root))await visit(name);
+  if(known.size!==179||!REFS.includes(hash([...known].map(([n,h])=>h+'  '+n).sort().join('\n'))))throw Error('paquet');
   return {root,known};
 }
 function gameTitle(base){
@@ -74,7 +73,7 @@ if(require.main===module){
       fs.writeFileSync(path.join(__dirname,'compilation.json'),JSON.stringify(records,null,2)+'\n');
       console.log('Inventaire local des modules issus de cette compilation enregistré.');
     }else if(cmd==='paquet'){
-      const x=await original(process.env.HNH_DUO_INSTALL);
+      const x=await original(path.resolve(__dirname,'..','..'));
       console.log('Fichiers du mod local vérifiés',x.known.size);
     }else throw Error('usage');
   })().catch(()=>{console.error('Vérification locale incomplète.');process.exitCode=1;});

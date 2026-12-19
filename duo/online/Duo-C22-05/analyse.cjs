@@ -3,6 +3,14 @@
 const fs=require('node:fs'),path=require('node:path');
 const readline=require('node:readline');
 const keys=new Map([
+  ['C22 ride: driver offering front seat','offre_voiture'],
+  ['C22 ride: both seats confirmed','deux_sieges'],
+  ['C22 ride: clone released','sortie_voiture'],
+  ['C22 ride: native unavailable','voiture_desactivee'],
+  ['C22 duo: combat active state accepted','combat_actif'],
+  ['C22 duo: combat badge submitted','indicateur_combat'],
+  ['C22 rally: outbound','defi_aller'],['C22 rally: return','defi_retour'],
+  ['C22 rally: success','defi_reussi'],['C22 rally: halted','defi_arrete'],
   ['C22 duo inactive: isolated profile or required host capabilities unavailable','indisponible'],
   ['C22 duo: local relay unavailable','relais_absent'],
   ['C22 duo: isolated section, pinned task mode','module_actif'],
@@ -26,7 +34,7 @@ async function inspectLog(dir){
     const lines=readline.createInterface({input,crlfDelay:Infinity});
     const result=interpret([]);
     for await(const line of lines){
-      if(!line.includes('C22 duo'))continue;
+      if(!line.includes('C22 '))continue;
       for(const [msg,k] of keys)if(line.includes(msg))result[k]++;
     }
     return result;

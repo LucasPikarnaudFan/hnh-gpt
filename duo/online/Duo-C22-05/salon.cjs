@@ -22,9 +22,10 @@ const errors={
   partenaire:'Partenaire déconnecté avant le lancement. Le jeu reste fermé.',
   garde:'Vérification de la présence du partenaire interrompue. Relais fermé.',
   relais:'Le relais local n’est plus disponible. Vérifie les modules Online.',
-  identity:'OpenSSL de Git pour Windows est nécessaire pour créer la liaison privée.',
+  identity:'La création de la session privée a échoué. Vérifie la date et l’heure de Windows.',
   compilation:'Les modules Online ne correspondent pas à leur inventaire. Vérifie le paquet Duo.',
-  paquet:'Le paquet local 4PlayersCoop 1.1.0 est incomplet ou modifié. Vérifie son installation.',
+  moteur:'Le contrôle de la RC3 Duo a échoué. Vérifie la coop, les droits du dossier et la compatibilité du processeur x86-64-v3.',
+  paquet:'Le moteur HNH Duo RC3 est incomplet ou modifié. Vérifie son installation.',
   serie:'Choisis Series X ou Series S sur ce poste.',
   version:'La coop exige la version Xbox Series 1.0.2.1 du jeu en x64.',
   chemin:'Un dossier ou un fichier de l’installation est absent ou incompatible.',
@@ -37,7 +38,7 @@ const errors={
   simulation:'Aucun mouvement réciproque confirmé. Recommence le diagnostic avec ton ami.',
   delai:'Délai du diagnostic dépassé. Vérifie la connexion.',
   aucune:'Aucune position locale transmise. Vérifie le module et le passage à pied.',
-  isole:'Aucune position distante préparée. Les deux joueurs doivent être en jeu libre à pied.',
+  isole:'Aucune position distante préparée. Rapprochez-vous en jeu libre.',
   blocage:'Retrait du personnage non confirmé. L’emplacement a été bloqué par précaution.',
   bilan:'Écriture du bilan impossible. Vérifie les droits et l’espace disponible.',
   EACCES:'Lecture ou écriture refusée. Vérifie les droits sur le dossier Online.',
@@ -51,7 +52,7 @@ function message(e){
   if(e?.code==='ENOENT'||e?.code==='ENOTDIR'){
     const name=path.basename(String(e.path||'')).toLowerCase();
     if(['game-dir.txt','game_scarlett_master.exe'].includes(name))return errors.jeu;
-    if(/[/\\]4playerscoop-1\.1\.0(?:[/\\]|$)/i.test(e.path||''))return errors.paquet;
+    if(/[/\\]Moteur-HNH(?:[/\\]|$)/i.test(e.path||''))return errors.paquet;
     return 'Fichier requis absent. Vérifie le paquet Online, la coop locale et le dossier du profil choisi.';
   }
   return 'Vérification incomplète. Contrôle les modules Online, la coop locale et le dossier du profil choisi.';
@@ -74,14 +75,14 @@ function counts(obj,fields){
 // Do not serialize error strings, paths, input, identities or entire reports.
 function filtered(pair){
   const x=pair.report();
-  return {...counts(x,'openings losses tx rx written removed discarded writeErrors fatal'),
+  return {...counts(x,'openings losses tx rx written removed discarded writeErrors fatal vehicle combat combatActive mission passenger invalidWorld'),
     transport:counts(x.transport,'admissions denied disconnects timeouts accepted sent rejected localRejected coalesced expired partialBytes stale')};
 }
 function preview(raw){
   if(typeof raw!=='string'||raw.length>1800)throw Error('invitation');
   const code=raw.trim();
-  if(code.startsWith('HNH4.'))return {code,...require('./transport/internet.cjs').previewInternet(code)};
-  if(!/^HNH3\.[A-Za-z0-9._-]{1,1495}$/.test(code))throw Error('invitation');
+  if(code.startsWith('HNH6.'))return {code,...require('./transport/internet.cjs').previewInternet(code)};
+  if(!/^HNH5\.[A-Za-z0-9._-]{1,1495}$/.test(code))throw Error('invitation');
   const p=require('./transport/duo.cjs').previewSalon(code);
   if(!['partie','diagnostic'].includes(p.mode))throw Error('mode');
   return {code,mode:p.mode,internet:false,allowRemote:address(p.host)};
@@ -152,7 +153,7 @@ async function run(){
     }else if(action==='controle'){
       status('Vérification des fichiers Online, de la coop locale et du profil Series '+serie+'…');
       const data=await wait(require('./hote-local.cjs').inspect(serie));
-      summary='Contrôle réussi. '+data.known.size+' fichiers de la coop et '+Object.keys(data.verified).length+' modules vérifiés. Aucun lancement.';
+      summary='RC3 Duo vérifiée. '+data.known.size+' fichiers de la coop et '+Object.keys(data.verified).length+' modules vérifiés. Aucun lancement.';
     }else{
       const guest=action==='invite',witnessMode=action==='temoin';
       if(!['hote','invite','temoin'].includes(action))throw Error('usage');
@@ -170,8 +171,12 @@ async function run(){
       await wait(require('./controle.cjs').verify(game));
       active();
       ctx={...fresh(slot,path.join(__dirname,'sessions')),mode,serie};
-      report={started:new Date().toISOString(),role:guest?'invite':'hote',mode,internet,simulation:!game,video:false};
+      report={moteur:'HNH-RC3-Duo-05',started:new Date().toISOString(),role:guest?'invite':'hote',mode,internet,simulation:!game,video:false};
       if(game)report.serieDemandee=serie;
+      const {prepareIdentity}=require('./transport/duo.cjs');
+      prepareIdentity(slot,cmd.ephemeral);
+      if(witnessMode)prepareIdentity(1,cmd.partner);
+      delete cmd.ephemeral;delete cmd.partner;
       pair=new Pair(ctx);
       const d=pair.transport;
       await wait(pair.start());active();
@@ -188,7 +193,7 @@ async function run(){
         if(!alive())return;
         clearTimeout(retry);
         send('connected');
-        if(admitted)status('Partenaire reconnecté. Reprise des mouvements à pied.');
+        if(admitted)status('Partenaire reconnecté. Reprise des échanges Duo.');
       });
       d.on('down',()=>{
         if(closing||!admitted)return;
@@ -279,7 +284,7 @@ async function run(){
       if(local)report.temoin=counts(local.stats,'cycles hide states');
       if(gameStarted&&!reason){
         const m=await require('./analyse.cjs').inspectLog(ctx.dir);
-        report.module=counts(m,'indisponible relais_absent module_actif creation_demandee premiere_pose_appliquee retrait_demande retrait_confirme blocage');
+        report.module=counts(m,'indisponible relais_absent module_actif creation_demandee premiere_pose_appliquee retrait_demande retrait_confirme blocage offre_voiture deux_sieges sortie_voiture voiture_desactivee combat_actif indicateur_combat defi_aller defi_retour defi_reussi defi_arrete');
         if(m?.blocage)reason=Error('blocage');
         else if(!m?.premiere_pose_appliquee)summary+=' Application à l’écran non confirmée.';
       }

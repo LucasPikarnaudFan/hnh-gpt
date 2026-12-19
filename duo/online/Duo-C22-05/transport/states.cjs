@@ -1,7 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted from A1/states.cjs. CM02 from mouvement.rs + HNHC v1 from wire.rs.
 'use strict';
-const SIZE=58, CM=Buffer.from('CM02'), HN=Buffer.from('HNHC');
+const SIZE=174, CM=Buffer.from('CM02'), HN=Buffer.from('HNHC');
+// 58 original CM02 bytes, 48 vehicle, 32 combat, 32 challenge, 4 status.
+// All sizes are fixed. Every byte comes from the same authenticated sequence.
+function world(b,slot,active=true) {
+  if(!Buffer.isBuffer(b)||b.length!==116||(slot!==0&&slot!==1))return false;
+  function zeros(i,j){for(;i<j;i++)if(b[i])return false;return true;}
+  if(!active)return zeros(0,116);
+  const u=i=>b.readUInt32LE(i), f=i=>b.readFloatLE(i);
+  if(b[112]>1||!zeros(113,116))return false;
+  if(b[0]){
+    if(b[0]!==3&&!b[112])return false;
+    if(!(slot===0?(b[0]===1||b[0]===4):(b[0]===2||b[0]===3))||
+       !zeros(1,4)||!u(4)||!u(8)||!zeros(32,48)||
+       !(Math.abs(f(12))<=30000&&Math.abs(f(16))<=30000&&Math.abs(f(20))<=30000&&
+         Math.abs(f(24))<=6.2841&&f(28)>=0&&f(28)<=100))return false;
+  }else if(!zeros(0,48))return false;
+  if(b[48]){
+    const flags=b[49],age=b.readUInt16LE(72);
+    if(b[48]!==1||flags>127||b[50]>(flags&32?100:0)||b[51]||age>500||(!u(52)&&age!==500)||!zeros(74,80))return false;
+    if(flags&64){
+      const norm=f(60)**2+f(64)**2+f(68)**2;
+      if(!(norm>=0.98&&norm<=1.02))return false;
+    }else if(!zeros(60,72))return false;
+  }else if(!zeros(48,80))return false;
+  if(b[80]){
+    if(b[80]!==1||b[81]>5||b[82]>15||b[83]||!u(84)||!u(88)||u(104)>180000||
+      !zeros(108,112)||!(Math.abs(f(92))<=100000&&Math.abs(f(96))<=100000&&Math.abs(f(100))<=100000))return false;
+    const moving=b[81]>=1&&b[81]<=3, bits=b[82];
+    if(slot===0){
+      if((bits&6)||((bits&8)&&![1,3,5].includes(b[81]))||moving!==(u(104)>0))return false;
+    }else if(u(104)||(bits&8)||(!moving&&(bits&6))||((bits&2)&&(!(bits&1)||(bits&4))))return false;
+  }else if(!zeros(80,112))return false;
+  return true;
+}
 function valid(p) {
   return p && Array.isArray(p.pos) && p.pos.length===3 &&
     Number.isFinite(p.pos[0]) && Number.isFinite(p.pos[1]) && Number.isFinite(p.pos[2]) &&
@@ -40,6 +73,7 @@ class Receiver {
       pos:[b.readFloatLE(36),b.readFloatLE(40),b.readFloatLE(44)],heading:b.readFloatLE(48),
       speed:b.readFloatLE(52),gait:b[56],flags:b[57]};
     if(!valid(state)) return 'value';
+    if(!world(b.subarray(58),this.peer,state.flags!==0))return 'world';
     this.last=seq; this.lastMs=t_ms;
     this.state=state;
     return 'accepted';
@@ -61,4 +95,4 @@ class Frames {
   }
   clear(){this.buf.fill(0);this.used=0;}
 }
-module.exports={SIZE,valid,encode,Receiver,Frames};
+module.exports={world,SIZE,valid,encode,Receiver,Frames};

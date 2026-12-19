@@ -2,7 +2,7 @@
 
 [**Télécharger HNH GPT pour Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Versions et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases)
 
-Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. Le salon en ligne Duo est intégré. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
+Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. Le salon en ligne Duo et son moteur 1.9.31 RC3 dédié sont intégrés. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
 
 ## Première installation
 
@@ -16,13 +16,13 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Les deux joueurs utilisent le launcher public 1.10.4. Les 21 modules du salon Duo C22-03 s’installent à l’ouverture du launcher, hors partie.
+Installez la **1.10.5 sur les deux PC**. Recréez vos invitations après la mise à jour. Les 21 modules du salon Duo C22-05 s’installent à l’ouverture du launcher, hors partie.
 
 ### Tester la connexion à deux
 
-Le diagnostic fonctionne avant d’associer le jeu. Sur chaque PC, installe les bibliothèques Visual C++ x64, Node.js 24 x64 ou plus récent et Git pour Windows x64 avec OpenSSL dans leurs dossiers par défaut.
+Le diagnostic fonctionne avant d’associer le jeu. Sur chaque PC, installe les bibliothèques Visual C++ x64 et Node.js 24 x64 ou plus récent dans le dossier par défaut. Si Duo demande un dossier de jeu, choisis **Accéder au salon sans configurer le jeu**.
 
-1. L’hôte clique sur **Online → Héberger**, choisit **Internet** ou **Réseau local ou VPN**, puis lance **Tester la connexion à deux sans le jeu**.
+1. L’hôte clique sur **Online · Duo → Héberger**, choisit **Internet** ou **Réseau local ou VPN**, puis lance **Tester la connexion à deux sans le jeu**.
 2. L’hôte transmet l’invitation en privé. Elle expire après deux minutes. L’invité ouvre **Online → Rejoindre → Coller l’invitation**, puis **Rejoindre le test**.
 3. Comparez les six chiffres de vive voix avant d’accepter. Vérifiez le résultat des deux côtés.
 
@@ -34,11 +34,11 @@ Pour jouer, chaque PC doit avoir une installation HNH associée et sa propre cop
 
 1. Clique sur **Installer la coop**. Le launcher télécharge automatiquement les ZIP Windows de [LarpCity 1.2.4](https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.2.4) et de [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0), soit environ 143 Mo. Il vérifie les deux empreintes SHA-256 et installe uniquement les composants de la coop et leurs notices. L’installation se termine après vérification des 261 fichiers attendus. Tu peux annuler le téléchargement et l’extraction.
 2. **Coop locale** permet de jouer à 2, 3 ou 4 sur le même PC, avec une seule caméra et un périphérique par joueur. Ouvre le menu en jeu avec F8 ou en cliquant sur les deux sticks. Utilise **P2 → Create P2** pour ajouter le deuxième joueur.
-3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
+3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Le salon prépare un moteur RC3 dédié dans le dossier `Duo-05` à partir du launcher, de la coop installée et des fichiers graphiques de la base HNH. Il vérifie les 179 fichiers avant de jouer. **Dossier du jeu** permet de choisir une autre copie locale pour Duo sans changer le dossier du profil solo. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
 
 Si la coop est déjà installée, le launcher la conserve avec ses sauvegardes. Si tu as déjà LarpCity 1.2.4 sur ton PC, tu peux aussi ouvrir **Coop locale → Utiliser une base LarpCity déjà installée**. Pour une installation depuis des ZIP locaux, place les archives intactes `larp-v1.2.4-windows-FULL.zip` et `4PlayersCoop-v1.1.0-Windows-x64.zip` dans le dossier `HNH-GPT-local` avant de cliquer sur **Installer la coop**.
 
-Le diagnostic a réussi entre deux salons sur un même ordinateur. La connexion entre deux réseaux Internet et l’apparition du partenaire en jeu restent à vérifier. Le mode Duo vise les déplacements à pied. Il ne synchronise ni missions, ni véhicules, ni combats, ni sauvegardes.
+Le diagnostic a réussi entre deux salons sur un même ordinateur. La connexion entre deux réseaux Internet et l’apparition du partenaire en jeu restent à vérifier. Dans **Commandes du Duo**, retrouve le défi **Aller-retour**, la voiture à deux et les indicateurs de combat. La conduite et les indicateurs sont expérimentaux. Les ennemis, les dégâts et le scénario restent locaux. Chaque partie Duo utilise des données neuves. Les caches Series X et S sont séparés. [Guide des commandes](duo/online/Duo-C22-05/GUIDE.md).
 
 ## Moteur solo 1.9.31 RC3
 

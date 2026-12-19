@@ -8,15 +8,16 @@ using System.Windows.Controls;
 namespace Hnh {
     sealed partial class VuePrincipale {
         internal Button BoutonOnline(bool libre){
-            var b=Ui.Bouton("ONLINE   ↗",()=>Agir(OuvrirSalon),null,true);
+            var b=Ui.Bouton("ONLINE  ·  DUO",()=>Agir(OuvrirSalon),null,true);
             b.Foreground=Ui.B("Cyan");
-            b.Margin=new Thickness(10,0,0,0);b.ToolTip="Héberger ou rejoindre • une caméra par PC";
+            b.Margin=new Thickness(10,0,0,0);b.ToolTip="HNH Duo C22-05 • Héberger ou rejoindre sur Series X ou S";
             System.Windows.Automation.AutomationProperties.SetName(b,"Online à deux");
             SurvolGpt(b,-2,true);return b;
         }
         internal static DuoWindow FenetreDuo(string dir){
-            return new DuoWindow(dir,DuoFiles.Node,Gpt.Root,
-                (game,serie)=>DuoFiles.Check(dir,game,Gpt.Root,serie),false,C1927.Small);
+            var setup=new DuoSetup(DuoSetup.DefaultHome);
+            return new DuoWindow(dir,DuoFiles.Node,DuoSetup.DefaultHome,
+                (game,serie)=>DuoFiles.Check(dir,game,setup.Root(serie),serie),false,C1927.Small);
         }
         Task OuvrirSalon(){
             if(VerrouVersion||!E.Charge){Dire("Attends la fin du chargement ou ferme la partie en cours pour ouvrir Online.","Alerte");return Task.CompletedTask;}

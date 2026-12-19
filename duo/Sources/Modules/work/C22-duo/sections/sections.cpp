@@ -11,27 +11,27 @@ int main(){
     if(!c)return 2;
     Mailbox page(*c,true);
     if(!page.good())return 3;
-    char line[128];
+    char line[350];
     std::cout<<"ready"<<std::endl;
     while(std::cin.getline(line,sizeof(line))){
         if(std::strcmp(line,"quit")==0)break;
-        Bytes in{},out{};
+        Wide in{},out{};
         if(std::strcmp(line,"-")!=0){
-            if(std::strlen(line)!=104)return 4;
-            for(std::size_t i=0;i<52;i++){
+            if(std::strlen(line)!=2*out.size())return 4;
+            for(std::size_t i=0;i<out.size();i++){
                 const auto a=nib(line[2*i]),b=nib(line[2*i+1]);
                 if(a<0||b<0)return 5;
                 out[i]=static_cast<unsigned char>(a*16+b);
             }
-            if(!decode(*c,out,1,GetTickCount64()))out={};
+            if(!extract(*c,out,1,GetTickCount64()))out={};
         }
         if(!page.swap(true,out,in)){std::cout<<"busy"<<std::endl;continue;}
         const auto now=GetTickCount64();
         std::cout<<now<<" ";
-        if(!decode(*c,in,0,now))std::cout<<'-';
+        if(!extract(*c,in,0,now))std::cout<<'-';
         else for(auto v:in){const char* h="0123456789abcdef";std::cout<<h[v>>4]<<h[v&15];}
         std::cout<<std::endl;
     }
-    Bytes ignored{};page.swap(true,Bytes{},ignored);
+    Wide ignored{};page.swap(true,Wide{},ignored);
     return 0;
 }

@@ -16,15 +16,23 @@ __declspec(dllimport) unsigned long __stdcall GetLastError();
 }
 #endif
 namespace c22::duo {
+using World=std::array<std::uint8_t,116>;
+using Wide=std::array<std::uint8_t,168>;
+static_assert(sizeof(Wide)==sizeof(Bytes)+sizeof(World));
+inline std::optional<Record> extract(const Config& cfg,const Wide& block,Session actor,Tick now){
+    Bytes b{};
+    std::memcpy(b.data(),block.data(),b.size());
+    return decode(cfg,b,actor,now);
+}
 class Mailbox {
     void* gate=nullptr;
     void* page=nullptr;
     unsigned char* slots=nullptr;
-    static constexpr unsigned long size=104;
+    static constexpr unsigned long size=2*sizeof(Wide);
 public:
     explicit Mailbox(const Config& cfg,bool owner) {
         if(!cfg.instance||cfg.local>1)return;
-        auto name=std::wstring(L"Local\\HNH.C22.v1.")+std::to_wstring(cfg.instance)+L"."+std::to_wstring(cfg.local);
+        auto name=std::wstring(L"Local\\HNH.C22.v5.")+std::to_wstring(cfg.instance)+L"."+std::to_wstring(cfg.local);
         const auto mutex=name+L".gate";
         if(owner){
             gate=CreateMutexW(nullptr,0,mutex.c_str());
@@ -47,14 +55,17 @@ public:
         if(gate)CloseHandle(gate);
     }
     bool good() const {return slots!=nullptr;}
-    bool swap(bool owner,const Bytes& out,Bytes& in){
+    bool transmit(bool owner,const Wide* out,Wide* in){
         if(!good())return false;
         const auto status=WaitForSingleObject(gate,0);
         if(status!=0 && status!=128)return false;
         if(status==128)std::memset(slots,0,size);
-        std::memcpy(slots+(owner?52:0),out.data(),52);
-        std::memcpy(in.data(),slots+(owner?0:52),52);
+        if(out)std::memcpy(slots+(owner?sizeof(Wide):0),out->data(),sizeof(Wide));
+        if(in)std::memcpy(in->data(),slots+(owner?0:sizeof(Wide)),sizeof(Wide));
         return ReleaseMutex(gate)!=0;
+    }
+    bool swap(bool owner,const Wide& out,Wide& in){
+        return transmit(owner,&out,&in);
     }
 };
 class Section {
@@ -62,33 +73,47 @@ class Section {
     Mailbox box;
     Tick local_seq=0,remote_seq=0,stamp=0,floor_stamp=0,next=0;
     std::optional<Record> saved;
+    World incoming{};
 public:
     explicit Section(const Config& c):cfg(c),box(c,false){}
     bool good()const{return box.good();}
+    const World* state()const{return saved?&incoming:nullptr;}
     void reset(Tick now){
-        Bytes sink{};
-        box.swap(false,Bytes{},sink);
+        Wide sink{};
+        box.swap(false,Wide{},sink);
         saved.reset();floor_stamp=now;next=0;
     }
-    std::optional<Pose> poll(const std::optional<Local>& local,Tick now){
+    // Two short, non-blocking copies. Never hold the IPC gate across a
+    // native call. A shot or seat change can leave in this simulation tick.
+    std::optional<Pose> receive(const std::optional<Local>& local,Tick now){
         if(!good()||!local||local->participant!=cfg.local||local->pose.actor!=0||!valid(local->pose)){
             reset(now);return {};
         }
-        if(now>=next){
-            Bytes remote{};
-            if(local_seq==UINT64_MAX){reset(now);return {};}
-            const auto sent=encode(cfg,Record{local->pose,++local_seq,now});
-            if(box.swap(false,sent,remote)){
-                next=now+33;
-                auto r=decode(cfg,remote,1,now);
-                if(!r)saved.reset();
-                else if(r->seq>remote_seq&&r->stamp>=stamp&&r->stamp>floor_stamp){
-                    saved=r;remote_seq=r->seq;stamp=r->stamp;
-                }
+        Wide remote{};
+        if(box.transmit(false,nullptr,&remote)){
+            const auto r=extract(cfg,remote,1,now);
+            if(!r)saved.reset();
+            else if(r->seq>remote_seq&&r->stamp>=stamp&&r->stamp>floor_stamp){
+                std::memcpy(incoming.data(),remote.data()+sizeof(Bytes),incoming.size());
+                saved=r;remote_seq=r->seq;stamp=r->stamp;
             }
         }
-        if(saved&&fresh(now,saved->stamp))return saved->pose;
+        if(saved&&now>=saved->stamp&&now-saved->stamp<=250)return saved->pose;
         saved.reset();return {};
+    }
+    void send(const std::optional<Local>& local,Tick now,const World& world){
+        if(!good()||!local||local->participant!=cfg.local||local->pose.actor!=0||
+           !valid(local->pose)||now<next||local_seq==UINT64_MAX)return;
+        const auto sent=encode(cfg,Record{local->pose,++local_seq,now});
+        Wide payload{};
+        std::memcpy(payload.data(),sent.data(),sent.size());
+        std::memcpy(payload.data()+sent.size(),world.data(),world.size());
+        if(box.transmit(false,&payload,nullptr))next=now+33;
+    }
+    std::optional<Pose> poll(const std::optional<Local>& local,Tick now,const World& world={}){
+        const auto p=receive(local,now);
+        send(local,now,world);
+        return p;
     }
 };
 }

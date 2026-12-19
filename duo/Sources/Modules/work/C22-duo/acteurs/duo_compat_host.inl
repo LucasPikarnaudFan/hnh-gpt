@@ -22,7 +22,14 @@ bool supported(){
     return true;
 }
 
+#include "vehicule.inl"
+#include "combat.inl"
+#include "mission.inl"
 class Host {
+    Voiture ride;
+    Combat combat;
+    Mission rallyGame;
+    bool seated=false,remoteSeated=false;
     // All state is private to the original simulation thread. There is only
     // one distant participant in the duo milestone, occupying clone slot 0.
     Lease issued=0,live=0,completed=0;
@@ -63,8 +70,9 @@ class Host {
         player=p;
         if(changed||!A::IS_SCREEN_FADED_IN()||!dispatched()||
            !A::IS_GAMEPLAY_CAM_RENDERING()||!dispatched()||
-           A::IS_ENTITY_DEAD(p)||!dispatched()||A::IS_PED_BEING_ARRESTED(p)||!dispatched()||
-           A::IS_PED_IN_ANY_VEHICLE(p,false,false,true)||!dispatched())return {};
+           A::IS_ENTITY_DEAD(p)||!dispatched()||A::IS_PED_BEING_ARRESTED(p)||!dispatched())return {};
+        seated=A::IS_PED_IN_ANY_VEHICLE(p,false,false,true);
+        if(!dispatched())return {};
         const Vec3 point=A::GET_ENTITY_COORDS(p,true);
         if(!dispatched()||!finite(point))return {};
         const Vec3 f=A::GET_ENTITY_FORWARD_VECTOR(p);
@@ -75,6 +83,18 @@ class Host {
         return c22::Capture{{point.x,point.y,point.z},f.x,f.y,speed,gait};
     }
 public:
+    void sync(unsigned slot,const c22::duo::World* incoming,c22::duo::World& outgoing){
+        const bool safe=playable&&!quarantined;
+        const auto* data=safe&&incoming?incoming->data():nullptr;
+        remoteSeated=data&&data[112]!=0;
+        outgoing.fill(0);
+        const Ref k=(safe&&clone&&!removal&&inspect(0).state==State::Active)?clone->actor:Ref{};
+        ride.tick(slot,player,k,safe,now,data,outgoing.data());
+        combat.tick(slot,player,k,safe&&!seated&&!ride.attached(),now,
+                    data&&!remoteSeated?data+48:nullptr,outgoing.data()+48);
+        rallyGame.tick(slot,player,k,safe,now,data?data+80:nullptr,outgoing.data()+80);
+        outgoing[112]=safe&&seated?1:0;
+    }
     bool isolated() const {return !quarantined;}
     bool empty() const {return !live&&!task&&!clone&&!removal;}
     bool faulted() const {return quarantined||(removal&&removal->removalFailed);}
@@ -146,15 +166,18 @@ public:
     bool retired(std::size_t slot,Lease k) const{return !slot&&k&&k==completed&&empty();}
     bool request_remove(std::size_t slot,Lease k){
         if(slot||!live||k!=live||!clone||removal||!ours(clone->actor))return false;
+        // Allow the owned actor to leave a moving car safely before cleanup.
+        if(ride.attached()&&(A::IS_PED_IN_ANY_VEHICLE(clone->actor,false,false,true)||!dispatched()))return false;
         removal.emplace(*clone,Cleanup::Remove,now);return true;
     }
     bool apply_owned(std::size_t slot,Lease k,const c22::Pose& p){
         if(slot||!live||live!=k||!clone||removal||!in_range(p)||!ours(clone->actor))return false;
+        if(ride.attached()||remoteSeated)return false;
         const auto ped=clone->actor;
         if(A::IS_PED_IN_ANY_VEHICLE(ped,false,false,true)||!dispatched())return false;
         A::SET_ENTITY_COORDS(ped,Vec3{p.pos[0],p.pos[1],p.pos[2]},false,false,false,false,-1.0f);
         if(!dispatched()||!ours(ped))return false;
-        A::SET_ENTITY_HEADING(ped,wrap_rad(p.heading));
+        A::SET_ENTITY_HEADING(ped,wrap_rad(combat.heading(ped,p.heading)));
         return dispatched();
     }
 };
@@ -212,6 +235,7 @@ void run_duo(){
     const auto peer=static_cast<c22::Session>(cfg->local^1);
     api->log("C22 duo: isolated section, pinned task mode");
     CycleJournal journal;
+    c22::duo::World outgoing{};
     bool stopping=false,reported=false;
     Tick next_check=0;
     while(true){
@@ -223,8 +247,10 @@ void run_duo(){
         }
         host.refresh(now);
         const auto local=adapter.read(host);
-        auto pose=stopping?std::optional<c22::Pose>{}:io.poll(local,now);
+        auto pose=stopping?std::optional<c22::Pose>{}:io.receive(local,now);
         if(pose&&!host.in_range(*pose))pose.reset();
+        host.sync(cfg->local,pose?io.state():nullptr,outgoing);
+        if(!stopping)io.send(local,now,outgoing);
         const auto r=adapter.tick(host,peer,pose);
         journal.observe(r);
         if(host.faulted()&&!reported){

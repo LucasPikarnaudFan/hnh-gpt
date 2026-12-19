@@ -18,7 +18,7 @@ function route(id,relay){
   return {id,relay};
 }
 function unpack(code){
-  if(typeof code!=='string'||code.length>1800||!/^HNH4\.[A-Za-z0-9._-]+$/.test(code))
+  if(typeof code!=='string'||code.length>1800||!/^HNH6\.[A-Za-z0-9._-]+$/.test(code))
     throw Error('invitation');
   const fields=code.split('.');
   if(fields.length!==7)throw Error('invitation');
@@ -28,7 +28,7 @@ function unpack(code){
   route(id,relay);
   const localCode=port=>{
     if(!validPort(port))throw Error('internet');
-    return ['HNH3',mode,HOST64,port,expires,nonce,der].join('.');
+    return ['HNH5',mode,HOST64,port,expires,nonce,der].join('.');
   };
   // Parse locally. The port here is a placeholder for certificate, format
   // and expiry checks only. The guest later uses the helper's chosen port.
@@ -44,7 +44,7 @@ function wrap(code,response){
   if(view.host!==LOOP)throw Error('internet');
   const {id,relay}=route(response.id,response.relay);
   const [,mode,,,expires,nonce,der]=code.split('.');
-  const result=['HNH4',id,Buffer.from(relay).toString('base64url'),mode,expires,nonce,der].join('.');
+  const result=['HNH6',id,Buffer.from(relay).toString('base64url'),mode,expires,nonce,der].join('.');
   previewInternet(result);
   return result;
 }
