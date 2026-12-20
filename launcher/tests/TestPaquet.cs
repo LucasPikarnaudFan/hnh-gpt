@@ -54,11 +54,11 @@ class TestPaquet {
                 Check(Hash(engine)==expected,"Moteur absent");
                 var online=a.GetType("Hnh.DuoFiles",true);
                 var versions=a.GetType("Hnh.VersionDuo",true);
-                foreach(var field in new[]{"Actuelle","Compatible"}){
+                foreach(var field in new[]{"Actuelle","Precedente","Compatible"}){
                     var pack=versions.GetField(field,Flags).GetValue(null);
                     string rev=(string)versions.GetField("Revision",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(pack);
                     string salon=Path.Combine(root,"Duo-"+rev,"online","Duo-C22-05");
-                    if(field=="Compatible")Call(a.GetType("Hnh.PaquetDuo",true),"Preparer",pack);
+                    if(field!="Actuelle")Call(a.GetType("Hnh.PaquetDuo",true),"Preparer",pack);
                     Check((int)Call(online,"Verify",salon,true,pack)==21,"Inventaire Duo");
                     string plugin=Path.Combine(salon,"acteurs","C22Duo.compat.dll");
                     var intact=File.ReadAllBytes(plugin);
@@ -143,6 +143,20 @@ class TestPaquet {
                         File.WriteAllText(marker,small?"X":"S");
                         Check(!(bool)Call(sends,"get_Ready"),"Marqueur inversé accepté");
                         File.WriteAllText(marker,serie);
+                        var common=a.GetType("Hnh.Commun42",true);
+                        var commonRoot=(string)Call(common,"get_Workspace");
+                        Check(commonRoot==Path.Combine(dest,"versions","1.9.42"),"Dossier solo 1.9.42");
+                        Check((bool)Call(common,"get_Offered"),"Création du profil 1.9.42 indisponible");
+                        Call(common,"Creer",serie);
+                        Check((bool)Call(common,"get_Ready") && !(bool)Call(common,"get_Offered"),"Profil 1.9.42 incomplet");
+                        string copied=Path.Combine(commonRoot,"data",Path.GetFileName(ordinary),"saves","test.txt");
+                        Check(File.ReadAllText(copied)=="original","Reprise 1.9.42");
+                        File.WriteAllText(copied,"copie");
+                        Check(File.ReadAllText(witness)=="original","Sauvegardes liées");
+                        var soloEngine=Path.Combine(commonRoot,"VODKA","vodka.exe");
+                        Check(Hash(soloEngine)==(string)common.GetField("Sha",Flags).GetRawConstantValue(),"Moteur 1.9.42");
+                        Call(common,"CheckSoloProfile");
+                        Console.WriteLine("Solo 1.9.42 "+serie+" vérifié, reprise isolée et précontrôle moteur OK.");
                         lastFolder=folder;
                         Console.WriteLine("Series "+serie+" isolée, Direct3D, 4 modes GPU et 8 profils de lancement OK. Aucune partie lancée.");
                     }

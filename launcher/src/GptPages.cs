@@ -101,8 +101,8 @@ namespace Hnh {
                     if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
                     else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
                 },null,libre&&!recherche&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
-                Ui.Carte(Ui.Section("Moteur HNH GPT   /   "+PaquetPublic.Moteur),Ui.Note(Gpt.EngineStatus),
-                Ui.Champ("Canal","GitHub public   /   stable"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
+                Ui.Carte(Ui.Section("Moteur PC 1.9.42   /   Solo et Duo"),Ui.Note("La 1.9.31 RC3 reste accessible depuis l’accueil."),Ui.Note(Gpt.EngineStatus),
+                Ui.Champ("Canal","Essai local   /   mises à jour GitHub signées"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
         }
         static FrameworkElement Compare(string label,string value) {
             var p=Ui.Pile(Ui.Txt(label,13,"Doux"),Ui.Etroit(value,26,"Neon",true));

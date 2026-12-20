@@ -104,7 +104,7 @@ namespace Hnh {
                 Directory.CreateDirectory(hist);
                 Directory.Move(series,Path.Combine(hist,"mesure"));
             }
-            foreach(string name in new[]{"session.ini","bilan.ini","play.log","play.log.err","settings-depart.ini","erreur.txt","cadence.txt","latence.csv","gels.csv","passages.json","stats191.json","resultat191.txt","images191.csv"}) {
+            foreach(string name in new[]{"session.ini","bilan.ini","play.log","play.log.err","settings-depart.ini","erreur.txt","cadence.txt","latence-c35.csv","latence.csv","gels.csv","passages.json","stats191.json","resultat191.txt","images191.csv"}) {
                 var old=Path.Combine(logs,name);
                 if(!File.Exists(old))continue;
                 Directory.CreateDirectory(hist);
@@ -217,6 +217,10 @@ namespace Hnh {
                     "fps_y="+cmd.EnvironmentVariables["LARP_HNH_FPS_Y_PERCENT"]
                 };
                 var test=MoteurTest.For(p);
+                if(test==MoteurTest.V1942){
+                    foreach(string k in new[]{"HNH_GPT_1942_MODE","HNH_GPT_1942_PLAN","LARP_HNH_C36_ORDERED","LARP_THIN_THREADS","LARP_IN_WORLD_PIPELINE_WORKERS","LARP_HNH_C34_DEMAND","LARP_PIPELINE_RECOVERY","LARP_HNH_DEUX_ETAGES","LARP_HNH_C35_CPU","LARP_HNH_C35_GPU","LARP_HNH_C35_PSO","LARP_HNH_C35_IO","LARP_HNH_C35_RANGES","LARP_HNH_C35_DRAW"})
+                        rows.Add(k+"="+(cmd.EnvironmentVariables[k]??"NA"));
+                }
                 if(test!=null && test.Dual)rows.Add("console_demandee=series-"+C1927.Platform.ToLowerInvariant());
                 if(test!=null)rows.AddRange(new[]{
                     "moteur"+test.Id+"="+test.EngineHash,

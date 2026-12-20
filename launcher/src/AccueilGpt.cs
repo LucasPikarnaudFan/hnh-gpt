@@ -76,7 +76,7 @@ namespace Hnh {
             e.MouseEnter+=(s,a)=>go(amplitude);e.MouseLeave+=(s,a)=>go(0);
         }
         FrameworkElement HeroGpt(bool enabled,bool playing) {
-            bool versions=EnEssai || ProfilRC3.Offered || MoteurTest.AnyAvailable;
+            bool versions=EnEssai || Commun42.Offered || ProfilRC3.Offered || MoteurTest.AnyAvailable;
             var g=new Grid{MinHeight=versions?336:288,Margin=new Thickness(-30,0,-30,0)};
             var mask=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
             mask.GradientStops.Add(new GradientStop(Color.FromArgb(229,15,9,36),0));
@@ -102,6 +102,11 @@ namespace Hnh {
             heading.Children.Add(one);heading.Children.Add(two);
             group.Children.Add(heading);
             if(versions)group.Children.Add(ChoixMoteur(libre));
+            if(EnEssai && selection==MoteurTest.V1942){
+                string choice=Commun42.Plan;
+                group.Children.Add(LabelGpt("SOLO   /   "+(choice=="auto"?"Adaptatif":choice=="latency"?"Latence":"Fixe 1.9.41")+
+                    "    ·    "+(MoteurTest.Vulkan1918(profil191)?"Vulkan hybride +":"DirectX 12")+"    ·    "+Gpt.ProfileName,13,"Cyan").Marge(0,0,0,8));
+            }
             if(libre && EnEssai && selection.Dual && ProfilSansPartie(selection.Root))
                 group.Children.Add(LabelGpt("NOUVELLE PARTIE   /   Aucune sauvegarde sur ce profil "+Gpt.ProfileName,13,"Alerte").Marge(0,0,0,9));
             var cta=Ui.BoutonJouer(playing?"PARTIE EN COURS":EnEssai?LibellePartie():Gpt.Trial!="off"?"LANCER L’ESSAI":C1927.Small?"JOUER  •  SERIES S":"CONTINUER MA PARTIE",()=>Agir(()=>ContinuerPartie()),enabled,haloJouer);

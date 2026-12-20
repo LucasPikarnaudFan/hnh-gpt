@@ -29,6 +29,14 @@ try {
         try{$f.CopyTo($z)}finally{$f.Dispose()}
     }finally{$z.Dispose()}
 }finally{$stream.Dispose()}
+$commun=$manifest.duos[0].sha256
+$probe=Join-Path $r 'HNH-Config.exe'
+if($DuoLocal){
+    $commun=(Get-FileHash "$PSScriptRoot\..\duo\sortie\42\vodka.exe").Hash
+    $probe="$PSScriptRoot\..\duo\sortie\42\Outils\HNH-Config.exe"
+}
+$probeHash=(Get-FileHash -LiteralPath $probe).Hash
+if(!$DuoLocal -and $probeHash -ne $manifest.sonde){throw 'Empreinte de la sonde PC non conforme'}
 $assembly=Join-Path $Sortie 'Version.cs'
 @"
 using System.Reflection;
@@ -41,14 +49,15 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$Version.0")]
 [assembly: AssemblyInformationalVersion("$Version")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; } }
+namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; } }
 "@ | Set-Content -LiteralPath $assembly -Encoding UTF8
 $opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$r\hnh-launcher-neutre.ico","/win32manifest:$r\app.manifest")
 $opts+="/resource:$archive,moteur.gz"
+$opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
 $opts+="/resource:$r\duo-rc3-hnh.sha256,duo-rc3-hnh.sha256"
-if(($manifest.duos.revision -join ',') -ne '07,06'){throw 'Révisions Duo manquantes'}
+if(($manifest.duos.revision -join ',') -ne '42,07,06'){throw 'Révisions Duo manquantes'}
 foreach($edition in $manifest.duos){
     $rev=$edition.revision
     $duo=Join-Path $PSScriptRoot "..\duo\online\Duo-C22-$rev"
@@ -62,7 +71,7 @@ foreach($edition in $manifest.duos){
     $duoHash=(Get-FileHash -LiteralPath $duoExe).Hash
     if(!$DuoLocal -and $duoHash -cne $edition.sha256){throw 'Moteur Duo incorrect'}
     $binary=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($duoExe))
-    if(!$binary.Contains("VODKA-BUILD-ID:$($edition.buildId);") -or (!$DuoLocal -and $binary -match '(?i)[a-z]:[\\/]users[\\/]|[a-z]:[\\/][^\\/\x00]+[\\/]GPT-C22-')){
+    if(!$binary.Contains("VODKA-BUILD-ID:$($edition.buildId);") -or (!$DuoLocal -and $binary -match '(?i)[a-z]:[\\/]users[\\/]|HNHBuild[\\/]|[a-z]:[\\/][^\\/\x00]+[\\/]GPT-C22-')){
         throw 'Identifiant ou chemin du moteur Duo invalide'
     }
     $binary=$null

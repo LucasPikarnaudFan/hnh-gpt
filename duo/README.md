@@ -1,8 +1,8 @@
-# HNH Duo dans le launcher 1.10.6
+# HNH Duo dans le launcher 1.10.8
 
-Le salon par défaut est la [1.9.40 expérimentale](online/Duo-C22-07/GUIDE.md), protocole C22-07. Le bouton [1.9.39.1](online/Duo-C22-06/GUIDE.md) permet les échanges avec un autre joueur en C22-06. Les deux joueurs doivent choisir la même version. Une fois la session ouverte, le choix est verrouillé jusqu’à la fermeture du salon ou la fin du diagnostic.
+Le salon par défaut est la [1.9.42 PC](PC42.md). La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 
-Chaque version possède un moteur RC3 et un inventaire de 21 modules. Le sous-dossier interne **online/Duo-C22-05** est imposé par les deux moteurs. Le nom du dossier parent distingue les versions publiques, **Duo-07** et **Duo-06**. Les dossiers de la version précédente restent intacts.
+Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne **online/Duo-C22-05**. Le dossier parent distingue les versions **Duo-42**, **Duo-07** et **Duo-06**. Le solo et le Duo en 1.9.42 utilisent le même exécutable de moteur dans deux espaces séparés.
 
 [Trajet à deux](Sources/Essais/TRAJET.md) · [Défi Aller-retour](Sources/Essais/MISSIONS.md) · [Indicateurs de combat](Sources/Essais/COMBAT.md) · [Crédits et licences](NOTICES.md)
 
@@ -19,9 +19,11 @@ Depuis la racine du dépôt, après avoir compilé le moteur, exécute les comma
 .\launcher\compiler.ps1 -DuoLocal
 ```
 
-Le premier script compile les sept binaires et le moteur de chaque salon. Il recalcule les empreintes des modules et les deux inventaires graphiques admis pour chaque version. Ajoute **-HorsLigne** pour utiliser les dépendances Cargo disponibles localement. Le deuxième script embarque tes deux versions.
+Le premier script compile les sept binaires et le moteur de chaque salon, ainsi que la sonde matérielle PC de la 1.9.42. Il recalcule les empreintes des modules et les deux inventaires graphiques admis pour chaque version. Ajoute **-HorsLigne** pour utiliser les dépendances Cargo disponibles localement. Le deuxième script embarque tes trois versions.
 
-Les binaires de publication restent hors de Git. Pour vérifier les salons en utilisant les moteurs de publication déjà compilés, le premier script accepte **-MoteursOfficiels**. Il contrôle leurs empreintes dans **duo/target/06/vodka.exe** et **duo/target/07/vodka.exe**. Sans **-DuoLocal**, le compilateur du launcher attend aussi les sept binaires de chaque salon dans son dossier sous **duo/online**.
+Les binaires de publication restent hors de Git. Pour vérifier les salons en utilisant les moteurs de publication déjà compilés, le premier script accepte **-MoteursOfficiels**. Il contrôle leurs empreintes dans **duo/target/42/vodka.exe**, **duo/target/06/vodka.exe** et **duo/target/07/vodka.exe**. Sans **-DuoLocal**, le compilateur du launcher attend aussi les sept binaires de chaque salon dans son dossier sous **duo/online** et la sonde **launcher/ressources/HNH-Config.exe**.
+
+La 1.9.42 reprend les sources de **moteur** avec les modifications de **duo/Sources/42/Moteur**. Les dossiers **Interface** et **Modules** de la 42 contiennent les sources de la sonde, du gestionnaire de session, des personnages, du relais de positions et des activités. Le transport est commun dans **duo/Sources/Reseau**.
 
 ## Vérification hors jeu
 

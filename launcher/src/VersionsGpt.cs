@@ -34,13 +34,23 @@ namespace Hnh {
             var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
             stable.ToolTip="Ta progression et tes réglages habituels";
             var row=Ui.Rangee(stable);
+            if(MoteurTest.V1942.Available){
+                var pc=ChoixVersion("1.9.42   ·   PC",selection==MoteurTest.V1942,libre,()=>ChoisirMoteur(MoteurTest.V1942));
+                pc.ToolTip="Même moteur qu’Online. Progression solo indépendante du salon.";
+                AutomationProperties.SetAutomationId(pc,"solo-1942");
+                row.Children.Insert(0,pc);
+            }else if(Commun42.Offered){
+                var pc=ChoixVersion("Préparer 1.9.42  ·  "+Gpt.ProfileName,false,libre,()=>Agir(Preparer42));
+                pc.ToolTip="Reprendre les sauvegardes et les caches du profil habituel de cette console.";
+                row.Children.Insert(0,pc);
+            }
             if(ProfilRC3.Offered){
                 var rc3=ChoixVersion("Préparer "+C1931C.Build+" · "+Gpt.ProfileName,false,libre,()=>Agir(()=>PreparerRC3()));
                 rc3.ToolTip="Nouvelle partie avec progression et cache séparés sur "+Gpt.ProfileName+".";
                 row.Children.Add(rc3);
             }
             foreach(var test in MoteurTest.All) {
-                if(!test.Available && selection!=test)continue;
+                if(test==MoteurTest.V1942 || (!test.Available && selection!=test))continue;
                 var button=ChoixVersion(test.Build+(test.SupportsSends?"  ·  Avancé":test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
                 button.ToolTip="Progression indépendante, DLSS Qualité 1440p et génération désactivée";
                 if(test.SharedModes)button.ToolTip="DirectX 12 par défaut. Présentation Vulkan disponible avec rendu 3D DirectX 12.";
@@ -128,6 +138,11 @@ namespace Hnh {
                     actual=="failure"||actual=="incident"?"Incident de présentation. Relance le jeu en DirectX 12.":
                     "Les relevés ne permettent pas de confirmer la présentation.";
                 content.Children.Add(Ui.Note(report));
+                if(selection==MoteurTest.V1942){
+                    var pc=Val(meta,"HNH_GPT_1942_PLAN","");
+                    if(pc!="")content.Children.Add(Ui.Note("Moteur commun   ·   "+(pc=="auto"?"Adaptatif":pc=="latency"?"Latence":"Fixe")+
+                        "   ·   Fils demandés   "+Val(meta,"LARP_THIN_THREADS","—")+" pour la traduction, "+Val(meta,"LARP_IN_WORLD_PIPELINE_WORKERS","—")+" pour les pipelines en jeu."));
+                }
                 if(selection.SupportsSends){
                     if(selection==MoteurTest.V1930)content.Children.Add(Ui.Note("Traduction RC2   ·   "+C1930.Summary(Val(meta,"traduction1930",""),Val(meta,"traduction_vue1930",""))));
                     if(selection==MoteurTest.V1931B)content.Children.Add(Ui.Note("Profil RC2   ·   "+Val(meta,"architecture193102","inconnu")+"   ·   "+Val(meta,"architecture_vue193102","à vérifier")+"   ·   "+C1931B.Summary(Val(meta,"traduction193102",""),Val(meta,"traduction_vue193102",""))));

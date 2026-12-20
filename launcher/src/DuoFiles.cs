@@ -15,7 +15,7 @@ namespace Hnh {
   static void Plain(string p){
    if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Dossier ou fichier Online redirigé.");
   }
-  static string Hash(string file){
+  internal static string Hash(string file){
    using(var fs=File.OpenRead(file))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-","").ToLowerInvariant();
   }
   internal static Dictionary<string,string> Inventory(VersionDuo version){

@@ -40,7 +40,7 @@ namespace Hnh {
     }catch{Status("Clique sur le bouton pour choisir ton dossier.",alert);}
    };
    Add(T("HNH Duo",32,white,true),
-    T("Moteur HNH 1.9.31 RC3  •  Sélectionne ta copie du jeu.",16,muted),
+    T("Version "+version.Numero+"  •  Sélectionne ta copie du jeu.",16,muted),
     Row(Btn("Series S   ·   Rejoindre",()=>select("S"),serie=="S"?cyan:null),Btn("Series X   ·   Héberger",()=>select("X"),serie=="X"?cyan:null)),
     drop,T("1.0.2.1  •  Le choix de console est local. Tu pourras changer de rôle dans le salon.",13,muted));
    Add(Btn(NeedSetup()?"Accéder au salon sans configurer le jeu":"Retour au salon",()=>Home(tab)));

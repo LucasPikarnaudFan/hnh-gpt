@@ -30,7 +30,7 @@ namespace Hnh {
         internal static string Memory {get{return Path.Combine(Workspace,"memoire-1926.txt");}}
         internal static string Policy {get{return Path.Combine(Workspace,"envoi-1926.txt");}}
         internal static bool Suspended(MoteurTest m){
-            return m==MoteurTest.V1931C?C1931C.Retired:m==MoteurTest.V1931B?C1931B.Retired:m==MoteurTest.V1931?C1931.Retired:m==MoteurTest.V1930?C1930.Retired:m==MoteurTest.V1929?C1929.Retired:m==MoteurTest.V1927?C1927.Retired:m==MoteurTest.V1926?Retired:m==MoteurTest.V1925?C1925.Retired:C1923.Retired;
+            return m==MoteurTest.V1942?Commun42.Retired:m==MoteurTest.V1931C?C1931C.Retired:m==MoteurTest.V1931B?C1931B.Retired:m==MoteurTest.V1931?C1931.Retired:m==MoteurTest.V1930?C1930.Retired:m==MoteurTest.V1929?C1929.Retired:m==MoteurTest.V1927?C1927.Retired:m==MoteurTest.V1926?Retired:m==MoteurTest.V1925?C1925.Retired:C1923.Retired;
         }
         internal static int Selection(bool dual=false){return C1925.ReadChoice(dual?Path.Combine(C1927.Workspace,"envoi-1927.txt"):Policy,dual?C1927.Retired:Retired,dual?Ids27:Ids);}
         internal static void Save(string v,bool dual=false){C1925.StoreChoice(dual?Path.Combine(C1927.Workspace,"envoi-1927.txt"):Policy,dual?C1927.Retired:Retired,dual?Ids27:Ids,v);}

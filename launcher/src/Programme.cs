@@ -13,11 +13,13 @@ namespace Hnh {
             if(args.Length>0 && args[0]==CoopGpt.Flag) return CoopGpt.Session(args);
             if(args.Length>0 && args[0]==GptSession.Flag) return GptSession.Run(args);
             bool test = args.Length == 1 && args[0] == "--controle";
+            bool commun = args.Length == 1 && args[0] == "--controle-commun";
             try {
-                if(args.Length==1 && args[0]=="--controle-paquet"){Gpt.CheckEmbedded();return 0;}
+                if(args.Length==1 && args[0]=="--controle-paquet"){Gpt.CheckEmbedded();MoteurDuo.VerifierRessource(VersionDuo.Commune);MoteurDuo.VerifierRessource(VersionDuo.Precedente);MoteurDuo.VerifierRessource(VersionDuo.Compatible);return 0;}
                 if(!test && !GptUpdate.IsInstalled && args.Length==0)return GptUpdate.Setup();
                 Gpt.Init();
                 if (test) return Gpt.Check();
+                if (commun) return Commun42.VerifierInstallation();
                 if (args.Length==1 && args[0]=="--verifier-version") {
                     var status=GptUpdate.Check(Gpt.Root,false);
                     File.WriteAllText(Path.Combine(Gpt.Root,"version-verifiee.txt"),status);
@@ -52,7 +54,7 @@ namespace Hnh {
             }
             catch(Exception e) {
                 try { Journal.Erreur("Démarrage GPT",e); } catch { }
-                if (!test && !(args.Length==1 && args[0]=="--controle-paquet")) MessageBox.Show(e.Message, Appli.Nom, MessageBoxButton.OK, MessageBoxImage.Error);
+                if (!test && !commun && !(args.Length==1 && args[0]=="--controle-paquet")) MessageBox.Show(e.Message, Appli.Nom, MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
         }

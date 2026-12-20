@@ -4,25 +4,38 @@ using System.IO;
 using System.Text;
 using System.Linq;
 namespace Hnh {
- // Les deux moteurs utilisent le même nom interne de répertoire.
- // Les chemins parents et inventaires restent propres à chaque protocole.
+ // La version du salon identifie son répertoire et son inventaire.
+ // Deux versions de moteur peuvent partager le protocole d’invitation.
  internal sealed class VersionDuo {
-  internal static readonly VersionDuo Actuelle=new VersionDuo("07","1.9.40",@"\AHNH(?:9|10)\.[A-Za-z0-9._-]+\z");
-  internal static readonly VersionDuo Compatible=new VersionDuo("06","1.9.39.1",@"\AHNH[78]\.[A-Za-z0-9._-]+\z");
-  internal readonly string Revision,Numero,Code;
-  VersionDuo(string revision,string numero,string code){Revision=revision;Numero=numero;Code=code;}
+  internal static readonly VersionDuo Commune=new VersionDuo("42","1.9.42","07");
+  internal static readonly VersionDuo Actuelle=Commune;
+  internal static readonly VersionDuo Precedente=new VersionDuo("07","1.9.40","07");
+  internal static readonly VersionDuo Compatible=new VersionDuo("06","1.9.39.1","06");
+  internal readonly string Revision,Numero,Protocole,Code;
+  VersionDuo(string revision,string numero,string protocole){
+   Revision=revision;Numero=numero;Protocole=protocole;
+   Code=protocole=="07"?@"\AHNH(?:9|10)\.[A-Za-z0-9._-]+\z":@"\AHNH[78]\.[A-Za-z0-9._-]+\z";
+  }
+  // Keep the entire kit together. The engine requires a cache under its own
+  // sessions folder. Never resolve a launcher or cache path from a network peer.
   internal string Base{get{return Path.Combine(Gpt.Root,"Duo-"+Revision);}}
   internal string CoopBin{get{return Path.Combine(Base,DuoSetup.Mod);}}
   internal string Home{get{return Path.Combine(Base,"profils");}}
   internal string Prefix{get{return "duo-"+Revision;}}
   internal string Inventory{get{return "online-"+Revision+".sha256";}}
  }
- internal sealed class DuoSetup {
+ internal sealed partial class DuoSetup {
   internal const string Mod="Moteur-HNH", Bin="game_scarlett_master.exe";
   internal readonly string Home;
   internal DuoSetup(string home){Home=home;}
   internal string Root(string serie){
    if(File.Exists(Marker(Home,serie)))return Home;
+   // La 42 peut relire l’association du jeu. Les préférences PC et les sessions
+   // restent dans son propre répertoire, sans écriture sur les profils précédents.
+   if(String.Equals(Home,VersionDuo.Commune.Home,StringComparison.OrdinalIgnoreCase)){
+    if(Linked(VersionDuo.Precedente.Home,serie))return VersionDuo.Precedente.Home;
+    if(Linked(VersionDuo.Compatible.Home,serie))return VersionDuo.Compatible.Home;
+   }
    var previous=Path.Combine(Gpt.Root,"Duo-05","profils");
    if(Linked(previous,serie))return previous;
    return Linked(Gpt.Root,serie)?Gpt.Root:Home;

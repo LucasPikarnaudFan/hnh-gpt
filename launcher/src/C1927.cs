@@ -17,6 +17,7 @@ namespace Hnh {
         internal static bool Is(PaquetVodka p){return p!=null && MoteurTest.For(p)==MoteurTest.V1927;}
         internal static int Initial(MoteurTest engine){
             if(engine!=null && engine.Dual && Small)return 6;
+            if(engine==MoteurTest.V1942)return 0;
             return engine==MoteurTest.V1922 || (engine!=null&&engine.Choices)?1:0;
         }
         static void Require(bool ok,string reason){if(!ok)throw new IOException(reason);}

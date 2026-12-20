@@ -2,7 +2,7 @@
 
 [**Télécharger HNH GPT pour Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Versions et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases)
 
-Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. Le salon en ligne Duo et son moteur 1.9.31 RC3 dédié sont intégrés. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
+Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.10.8 intègre le moteur PC 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
 
 ## Première installation
 
@@ -16,14 +16,15 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Installez le launcher **1.10.7 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Installez le launcher **1.10.8 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
-| [1.9.40 · Essai](duo/online/Duo-C22-07/GUIDE.md) | Version sélectionnée à l’ouverture. Elle propose un point de rendez-vous, la confirmation des deux arrivées et le suivi d’une cible commune en jeu libre. |
+| [1.9.42 · PC](duo/PC42.md) | Version sélectionnée à l’ouverture. Elle ajoute les réglages PC, le contrat à deux, le duel et l’heure de l’hôte en jeu libre. |
+| [1.9.40 · Essai](duo/online/Duo-C22-07/GUIDE.md) | Pour retrouver un partenaire en 1.9.40. Elle propose un point de rendez-vous, la confirmation des deux arrivées et le suivi d’une cible commune en jeu libre. |
 | [1.9.39.1](duo/online/Duo-C22-06/GUIDE.md) | Pour jouer avec quelqu’un qui utilise encore la 1.9.39.1. Elle conserve les repères manuels et le tir à deux. |
 
-Les invitations de ces deux versions sont incompatibles. Le salon reconnaît les codes de l’autre version et indique quel bouton utiliser. Les anciens dossiers du launcher 1.10.5 sont conservés. Les deux salons disposent de moteurs, de caches et de sessions séparés.
+La 1.9.42 et la 1.9.40 utilisent le même format de code. Vérifiez la version affichée des deux côtés pour profiter des mêmes activités. Si votre partenaire a choisi 1.9.39.1, choisissez aussi cette version et recréez l’invitation. Les profils et caches de chaque version restent distincts.
 
 ### Tester la connexion à deux
 
@@ -41,7 +42,7 @@ Pour jouer, chaque PC doit avoir une installation HNH associée et sa propre cop
 
 1. Clique sur **Installer la coop**. Le launcher télécharge automatiquement les ZIP Windows de [LarpCity 1.2.4](https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.2.4) et de [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0), soit environ 143 Mo. Il vérifie les deux empreintes SHA-256 et installe uniquement les composants de la coop et leurs notices. L’installation se termine après vérification des 261 fichiers attendus. Tu peux annuler le téléchargement et l’extraction.
 2. **Coop locale** permet de jouer à 2, 3 ou 4 sur le même PC, avec une seule caméra et un périphérique par joueur. Ouvre le menu en jeu avec F8 ou en cliquant sur les deux sticks. Utilise **P2 → Create P2** pour ajouter le deuxième joueur.
-3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Le salon prépare un moteur RC3 dédié dans le dossier `Duo-07` ou `Duo-06` à partir du launcher, de la coop installée et des fichiers graphiques de la base HNH. Il vérifie les 179 fichiers avant de jouer. **Dossier du jeu** permet de choisir une autre copie locale pour Duo sans changer le dossier du profil solo. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
+3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Le salon prépare son propre moteur dans `Duo-42`, `Duo-07` ou `Duo-06` à partir du launcher, de la coop installée et des fichiers graphiques de la base HNH. Il vérifie les 179 fichiers avant de jouer. **Dossier du jeu** permet de choisir une autre copie locale pour Duo sans changer le dossier du profil solo. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
 
 Si la coop est déjà installée, le launcher la conserve avec ses sauvegardes. Si tu as déjà LarpCity 1.2.4 sur ton PC, tu peux aussi ouvrir **Coop locale → Utiliser une base LarpCity déjà installée**. Pour une installation depuis des ZIP locaux, place les archives intactes `larp-v1.2.4-windows-FULL.zip` et `4PlayersCoop-v1.1.0-Windows-x64.zip` dans le dossier `HNH-GPT-local` avant de cliquer sur **Installer la coop**.
 
@@ -49,15 +50,23 @@ Chaque version a passé le diagnostic avec deux salons sur un même ordinateur. 
 
 ### Régler la génération d’images en Duo
 
-Sur chaque PC, ouvre **F10 → Picture**. Choisis **Frame generator**, puis **Frame generation → 2x**. Laisse **Upscaler** actif et **Frame Warp** désactivé. Active **Reflex** pour DLSS-G. Repasse sur **Off** avant de changer de fournisseur. Chaque nouvelle session démarre avec la génération désactivée.
+Dans la 1.9.42, ouvre **Online · Duo → Réglages PC → Génération d’images**. Chaque joueur peut mémoriser son propre choix. La génération est désactivée par défaut. Choisis FSR ×2 ou l’un des multiplicateurs DLSS-G proposés par ton PC, jusqu’à ×4 selon le matériel et le pilote.
+
+Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant de changer de fournisseur. Choisis **Frame generator** puis **Frame generation**. Laisse la reconstruction active et **Frame Warp** désactivé. Active **Reflex** pour DLSS-G.
 
 La coop inclut les bibliothèques FSR. DLSS-G nécessite un matériel et un pilote compatibles ainsi qu’un kit Streamline 2.14.16 local reconnu dans **modules/streamline-2.14.16**. Ce kit reste sur le PC. Les effets sur les performances en jeu restent à mesurer.
 
-## Moteur solo 1.9.31 RC3
+## Jouer en solo
+
+### Profil PC 1.9.42
+
+Depuis l’accueil, clique sur **Préparer 1.9.42** pour la console active. Prévois plusieurs Go libres. Le launcher copie la progression, les données de stockage et les caches de shaders et de pipelines du profil habituel dans un nouveau dossier. Les sauvegardes des deux profils évoluent ensuite séparément. Si ta progression se trouve dans un autre profil avancé, garde ce profil pour la retrouver.
+
+### Profil 1.9.31 RC3
 
 Pour reprendre ta progression, reste sur **Habituel** ou sur ton profil avancé 1.9.26 ou 1.9.27 déjà préparé. **Préparer 1.9.31 RC3** crée un profil avancé séparé avec un cache et des sauvegardes vides. Les profils Series X et Series S utilisent des installations locales distinctes.
 
-Le nouveau profil démarre en mode **Fluidité**. La Series X demande une sortie 1440p en Vulkan hybride + et la Series S utilise le mode PC adaptatif en 1080p avec DirectX 12. Les réglages de présentation, de mémoire et d’envoi au GPU restent modifiables. Les performances de la RC3 en jeu restent à mesurer.
+Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 1440p en Vulkan hybride + et la Series S utilise le mode PC adaptatif en 1080p avec DirectX 12. Les réglages de présentation, de mémoire et d’envoi au GPU restent modifiables. Les performances de la RC3 en jeu restent à mesurer.
 
 ## Mises à jour
 

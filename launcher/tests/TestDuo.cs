@@ -15,6 +15,13 @@ namespace Hnh {
   static BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
   static object Val(Window w,string k){return w.GetType().GetField(k,flags).GetValue(w);}
   static void Run(Window w,string k,params object[] p){w.GetType().GetMethod(k,flags).Invoke(w,p);}
+  static void Measure(Window w,int width,int height){
+   var content=(FrameworkElement)w.Content;
+   content.Measure(new Size(width,height));
+   content.Arrange(new Rect(0,0,width,height));
+   content.UpdateLayout();
+   Assert(content.ActualWidth>0 && content.ActualHeight>0,"disposition du salon");
+  }
   static bool Active(Window w){return (bool)Val(w,"active");}
   static string Note(Window w){return ((TextBlock)Val(w,"notice")).Text??"";}
   static void Assert(bool b,string tag){if(!b)throw new IOException(tag);}
@@ -41,7 +48,7 @@ namespace Hnh {
   // Exécuté par Test-CoopAuto dans le dossier neuf créé pour le clic.
   internal static void Test(Assembly asm,string lab,string bin){
    Application.Current.ShutdownMode=ShutdownMode.OnExplicitShutdown;
-   foreach(string rev in new[]{"07","06"}) TestVersion(asm,lab,bin,rev);
+   foreach(string rev in new[]{"42","07","06"}) TestVersion(asm,lab,bin,rev);
   }
   static void Choose(Window w,string num){
    var header=(Grid)((Border)Val(w,"choice")).Child;
@@ -61,7 +68,8 @@ namespace Hnh {
    Func<Window> open=()=>(Window)view.GetMethod("FenetreDuo",stat).Invoke(null,null);
    var host=open();
    var other=open();
-   Assert(host.Title.Contains("1.9.40")&&other.Title.Contains("1.9.40"),"version par défaut");
+   Assert(host.Title.Contains("1.9.42")&&other.Title.Contains("1.9.42"),"version par défaut");
+   if(rev=="07"){Choose(host,"1.9.40");Choose(other,"1.9.40");}
    if(rev=="06"){Choose(host,"1.9.39.1");Choose(other,"1.9.39.1");}
    Assert((string)Val(host,"dir")==dir&&(string)Val(other,"dir")==dir,"mauvais dossier de version");
    Console.WriteLine("Contrôle Duo "+rev);
@@ -82,7 +90,7 @@ namespace Hnh {
     Run(host,"SelectDirectory",title);
     Assert(Note(host).Contains("mémorisé"),"association X");
     string folder=Directory.CreateDirectory(Path.Combine(lab,"outil","hnh-vodka","VODKA","shader-replace")).FullName;
-    if(rev=="07")using(var reader=new StreamReader(asm.GetManifestResourceStream("duo-07.sha256"))){
+    if(rev=="42")using(var reader=new StreamReader(asm.GetManifestResourceStream("duo-07.sha256"))){
      string row;
      while((row=reader.ReadLine())!=null){
       string name=row.Substring(66);
@@ -118,21 +126,38 @@ namespace Hnh {
     Run(other,"Home",1);
     Console.WriteLine("OK dossier invalide, choix X/S, vérification WPF des 179 fichiers sur chaque console.");
     Run(host,"Home",0);
+    if(rev=="42"){
+        ((StackPanel)Val(host,"body")).BeginAnimation(UIElement.OpacityProperty,null);
+        Measure(host,653,696);
+        Run(host,"PcPage");
+        ((StackPanel)Val(host,"body")).BeginAnimation(UIElement.OpacityProperty,null);
+        Measure(host,653,1190);
+        Run(host,"Home",0);Run(host,"ResultPage");Run(host,"Home",0);
+        var setup=Val(host,"setup");
+        var write=setup.GetType().GetMethod("WritePc",flags);
+        var read=setup.GetType().GetMethod("Selection",flags);
+        write.Invoke(setup,new object[]{"S","S-111111-0-0-0-0-60","latency"});
+        Assert(((string[])read.Invoke(setup,new object[]{"S"}))[1]=="latency" && ((string[])read.Invoke(setup,new object[]{"X"}))[1]=="auto","profils croisés");
+    }else{
+        host.Close();other.Close();Console.WriteLine("OK compatibilité "+rev);return;
+    }
     Run(host,"Help");
     Click(host,"Retour au salon");
     Assert(Find(host,"Créer l’invitation Internet").IsEnabled&&Find(other,"Coller l’invitation").IsEnabled,"navigation");
     var field=((StackPanel)Val(other,"body")).Children.OfType<PasswordBox>().Single();
-    field.Password=rev=="07"?"HNH7.abcdefghi":"HNH9.abcdefghi";
+    field.Password=rev!="06"?"HNH7.abcdefghi":"HNH9.abcdefghi";
     Click(other,"Vérifier le code saisi");
-    Assert(!Active(other)&&Note(other).Contains(rev=="07"?"1.9.39.1":"1.9.40"),"mauvaise invitation");
-    Run(other,"Start","apercu","",null,rev=="07"?"HNH9.invalid":"HNH7.invalid");
+    Assert(!Active(other)&&Note(other).Contains(rev!="06"?"1.9.39.1":"1.9.40"),"mauvaise invitation");
+    Run(other,"Start","apercu","",null,rev!="06"?"HNH9.invalid":"HNH7.invalid");
     Until(()=>!Active(other),"refus");
     Assert(!(bool)Val(other,"ok")&&Val(other,"preview")==null,"invalide");
     Run(host,"Start","hote","diagnostic","127.0.0.1",null);
     Until(()=>Val(host,"invitation")!=null,"invitation");
     Assert(Find(host,"Copier l’invitation").IsEnabled,"copier");
+    Assert(Find(host,"Copier pour la 1.9.40").IsEnabled&&((string)Val(host,"legacyInvitation")).Length>((string)Val(host,"invitation")).Length,"court et ancien");
+    Assert((long)Val(host,"expires")>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),"échéance");
     Assert(!((Border)Val(host,"choice")).IsEnabled,"sélecteur actif pendant une connexion");
-    Assert(((string)Val(host,"invitation")).StartsWith(rev=="07"?"HNH9.":"HNH7."),"protocole");
+    Assert(((string)Val(host,"invitation")).StartsWith(rev!="06"?"HNH9.":"HNH7."),"protocole");
     Run(other,"Home",1);
     field=((StackPanel)Val(other,"body")).Children.OfType<PasswordBox>().Single();
     field.Password=(string)Val(host,"invitation");
@@ -153,6 +178,27 @@ namespace Hnh {
     Click(host,"Annuler");Until(()=>!Active(host),"annulation");
     Assert(!(bool)Val(host,"ok"),"annulation confirmée");
     Console.WriteLine("OK échange bidirectionnel, fin, annulation et libération. Aucun lancement du jeu.");
+    var demo=open();
+    try{
+       foreach(var pair in new[]{new {k="role",v="hote"},new {k="modeName",v="partie"}})
+           demo.GetType().GetField(pair.k,flags).SetValue(demo,pair.v);
+       demo.GetType().GetField("active",flags).SetValue(demo,true);
+       Run(demo,"Event","{\"event\":\"invitation\",\"code\":\"HNH9.synthetic\"}");
+       Run(demo,"Event","{\"event\":\"confirmation\",\"text\":\"Numéro 000000\"}");
+       Assert(Find(demo,"Numéros identiques · Lancer à deux").IsEnabled,"bouton de démarrage");
+       ((StackPanel)Val(demo,"body")).BeginAnimation(UIElement.OpacityProperty,null);
+       Measure(demo,653,696);
+       Run(demo,"Event","{\"event\":\"lancement\"}");
+       Assert((bool)Val(demo,"opening") && !(bool)Val(demo,"inGame"),"attente Windows");
+       Run(demo,"Event","{\"event\":\"jeu\"}");
+       Assert(!(bool)Val(demo,"opening") && (bool)Val(demo,"inGame"),"signal de démarrage");
+       Run(demo,"Event","{\"event\":\"presence\",\"text\":\"Partenaire à proximité\"}");
+       Assert(((TextBlock)Val(demo,"presence")).Text=="Partenaire à proximité","présence en jeu");
+       Measure(demo,653,696);
+       Run(demo,"End",1);
+       Assert(!Active(demo),"retour après refus");
+       Console.WriteLine("OK transitions WPF simulées, lancement à deux et retour d’erreur.");
+    }finally{demo.GetType().GetField("active",flags).SetValue(demo,false);demo.Close();}
     var moteur=asm.GetType("Hnh.MoteurDuo",true);
     string mod=Path.Combine(engine,"runtime","shvi","coop.ini");
     byte[] original=File.ReadAllBytes(mod);File.AppendAllText(mod,"test");

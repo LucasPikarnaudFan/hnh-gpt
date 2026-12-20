@@ -1,6 +1,10 @@
-# HNH Duo C22-06 et C22-07 • sources, licences et modifications
+# HNH Duo 1.9.42, C22-06 et C22-07 • sources, licences et modifications
 
-Version de travail du 19 décembre 2026. Contributions HNH sous GPL-3.0-or-later. Distribution sans garantie. Les textes, auteurs et licences indiqués dans les sources et notices de chaque composant restent applicables. Aucune licence n'est accordée sur le jeu ou les marques associées.
+Version de travail du 20 décembre 2026. Contributions HNH sous GPL-3.0-or-later. Distribution sans garantie. Les textes, auteurs et licences indiqués dans les sources et notices de chaque composant restent applicables. Aucune licence n'est accordée sur le jeu ou les marques associées.
+
+## Ajouts de la 1.9.42
+
+Le moteur commun, la sonde PC, les réglages, les activités, la gestion des sessions et le relais de positions sont fournis avec leurs sources. Les adaptations liées à 4PlayersCoop 1.1.0 conservent leurs mentions et licences. Voir [les notices de la 1.9.42](Sources/42/Modules/Licences), [les crédits du module](Sources/42/Modules/work/C22-10/mouvement/acteurs/licences), [le transport](Sources/Reseau) et [la procédure de compilation](README.md).
 
 ## Interface et réseau
 
@@ -19,6 +23,10 @@ La DLL C22Duo.compat.dll est un composant HNH modifié dérivé de 4PlayersCoop 
 HNH reprend les définitions de coopération utiles dans story_compat.cpp et branche duo_compat_host.inl sur un seul partenaire. La caméra, le clavier et la simulation restent locaux. Les outils de génération d'origine sont fournis pour la traçabilité. compat.sha256 décrit l'ancien module C22-02 et la provenance des entrées du générateur. Son empreinte de DLL et celle de sa table d'origine sont **obsolètes pour C22-05**.
 
 Depuis C22-03, HNH remplace entièrement trainer_data.inc par une source HNH contenant neuf déclarations neutres pour les menus inutilisés. Aucun contenu de la table d'origine n'a été repris. Le mod utilise la fonction spawn.clone, qui détermine le modèle à partir du joueur présent. La variante C22-05 ajoute le trajet à deux, le défi Aller-retour et les indicateurs de combat. La vérification hors jeu ne garantit pas la réussite de la création du personnage en partie.
+
+## Reconstruction des modules 1.9.42
+
+Exécuter le script Compiler-Duo.ps1 avec le paramètre -Revision 42 depuis une copie de travail. Le script utilise Sources/42/Modules/work/C22-10/mouvement/Verifier.ps1, Sources/42/Modules/relais42/compiler.ps1 et les recettes de Sources/42/Interface. Les empreintes officielles sont dans launcher/ressources/online-42.sha256 et versions.json.
 
 ## Reconstruction des modules C22-06 et C22-07
 

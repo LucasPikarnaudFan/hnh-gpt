@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Reconstruction dans une copie de travail. Ne modifie pas les empreintes officielles.
-param([switch]$HorsLigne,[switch]$MoteursOfficiels,[ValidateSet('06','07')][string[]]$Revision=@('07','06'))
+param([switch]$HorsLigne,[switch]$MoteursOfficiels,[ValidateSet('06','07','42')][string[]]$Revision=@('42','07','06'))
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path "$PSScriptRoot\..").Path
 $spec=Get-Content -Raw -LiteralPath "$base\versions.json" | ConvertFrom-Json
@@ -11,10 +11,11 @@ function Build-HnhDuo([string]$rev){
     $dst=Join-Path $PSScriptRoot "sortie\$rev"
     if(Test-Path $dst){throw 'Utilise une nouvelle copie de travail pour reconstruire Duo.'}
     $null=New-Item -ItemType Directory -Path $dst
-    # La révision 07 remplace uniquement les fichiers modifiés dans une copie de la 06.
+    # La 07 complète la 06. La 42 fournit ses propres modules et partage le transport.
     foreach($folder in 'Modules','Interface','Moteur','Reseau'){
         $null=New-Item -ItemType Directory -Force -Path "$dst\Sources\$folder"
-        foreach($path in "$root\$folder","$root\$rev\$folder"){
+        $sources=if($rev -eq '42' -and $folder -ne 'Reseau'){@("$root\42\$folder")}else{@("$root\$folder","$root\$rev\$folder")}
+        foreach($path in $sources){
             if(Test-Path -LiteralPath $path){
                 Get-ChildItem -LiteralPath $path -Force | ForEach-Object {
                     Copy-Item -LiteralPath $_.FullName -Destination "$dst\Sources\$folder" -Force -Recurse
@@ -25,9 +26,20 @@ function Build-HnhDuo([string]$rev){
     $root="$dst\Sources"
     $hostDir="$dst\Duo-C22-$rev"
     Copy-Item -LiteralPath "$PSScriptRoot\online\Duo-C22-$rev" -Destination $hostDir -Recurse
-    $tools="$root\Modules\work\C22-duo"
-    & "$root\Modules\Recompiler.ps1"
-    & "$tools\acteurs\Recompiler-C22-05.ps1"
+    if($rev -eq '42'){
+        $tools="$root\Modules\work"
+        $movement="$tools\C22-10\mouvement"
+        $world="$tools\src\monde"
+        Copy-Item -LiteralPath "$hostDir\monde\garde.cjs" -Destination $world
+        & "$movement\Verifier.ps1"
+        & "$world\Verifier.ps1" -CompilationSeule
+        & "$root\Modules\relais42\compiler.ps1"
+        & "$root\Interface\compiler-materiel.ps1" -Sortie "$dst\Outils"
+    }else{
+        $tools="$root\Modules\work\C22-duo"
+        & "$root\Modules\Recompiler.ps1"
+        & "$tools\acteurs\Recompiler-C22-05.ps1"
+    }
     & "$root\Interface\compiler-session.ps1"
     $previousFlags=$env:RUSTFLAGS
     $previousTarget=$env:CARGO_TARGET_DIR
@@ -51,6 +63,17 @@ function Build-HnhDuo([string]$rev){
     }
     foreach($file in 'sections/sections.exe','poses/relais.exe','monde/garde.exe','acteurs/duo_section_test.exe'){
         $embedded[$file]=Join-Path $tools $file
+    }
+    if($rev -eq '42'){
+        $embedded['acteurs/C22Duo.compat.dll']="$movement\build\C22Duo.compat.dll"
+        $embedded['sections/sections.exe']="$movement\build\sections.exe"
+        $embedded['acteurs/duo_section_test.exe']="$movement\build\duo_section_test.exe"
+        $embedded['monde/garde.exe']="$world\garde.exe"
+        $embedded['poses/relais.exe']="$root\Modules\relais42\relais.exe"
+        $scan=(Get-FileHash "$dst\Outils\HNH-Config.exe").Hash.ToLowerInvariant()
+        $module="$hostDir\hote-local.cjs"
+        $text=[IO.File]::ReadAllText($module) -replace "const scanSignature='[0-9a-f]{64}';","const scanSignature='$scan';"
+        [IO.File]::WriteAllText($module,$text)
     }
     foreach($file in $embedded.Keys){
         $path=Join-Path $hostDir $file

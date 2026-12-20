@@ -1041,6 +1041,33 @@ def partition191(rows):
     return dict(segments=list(partitions.values()),monde_par_mode=groupes,
                 reportees=sum(z['reportees'] for z in rows),
                 mixte=any(z['extra'] or z['fg_demande'] for z in rows))
+def dense1942(rows,t0):
+    # Sélectionner la charge sur le compteur entier, avant arrondi à l'écran.
+    # Les fins de session non publiées restent hors de la mesure.
+    stats={}
+    for name,threshold in (('dense',8000),('tres_dense',9000)):
+        keep=[x for x in rows if x['depart_us']>=t0+30_000_000 and x['draws_complet']>=threshold]
+        if not keep:
+            continue
+        m=metrics191([dt for x in keep for dt in x['dt']])
+        m['blocs']=len(keep)
+        m['omissions']=sum(x['dropped'] for x in keep)
+        m['extra']=sum(x['extra'] for x in keep)
+        m['retard_ms_par_image']=max(0,m['secondes']*1000/m['images']-1000/60)
+        m['conformes']=sum(60*dt<=1_000_000 for x in keep for dt in x['dt'])
+        stats[name]=m
+    suspect=any(z['extra'] or z['fg_demande'] or z['dropped'] or z['groupe']!='sans' for z in rows)
+    stats['mixte_ou_omissions']=suspect
+    return stats
+
+def resume1942(s):
+    dense=s.get('dense')
+    if not dense:return 'Forte charge · aucun bloc stabilisé à 8 000 dessins par image.'
+    low=(' · 1 %% bas %.1f'%(dense['bas1'])) if dense['images']>=100 else ''
+    note='Hors comparaison (génération, transition ou omission).' if s['mixte_ou_omissions'] else 'Aucune image supplémentaire détectée.'
+    return (('Forte charge · %.2f FPS réels%s · %.1f s sur %.1f s au-dessus de 16,67 ms'%
+         (dense['fps'],low,dense['sous60_s'],dense['secondes'])).replace('.',',')+' · '+note)
+
 def finale191(folder):
     with (folder/'play.log').open(encoding='utf-8-sig',errors='replace') as f:
         rows=blocks191(f)
@@ -1058,6 +1085,8 @@ def finale191(folder):
             result[title]=dict(metrics191([q for x in group for q in x['dt']]),generes=sum(x['extra'] for x in group),omissions=sum(x['dropped'] for x in group))
     if rows[-1]['segment']>1:
         result.update(partition191(rows))
+    if lire_ini(folder/'session.ini').get('HNH_GPT_1942_MODE')=='solo':
+        result['charge1942']=dense1942(rows,t0)
     with (folder/'images191.csv').open('w',encoding='utf-8',newline='') as f:
         w=csv.writer(f,delimiter=';');w.writerow(('i','debut_us','duree_us','bloc','phase'))
         for j,x in enumerate(rows):
@@ -1096,6 +1125,8 @@ def finale191(folder):
 def record191(folder):
     try:
         phrase=finale191(folder)
+        if lire_ini(folder/'session.ini').get('HNH_GPT_1942_MODE')=='solo':
+            phrase+='\n'+resume1942(json.loads((folder/'stats191.json').read_text('utf-8'))['charge1942'])
     except (OSError,ValueError,TypeError,ArithmeticError) as err:
         phrase="Mesure à contrôler. "+str(err)
     (folder/'resultat191.txt').write_text(phrase,'utf8')

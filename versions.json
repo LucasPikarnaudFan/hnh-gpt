@@ -1,9 +1,15 @@
 {
-  "launcher": "1.10.7",
+  "launcher": "1.10.8",
   "moteur": "1.9.31 RC3",
   "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3",
   "sha256": "1EA7A79B9907FB18CA60BC0D6195FB65735ED6009E2A8D94B695844391A2DA62",
   "duos": [
+    {
+      "revision": "42",
+      "version": "1.9.42",
+      "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3-commun-1942-pc36",
+      "sha256": "7EEA8862D19B354E8380B59762E2694EBC5A63F1873E6BD42AC8A29BD3FC7754"
+    },
     {
       "revision": "07",
       "version": "1.9.40",
@@ -16,5 +22,7 @@
       "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3-duo-c22-05",
       "sha256": "63EA18F17B2B17C43DD87403260111F830809007BB9A1783BA3264002EB3A3BD"
     }
-  ]
+  ],
+  "soloCommun": "1.9.42",
+  "sonde": "72433A6B2DCF80448D0BFC53DFD3621977B9DBD8C8AB8E7F3BF50DF5C1D74E57"
 }

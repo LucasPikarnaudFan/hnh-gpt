@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
@@ -30,13 +31,15 @@ namespace Hnh {
    catch(Exception e){if(version==null)throw;Status(e.Message,alert);return;}
    dir=path;version=next;setup=new DuoSetup(next.Home);
    Title="HNH Duo  ·  "+next.Numero+"  ·  Series X + S";
-   invitation=guestCode=preview=null;previewInternet=false;
+   ForgetInvitations();
    choice.Child=Row(
-    Btn("1.9.40   ·   Essai",()=>SelectVersion(VersionDuo.Actuelle),next==VersionDuo.Actuelle?cyan:null),
+    Btn("1.9.42   ·   PC",()=>SelectVersion(VersionDuo.Commune),next==VersionDuo.Commune?cyan:null),
+    Btn("1.9.40",()=>SelectVersion(VersionDuo.Precedente),next==VersionDuo.Precedente?cyan:null),
     Btn("1.9.39.1",()=>SelectVersion(VersionDuo.Compatible),next==VersionDuo.Compatible?cyan:null));
    if(NeedSetup())SetupPage();else Home(tab);
   }
   readonly StackPanel body=new StackPanel();
+  readonly Border noticeSlot=new Border();
   readonly TextBlock notice=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=14,LineHeight=21};
   readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=8192,RecursionLimit=6};
   static readonly SolidColorBrush pink=B("#FF89B9"),cyan=B("#58E9E1"),white=B("#F6F5FF"),muted=B("#C3C7DA"),card=B("#202237"),alert=B("#FFD190");
@@ -51,7 +54,7 @@ namespace Hnh {
   static SolidColorBrush B(string s){var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(s));b.Freeze();return b;}
   static TextBlock T(string s,double size,Brush ink,bool bold=false){return new TextBlock{Text=s,FontSize=size,Foreground=ink,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};}
   Button Btn(string name,Action f,Brush color=null){
-   var b=new Button{Content=name,FontSize=15,FontWeight=FontWeights.SemiBold,Background=color??card,Foreground=color==null?white:B("#111324"),Template=style,
+   var b=new Button{Content=name,FontSize=15,FontWeight=FontWeights.SemiBold,Background=color==pink?Sunset():color??card,Foreground=color==null?white:B("#111324"),Template=style,
     MinHeight=46,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,4,0,5),Cursor=System.Windows.Input.Cursors.Hand};
    b.Click+=(s,e)=>{try{f();}catch{Status("Impossible de terminer cette étape. Reviens à l’accueil du Duo pour réessayer.",alert);}};
    return b;
@@ -62,27 +65,46 @@ namespace Hnh {
    return g;
   }
   void Add(params UIElement[] all){foreach(var item in all)body.Children.Add(item);}
-  void Status(string text,Brush color=null){notice.Text=text??"";notice.Foreground=color??cyan;notice.Visibility=String.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;}
+  void Status(string text,Brush color=null){
+   notice.FontSize=14;notice.LineHeight=21;notice.TextAlignment=TextAlignment.Left;
+   notice.Text=text??"";notice.Foreground=color??cyan;
+   notice.Visibility=String.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;
+   if(notice.IsLoaded&&notice.Visibility==Visibility.Visible&&(color==alert||preparing&&!active))
+    Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+     if(!closed&&notice.Text==text)notice.BringIntoView();
+    }));
+  }
   void Reset(){
+   StopCountdown();
    body.Children.Clear();Status(null);
+   if(noticeSlot.Child==null)noticeSlot.Child=notice;
+   var scroll=Content as ScrollViewer;if(scroll!=null)scroll.ScrollToTop();
    if(SystemParameters.ClientAreaAnimation)body.BeginAnimation(OpacityProperty,new DoubleAnimation(.55,1,TimeSpan.FromMilliseconds(150)));
   }
   internal DuoWindow(bool small){
    serie=small?"S":"X";
-   Width=Math.Min(670,SystemParameters.WorkArea.Width);Height=Math.Min(738,SystemParameters.WorkArea.Height);
+   Width=Math.Min(704,SystemParameters.WorkArea.Width);Height=Math.Min(894,SystemParameters.WorkArea.Height);
    MinWidth=Math.Min(515,Width);MinHeight=Math.Min(420,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;UseLayoutRounding=true;
    FontFamily=new FontFamily("Segoe UI");Background=new LinearGradientBrush(B("#101424").Color,B("#22162D").Color,45);
-   var panel=new StackPanel{Margin=new Thickness(30,26,30,22)};
-   var badge=T("ONLINE    /    Choisissez la même version sur les deux PC",14,cyan,true);
+   var panel=new StackPanel{Margin=new Thickness(26,18,26,18)};
+   var badge=Skyline42();
    var bar=new Border{Height=3,Background=new LinearGradientBrush(pink.Color,cyan.Color,0),Margin=new Thickness(0,2,0,16)};
    panel.Children.Add(badge);panel.Children.Add(choice);panel.Children.Add(bar);
-   panel.Children.Add(body);notice.Margin=new Thickness(0,9,0,8);panel.Children.Add(notice);
+   panel.Children.Add(body);notice.Margin=new Thickness(0,9,0,8);noticeSlot.Child=notice;panel.Children.Add(noticeSlot);
    panel.Children.Add(new Border{Height=1,Background=B("#46425C"),Margin=new Thickness(0,14,0,12)});
-   panel.Children.Add(T("Coop expérimentale. Le scénario, les ennemis et les sauvegardes restent locaux. En cas de coupure pendant un tir partagé, vérifiez les PV sur les deux PC.",13,muted));
+   panel.Children.Add(T("Version expérimentale. Les contrats et duels Duo nécessitent deux clients 1.9.42. Le scénario, la circulation et les sauvegardes du jeu restent propres à chaque PC.",13,muted));
    Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-   Closed+=(s,e)=>closed=true;
-   Closing+=(s,e)=>{if(active){e.Cancel=true;if(inGame){Status("Ferme la partie normalement avant de fermer le salon.",alert);}else{closeAfter=true;Cancel();}}};
-   tab=0;SelectVersion(VersionDuo.Actuelle);
+   Closed+=(s,e)=>{closed=true;ForgetInvitations();};
+   Closing+=(s,e)=>{
+    if(!active&&!preparing)return;
+    e.Cancel=true;
+    if(opening){Status("Windows démarre la partie. Garde le salon ouvert pendant cette étape.",alert);return;}
+    if(inGame){Status("Quitte la partie normalement avant de fermer le salon.",alert);return;}
+    closeAfter=true;
+    if(preparing&&!active)Status("Fermeture à la fin de la vérification. Le jeu restera fermé.");
+    else Cancel();
+   };
+   tab=small?1:0;SelectVersion(VersionDuo.Actuelle);
   }
   sealed class Route{
    internal string ip,name;internal int order;
@@ -112,8 +134,8 @@ namespace Hnh {
   const string Privacy="Internet utilise les relais de test iroh (n0). Le service voit ton adresse IP et le trafic chiffré. Une liaison directe peut révéler ton IP à ton ami.";
 
   void Home(int n){
-   if(active)return;
-   tab=n;invitation=guestCode=preview=null;Reset();
+   if(active||preparing)return;
+   tab=n;ForgetInvitations();Reset();
    var heading=new DockPanel{LastChildFill=true};
    var toggle=Btn("Series "+serie+"   ⇄",ToggleSerie);
    toggle.ToolTip="Changer de console sur ce PC uniquement";
@@ -121,6 +143,14 @@ namespace Hnh {
    DockPanel.SetDock(toggle,Dock.Right);heading.Children.Add(toggle);heading.Children.Add(T("Jouer à deux",30,white,true));
    Add(heading,
     Row(Btn("Héberger",()=>Home(0),n==0?cyan:null),Btn("Rejoindre",()=>Home(1),n==1?cyan:null),Btn("Tester seul",()=>Home(2),n==2?cyan:null)));
+   if(version==VersionDuo.Commune){
+    Add(Row(Btn("Réglages PC",PcPage),Btn("Résultats",ResultPage)),T(PcInfo(),14,white,true));
+    if(n!=2){
+     var nick=DuoNom42.LirePseudo(serie,setup.Home);
+     Add(T(nick.Length==0?"Aucun pseudo partagé. Choisis ton nom dans Réglages PC.":
+       "Pseudo partagé en partie avec ton partenaire compatible   ·   "+nick,14,muted));
+    }
+   }
    if(n==0){
     Add(Row(Btn("Internet",()=>SwitchTransport(true),byInternet?pink:null),Btn("Réseau local ou VPN",()=>SwitchTransport(false),byInternet?null:pink)));
     var routes=byInternet?new List<Route>():Routes();var list=new ComboBox{ItemsSource=routes,FontSize=14,Padding=new Thickness(9,6,9,6),Margin=new Thickness(2,8,2,3)};
@@ -132,8 +162,8 @@ namespace Hnh {
       if(r==null){Status("Aucun réseau privé disponible. Connecte ton PC au réseau de ton ami, puis clique sur Héberger.",alert);return;}
       selected=r.ip;Start("hote",mode,r.ip,null);
     };
-    Add(T(byInternet?"Deux réseaux différents":"Même réseau privé",20,white,true),
-        T("Copie l’invitation et envoie-la en privé. Comparez les six chiffres avant de lancer une partie.",15,muted),
+    Add(T(byInternet?"Inviter un ami sur Internet":"Inviter sur le même réseau privé",20,white,true),
+        T("Crée l’invitation et envoie-la en privé. Dès que ton ami rejoint, comparez les six chiffres. Tu pourras alors lancer la partie sur les deux PC.",15,muted),
         Btn(byInternet?"Créer l’invitation Internet":"Créer l’invitation locale",()=>host("partie"),pink),
         Btn("Tester la connexion à deux sans le jeu",()=>host("diagnostic")));
     if(byInternet)Add(T(Privacy,13,muted));
@@ -146,32 +176,52 @@ namespace Hnh {
     System.Windows.Automation.AutomationProperties.SetName(input,"Invitation privée");
     Action read=()=>{
      string code=input.Password.Trim();
-     if(code.Length<10||code.Length>1800||!System.Text.RegularExpressions.Regex.IsMatch(code,version.Code)){
-      var other=version==VersionDuo.Actuelle?VersionDuo.Compatible:VersionDuo.Actuelle;
-      Status(System.Text.RegularExpressions.Regex.IsMatch(code,other.Code)?
-       "Ce code correspond à la "+other.Numero+". Sélectionne cette version en haut, puis recolle le code.":
+     if(!ValidInvitation(code)){
+      var other=version.Protocole=="07"?VersionDuo.Compatible:VersionDuo.Commune;
+      string versions=other==VersionDuo.Compatible?"la 1.9.39.1":"la 1.9.42 ou la 1.9.40";
+      Status(code.Length==6&&Regex.IsMatch(code,@"\A[0-9]{6}\z")?
+       "Ces six chiffres servent à vérifier la connexion. Demande à ton ami de cliquer sur « Copier l’invitation ».":
+       code.Length>=10&&code.Length<=1800&&Regex.IsMatch(code,other.Code)?
+       "Ce code correspond à "+versions+". Choisis la version de ton ami en haut puis recolle le code.":
+       version==VersionDuo.Precedente&&Regex.IsMatch(code,@"\AHNH(?:9|10)\.c\.")?
+       "Demande à ton ami de cliquer sur « Copier pour la 1.9.40 » ou choisissez tous les deux la 1.9.42.":
        "Utilisez tous les deux Duo "+version.Numero+" et copiez le code entier.",alert);
       return;
      }
      input.Clear();Start("apercu","",null,code);
     };
-    Add(T("Tu as reçu une invitation ?",21,white,true),T("Colle le code de ton ami. Tu verras le type de session avant de te connecter.",15,muted),input,
-     Btn("Coller l’invitation",()=>{try{var s=Clipboard.GetText().Trim();input.Password=s.Length<=1800?s:"";read();}catch{Status("Presse-papiers occupé. Colle le code avec Ctrl + V dans le champ.",alert);}},pink),
+    Add(T("Rejoindre un ami",21,white,true),T("Copie le code complet reçu en privé. Vérifie le salon avant de rejoindre. L’hôte lancera le jeu après confirmation du numéro.",15,muted),input,
+     Btn("Coller l’invitation",()=>{
+      string s;
+      try{s=Clipboard.GetText().Trim();}catch{Status("Presse-papiers occupé. Colle le code avec Ctrl + V dans le champ.",alert);return;}
+      if(s.Length<1||s.Length>1800){Status("Copie uniquement le code d’invitation reçu de ton ami.",alert);return;}
+      input.Password=s;read();
+     },pink),
      Btn("Vérifier le code saisi",read));
     input.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;read();}};
    }else{
-    Add(T("Contrôler ce PC",21,white,true),T("Vérifie les fichiers sans lancer le jeu, ou lance un essai à pied avec un partenaire simulé. Ta partie solo reste séparée.",15,muted),
+    Add(T("Contrôler ce PC",21,white,true),T("Vérifie les fichiers sans lancer le jeu, ou lance un essai à pied avec un partenaire simulé. La progression Duo reste séparée de ta partie solo.",15,muted),
      Btn("Vérifier les fichiers",()=>Start("controle","",null,null),cyan),Btn("Lancer le jeu avec un partenaire simulé",()=>Start("temoin","temoin",null,null)));
    }
-   Add(T("F10  ·  Picture  ·  Génération d’images réglable sur chaque PC",14,cyan));
+   Add(T("F10  ·  Picture  ·  Génération selon le mode et le pilote sur chaque PC",14,cyan));
    Add(Row(Btn("Dossier du jeu",()=>SetupPage()),Btn("Commandes du Duo",Help)));
    string why=Check(!NeedSetup(),serie);
    if(!String.IsNullOrEmpty(why))Status(why,alert);
   }
+  void AidePartage42(){
+   Add(T("COMMANDES EN JEU   /   1.9.42",14,cyan,true),
+       KeyHint42("Inser","Confirmer le jeu libre","À deux, hors mission. Active les dégâts partagés et l’heure de l’hôte. Appuie à nouveau pour annuler.",cyan),
+       KeyHint42("F2","Contrat de récupération   ·   100 pts chacun","L’hôte choisit le lieu. Confirmez avec PgUp, fouillez ensemble puis éloignez-vous de 80 m. PgDn annule.",alert),
+       KeyHint42("F3","Duel de précision   ·   4 PV","Après Inser, l’hôte propose et l’invité accepte sous 15 s. Restez à pied entre 3 et 40 m. F3 arrête la manche.",pink),
+       KeyHint42("PgUp","Défi aller-retour   ·   80 m","L’hôte propose, l’invité confirme les étapes. PgDn annule. Fin sélectionne une voiture.",cyan),
+       T("Les points et les PV du duel sont propres au Duo. Les contrats suivent l’hôte. Chaque PC garde ses sauvegardes du jeu. F10 ouvre les réglages.",13,muted));
+  }
   void Help(){
    Reset();
    Add(T("Commandes du Duo",28,white,true),
-       T("F10    /    GÉNÉRATION D’IMAGES",14,cyan,true),
+       T("SE RETROUVER",14,cyan,true),T(Meeting,15,white));
+   if(version==VersionDuo.Commune)AidePartage42();
+   Add(T("F10    /    GÉNÉRATION D’IMAGES",14,cyan,true),
        T("Dans Picture, choisis Frame generator puis Frame generation. Commence en ×2. Laisse la reconstruction active et Reflex sur On pour DLSS-G. Chaque PC a ses propres réglages.",15,muted),
        T("VOITURE    /    EN JEU LIBRE",14,cyan,true),
        T("Choisissez le même modèle de voiture, vide et garé au même endroit dans les deux jeux. L’hôte monte au volant et attend.",15,muted),
@@ -186,22 +236,24 @@ namespace Hnh {
        Btn("Retour au salon",()=>Home(tab),pink));
   }
   Process proc;
-  bool active,inGame,closeAfter,cancelling,ok,finished;
+  const string Meeting="Rejoignez le même endroit à pied en jeu libre. Pour vous voir, restez à 60 m maximum à l’horizontale et à 8 m maximum de dénivelé.";
+  string friendName;
+  TextBlock presence;
+  bool active,opening,inGame,closeAfter,cancelling,ok,finished;
   string invitation,guestCode,preview,finalText,role,modeName;
   void ShowProgress(string title,params Button[] actions){
-   Reset();Add(T(title,26,white,true),T(modeName=="diagnostic"?"DIAGNOSTIC    /    SANS LE JEU":modeName=="partie"?"PARTIE    /    PROFIL SÉPARÉ":modeName=="temoin"?"PARTENAIRE SIMULÉ":"CONTRÔLE LOCAL",13,cyan,true));
+   SessionHeading(title);
    foreach(var b in actions)Add(b);
-   if(!inGame&&!cancelling)Add(Btn("Annuler",Cancel));
+   if(!opening&&!inGame&&!cancelling)Add(Btn("Annuler",Cancel));
   }
-  void Cancel(){if(!active||inGame||cancelling)return;cancelling=true;ShowProgress("Fermeture du salon…");Send(new{action="annuler"});}
+  void Cancel(){
+   if(!active||opening||inGame||cancelling)return;
+   cancelling=true;ForgetInvitations();
+   ShowProgress("Fermeture du salon…");Send(new{action="annuler"});
+  }
   void Send(object command){
    try{if(proc!=null){proc.StandardInput.WriteLine(json.Serialize(command));proc.StandardInput.Flush();}}
    catch{try{proc.StandardInput.Close();}catch{}Status("Le relais ne répond plus. Fin de la session en cours.",alert);}
-  }
-  void Copy(){
-   if(invitation==null)return;
-   try{Clipboard.SetText(invitation);Status("Invitation copiée. Envoie-la uniquement à ton ami en privé. Elle expire sous deux minutes.");}
-   catch{Status("Le presse-papiers est occupé. Réessaie de copier l’invitation.",alert);}
   }
   void Event(string line){
    if(!active)return;
@@ -209,41 +261,77 @@ namespace Hnh {
     if(line.Length>4096)throw new IOException();
     var d=json.Deserialize<Dictionary<string,object>>(line);
     Func<string,string> get=key=>d.ContainsKey(key)?d[key] as string:null;
-    string name=get("event"),text=get("text");
-    if(cancelling&&name!="fin"&&name!="jeu")return;
+    string name=get("event"),text=MessageText(get("text"));
+    if(cancelling&&name!="fin"&&name!="lancement"&&name!="jeu")return;
     switch(name){
-     case "apercu":preview=get("mode");previewInternet=d.ContainsKey("internet")&&true.Equals(d["internet"]);break;
+     case "apercu":
+      if(role!="apercu")break;
+      preview=get("mode");previewInternet=d.ContainsKey("internet")&&true.Equals(d["internet"]);Deadline(d);break;
      case "invitation":
-      invitation=get("code");ShowProgress("Invitation prête",Btn("Copier l’invitation",Copy,pink));break;
-     case "status":Status(text);break;
+      if(role!="hote"||!ValidInvitation(get("code"))){
+       relayError="Impossible de générer l’invitation. Ferme le salon et réessaie.";Cancel();break;
+      }
+      invitation=get("code");
+      legacyInvitation=version==VersionDuo.Commune&&ValidInvitation(get("ancien"))&&get("ancien")!=invitation?get("ancien"):null;
+      Deadline(d);InvitationPage();break;
+     case "status":
+      if(role=="invite"&&!opening&&!inGame&&text!=null&&text.IndexOf("numéro",StringComparison.OrdinalIgnoreCase)>=0&&Pin(text)!=null)
+       ConfirmPage(Pin(text),false);
+      else if(!pendingConfirmation&&text!=null)Status(text);
+      break;
      case "confirmation":
-      invitation=null;ShowProgress("Vos numéros sont identiques ?",Btn("Oui, accepter mon ami",()=>{
-       ShowProgress("Connexion…"); Send(new{action="accepter"});},pink));Status(text,white);break;
-     case "connected":invitation=guestCode=null;ShowProgress("Vous êtes connectés");break;
-     case "jeu":inGame=true;closeAfter=false;ShowProgress("Partie en cours");Status("Laisse ce salon ouvert. PgUp pour le défi, Fin pour choisir la voiture côté invité. Quitte le jeu normalement pour terminer.");break;
-     case "erreur":Status(text,alert);break;
+      if(role!="hote"||invitation==null)break;
+      invitation=legacyInvitation=null;ConfirmPage(Pin(text),true);break;
+     case "connected":
+      ForgetInvitations();
+      if(opening||inGame){Status("Ton ami est de nouveau connecté.");break;}
+      ShowProgress(modeName=="diagnostic"?"Test de connexion en cours":"Préparation de la partie");
+      if(modeName=="partie")Add(T("Connexion établie. Le jeu démarrera automatiquement après les vérifications sur ce PC.",15,white));
+      break;
+     case "lancement":
+      ForgetInvitations();opening=true;closeAfter=cancelling=false;
+      ShowProgress("Démarrage du jeu");
+      Add(T("Windows prépare la fenêtre du jeu. Laisse le salon ouvert.",16,white));break;
+     case "jeu":
+      ForgetInvitations();inGame=true;opening=closeAfter=cancelling=false;
+      ShowProgress("Partie en cours");
+      if(version==VersionDuo.Commune){
+       presence=T("En attente des positions des deux joueurs…",15,cyan);
+       Add(T(Meeting,14,muted),presence);
+       if(!String.IsNullOrEmpty(friendName))Add(T("Nom de secours   ·   "+friendName,13,muted));
+       if(modeName=="partie")AidePartage42();
+       else Add(T("Partenaire simulé. Cet essai vérifie l’affichage et les déplacements à pied.",14,muted));
+      }
+      if(modeName=="partie"&&version!=VersionDuo.Commune)Add(T("Défi 80 m à deux  ·  L’hôte propose avec PgUp. L’invité confirme avec PgUp. PgDn annule. Fin sélectionne la voiture.",15,muted));
+      Add(T("Laisse le salon ouvert. Quitte le jeu normalement pour terminer la session.",16,white));break;
+     case "presence":
+      if(inGame&&presence!=null&&text!=null)presence.Text=text;
+      break;
+     case "erreur":relayError=text;Status(text,alert);break;
      case "fin":finished=true;finalText=text;ok=d.ContainsKey("ok")&&true.Equals(d["ok"]);break;
     }
    }catch{Cancel();}
   }
   void End(int exit){
-   active=false;choice.IsEnabled=true;inGame=false;invitation=null;cancelling=false;
+   bool cancelled=cancelling;
+   active=opening=inGame=cancelling=false;
+   friendName=null;presence=null;
+   choice.IsEnabled=body.IsEnabled=true;invitation=legacyInvitation=null;
    if(proc!=null){proc.Dispose();proc=null;}
    if(closeAfter){Close();return;}
-   if(role=="apercu"&&exit==0&&(preview=="diagnostic"||preview=="partie")){
-    Reset();bool diag=preview=="diagnostic";
-    Add(T(diag?"Test de connexion":"Partie à deux",28,white,true),
-     T(previewInternet?"INTERNET    •    SERIES "+serie:"RÉSEAU PRIVÉ    •    SERIES "+serie,14,cyan,true),
-     T(previewInternet?Privacy:"Connexion au réseau privé de ton ami.",14,muted),
-     T(diag?"Tu vas échanger des mouvements simulés pendant huit secondes. Le jeu reste fermé.":"Le jeu démarrera sur un profil neuf une fois le numéro confirmé par ton ami.",16,muted),
-     Btn(diag?"Rejoindre le test":"Rejoindre et lancer le jeu",()=>Start("invite",preview,null,guestCode),pink),
-     Btn("Retour",()=>Home(1)));
+   if(!cancelled&&relayError==null&&role=="apercu"&&exit==0&&guestCode!=null&&(preview=="diagnostic"||preview=="partie")){
+    GuestPreview();
     return;
    }
-   guestCode=null;Reset();bool success=exit==0&&finished&&ok;
-   Add(T(success?"Terminé":"Salon fermé",27,white,true),
-    T(finished?finalText:"Le relais s’est arrêté avant le résultat. Vérifie le dossier Duo et réessaie.",16,success?cyan:alert),
-    Btn("Retour au Duo",()=>Home(tab),cyan));
+   ForgetInvitations();Reset();bool success=!cancelled&&relayError==null&&exit==0&&finished&&ok;
+   string result=relayError??finalText??(cancelled?"Salon annulé.":"Le relais s’est arrêté avant le résultat. Vérifie les fichiers du Duo et réessaie.");
+   Add(T(success?"Terminé":role=="apercu"?"Invitation indisponible":"Salon fermé",27,white,true),
+       T(result,16,success?cyan:alert));
+   if(success&&modeName=="diagnostic"){
+    Add(T("Pour jouer, l’hôte doit créer une nouvelle invitation de partie.",15,white));
+   }
+   Add(Btn("Retour au Duo",()=>Home(tab),cyan));
+   if(!success&&!cancelled&&role!="controle")Add(Btn("Vérifier ce PC",()=>Home(2)));
   }
   bool preparing,closed;
   void Start(string action,string mode,string host,string code){
@@ -260,13 +348,16 @@ namespace Hnh {
    Status("Préparation et vérification du moteur HNH Duo…");
    try{
     await Task.Run(()=>MoteurDuo.Preparer(selectedSerie,version));
-    if(closed)return;
+    if(closed||closeAfter)return;
     var issue=Check(true,selectedSerie);
     if(issue!=null){Status(issue,alert);return;}
     StartRelay(action,mode,host,code,true);
    }catch(InvalidDataException e){Status(e.Message,alert);}
     catch{Status("Préparation du Duo impossible. Vérifie l’espace libre, les droits et les fichiers de la coop.",alert);}
-   finally{preparing=false;body.IsEnabled=true;choice.IsEnabled=!active;}
+   finally{
+    preparing=false;body.IsEnabled=true;choice.IsEnabled=!active;
+    if(closeAfter&&!closed&&!active)Close();
+   }
   }
   void StartRelay(string action,string mode,string host,string code,bool game){
    object ephemeral=null,partner=null;
@@ -280,11 +371,29 @@ namespace Hnh {
     p.EnvironmentVariables.Remove(k);
    p.EnvironmentVariables["HNH_DUO_INSTALL"]=setup.Root(serie);
    p.EnvironmentVariables["HNH_DUO_KIT_BASE"]=Gpt.Root;
+   if(version==VersionDuo.Commune){
+    var machine=setup.Selection(serie);
+    p.EnvironmentVariables["HNH_DUO_POLICY"]=machine[0];
+    p.EnvironmentVariables["HNH_DUO_SCHED"]=machine[1];
+    p.EnvironmentVariables["HNH_DUO_VISUEL"]=Visuel42.Valeur(serie,setup.Home);
+    p.EnvironmentVariables["HNH_DUO_VIDEO"]=new DuoVideo42(serie,setup.Home,machine[0]).Value;
+    if(mode=="partie"||mode=="temoin")
+     p.EnvironmentVariables["HNH_DUO_ALIAS"]=DuoNom42.Valeur(serie,setup.Home,action);
+    if(game&&mode=="partie"&&(action=="hote"||action=="invite"))
+     p.EnvironmentVariables["HNH_DUO_NICK"]=DuoNom42.LirePseudo(serie,setup.Home);
+    if(game&&Environment.GetEnvironmentVariable("HNH_GPT_1942_MAP")=="0")
+     p.EnvironmentVariables["HNH_GPT_1942_MAP"]="0";
+    try{p.EnvironmentVariables["HNH_DUO_MODES"]=Heritage42.LireDuo(serie,setup.Home);}
+    catch{Status("Profil de modes invalide. Vérifie le dossier du profil et les droits locaux.",alert);return;}
+   }
    p.EnvironmentVariables["PATH"]=Environment.SystemDirectory+";"+Environment.GetFolderPath(Environment.SpecialFolder.Windows)+(game?";"+version.CoopBin:"");
    try{
     proc=Process.Start(p);
    }catch{Status("Impossible de démarrer le relais local. Vérifie que le dossier Duo est complet et accessible.",alert);return;}
-   active=true;choice.IsEnabled=false;finished=ok=inGame=cancelling=closeAfter=false;finalText=preview=invitation=null;guestCode=action=="apercu"?code:null;
+   active=true;choice.IsEnabled=false;finished=ok=opening=inGame=cancelling=closeAfter=pendingConfirmation=false;
+   friendName=p.EnvironmentVariables["HNH_DUO_ALIAS"];
+   finalText=relayError=preview=legacyInvitation=invitation=null;guestCode=action=="apercu"?code:null;
+   if(action!="invite")expires=0;
    role=action;modeName=mode;ShowProgress(action=="apercu"?"Lecture de l’invitation…":action=="controle"?"Contrôle en cours…":"Préparation du salon…");
    var child=proc;
    Task.Run(async ()=>{
