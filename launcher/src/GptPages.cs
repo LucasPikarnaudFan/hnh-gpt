@@ -11,6 +11,7 @@ using System.Windows.Controls;
 namespace Hnh {
     sealed partial class VuePrincipale {
         string majEtat="La recherche automatique se fait à l’ouverture du launcher.";
+        string kitEtat="Vérification automatique des fichiers DLSS-G à l’ouverture.";
         bool recherche, demandeMaj;
         GptUpdate.Attempt suiviMaj;
         ProgressBar barreMaj;
@@ -31,6 +32,28 @@ namespace Hnh {
                 (volume.Length>0?"   ·   "+volume:"");
         }
 
+        async Task<bool> VerifierKit() {
+            suiviMaj=new GptUpdate.Attempt { Stage="Contrôle des fichiers NVIDIA DLSS-G…" };
+            try {
+                int max=await Task.Run(()=>Gpt.MaxCard.Value);
+                if(max<2) {
+                    kitEtat="Aucune GeForce RTX 40 ou 50 détectée. Aucun téléchargement NVIDIA.";
+                    return true;
+                }
+                bool installed=await Task.Run(()=>KitStreamline.Install(suiviMaj));
+                kitEtat=(installed?"Fichiers installés et vérifiés. ":"Fichiers vérifiés. ")+
+                    (max==4?"DLSS-G ×2, ×3 et ×4 selon le pilote.":"DLSS-G ×2 sur RTX 40.");
+                if(installed && !VerrouVersion && (Page==0 || Page==5))Rafraichir();
+                return true;
+            } catch(KitStreamline.InUse) {
+                kitEtat="Installation de DLSS-G différée. Relance le launcher hors partie.";
+            } catch(Exception e) {
+                Journal.Erreur("Installation des fichiers NVIDIA DLSS-G",e);
+                kitEtat="DLSS-G indisponible. Vérifie la connexion et le dossier modules/streamline-2.14.16, puis clique sur « Mettre à jour ».";
+            }
+            return false;
+        }
+
         async Task MajGpt(bool manuel=false) {
             if(E.JeuLance || (manuel && VerrouVersion))return;
             if(manuel) {
@@ -49,16 +72,23 @@ namespace Hnh {
                 timer.Start();
                 majEtat=await Task.Run(()=>GptUpdate.CheckCore(Gpt.Root,true,suiviMaj));
                 Journal.Info(majEtat);
-                if(!demandeMaj)return;
                 if(suiviMaj.ReadyId==null) {
-                    if(suiviMaj.CurrentVersion) {
+                    // L'ancien launcher relance la version signée sans argument. Ce même chemin
+                    // couvre donc le premier démarrage après migration et la réparation manuelle.
+                    bool current=suiviMaj.CurrentVersion;
+                    bool kitOk=await VerifierKit();
+                    if(!demandeMaj)return;
+                    if(current && kitOk) {
+                        suiviMaj.CurrentVersion=true;
                         suiviMaj.Stage="Vérification terminée";
                         AfficherAvancementMaj();
                         await Task.Delay(500);
                     }
-                    Dire(majEtat,suiviMaj.CurrentVersion?"Bon":"Alerte");
+                    Dire(kitOk?majEtat:kitEtat,current && kitOk?"Bon":"Alerte");
                     return;
                 }
+                kitEtat="Le nouveau launcher vérifiera les fichiers DLSS-G au redémarrage.";
+                if(!demandeMaj)return;
                 suiviMaj.Stage="Mise à jour vérifiée. Redémarrage…";
                 AfficherAvancementMaj();
                 await Task.Delay(800);
@@ -92,9 +122,11 @@ namespace Hnh {
                 recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
                 Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
                     "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
-                    "« Mettre à jour » vérifie le launcher et le moteur, puis redémarre le launcher si une mise à jour est prête."),
+                    "« Mettre à jour » vérifie le launcher et le moteur. Après une mise à jour, le launcher redémarre et vérifie aussi DLSS-G."),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
+                Ui.Carte(Ui.Section("NVIDIA DLSS-G   /   Solo et Duo"),Ui.Note(kitEtat),
+                Ui.Note("Le launcher récupère les fichiers manquants chez NVIDIA. Le choix du multiplicateur reste dans tes réglages.")),
                 Ui.Carte(Ui.Section("Retour à la version précédente"),
                 Ui.Note("Le retour restaure la version précédente et son moteur associé. Tes parties et réglages restent en place."),
                 Ui.Rangee(Ui.Bouton("Restaurer la version précédente",()=>{

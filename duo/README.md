@@ -1,4 +1,4 @@
-# HNH Duo dans le launcher 1.10.8
+# HNH Duo dans le launcher 1.10.9
 
 Le salon par défaut est la [1.9.42 PC](PC42.md). La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 

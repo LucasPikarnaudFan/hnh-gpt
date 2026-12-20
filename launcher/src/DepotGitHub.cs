@@ -74,6 +74,7 @@ namespace Hnh
         public Uri OrigineJeton;        // l'API de GitHub
         public bool Api;                // X-GitHub-Api-Version
         public long Position;           // Range: bytes=<Position>- (0 : tout)
+        public long FinIncluse = -1;    // -1 : jusqu'à la fin
         public byte[] Corps;            // POST
         public string TypeCorps;
         public int DelaiMs = Http.DelaiMs;
@@ -270,7 +271,8 @@ namespace Hnh
             if (u.IsLoopback) req.Proxy = null;    // (le faux GitHub des essais ; ailleurs, le proxy du système est gardé)
             if (d.Api) req.Headers["X-GitHub-Api-Version"] = "2022-11-28";
             if (avecJeton && d.Jeton != null) req.Headers[HttpRequestHeader.Authorization] = "Bearer " + d.Jeton;
-            if (d.Position > 0) req.AddRange(d.Position);
+            if (d.FinIncluse >= 0) req.AddRange(d.Position, d.FinIncluse);
+            else if (d.Position > 0) req.AddRange(d.Position);
             CancellationTokenRegistration abandon = arret.Register(() => { try { req.Abort(); } catch { } });
             try
             {

@@ -2,7 +2,7 @@
 
 [**Télécharger HNH GPT pour Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Versions et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases)
 
-Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.10.8 intègre le moteur PC 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le jeu, les sauvegardes, les caches et les composants graphiques propriétaires ne sont pas fournis.
+Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.10.9 intègre le moteur PC 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -16,7 +16,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Installez le launcher **1.10.8 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Installez le launcher **1.10.9 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -54,7 +54,13 @@ Dans la 1.9.42, ouvre **Online · Duo → Réglages PC → Génération d’imag
 
 Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant de changer de fournisseur. Choisis **Frame generator** puis **Frame generation**. Laisse la reconstruction active et **Frame Warp** désactivé. Active **Reflex** pour DLSS-G.
 
-La coop inclut les bibliothèques FSR. DLSS-G nécessite un matériel et un pilote compatibles ainsi qu’un kit Streamline 2.14.16 local reconnu dans **modules/streamline-2.14.16**. Ce kit reste sur le PC. Les effets sur les performances en jeu restent à mesurer.
+### Installer les fichiers DLSS-G pour le solo et le Duo
+
+Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.10.9 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+
+Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose ×2. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
+
+Le launcher vérifie les empreintes SHA-256 avant de placer les fichiers dans `modules/streamline-2.14.16`. Ce dossier est partagé par le solo et le Duo. Si le réseau se coupe, relance le launcher ou clique de nouveau sur **Mettre à jour**, même si la version est déjà à jour. Un kit vérifié est réutilisé hors ligne. En cas de contenu inconnu, le launcher laisse le dossier intact. Conserve tes éventuels ajouts dans un autre dossier avant de réessayer.
 
 ## Jouer en solo
 
@@ -92,6 +98,8 @@ Avec PowerShell 7, Visual Studio 2022 et ses outils C++ et .NET Framework 4.8, l
 .\launcher\compiler.ps1 -DuoLocal
 .\launcher\tests\Test-GptUpdate.ps1
 ```
+
+Pour contrôler le kit avec le ZIP officiel, lance `py -3 launcher/tests/VerifierStreamline.py chemin/streamline-sdk-v2.14.16.zip`. Pour tester le téléchargement et la réparation hors partie, exécute `.\launcher\tests\Test-Streamline.ps1 -Fichier .\HNH-GPT-Launcher.exe` avec le launcher signé et sa signature à côté. Ce test utilise un dossier temporaire.
 
 Le résultat se trouve dans `launcher\sortie`. Une compilation locale peut avoir une empreinte différente. La clé privée officielle reste sur le poste de publication. Les builds locaux ne sont pas acceptés comme mises à jour officielles. Pour un fork, utilise ta propre paire de clés et change le dépôt de téléchargement.
 

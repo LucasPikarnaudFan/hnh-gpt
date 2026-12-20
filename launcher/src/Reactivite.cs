@@ -66,7 +66,7 @@ namespace Hnh {
             var env=cmd.EnvironmentVariables;
             bool prepared=Detail(p,"f10")=="ready" && !Gen(ini) && ini.Valeur("upscaler")!="off"
                 && MaxGeneration(p,"dlss")>=2;
-            if(prepared || (Gen(ini)&&ini.Valeur("frame_generator")=="dlss"))
+            if((prepared || (Gen(ini)&&ini.Valeur("frame_generator")=="dlss")) && KitStreamline.CheckForLaunch())
                 env["LARP_STREAMLINE_DIR"]=StreamlinePath;
             Pipelines(cmd,p,Detail(p,"preparation"));
             if(env["LARP_STREAMLINE_DIR"]==null && File.Exists(Path.Combine(Path.GetDirectoryName(SelectedEngine(p)),"streamline","sl.interposer.dll")))

@@ -50,7 +50,7 @@ namespace Hnh {
         internal static void Player(ProcessStartInfo cmd,int mode){
             var env=cmd.EnvironmentVariables;
             foreach(var k in new[]{"LARP_FRAME_GENERATOR","LARP_FRAME_GENERATION","LARP_SHARPENING","LARP_SHARPENER","LARP_UPSCALER_SCALE","LARP_HNH_FG_PARALLELE","LARP_HNH_FG_SL_DEUX_ETAGES","LARP_HNH_ETAGE3","LARP_HNH_KIT_PARESSEUX"})env.Remove(k);
-            if(!Gpt.KitC21)env.Remove("LARP_STREAMLINE_DIR");
+            if(!KitStreamline.CheckForLaunch())env.Remove("LARP_STREAMLINE_DIR");
             env["HNH_GPT_C21_SCHEMA"]="1";
             env["HNH_GPT_C21_ROUTE"]=MoteurTest.Vulkan1918(mode)?"vulkan-image":"dxgi";
         }

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.IO;
-using System.Linq;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -10,14 +9,13 @@ using System.Windows;
 namespace Hnh {
     static partial class Gpt {
         internal static string StreamlinePath {get{return Path.Combine(Root,"modules","streamline-2.14.16");}}
-        static readonly string[] Plugins={"sl.interposer.dll","sl.common.dll","sl.dlss_g.dll","sl.reflex.dll","sl.pcl.dll","nvngx_dlssg.dll"};
-        internal static bool KitC21 {get{return Plugins.All(n=>File.Exists(Path.Combine(StreamlinePath,n)));}}
+        internal static bool KitC21 {get{return KitStreamline.Ready;}}
         internal static int MaxDlss(string card) {
             if(Regex.IsMatch(card??"", @"\bRTX\s*50\d\d\b", RegexOptions.IgnoreCase))return 4;
             if(Regex.IsMatch(card??"", @"\bRTX\s*40\d\d\b", RegexOptions.IgnoreCase))return 2;
             return 0;
         }
-        static readonly Lazy<int> MaxCard=new Lazy<int>(()=> {
+        internal static readonly Lazy<int> MaxCard=new Lazy<int>(()=> {
             try {var dx=Dxgi.Lire();return dx==null||dx.Fabricant!=0x10de?0:MaxDlss(dx.Nom);}
             catch(Exception){return 0;}
         });
@@ -25,7 +23,7 @@ namespace Hnh {
         internal static int MaxGeneration(PaquetVodka p,string generator) {
             if(p==null)return 0;
             if(generator=="fsr")return Fsr(p)?2:0;
-            if(generator=="dlss" && Plugins.All(n=>File.Exists(Path.Combine(StreamlinePath,n))))return MaxCard.Value;
+            if(generator=="dlss" && KitC21)return MaxCard.Value;
             return 0;
         }
         internal static bool Possible(PaquetVodka p,string generator,string mul) {
