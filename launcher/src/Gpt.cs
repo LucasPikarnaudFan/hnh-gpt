@@ -14,7 +14,7 @@ using System.Windows.Controls;
 
 namespace Hnh {
     static partial class Gpt {
-        public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Documents","Codex","HNH-GPT-FG40-1115");
+        public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Documents","Codex","HNH-GPT-local");
         public static readonly string ProfileS = Path.Combine(Root,"Series-S");
         public static string ProfileRoot = Root;
         public static string ProfileName { get { return ProfileRoot == ProfileS ? "Series S" : "Series X"; } }
@@ -69,6 +69,8 @@ namespace Hnh {
                 Prepare(ProfileRoot); SyncOverlay(ProfileRoot);
                 try { PaquetDuo.Preparer(VersionDuo.Actuelle); }
                 catch(Exception e) { Journal.Erreur("Installation du salon Duo",e); }
+                try { PaquetDuo.Preparer(VersionDuo.R3); }
+                catch(Exception e) { Journal.Erreur("Installation du salon PC43 R3",e); }
                 try { PrepareEngine(ProfileRoot); }
                 catch(Exception e) { EngineStatus="Moteur GPT indisponible. "+e.Message; Journal.Erreur("Installation du moteur",e); }
             }

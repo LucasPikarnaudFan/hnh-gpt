@@ -96,16 +96,6 @@ fn classic<T, R>(
 }
 
 impl<T> Readers<T> {
-    // The inflate_cache recovery test injects a single alternate first read.
-    // Fast readers also take their first handle from the overflow pool.
-    #[cfg(test)]
-    pub(super) fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<T>>> {
-        match &self.0 {
-            Mode::Classic(stack) => stack.lock(),
-            Mode::Fast(cells) => cells.get_or_init(|| Box::new(Bank::new())).overflow.lock(),
-        }
-    }
-
     pub(super) fn new() -> Self {
         Self::configured(enabled())
     }

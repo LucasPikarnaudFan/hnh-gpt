@@ -34,7 +34,7 @@ namespace Hnh {
    var installed=Path.Combine(Path.GetDirectoryName(home),DuoSetup.Mod);
    var bin=Directory.Exists(installed)?installed:Path.Combine(CoopGpt.Root,"bin");
    var modes=Options(Gpt.MaxGeneration(pack,"dlss"),Fsr(bin));
-   bool supportsHnh=Chemins.Memes(home,VersionDuo.R3.Home)||Chemins.Memes(home,VersionDuo.Commune.Home);
+   bool supportsHnh=Chemins.Memes(home,VersionDuo.R3.Home);
    return supportsHnh&&Gpt.MaxCard.Value>=2?modes.Concat(Keys.Skip(5)).ToArray():modes;
   }
   static string Read(string serie,string home){

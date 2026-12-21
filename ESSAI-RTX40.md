@@ -2,14 +2,11 @@
 
 Cette édition expérimentale utilise le moteur PC43 R3 en DirectX 12. HNH FG ajoute deux images en ×3 ou trois en ×4 entre les images rendues. Le moteur utilise les vecteurs de mouvement, la profondeur et deux images successives. Il superpose ensuite les éléments d’interface séparés. HNH FG est un mode expérimental du moteur HNH. La sélection DLSS-G reste limitée à ×2 sur RTX 40 dans le launcher.
 
-## Essayer la version 1.11.5
+## Installer la 1.11.5
 
-Télécharge **HNH-FG-RTX40-1.11.5-essai.zip** depuis cette préversion GitHub. Le bouton de mise à jour de la version stable ne distribue pas cet essai.
-
-1. Ferme le jeu, la coop et les autres fenêtres du launcher.
-2. Extrais **tout le ZIP** dans un dossier. Garde le fichier `.sig` à côté de l’exécutable. Ouvre **HNH-GPT-Launcher.exe** et confirme l’installation de l’essai.
-3. Utilise le raccourci **HNH FG RTX 40 - Essai 1.11.5**. Les fichiers, réglages et profils de cette version restent dans **Documents → Codex → HNH-GPT-FG40-1115**. Le launcher stable reste séparé. Le bouton de mise à jour de l’essai vérifie le launcher et le kit NVIDIA sans installer de version stable.
-4. Dans **Profils et sauvegardes**, associe ta copie du jeu et ta base HNH compatible. Le jeu et les sauvegardes personnelles ne sont pas inclus. Prévois de la place pour les fichiers et caches du profil d’essai.
+1. Ferme le jeu et la coop. Dans le launcher public, ouvre **Mises à jour**, clique sur **Mettre à jour** et attends le redémarrage. Le launcher installe le moteur PC43 R3 et les modules du salon R3. La génération d’images reste un choix personnel.
+2. Pour une première installation, ouvre [HNH-GPT-Launcher.exe](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) et suis les instructions. Le jeu et les sauvegardes ne sont pas inclus.
+3. Si tu as déjà installé la préversion RTX 40 en ZIP, ferme-la et ouvre le raccourci habituel **HNH GPT Launcher** pour utiliser le canal public. Le raccourci de l’essai reste indépendant.
 
 ## Activer le mode
 
@@ -23,4 +20,4 @@ Le moteur peut abandonner des images intermédiaires en cas de retard. Le multip
 
 Le calcul DirectX 12 a été contrôlé sur une scène synthétique en mouvement sur RTX 5080. La détection RTX 40 est simulée dans les tests des réglages. Il reste à mesurer la fluidité et la qualité en jeu sur une vraie RTX 40, en solo et en coop.
 
-Pour revenir à la version stable, ferme l’essai et ouvre ton raccourci habituel **HNH GPT Launcher**. Les sauvegardes de l’essai restent dans son dossier séparé.
+Pour désactiver HNH FG, règle la génération d’images sur **Désactivée**. Pour retrouver tes anciennes sauvegardes, sélectionne le profil utilisé avant la mise à jour.

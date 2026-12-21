@@ -357,7 +357,7 @@ namespace Hnh {
             bool changeProvider=!oldAuto || !Gpt.Gen(ini);
             var providers=Ui.Rangee(button("frame_generator","dlss","DLSS-G",changeProvider&&!hybridFsr&&C21.Capacity(p,"dlss")>=2),
                 button("frame_generator","fsr","FSR",changeProvider&&Gpt.Fsr(p)));
-            if((chosen==MoteurTest.V1942 || chosen==MoteurTest.V1943R3) && C21.Capacity(p,"hnh")>=2)
+            if(chosen==MoteurTest.V1943R3 && C21.Capacity(p,"hnh")>=2)
                 providers.Children.Add(button("frame_generator","hnh","HNH FG · essai",changeProvider&&!vk));
             var modes=Ui.Rangee(button("frame_generation","off","Désactivé",true));
             if(hybridFsr){

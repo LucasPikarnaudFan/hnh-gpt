@@ -481,7 +481,7 @@ namespace Hnh
 
         public Fenetre()
         {
-            Title = Appli.Nom+" · HNH FG RTX 40 · Essai";
+            Title = Appli.Nom;
             Background = Ui.B("Fond");
             Content = Vue;
             Vue.Fenetre = this;

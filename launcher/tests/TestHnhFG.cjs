@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const assert=require('node:assert/strict');
-for(const rev of ['42','43r3']){
+for(const rev of ['43r3']){
 const {pcPolicy}=require('../../duo/online/Duo-C22-'+rev+'/hote-local.cjs');
 for(const serie of ['S','X']){
   const policy=(route,up='1')=>{

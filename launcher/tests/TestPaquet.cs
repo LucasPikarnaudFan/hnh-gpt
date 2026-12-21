@@ -40,9 +40,8 @@ class TestPaquet {
             var modes=(string[])Call(video,"Available","X",Path.Combine(mock,"PC43-R3","Duo-43","profils"));
             var oldModes=(string[])Call(video,"Available","X",Path.Combine(mock,"Duo-43","profils"));
             Check(Array.IndexOf(oldModes,"hnh-3x")<0 && Array.IndexOf(oldModes,"hnh-4x")<0,"Profil PC43 classique");
-            var bin=Directory.CreateDirectory(Path.Combine(dir,"VODKA")).FullName;
-            Call(a.GetType("Hnh.CommunR3",true),"Extraire",bin);
-            Check(Hash(Path.Combine(bin,"vodka.exe"))==(string)a.GetType("Hnh.CommunR3",true).GetField("Sha",Flags).GetRawConstantValue(),"Moteur R3");
+            var legacyModes=(string[])Call(video,"Available","X",Path.Combine(mock,"Duo-42","profils"));
+            Check(Array.IndexOf(legacyModes,"hnh-3x")<0 && Array.IndexOf(legacyModes,"hnh-4x")<0,"Profil 1.9.42 préservé");
             Check((int)Call(c21,"Capacity",pack,"hnh")==4 && (int)Call(c21,"Capacity",pack,"dlss")<=2,"Plafonds");
             foreach(var speed in new[]{"3x","4x"}){
                 string key="hnh-"+speed;
@@ -105,13 +104,20 @@ class TestPaquet {
                 Call(g,"Init");
                 string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
                 Check(Hash(engine)==expected,"Moteur absent");
+                var installedR3=(string)Call(g,"get_R3Exe");
+                var r3Hash=(string)a.GetType("Hnh.CommunR3",true).GetField("Sha",Flags).GetRawConstantValue();
+                Check(installedR3.StartsWith(root+"\\",StringComparison.Ordinal) && Hash(installedR3)==r3Hash,"Installation automatique R3");
+                var testBin=Directory.CreateDirectory(Path.Combine(lab,"extraction")).FullName;
+                Call(a.GetType("Hnh.CommunR3",true),"Extraire",testBin);
+                Check(Hash(Path.Combine(testBin,"vodka.exe"))==r3Hash,"Profil R3");
+                Console.WriteLine("Installation automatique du moteur PC43 R3 avec HNH FG OK.");
                 var online=a.GetType("Hnh.DuoFiles",true);
                 var versions=a.GetType("Hnh.VersionDuo",true);
                 foreach(var field in new[]{"Actuelle","R3","Commune","Precedente","Compatible"}){
                     var pack=versions.GetField(field,Flags).GetValue(null);
                     string rev=(string)versions.GetField("Revision",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(pack);
                     string salon=Path.Combine((string)versions.GetProperty("Base",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(pack),"online","Duo-C22-05");
-                    if(field!="Actuelle")Call(a.GetType("Hnh.PaquetDuo",true),"Preparer",pack);
+                    if(field!="Actuelle" && field!="R3")Call(a.GetType("Hnh.PaquetDuo",true),"Preparer",pack);
                     Check((int)Call(online,"Verify",salon,true,pack)==21,"Inventaire Duo");
                     string plugin=Path.Combine(salon,"acteurs","C22Duo.compat.dll");
                     var intact=File.ReadAllBytes(plugin);
@@ -124,9 +130,10 @@ class TestPaquet {
                     Call(a.GetType("Hnh.MoteurDuo",true),"VerifierRessource",pack);
                     Console.WriteLine("Duo C22-"+rev+", moteur vérifié, 21 modules extraits et altération refusée.");
                 }
+                File.AppendAllText(installedR3,"test");
                 File.AppendAllText(engine,"test");
                 Call(g,"Init");
-                Check(Hash(engine)==expected,"Moteur non réparé");
+                Check(Hash(engine)==expected && Hash(installedR3)==r3Hash,"Moteur non réparé");
                 Console.WriteLine("Extraction et réparation du moteur OK. SHA-256 "+expected);
                 if(args.Length>1 && args[1]!="--public"){
                     string src=Path.GetFullPath(args[1]),game=Path.Combine(lab,"temoin");
@@ -209,30 +216,33 @@ class TestPaquet {
                         var soloEngine=Path.Combine(commonRoot,"VODKA","vodka.exe");
                         Check(Hash(soloEngine)==(string)common.GetField("Sha",Flags).GetRawConstantValue(),"Moteur 1.9.42");
                         Call(common,"CheckSoloProfile");
-                        var v42=model.GetField("V1942",Flags).GetValue(null);
-                        int dx=(int)Call(dual,"Initial",v42);
-                        var p42=inspect.Invoke(v42,new object[]{dx});
+                        var r3=a.GetType("Hnh.CommunR3",true);
+                        Call(r3,"Creer",serie);
+                        Call(r3,"CheckSoloProfile");
+                        var vR3=model.GetField("V1943R3",Flags).GetValue(null);
+                        int dx=(int)Call(dual,"Initial",vR3);
+                        var pR3=inspect.Invoke(vR3,new object[]{dx});
                         var c21=a.GetType("Hnh.C21",true);
                         var gpu=g.GetField("MaxCard",Flags);
                         var savedGpu=gpu.GetValue(null);
                         try {
                             gpu.SetValue(null,new Lazy<int>(()=>2));
-                            Check((int)Call(c21,"Capacity",p42,"hnh")==4,"HNH FG sur RTX 40");
-                            Check((int)Call(c21,"Capacity",p42,"dlss")<=2,"Plafond DLSS-G RTX 40");
-                            Call(c21,"Save",p42,"frame_generation","off",false);
-                            Call(c21,"Save",p42,"frame_generator","hnh",false);
+                            Check((int)Call(c21,"Capacity",pR3,"hnh")==4,"HNH FG sur RTX 40");
+                            Check((int)Call(c21,"Capacity",pR3,"dlss")<=2,"Plafond DLSS-G RTX 40");
+                            Call(c21,"Save",pR3,"frame_generation","off",false);
+                            Call(c21,"Save",pR3,"frame_generator","hnh",false);
                             foreach(string speed in new[]{"3x","4x"}){
-                                Call(c21,"Save",p42,"frame_generation",speed,false);
-                                Call(c21,"Launchable",p42,dx);
-                                var path=(string)p42.GetType().GetProperty("Reglages",Instance).GetValue(p42);
+                                Call(c21,"Save",pR3,"frame_generation",speed,false);
+                                Call(c21,"Launchable",pR3,dx);
+                                var path=(string)pR3.GetType().GetProperty("Reglages",Instance).GetValue(pR3);
                                 string text=File.ReadAllText(path).Replace(" ","");
                                 Check(text.Contains("frame_generator=hnh")&&text.Contains("frame_generation="+speed),"Configuration HNH "+speed);
                                 bool refused=false;
-                                try{Call(c21,"Launchable",p42,dx+1);}
+                                try{Call(c21,"Launchable",pR3,dx+1);}
                                 catch(TargetInvocationException ex) when(ex.InnerException is IOException){refused=true;}
                                 Check(refused,"HNH FG accepté sur Vulkan");
                             }
-                            Call(c21,"Save",p42,"frame_generation","off",false);
+                            Call(c21,"Save",pR3,"frame_generation","off",false);
                             Console.WriteLine("RTX 40 simulée, HNH ×3/×4 DX12 et refus Vulkan OK.");
                         } finally {gpu.SetValue(null,savedGpu);}
                         Console.WriteLine("Solo 1.9.42 "+serie+" vérifié, reprise isolée et précontrôle moteur OK.");

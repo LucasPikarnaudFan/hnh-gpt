@@ -265,7 +265,7 @@ function pcPolicy(serie,code=process.env.HNH_DUO_POLICY){
   }
   Object.assign(settings,extra);
   const video=process.env.HNH_DUO_VIDEO??'dxgi-off-off';
-  if(!/^(?:(?:dxgi|vkplus)-(?:off-off|dlss-[234]x|fsr-2x)|dxgi-hnh-[34]x)$/.test(video)||/[\r\n]/.test(video))throw Error('profil');
+  if(!/^(dxgi|vkplus)-(off-off|dlss-[234]x|fsr-2x)$/.test(video)||/[\r\n]/.test(video))throw Error('profil');
   const [route,gen,level]=video.split('-');
   const vk=route==='vkplus';
   if(gen!=='off'&&up==='4')throw Error('profil');

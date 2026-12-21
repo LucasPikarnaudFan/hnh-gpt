@@ -25,7 +25,7 @@ namespace Hnh
         const string Skip = "ignore.txt";
         static readonly Version Minimum = new Version(1, 7, 2, 0);
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Documents", "Codex", "HNH-GPT-FG40-1115");
+            "Documents", "Codex", "HNH-GPT-local");
         static readonly string Installed = Path.Combine(Root, App);
         static readonly string Area = Path.Combine(Root, Work);
         static readonly Assembly Self = typeof(GptUpdate).Assembly;
@@ -245,14 +245,6 @@ namespace Hnh
             {
                 if (!Launcher(root)) return "Mise à jour inactive hors du dossier HNH GPT.";
                 CheckFolders();
-                // A stable launcher is installed in its own root. Never switch profiles
-                // or replace the preview with a production executable at exit.
-                if (Path.GetFileName(Root) == "HNH-GPT-FG40-1115")
-                {
-                    if (Verified(Installed, Installed + ".sig") != Current) throw new InvalidDataException();
-                    attempt.CurrentVersion = true;
-                    return "HNH FG expérimental · Signature du launcher vérifiée. Installation séparée.";
-                }
                 string tag = LatestTag();
                 Version next = ParseTag(tag);
                 if (next == null) return "Version GitHub non reconnue. Installation inchangée.";

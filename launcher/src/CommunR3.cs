@@ -80,9 +80,8 @@ namespace Hnh {
         }
         internal static void Extraire(string bin){
             string exe=Path.Combine(bin,"vodka.exe");
-            using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("duo-43r3.gz"))
-            using(var gz=new GZipStream(src,CompressionMode.Decompress))
-            using(var output=new FileStream(exe,FileMode.CreateNew,FileAccess.Write,FileShare.None))gz.CopyTo(output);
+            Gpt.InstallR3();
+            File.Copy(Gpt.R3Exe,exe,false);
             Exiger(Hachage.Fichier(exe,null,CancellationToken.None).ToUpperInvariant()==Sha,"Moteur 1.9.43 R3 non conforme.");
         }
         internal static string Preference {get{return Path.Combine(Workspace,"plan-1943.txt");}}

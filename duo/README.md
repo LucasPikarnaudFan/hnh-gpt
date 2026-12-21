@@ -1,6 +1,6 @@
-# HNH Duo dans le launcher 1.11.5 · essai RTX 40
+# HNH Duo dans le launcher 1.11.5
 
-Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon PC43 classique reste proposé par défaut. La [1.9.42 PC](PC42.md) inclut aussi le mode expérimental. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
+Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon s’ouvre sur PC43 R3. PC43 classique et la [1.9.42 PC](PC42.md) restent disponibles avec leurs réglages précédents. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 
 Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne **online/Duo-C22-05**. Les versions ont chacune leur dossier. PC43 R3 utilise **PC43-R3/Duo-43**. Le solo et le Duo en 1.9.42 utilisent le même exécutable de moteur dans deux espaces séparés.
 

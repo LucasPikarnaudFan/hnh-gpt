@@ -50,10 +50,18 @@ namespace Hnh {
                 GptUpdate.Swap(temp,file);
             } finally {if(File.Exists(temp)) File.Delete(temp);}
         }
+        // Même moteur signé pour le solo et le salon R3. Le chemin dépend de
+        // l'empreinte pour conserver les profils utilisés avant une mise à jour.
+        internal static string R3Exe {get{return Path.Combine(Root,"moteurs-gpt",PaquetPublic.R3.Substring(0,16),"VODKA","vodka.exe");}}
+        internal static void InstallR3() {
+            InstallVerified(R3Exe,PaquetPublic.R3,()=>new GZipStream(Assembly.GetExecutingAssembly()
+                .GetManifestResourceStream("duo-43r3.gz"),CompressionMode.Decompress));
+        }
         internal static void PrepareEngine(string profile) {
             if(LancementVodka.VodkaTourne()) {EngineStatus="Moteur en cours d’utilisation.";return;}
             InstallVerified(LabExe,LabHash,()=>new GZipStream(Assembly.GetExecutingAssembly()
                 .GetManifestResourceStream("moteur.gz"),CompressionMode.Decompress));
+            InstallR3();
             if(!Exists(profile)) {EngineStatus="Moteur installé. Associe ta copie locale dans Profils et sauvegardes.";return;}
             // Seul le composant Direct3D déjà présent chez le joueur est recopié à côté du moteur.
             string local=Path.Combine(Pack(profile),"VODKA","D3D12","D3D12Core.dll");
