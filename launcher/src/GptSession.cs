@@ -160,7 +160,7 @@ namespace Hnh {
             if(File.Exists(p.Reglages))File.Copy(p.Reglages,Path.Combine(logs,"settings-depart.ini"));
             string calcul=Gpt.OuvrirCalcul(p,cmd,id,ini);
             bool standardOnly=MoteurTest.IsModern(MoteurTest.For(p));
-            bool premiere=MoteurTest.For(p)==MoteurTest.V1943R3&&!PassifR3.Disponible;
+            bool premiere=MoteurTest.For(p)==MoteurTest.V1943R3&&PassifR3.AProduire(false);
             List<string> chargeR3=null;
             var start=DateTime.Now;
             long maxWs=0,maxPrivate=0;

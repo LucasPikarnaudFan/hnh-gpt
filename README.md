@@ -1,10 +1,10 @@
 # HNH GPT pour Windows
 
-## HNH GPT 1.11.5 · HNH FG ×3 et ×4 pour RTX 40
+## HNH GPT 1.11.6 · Reprise invité et bilans Solo/Duo
 
 Dans le launcher public, ferme le jeu puis clique sur **Mises à jour → Mettre à jour**. Laisse la barre de progression aller au bout. Le launcher vérifie la signature, redémarre et installe le moteur PC43 R3. Tu conserves ton raccourci et tes anciens profils.
 
-[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.5) · [Compilation](duo/README.md)
+[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.6) · [Compilation](duo/README.md)
 
 Sur RTX 40, choisis **PC43 R3 → DirectX 12 → HNH FG · essai → ×3 ou ×4**. Le mode reste expérimental. Le launcher conserve la limite ×2 pour le fournisseur DLSS-G sur RTX 40.
 
@@ -14,7 +14,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.11.5 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.11.6 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -28,7 +28,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Installez le launcher **1.11.5 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Installez le launcher **1.11.6 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -39,6 +39,14 @@ Installez le launcher **1.11.5 sur les deux PC**. Dans **Online · Duo**, choisi
 | [1.9.39.1](duo/online/Duo-C22-06/GUIDE.md) | Pour jouer avec quelqu’un qui utilise encore la 1.9.39.1. Elle conserve les repères manuels et le tir à deux. |
 
 PC43 R3, PC43, la 1.9.42 et la 1.9.40 utilisent le même format de code. Vérifiez la version affichée des deux côtés pour profiter des mêmes activités. Si votre partenaire a choisi 1.9.39.1, choisissez aussi cette version et recréez l’invitation. Les profils et caches de chaque version restent distincts.
+
+### Reprendre son Solo comme invité dans PC43 R3
+
+Dans **Rejoindre**, vérifie la série, le profil et la date du point de scénario affiché. La case de reprise locale est cochée par défaut. Décoche-la avant de vérifier l’invitation si tu préfères démarrer sans cette copie.
+
+Si tu as déjà une progression invité, le launcher la conserve en priorité. Sinon, au lancement de la partie, il peut copier un point compatible du Solo R3 ou, à défaut, du Solo PC43 de même série. Ta sauvegarde Solo reste sur ton PC et n’est pas envoyée à ton partenaire. La progression se poursuit dans le profil Duo. Le premier démarrage peut prendre plus de temps si des caches graphiques sont repris.
+
+PC43 R3 conserve un bilan distinct pour le Solo et pour le Duo. Une session interrompue ou limitée au menu laisse la place à la prochaine partie exploitable.
 
 ### Tester la connexion à deux
 
@@ -72,7 +80,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.5 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.6 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 

@@ -82,19 +82,87 @@ namespace Hnh {
         string name="cache-"+serie;
         Seed(Combine(OldDuo,"online",DuoFiles.Package,"sessions",name),Combine(Sessions,name),true);
     }
-static string Report {get{return Combine(Root,"Premiere-partie");}}
-    static string Result {get{return Combine(Report,"bilan.txt");}}
-    internal static bool Disponible {get{
+    static string Mode(bool duo){return duo?"Duo":"Solo";}
+    static string Ancien {get{return Combine(Root,"Premiere-partie");}}
+    static string Report(bool duo){return Combine(Root,"Premiere-partie-"+Mode(duo));}
+
+    // Les seules données lues ici proviennent du relais local ou du bilan embarqué.
+    // Borner la profondeur avant d'appeler le lecteur JSON récursif du lanceur.
+    static JsonObjet Objet(string path,long limit){
+        Plain(path);
+        if(new FileInfo(path).Length>limit)return null;
         try{
-            if(!File.Exists(Result))return false;
-            Plain(Result);
-            return true;
-        }catch{return true;}
-    }}
+            var text=File.ReadAllText(path,new UTF8Encoding(false,true));
+            int depth=0;
+            foreach(char c in text){
+                if((c=='{'||c=='[')&&++depth>32)return null;
+                if((c=='}'||c==']')&&--depth<0)return null;
+            }
+            List<JsonMembre> keys;
+            var obj=Json.LireAvecPlaces(text,out keys);
+            return obj!=null&&keys.Count==obj.Count?obj:null;
+        }catch(FormatException){return null;}
+         catch(DecoderFallbackException){return null;}
+    }
+    static string Lire(string dir,string name,int limit){
+        var path=Combine(dir,name);
+        if(!File.Exists(path))return null;
+        Plain(path);
+        if(new FileInfo(path).Length>limit)return null;
+        return File.ReadAllText(path,new UTF8Encoding(false,true));
+    }
+    static string ModeValide(string dir,bool publication){
+        if(Lire(dir,"valide",5)!="R3-ok")return null;
+        var text=Lire(dir,"bilan.txt",8192);
+        var file=Combine(dir,"mesures.json");
+        if(String.IsNullOrWhiteSpace(text)||!File.Exists(file))return null;
+        var data=Objet(file,64L*1024*1024);
+        var mode=Json.Champ(data,"mode") as string;
+        if(mode!="Solo"&&mode!="Duo")return null;
+        // Le titre seul, le profil courant et le nom du dossier ne prouvent aucun mode.
+        var title=new StringReader(text).ReadLine();
+        if((publication||title.StartsWith("PC43 R3",StringComparison.Ordinal)) &&
+           !Regex.IsMatch(title,@"^PC43 R3\s*/\s*"+mode+@"\s*$"))return null;
+        if(publication||data.Contient("analyse")||data.Contient("blocs")){
+            var blocks=Json.Obj(data,"blocs");
+            var zones=Json.Liste(data,"analyse");
+            var play=zones==null?null:zones.FirstOrDefault(z=>Json.Txt(z,"zone")=="Jeu");
+            if(blocks==null||blocks.Count==0||(Json.Entier(Json.Obj(play,"mesures"),"n")??0)<=0)return null;
+            if(mode=="Duo"&&zones.Any(z=>Json.Obj(z,"paires")?.Count>0))return null;
+        }
+        return mode;
+    }
+    static string ModeAncien(){
+        try{return ModeValide(Ancien,false);}
+        catch(FormatException){return null;}
+        catch(DecoderFallbackException){return null;}
+    }
+    internal static bool AProduire(bool duo){
+        try{
+            string dest=Report(duo);
+            return !Directory.Exists(dest)&&!File.Exists(dest)&&ModeAncien()!=Mode(duo);
+        }catch{return false;}
+    }
+    static string DateBilan(string dir){
+        var file=Combine(dir,"bilan.txt");
+        Plain(file);return File.GetLastWriteTime(file).ToString("dd/MM/yyyy à HH:mm");
+    }
+    static string Etat(bool duo,string ancien){
+        string mode=Mode(duo),dir=ancien==mode?Ancien:Report(duo);
+        if(!Directory.Exists(dir)&&!File.Exists(dir))return mode+"   ·   En attente d’une partie exploitable.";
+        try{
+            if(ancien==mode||ModeValide(dir,true)==mode)
+                return mode+"   ·   "+DateBilan(dir)+Environment.NewLine+Lire(dir,"bilan.txt",8192).TrimEnd();
+        }catch{}
+        return mode+"   ·   Bilan indisponible. Emplacement conservé.";
+    }
     internal static string Info {get{
         try{
-            if(Disponible){Plain(Result);if(new FileInfo(Result).Length<8192)return File.ReadAllText(Result);}
-            return "Premier bilan à la fermeture d’une partie exploitable. Les menus et les démarrages manqués ne comptent pas.";
+            var ancien=ModeAncien();
+            var lines=new List<string>{Etat(false,ancien),Etat(true,ancien)};
+            if(ancien==null&&File.Exists(Combine(Ancien,"bilan.txt")))
+                lines.Add("Ancien bilan non attribué   ·   "+DateBilan(Ancien));
+            return String.Join(Environment.NewLine+Environment.NewLine,lines);
         }catch{return "Bilan indisponible.";}
     }}
     static string Temp(){
@@ -113,11 +181,22 @@ static string Report {get{return Combine(Root,"Premiere-partie");}}
             Directory.Delete(dir,false);
         }catch{}
     }
-    static void Analyse(string dir,string temp,bool duo){
-        if(Disponible)return;
+    internal static bool Publier(string temp,bool duo){
+        // Ne publier que le trio complet. Le renommage sur le même volume refuse
+        // un gagnant concurrent. Aucun dossier final, ancien ou incomplet, n'est déplacé.
+        Plain(temp);
+        if(!String.Equals(GetDirectoryName(temp),Root,StringComparison.OrdinalIgnoreCase)||
+           !Regex.IsMatch(GetFileName(temp),@"\Alecture-[a-f0-9]{32}\z")||
+           Directory.EnumerateFileSystemEntries(temp).Take(4).Count()!=3||
+           ModeValide(temp,true)!=Mode(duo)||!AProduire(duo))return false;
+        Directory.Move(temp,Report(duo));
+        return true;
+    }
+    static bool Analyse(string dir,string temp,bool duo){
+        if(!AProduire(duo))return false;
         var app=Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Python\Launcher\py.exe");
         if(!File.Exists(app))app=Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"py.exe");
-        if(!File.Exists(app))return;
+        if(!File.Exists(app))return false;
         Plain(app);Plain(dir);Plain(temp);
         var script=Combine(temp,"bilan.pyz");
         using(var file=new FileStream(script,FileMode.CreateNew,FileAccess.Write,FileShare.None))
@@ -126,23 +205,12 @@ static string Report {get{return Combine(Root,"Premiere-partie");}}
             WorkingDirectory=temp,UseShellExecute=false,CreateNoWindow=true};
         using(var p=Process.Start(ps)){
             try{p.PriorityClass=ProcessPriorityClass.Idle;}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
-            if(!p.WaitForExit(90000)){try{p.Kill();}catch{}return;}
-            if(p.ExitCode!=0)return;
+            if(!p.WaitForExit(90000)){try{p.Kill();}catch{}return false;}
+            if(p.ExitCode!=0)return false;
         }
-        foreach(string name in new[]{"mesures.json","bilan.txt","valide"}){
-            string f=Combine(temp,name);Gpt.Plain(f);
-            if(!File.Exists(f)||new FileInfo(f).Length<1)return;
-        }
-        if(File.ReadAllText(Combine(temp,"valide"))!="R3-ok"||Disponible)return;
         File.Delete(script);
         foreach(var name in new[]{"charge.csv","profil.txt","signaux.txt"})File.Delete(Combine(temp,name));
-        if(Directory.Exists(Report)){
-            // Un répertoire historique incomplet est préservé.
-            Plain(Report);
-            if(File.Exists(Result))return;
-            Directory.Move(Report,Combine(Root,"lecture-incomplete-"+Guid.NewGuid().ToString("N")));
-        }
-        Directory.Move(temp,Report);
+        return Publier(temp,duo);
     }
     static HashSet<string> previous;
     static IEnumerable<string> Played(){
@@ -150,23 +218,30 @@ static string Report {get{return Combine(Root,"Premiere-partie");}}
        Plain(Sessions);
        foreach(var dir in Directory.EnumerateDirectories(Sessions)){
           if(!Regex.IsMatch(GetFileName(dir),@"^(hote|invite)-[A-Za-z0-9_-]{6}$"))continue;
-          Gpt.Plain(dir);if(File.Exists(Combine(dir,"images.csv"))&&File.Exists(Combine(dir,"pc.csv")))yield return dir;
+          Gpt.Plain(dir);yield return dir;
        }
     }
     internal static void BeforeDuo(){
-       try{previous=Disponible?null:new HashSet<string>(Played());}catch{previous=null;}
+       try{previous=AProduire(true)?new HashSet<string>(Played(),StringComparer.OrdinalIgnoreCase):null;}catch{previous=null;}
     }
-    internal static void AfterDuo(bool ok){
+    internal static Task AfterDuo(bool ok){
        var prior=previous;previous=null;
-       if(prior==null||!ok||Disponible)return;
+       if(prior==null||!ok||!AProduire(true))return Task.CompletedTask;
        try{
-           string dir=Played().Except(prior).SingleOrDefault();if(dir==null)return;
+           string dir=Played().Where(d=>!prior.Contains(d)).SingleOrDefault();
+           if(dir==null)return Task.CompletedTask;
            Gpt.Plain(Combine(dir,"images.csv"));Gpt.Plain(Combine(dir,"pc.csv"));
-           Task.Run(()=>{
+           return Task.Run(()=>{
                string tmp=null;
-               try{tmp=Temp();Analyse(dir,tmp,true);}catch{}finally{Nettoyer(tmp);}
+               try{
+                   var end=Objet(Combine(dir,"bilan.json"),1024*1024);
+                   if(end==null||Json.Txt(end,"moteur")!="HNH-Commun-1943-PC43-R3"||
+                      Json.Txt(end,"mode")!="partie"||Json.Txt(end,"resultat")!="terminé"||
+                      !false.Equals(end["simulation"])||!true.Equals(end["lancementDemande"]))return;
+                   tmp=Temp();if(Analyse(dir,tmp,true))tmp=null;
+               }catch{}finally{Nettoyer(tmp);}
            });
-       }catch{}
+       }catch{return Task.CompletedTask;}
     }
     [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr w,out uint pid);
@@ -183,7 +258,7 @@ static string Report {get{return Combine(Root,"Premiere-partie");}}
         return rows;
     }
     internal static void Finish(List<string> rows,string log,string serie,bool vk,int exit){
-        if(exit!=0||rows==null||rows.Count==0||Disponible)return;
+        if(exit!=0||rows==null||rows.Count==0||!AProduire(false))return;
         string temp=null;
         try{
             temp=Temp();
@@ -203,7 +278,7 @@ static string Report {get{return Combine(Root,"Premiere-partie");}}
                             }
                         File.WriteAllLines(Combine(temp,"charge.csv"),rows);
                     File.WriteAllText(Combine(temp,"profil.txt"),serie+","+(vk?"1":"0")+","+(quality&&fg?"1":"0")+","+(changed?"1":"0")+","+exit);
-                    Analyse(temp,temp,false);
+                    if(Analyse(temp,temp,false))temp=null;
         }catch{}finally{Nettoyer(temp);}
     }
  }

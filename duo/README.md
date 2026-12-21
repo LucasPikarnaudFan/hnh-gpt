@@ -1,4 +1,4 @@
-# HNH Duo dans le launcher 1.11.5
+# HNH Duo dans le launcher 1.11.6
 
 Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon s’ouvre sur PC43 R3. PC43 classique et la [1.9.42 PC](PC42.md) restent disponibles avec leurs réglages précédents. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 

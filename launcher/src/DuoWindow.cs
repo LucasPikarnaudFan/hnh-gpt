@@ -143,6 +143,8 @@ namespace Hnh {
   }
   int tab; string selected,serie;
   bool byInternet=true,previewInternet;
+  bool reprendreSoloInvite=true;
+  string repriseInviteInfo;
   void SwitchTransport(bool value){byInternet=value;Home(0);}
   void ToggleSerie(){serie=serie=="X"?"S":"X";if(NeedSetup())SetupPage();else Home(tab);}
   const string Privacy="Internet utilise les relais de test iroh (n0). Le service voit ton adresse IP et le trafic chiffré. Une liaison directe peut révéler ton IP à ton ami.";
@@ -161,6 +163,15 @@ namespace Hnh {
     if(version==VersionDuo.R3 && n!=2){
      Add(T(RepriseR3.Texte(serie,n==0?"hote":"invite"),14,cyan,true),
          T(RepriseR3.Destination(serie,true),13,muted));
+     if(n==1){
+      var option=new CheckBox{Content="Reprendre une copie de mon Solo "+serie+" comme invité",
+         IsChecked=reprendreSoloInvite,Foreground=white,FontSize=15,FontWeight=FontWeights.SemiBold,
+         Margin=new Thickness(0,4,0,6),VerticalContentAlignment=VerticalAlignment.Center};
+      option.Checked+=(s,e)=>reprendreSoloInvite=true;
+      option.Unchecked+=(s,e)=>reprendreSoloInvite=false;
+      Add(option,T(InviteLocalR3.Source(serie),14,cyan,true),
+          T("Si tu as déjà une histoire Duo invité, elle reste prioritaire. Sinon, le Duo peut reprendre le Solo compatible de cette série et son cache sur ce PC. Aucune sauvegarde envoyée ou fusionnée.",13,muted));
+     }
     }
     Add(Row(Btn("Réglages PC",PcPage),Btn("Résultats",ResultPage)),T(PcInfo(),14,white,true));
     if(n!=2){
@@ -261,6 +272,8 @@ namespace Hnh {
   string invitation,guestCode,preview,finalText,role,modeName;
   void ShowProgress(string title,params Button[] actions){
    SessionHeading(title);
+   if(role=="invite"&&modeName=="partie"&&!cancelling&&!String.IsNullOrWhiteSpace(repriseInviteInfo))
+    Add(T(repriseInviteInfo,14,cyan,true));
    foreach(var b in actions)Add(b);
    if(!opening&&!inGame&&!cancelling)Add(Btn("Annuler",Cancel));
   }
@@ -332,6 +345,7 @@ namespace Hnh {
   }
   void End(int exit){
    if(version==VersionDuo.R3&&modeName=="partie")PassifR3.AfterDuo(!cancelling&&exit==0&&finished&&ok&&relayError==null);
+   repriseInviteInfo=null;
    bool cancelled=cancelling;
    active=opening=inGame=cancelling=false;
    friendName=null;presence=null;
@@ -363,10 +377,16 @@ namespace Hnh {
   }
   async void PrepareGame(string action,string mode,string host,string code){
    string selectedSerie=serie;
+   bool reprendre=version==VersionDuo.R3&&action=="invite"&&mode=="partie"&&reprendreSoloInvite;
    preparing=true;choice.IsEnabled=body.IsEnabled=false;
    Status("Préparation et vérification du moteur HNH Duo…");
    try{
-    await Task.Run(()=>{MoteurDuo.Preparer(selectedSerie,version);if(version==VersionDuo.R3)PassifR3.DuoCache(selectedSerie);});
+    repriseInviteInfo=await Task.Run(()=>{
+     MoteurDuo.Preparer(selectedSerie,version);
+     string info=reprendre?InviteLocalR3.Preparer(selectedSerie):null;
+     if(version==VersionDuo.R3)PassifR3.DuoCache(selectedSerie);
+     return info;
+    });
     if(closed||closeAfter)return;
     var issue=Check(true,selectedSerie);
     if(issue!=null){Status(issue,alert);return;}
