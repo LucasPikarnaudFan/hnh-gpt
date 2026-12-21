@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 namespace Hnh {
     static class PaquetDuo {
         internal static string Preparer(VersionDuo version) {
-            if(version==VersionDuo.Commune)Commun42.Scanner();
+            if(version==VersionDuo.R3)CommunR3.Scanner();else if(version==VersionDuo.Pc43)Commun43.Scanner();else if(version==VersionDuo.Commune)Commun42.Scanner();
             string parent=Path.Combine(version.Base,"online"),target=Path.Combine(parent,DuoFiles.Package);
             Gpt.MakeFolder(parent);
             if(!Directory.Exists(target)) {

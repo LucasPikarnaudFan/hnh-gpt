@@ -56,7 +56,7 @@ namespace Hnh {
             if(env["LARP_HNH_C35_RANGES"]!="1")env["LARP_HNH_C36_ORDERED"]="0";
         }
         internal static void EditerDuo(string serie,string home){Edit(serie,DuoSetup.Profile(home,serie),true);}
-        internal static void Solo(){Edit(C1927.Platform,Commun42.Workspace,false);}
+        internal static void Solo(string root=null){Edit(C1927.Platform,root??Commun42.Workspace,false);}
         static void Edit(string serie,string dir,bool duo){
             try{
                 if(LancementVodka.VodkaTourne())throw new IOException("Les modes se règlent avant de lancer une partie.");

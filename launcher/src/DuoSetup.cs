@@ -8,7 +8,10 @@ namespace Hnh {
  // Deux versions de moteur peuvent partager le protocole d’invitation.
  internal sealed class VersionDuo {
   internal static readonly VersionDuo Commune=new VersionDuo("42","1.9.42","07");
-  internal static readonly VersionDuo Actuelle=Commune;
+  internal static readonly VersionDuo Pc43=new VersionDuo("43","1.9.43","07");
+  internal static readonly VersionDuo R3=new VersionDuo("43r3","1.9.43 R3","07");
+  internal static readonly VersionDuo Actuelle=Pc43;
+  internal bool Recent {get{return this==Commune||this==Pc43||this==R3;}}
   internal static readonly VersionDuo Precedente=new VersionDuo("07","1.9.40","07");
   internal static readonly VersionDuo Compatible=new VersionDuo("06","1.9.39.1","06");
   internal readonly string Revision,Numero,Protocole,Code;
@@ -18,7 +21,10 @@ namespace Hnh {
   }
   // Keep the entire kit together. The engine requires a cache under its own
   // sessions folder. Never resolve a launcher or cache path from a network peer.
-  internal string Base{get{return Path.Combine(Gpt.Root,"Duo-"+Revision);}}
+  internal string Base{get{
+   if(Revision=="43r3")return Path.Combine(CommunR3.Racine,"Duo-43");
+   return Path.Combine(Gpt.Root,"Duo-"+Revision);
+  }}
   internal string CoopBin{get{return Path.Combine(Base,DuoSetup.Mod);}}
   internal string Home{get{return Path.Combine(Base,"profils");}}
   internal string Prefix{get{return "duo-"+Revision;}}
@@ -32,6 +38,12 @@ namespace Hnh {
    if(File.Exists(Marker(Home,serie)))return Home;
    // La 42 peut relire l’association du jeu. Les préférences PC et les sessions
    // restent dans son propre répertoire, sans écriture sur les profils précédents.
+   if(String.Equals(Home,VersionDuo.R3.Home,StringComparison.OrdinalIgnoreCase))return new DuoSetup(VersionDuo.Pc43.Home).Root(serie);
+   if(String.Equals(Home,VersionDuo.Pc43.Home,StringComparison.OrdinalIgnoreCase)){
+    if(Linked(VersionDuo.Commune.Home,serie))return VersionDuo.Commune.Home;
+    if(Linked(VersionDuo.Precedente.Home,serie))return VersionDuo.Precedente.Home;
+    if(Linked(VersionDuo.Compatible.Home,serie))return VersionDuo.Compatible.Home;
+   }
    if(String.Equals(Home,VersionDuo.Commune.Home,StringComparison.OrdinalIgnoreCase)){
     if(Linked(VersionDuo.Precedente.Home,serie))return VersionDuo.Precedente.Home;
     if(Linked(VersionDuo.Compatible.Home,serie))return VersionDuo.Compatible.Home;

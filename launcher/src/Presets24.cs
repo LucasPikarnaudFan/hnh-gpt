@@ -244,7 +244,7 @@ namespace Hnh {
                                 v=="ultra performance"?"Ultra perf.":v=="ultra quality"?"Ultra qualité":"Performance");break;
                         case "upscaler_sharpening":parts.Add("Netteté "+(v=="off"?"0":(decimal.Parse(v,CultureInfo.InvariantCulture)*100).ToString("0",CultureInfo.InvariantCulture))+" %");break;
                         case "upscaler_sharpener":parts.Add(v.ToUpperInvariant());break;
-                        case "frame_generator":parts.Add(v=="dlss"?"DLSS-G":"FSR FG");break;
+                        case "frame_generator":parts.Add(v=="dlss"?"DLSS-G":v=="hnh"?"HNH FG":"FSR FG");break;
                         case "frame_generation":parts.Add(v=="off"?"FG coupée":"×"+v.TrimEnd('x'));break;
                         case "reflex":parts.Add("Reflex "+(v=="on"?"actif":v=="boost"?"Boost":"coupé"));break;
                         case "frame_rate":parts.Add(v+" FPS");break;

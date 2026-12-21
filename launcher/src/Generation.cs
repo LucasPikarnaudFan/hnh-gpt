@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Text;
@@ -22,6 +22,7 @@ namespace Hnh {
         // Le plafond réellement disponible est vérifié ensuite par le moteur auprès du pilote.
         internal static int MaxGeneration(PaquetVodka p,string generator) {
             if(p==null)return 0;
+            if(generator=="hnh")return (MoteurTest.For(p)==MoteurTest.V1942 || MoteurTest.For(p)==MoteurTest.V1943R3) && MaxCard.Value>=2?4:0;
             if(generator=="fsr")return Fsr(p)?2:0;
             if(generator=="dlss" && KitC21)return MaxCard.Value;
             return 0;

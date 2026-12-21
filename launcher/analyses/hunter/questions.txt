@@ -1,0 +1,30 @@
+1. Pourquoi le jeu reste-t-il régulièrement à 40 FPS ?
+2. Pourquoi la RTX 5080 n'est-elle pas toujours davantage exploitée ?
+3. Le CPU limite-t-il réellement les performances ?
+4. Le GPU manque-t-il de travail à certains moments ?
+5. Le GPU est-il limité par une famille de traitements particulière ?
+6. Combien coûte réellement la traduction graphique sur le chemin critique ?
+7. Où se situent les principales attentes ?
+8. Combien de temps est perdu entre les soumissions ?
+9. Quelles opérations sont réalisées plusieurs fois ?
+10. Quels pipelines coûtent le plus cher ?
+11. Les shaders traduits sont-ils responsables d'une partie importante du temps GPU ?
+12. Les copies mémoire limitent-elles le débit ?
+13. Le streaming provoque-t-il des ralentissements ?
+14. La RAM disponible est-elle suffisante ?
+15. La VRAM est-elle utilisée efficacement ?
+16. La mémoire unifiée simulée entraîne-t-elle encore un coût significatif ?
+17. Les P-cores et E-cores sont-ils exploités correctement ?
+18. Le nombre de travailleurs est-il adapté ?
+19. Le système de tâches introduit-il des attentes ?
+20. Les synchronisations entre CPU et GPU sont-elles excessives ?
+21. Les changements architecturaux précédents sont-ils réellement actifs ?
+22. Vulkan hybride présente-t-il un coût particulier ?
+23. La présentation de l'image ajoute-t-elle une latence importante ?
+24. Existe-t-il plusieurs mises à l'échelle successives ?
+25. Les problèmes visuels coïncident-ils avec des incidents de rendu ?
+26. Quel est le coût observé du DLSS ?
+27. Quel est le coût observé du Frame Generation lorsqu'il est actif ?
+28. Combien de millisecondes manque-t-il réellement pour atteindre 60 FPS selon les scènes ?
+29. Quelle partie du temps d'image reste inexpliquée ?
+30. Quelles sont les trois interventions prioritaires pour obtenir un véritable gain de performances ?

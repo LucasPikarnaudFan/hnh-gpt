@@ -30,7 +30,7 @@ async function verify(game=false){
   return check;
 }
 // Exact HNH RC3 engine, matching graphics files and the local mod runtime.
-const REFS=["669e05d7861b1f2f371170ddb0eb2dba9432f565b502cc58c79e91f242f4e1b7", "48a480b1ca5c4ad05286acd869f4b3b3dbca31f1e17b500f5c0fe8404b745a3a"];
+const REFS=["0033d5ce52f336a82b4e331646ff1c5a97f04e7e6d70622b022db9482068411f", "3e889b365153fc835d64b9a17aa766104a1751b15f8e144c6e83d46e704a154c"];
 async function original(base){
   const root=plain(path.join(base,'Moteur-HNH'),true);
   const known=new Map();

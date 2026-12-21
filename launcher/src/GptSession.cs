@@ -24,6 +24,9 @@ namespace Hnh {
         }
         public static int Run(string[] args) {
             try {
+                string ticket=Environment.GetEnvironmentVariable(Hunter23.Ticket);
+                string selection=Environment.GetEnvironmentVariable(R2Contrat.Variable);
+                if((ticket==null)!=(selection==null) || (ticket!=null && (!R2Contrat.Valide(selection) || args.Length!=3 || !args[2].StartsWith(MoteurTest.V1943.Id+"-",StringComparison.Ordinal))))return 42;
                 bool acquired;
                 using(var guard=new Mutex(true,"HNH-GPT-session",out acquired)) {
                     if(!acquired || LancementVodka.VodkaTourne()) return 41;
@@ -33,12 +36,13 @@ namespace Hnh {
                     if(args.Skip(2).Any(x=>MoteurTest.All.Any(m=>x.StartsWith(m.Id+"-",StringComparison.Ordinal)))) {
                         if(!C1927.Enter(args[1]))return 43;
                         var test=MoteurTest.All.FirstOrDefault(m=>m.Parse(args)>=0);
-                        if(test==null)return 42;
+                        if(test==null || (ticket!=null && test!=MoteurTest.V1943))return 42;
                         int mode=test.Parse(args);
                         if(mode<0)return 42;
                         if(!test.ProfileReady)return 43;
                         return test.Run(mode);
                     }
+                    if(ticket!=null)return 42;
                     Gpt.Init();
                     if(Gpt.ProfileRoot!=root) return 43;
                     var p=Vodka.Lire("hnh-vodka",Gpt.Pack(root),"HNH GPT");
@@ -156,6 +160,8 @@ namespace Hnh {
             if(File.Exists(p.Reglages))File.Copy(p.Reglages,Path.Combine(logs,"settings-depart.ini"));
             string calcul=Gpt.OuvrirCalcul(p,cmd,id,ini);
             bool standardOnly=MoteurTest.IsModern(MoteurTest.For(p));
+            bool premiere=MoteurTest.For(p)==MoteurTest.V1943R3&&!PassifR3.Disponible;
+            List<string> chargeR3=null;
             var start=DateTime.Now;
             long maxWs=0,maxPrivate=0;
             double sum=0;
@@ -173,7 +179,8 @@ namespace Hnh {
             using(var mesure=standardOnly?null:new SuiviGpt(proc.Id)) {
                 var stdout=proc.StandardOutput.BaseStream.CopyToAsync(output);
                 var stderr=proc.StandardError.BaseStream.CopyToAsync(err);
-                if(standardOnly)proc.WaitForExit();
+                if(premiere)chargeR3=PassifR3.Collect(proc);
+                else if(standardOnly)proc.WaitForExit();
                 else while(!proc.WaitForExit(2000)) {
                     try {
                         mesure.Relever();
@@ -194,6 +201,7 @@ namespace Hnh {
                 if(mesure!=null)mesure.Fin(counters,gpuRows);
                 Task.WaitAll(stdout,stderr);
             }
+            if(premiere)PassifR3.Finish(chargeR3,log,C1927.Platform,cmd.EnvironmentVariables["HNH_GPT_1918_VULKAN"]=="1",code);
             try {
                 try {
                     if(calcul=="off"&&Gpt.RepliBar(p,cmd,id,code))counters.Add("bar_repli=1");
@@ -217,8 +225,8 @@ namespace Hnh {
                     "fps_y="+cmd.EnvironmentVariables["LARP_HNH_FPS_Y_PERCENT"]
                 };
                 var test=MoteurTest.For(p);
-                if(test==MoteurTest.V1942){
-                    foreach(string k in new[]{"HNH_GPT_1942_MODE","HNH_GPT_1942_PLAN","LARP_HNH_C36_ORDERED","LARP_THIN_THREADS","LARP_IN_WORLD_PIPELINE_WORKERS","LARP_HNH_C34_DEMAND","LARP_PIPELINE_RECOVERY","LARP_HNH_DEUX_ETAGES","LARP_HNH_C35_CPU","LARP_HNH_C35_GPU","LARP_HNH_C35_PSO","LARP_HNH_C35_IO","LARP_HNH_C35_RANGES","LARP_HNH_C35_DRAW"})
+                if(test==MoteurTest.V1942||MoteurTest.Pc43(test)){
+                    foreach(string k in new[]{"LARP_HNH_PC43","HNH_GPT_1942_MODE","HNH_GPT_1942_PLAN","LARP_HNH_C36_ORDERED","LARP_THIN_THREADS","LARP_IN_WORLD_PIPELINE_WORKERS","LARP_HNH_C34_DEMAND","LARP_PIPELINE_RECOVERY","LARP_HNH_DEUX_ETAGES","LARP_HNH_C35_CPU","LARP_HNH_C35_GPU","LARP_HNH_C35_PSO","LARP_HNH_C35_IO","LARP_HNH_C35_RANGES","LARP_HNH_C35_DRAW"})
                         rows.Add(k+"="+(cmd.EnvironmentVariables[k]??"NA"));
                 }
                 if(test!=null && test.Dual)rows.Add("console_demandee=series-"+C1927.Platform.ToLowerInvariant());

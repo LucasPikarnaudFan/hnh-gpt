@@ -350,7 +350,7 @@ namespace Hnh
             if (Programmes.JeuEnCours()) return true;
             try
             {
-                Process[] p = Process.GetProcessesByName("vodka");
+                Process[] p = Process.GetProcessesByName("vodka").Concat(Process.GetProcessesByName(Gpt.R2Name)).ToArray();
                 bool oui = p.Length > 0;
                 foreach (Process x in p) x.Dispose();
                 return oui;

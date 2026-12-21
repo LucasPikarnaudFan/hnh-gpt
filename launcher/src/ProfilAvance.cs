@@ -4,8 +4,10 @@ using System.IO;
 namespace Hnh {
     static partial class Gpt {
         // Le moteur vient du launcher signé et les bibliothèques restent locales.
-        internal static void InstallProfileTools(string local,string bin,bool commun=false) {
-            if(commun)Commun42.Extraire(bin);
+        internal static void InstallProfileTools(string local,string bin,bool commun=false,bool pc43=false,bool r3=false) {
+            if(r3)CommunR3.Extraire(bin);
+            else if(pc43)Commun43.Extraire(bin);
+            else if(commun)Commun42.Extraire(bin);
             else InstallVerified(Path.Combine(bin,"vodka.exe"),LabHash,()=>File.OpenRead(LabExe));
             InstallVerified(Path.Combine(bin,"D3D12","D3D12Core.dll"),CoreHash,()=>File.OpenRead(CoreFile));
             foreach(var name in new[]{"dlss","fsr","shader-replace"}) {

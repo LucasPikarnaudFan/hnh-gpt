@@ -1,8 +1,8 @@
-# HNH Duo dans le launcher 1.10.9
+# HNH Duo dans le launcher 1.11.5 · essai RTX 40
 
-Le salon par défaut est la [1.9.42 PC](PC42.md). La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
+Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon PC43 classique reste proposé par défaut. La [1.9.42 PC](PC42.md) inclut aussi le mode expérimental. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 
-Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne **online/Duo-C22-05**. Le dossier parent distingue les versions **Duo-42**, **Duo-07** et **Duo-06**. Le solo et le Duo en 1.9.42 utilisent le même exécutable de moteur dans deux espaces séparés.
+Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne **online/Duo-C22-05**. Les versions ont chacune leur dossier. PC43 R3 utilise **PC43-R3/Duo-43**. Le solo et le Duo en 1.9.42 utilisent le même exécutable de moteur dans deux espaces séparés.
 
 [Trajet à deux](Sources/Essais/TRAJET.md) · [Défi Aller-retour](Sources/Essais/MISSIONS.md) · [Indicateurs de combat](Sources/Essais/COMBAT.md) · [Crédits et licences](NOTICES.md)
 
@@ -19,9 +19,11 @@ Depuis la racine du dépôt, après avoir compilé le moteur, exécute les comma
 .\launcher\compiler.ps1 -DuoLocal
 ```
 
-Le premier script compile les sept binaires et le moteur de chaque salon, ainsi que la sonde matérielle PC de la 1.9.42. Il recalcule les empreintes des modules et les deux inventaires graphiques admis pour chaque version. Ajoute **-HorsLigne** pour utiliser les dépendances Cargo disponibles localement. Le deuxième script embarque tes trois versions.
+Le premier script compile les sept binaires et le moteur de chaque salon, ainsi que la sonde matérielle PC de la 1.9.42. Il recalcule les empreintes des modules et les deux inventaires graphiques admis pour chaque version. Ajoute **-HorsLigne** pour utiliser les dépendances Cargo disponibles localement. Le deuxième script embarque les cinq salons, le moteur R2 de diagnostic et les outils Python de **launcher/analyses**. Les archives sont reconstruites sans échantillons de parties personnelles.
 
-Les binaires de publication restent hors de Git. Pour vérifier les salons en utilisant les moteurs de publication déjà compilés, le premier script accepte **-MoteursOfficiels**. Il contrôle leurs empreintes dans **duo/target/42/vodka.exe**, **duo/target/06/vodka.exe** et **duo/target/07/vodka.exe**. Sans **-DuoLocal**, le compilateur du launcher attend aussi les sept binaires de chaque salon dans son dossier sous **duo/online** et la sonde **launcher/ressources/HNH-Config.exe**.
+Les binaires de publication restent hors de Git. Pour vérifier les salons en utilisant les moteurs de publication déjà compilés, le premier script accepte **-MoteursOfficiels**. Il contrôle leurs empreintes dans **duo/target/REV/vodka.exe** pour chacune des révisions 42, 07, 06, 43, 43r3 et r2. Sans **-DuoLocal**, le compilateur du launcher attend aussi les sept binaires de chaque salon dans son dossier sous **duo/online** et la sonde **launcher/ressources/HNH-Config.exe**.
+
+Les moteurs PC43, PC43 R3 et R2 utilisent chacun le répertoire **moteur** complété respectivement par **duo/Sources/43/Moteur**, **duo/Sources/43r3/Moteur** et **duo/Sources/r2/Moteur**. Les modules natifs sont partagés avec la 42. Les scripts Node sont propres à chaque salon.
 
 La 1.9.42 reprend les sources de **moteur** avec les modifications de **duo/Sources/42/Moteur**. Les dossiers **Interface** et **Modules** de la 42 contiennent les sources de la sonde, du gestionnaire de session, des personnages, du relais de positions et des activités. Le transport est commun dans **duo/Sources/Reseau**.
 

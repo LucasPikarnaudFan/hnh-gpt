@@ -26,6 +26,7 @@ namespace Hnh {
             Plain(dir);
         }
         internal static void CheckEmbedded() {
+            CheckR2();
             using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("moteur.gz"))
             using(var gz=new GZipStream(src,CompressionMode.Decompress))
             using(var h=SHA256.Create()){

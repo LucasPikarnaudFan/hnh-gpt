@@ -54,17 +54,18 @@ namespace Hnh {
         FrameworkElement AnimationsBouton() {
             var path=Path.Combine(Gpt.Root,"animations.txt");
             try {Ambiance.AnimationLocale=!File.Exists(path)||File.ReadAllText(path).Trim()!="0";}catch{}
+            Motion43.Enabled=Ambiance.AnimationLocale;
             effetBouton=Ui.Bouton("",()=>{
                 bool next=!Ambiance.AnimationLocale;
                 Gpt.Atomic(path,System.Text.Encoding.ASCII.GetBytes(next?"1":"0"));
-                Ambiance.AnimationLocale=next;Ambiance.Evaluer();LibelleEffet();
+                Motion43.Enabled=next;Ambiance.AnimationLocale=next;Ambiance.Evaluer();LibelleEffet();
             });
             effetBouton.HorizontalAlignment=HorizontalAlignment.Stretch;
             effetBouton.Margin=new Thickness(15,8,15,12);effetBouton.Padding=new Thickness(10,6,10,7);
             effetBouton.ToolTip="Les animations s’arrêtent quand la fenêtre passe en arrière-plan ou quand tu joues.";
             LibelleEffet(); return effetBouton;
         }
-        void LibelleEffet() {effetBouton.Content=Ambiance.AnimationLocale?"Ⅱ    Mettre le décor en pause":"▷    Animer le décor";}
+        void LibelleEffet() {effetBouton.Content=Ambiance.AnimationLocale?"Ⅱ    Réduire les animations":"▷    Activer les animations";}
         void SurvolGpt(FrameworkElement e,double amplitude,bool vertical=false) {
             var tr=new TranslateTransform();e.RenderTransform=tr;
             Action<double> go=to=>{
@@ -74,9 +75,10 @@ namespace Hnh {
                 Timeline.SetDesiredFrameRate(anim,30);tr.BeginAnimation(dp,anim);
             };
             e.MouseEnter+=(s,a)=>go(amplitude);e.MouseLeave+=(s,a)=>go(0);
+            e.GotKeyboardFocus+=(s,a)=>go(amplitude);e.LostKeyboardFocus+=(s,a)=>go(0);
         }
         FrameworkElement HeroGpt(bool enabled,bool playing) {
-            bool versions=EnEssai || Commun42.Offered || ProfilRC3.Offered || MoteurTest.AnyAvailable;
+            bool versions=EnEssai || CommunR3.Offered || Commun43.Offered || Commun42.Offered || ProfilRC3.Offered || MoteurTest.AnyAvailable;
             var g=new Grid{MinHeight=versions?336:288,Margin=new Thickness(-30,0,-30,0)};
             var mask=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
             mask.GradientStops.Add(new GradientStop(Color.FromArgb(229,15,9,36),0));
@@ -102,12 +104,16 @@ namespace Hnh {
             heading.Children.Add(one);heading.Children.Add(two);
             group.Children.Add(heading);
             if(versions)group.Children.Add(ChoixMoteur(libre));
-            if(EnEssai && selection==MoteurTest.V1942){
-                string choice=Commun42.Plan;
+            if(EnEssai && (MoteurTest.Pc43(selection) || selection==MoteurTest.V1942)){
+                string choice=selection==MoteurTest.V1943R3?CommunR3.Plan:selection==MoteurTest.V1943?Commun43.Plan:Commun42.Plan;
                 group.Children.Add(LabelGpt("SOLO   /   "+(choice=="auto"?"Adaptatif":choice=="latency"?"Latence":"Fixe 1.9.41")+
                     "    ·    "+(MoteurTest.Vulkan1918(profil191)?"Vulkan hybride +":"DirectX 12")+"    ·    "+Gpt.ProfileName,13,"Cyan").Marge(0,0,0,8));
             }
-            if(libre && EnEssai && selection.Dual && ProfilSansPartie(selection.Root))
+            if(EnEssai&&selection==MoteurTest.V1943R3){
+                var resume=LabelGpt(RepriseR3.Texte(C1927.Platform,"solo"),13,"Texte");resume.TextWrapping=TextWrapping.Wrap;
+                var save=LabelGpt(RepriseR3.Destination(C1927.Platform,false),12,"Doux");save.TextWrapping=TextWrapping.Wrap;
+                group.Children.Add(resume);group.Children.Add(save.Marge(0,2,0,10));
+            }else if(libre && EnEssai && selection.Dual && ProfilSansPartie(selection.Root))
                 group.Children.Add(LabelGpt("NOUVELLE PARTIE   /   Aucune sauvegarde sur ce profil "+Gpt.ProfileName,13,"Alerte").Marge(0,0,0,9));
             var cta=Ui.BoutonJouer(playing?"PARTIE EN COURS":EnEssai?LibellePartie():Gpt.Trial!="off"?"LANCER L’ESSAI":C1927.Small?"JOUER  •  SERIES S":"CONTINUER MA PARTIE",()=>Agir(()=>ContinuerPartie()),enabled,haloJouer);
             SurvolGpt(cta,-3,true);group.Children.Add(cta);

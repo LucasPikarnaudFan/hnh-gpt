@@ -74,7 +74,7 @@ namespace Hnh
 
     sealed partial class VuePrincipale : Grid
     {
-        public static readonly string[] NomsPages = { "Accueil", "Mises à jour", "Performances", "Diagnostic", "Lancement", "Réglages du jeu", "Rapport", "Journal", "Profils et sauvegardes", "Tous les choix" };
+        public static readonly string[] NomsPages = { "Accueil", "Mises à jour", "Performances", "Diagnostic", "Lancement", "Image et commandes", "Rapport", "Journal", "Profils et sauvegardes", "Options avancées", "Performance Hunter" };
         const int PageJournalNo = 7;                // (la page « Journal », la dernière)
 
         public readonly Etat E = new Etat();
@@ -126,18 +126,25 @@ namespace Hnh
             DockPanel.SetDock(tete, Dock.Top);
             nav.Children.Add(tete);
             var animControl=AnimationsBouton();DockPanel.SetDock(animControl,Dock.Bottom);nav.Children.Add(animControl);
-            piedNav.Margin = new Thickness(22, 10, 12, 4);
+            var keys=LabelGpt("ALT   +   1   2   3   4    /    Accès rapide",10.5,"Doux").Marge(20,5,10,1);
+            DockPanel.SetDock(keys,Dock.Bottom);nav.Children.Add(keys);
+            piedNav.Margin = new Thickness(22, 8, 12, 4);
             DockPanel.SetDock(piedNav, Dock.Bottom);
             nav.Children.Add(piedNav);
             var liste = new StackPanel();
-            foreach(int i in new[]{0,5,9,2,8,4,3,6,7,1})
+            foreach(int i in new[]{0,5,2,10,8,9,4,3,6,7,1})
             {
-                if(i==0||i==4)liste.Children.Add(LabelGpt(i==0?"MA PARTIE":"OUTILS",10.5).Marge(24,i==0?6:20,10,7));
+                if(i==0||i==9||i==3)liste.Children.Add(LabelGpt(i==0?"JOUER":i==9?"PERSONNALISER":"SYSTÈME",10.5,"Accent").Marge(23,i==0?4:15,10,6));
                 int n = i;
-                var o = new RadioButton { Content = NomsPages[i], Tag = i==9?System.Windows.Media.Geometry.Parse("M3,3H7V7H3Z M11,3H15V7H11Z M3,11H7V15H3Z M11,11H15V15H11Z"):Ui.IconesPages[i==2?3:i==3?2:i], Style = Ui.S("Onglet"), GroupName = "pages", IsChecked = i == 0 };
+                var o = new RadioButton { Content = NomsPages[i], Tag = i==10?Ui.IconesPages[3]:i==9?System.Windows.Media.Geometry.Parse("M3,3H7V7H3Z M11,3H15V7H11Z M3,11H7V15H3Z M11,11H15V15H11Z"):Ui.IconesPages[i==2?3:i==3?2:i], Style = Ui.S("Onglet"), GroupName = "pages", IsChecked = i == 0 };
                 o.Checked += (s, e) => { if (Page != n) { Page = n; Montrer(); } };
                 onglets[i] = o;
-                SurvolGpt(o,3);liste.Children.Add(o);
+                int key=Array.IndexOf(new[]{0,5,2,8},i)+1;
+                if(key>0){
+                    o.ToolTip=NomsPages[i]+"    Alt + "+key;
+                    System.Windows.Automation.AutomationProperties.SetAcceleratorKey(o,"Alt+"+key);
+                }
+                SurvolGpt(o,4);liste.Children.Add(o);
             }
             nav.Children.Add(new ScrollViewer { Content = liste, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
             Children.Add(new Border { Background = Ui.B("Volet"), BorderBrush = Ui.B("FiletDebout"), BorderThickness = new Thickness(0, 0, 1, 0), Child = nav });
@@ -216,6 +223,7 @@ namespace Hnh
             {
                 // (Page « Réglages du jeu » : une commande attend sa nouvelle touche.)
                 if (captureCommande != null) { CaptureClavier(e); if (e.Handled) return; }
+                Keys43(e);if(e.Handled)return;
                 if (voile.Visibility != Visibility.Visible || question == null) return;
                 if (e.Key == Key.Escape) { e.Handled = true; Repondre(false); }
             };
@@ -269,6 +277,7 @@ namespace Hnh
                         case 0: p = ModeVodka && E.InstallationPresente ? PageAccueilVodka() : PageGptProfils(); break;
                         case 1: p = PageGptUpdate(); break;
                         case 2: p = PageGptPerf(); break;
+                        case 10: p = PageHunter(); break;
                         case 3: p = PageDiagnostic(); break;
                         case 4: p = ModeVodka && E.InstallationPresente ? PageLancementVodka() : PageGptProfils(); break;
                         case 5: p = EnEssai ? Page191(false) : ModeVodka && E.InstallationPresente ? PageReglagesVodka() : PageGptProfils(); break;
@@ -367,7 +376,7 @@ namespace Hnh
             activiteArret.IsEnabled = true;
             activite.Visibility = Visibility.Visible;
             MajActivite();
-            minuteur.Start();
+            if(awake43)minuteur.Start();
             Rafraichir();
             Journal.Info("Début : " + nom);
             try
@@ -472,7 +481,7 @@ namespace Hnh
 
         public Fenetre()
         {
-            Title = Appli.Nom;
+            Title = Appli.Nom+" · HNH FG RTX 40 · Essai";
             Background = Ui.B("Fond");
             Content = Vue;
             Vue.Fenetre = this;
@@ -502,7 +511,8 @@ namespace Hnh
 
         void DireOuElleEst()
         {
-            Vue.Ambiance.Fenetre(IsActive && IsVisible && WindowState != WindowState.Minimized);
+            bool front=IsActive && IsVisible && WindowState != WindowState.Minimized;
+            Vue.Focus43(front); Vue.Ambiance.Fenetre(front);
         }
 
         // La barre de titre de Windows prend les couleurs du décor (Windows 11 ; ailleurs, rien ne change).

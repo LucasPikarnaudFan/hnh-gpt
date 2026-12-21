@@ -10,7 +10,7 @@ using System.Windows.Controls;
 
 namespace Hnh {
     sealed partial class VuePrincipale {
-        string majEtat="La recherche automatique se fait à l’ouverture du launcher.";
+        string majEtat="Vérification locale du launcher d’essai à l’ouverture.";
         string kitEtat="Vérification automatique des fichiers DLSS-G à l’ouverture.";
         bool recherche, demandeMaj;
         GptUpdate.Attempt suiviMaj;
@@ -118,23 +118,20 @@ namespace Hnh {
             detailMaj=Ui.Txt("",14.5,"Cyan",true);
             if(recherche)AfficherAvancementMaj();
             return Ui.Pile(Ui.Titre("Mises à jour"),
-                Ui.Carte(Ui.Section("HNH GPT Launcher   /   "+Appli.VersionTexte),
+                Ui.Carte(Ui.Section("HNH FG expérimental   /   "+Appli.VersionTexte),
                 recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
                 Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
-                    "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
-                    "« Mettre à jour » vérifie le launcher et le moteur. Après une mise à jour, le launcher redémarre et vérifie aussi DLSS-G."),
+                    "Laisse cette fenêtre ouverte pendant la vérification des fichiers.":
+                    "Cette édition d’essai reste séparée du canal stable. Le bouton vérifie la signature et répare le kit NVIDIA si nécessaire."),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
                 Ui.Carte(Ui.Section("NVIDIA DLSS-G   /   Solo et Duo"),Ui.Note(kitEtat),
                 Ui.Note("Le launcher récupère les fichiers manquants chez NVIDIA. Le choix du multiplicateur reste dans tes réglages.")),
-                Ui.Carte(Ui.Section("Retour à la version précédente"),
-                Ui.Note("Le retour restaure la version précédente et son moteur associé. Tes parties et réglages restent en place."),
-                Ui.Rangee(Ui.Bouton("Restaurer la version précédente",()=>{
-                    if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
-                    else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
-                },null,libre&&!recherche&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
-                Ui.Carte(Ui.Section("Moteur PC 1.9.42   /   Solo et Duo"),Ui.Note("La 1.9.31 RC3 reste accessible depuis l’accueil."),Ui.Note(Gpt.EngineStatus),
-                Ui.Champ("Canal","Essai local   /   mises à jour GitHub signées"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
+                Ui.Carte(Ui.Section("Essayer HNH FG en DirectX 12"),
+                Ui.Note("Choisis le moteur 1.9.43 R3 et active la reconstruction DLSS ou FSR. Dans les réglages d’image, choisis HNH FG puis ×3 ou ×4. Coupe Frame Warp."),
+                Ui.Note("Pour retrouver ta version stable et ses profils, ferme l’essai et ouvre ton raccourci habituel.")),
+                Ui.Carte(Ui.Section("Moteur PC 1.9.43 R3   /   Solo et Duo"),Ui.Note("La 1.9.31 RC3 reste accessible depuis l’accueil."),Ui.Note(Gpt.EngineStatus),
+                Ui.Champ("Canal","HNH FG expérimental   /   DirectX 12"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
         }
         static FrameworkElement Compare(string label,string value) {
             var p=Ui.Pile(Ui.Txt(label,13,"Doux"),Ui.Etroit(value,26,"Neon",true));

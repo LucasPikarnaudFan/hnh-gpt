@@ -15,7 +15,7 @@ namespace Hnh {
     // stored here. The renderer never receives a file path or a command line from it.
     static class Controls24 {
         internal static string PathFor(string root){
-            if(root!=C1923.Workspace && root!=C1925.Workspace && root!=C1926.Workspace && root!=C1927.Workspace && root!=C1929.Workspace && root!=C1930.Workspace && root!=C1931.Workspace && root!=C1931B.Workspace && root!=C1931C.Workspace && root!=Commun42.Workspace)throw new IOException("Profil de commandes invalide.");
+            if(root!=C1923.Workspace && root!=C1925.Workspace && root!=C1926.Workspace && root!=C1927.Workspace && root!=C1929.Workspace && root!=C1930.Workspace && root!=C1931.Workspace && root!=C1931B.Workspace && root!=C1931C.Workspace && root!=Commun42.Workspace && root!=Commun43.Workspace && root!=CommunR3.Workspace)throw new IOException("Profil de commandes invalide.");
             return Path.Combine(root,"commandes-1924.ini");
         }
         internal static readonly string[] Camera={"profile","direct","fluide"};
@@ -55,7 +55,7 @@ namespace Hnh {
         internal static void Save(string key,string value,string root) {
             string FileName=PathFor(root);
             if(key=="pin24" && value!="-1"){
-                foreach(var other in new[]{MoteurTest.V1942,MoteurTest.V1931C,MoteurTest.V1931B,MoteurTest.V1931,MoteurTest.V1930,MoteurTest.V1929,MoteurTest.V1927,MoteurTest.V1926,MoteurTest.V1925,MoteurTest.V1923})
+                foreach(var other in new[]{MoteurTest.V1943R3,MoteurTest.V1943,MoteurTest.V1942,MoteurTest.V1931C,MoteurTest.V1931B,MoteurTest.V1931,MoteurTest.V1930,MoteurTest.V1929,MoteurTest.V1927,MoteurTest.V1926,MoteurTest.V1925,MoteurTest.V1923})
                 if(other.Root!=root && other.Available && !C1926.Suspended(other) && Read(other.Root).Pin>=0)
                     throw new IOException("Désépingle d’abord la "+other.Build+" dans Profils A/B.");
             }
@@ -90,13 +90,17 @@ namespace Hnh {
         string overwrite24;
         internal void RestoreHome24(){
             if(!Gpt.Exists(Gpt.ProfileRoot) || LancementVodka.VodkaTourne())return;
-            foreach(var engine in new[]{MoteurTest.V1942,MoteurTest.V1931C,MoteurTest.V1931B,MoteurTest.V1931,MoteurTest.V1930,MoteurTest.V1929,MoteurTest.V1927,MoteurTest.V1926,MoteurTest.V1925,MoteurTest.V1923}){
+            foreach(var engine in new[]{MoteurTest.V1943R3,MoteurTest.V1943,MoteurTest.V1942,MoteurTest.V1931C,MoteurTest.V1931B,MoteurTest.V1931,MoteurTest.V1930,MoteurTest.V1929,MoteurTest.V1927,MoteurTest.V1926,MoteurTest.V1925,MoteurTest.V1923}){
                 if(!engine.Available || C1926.Suspended(engine))continue;
                 var pref=Controls24.Read(engine.Root);
                 if(!pref.Valid || pref.Pin<0){
                     continue;
                 }
                 selection=engine;profil191=pref.Pin;return;
+            }
+            if(MoteurTest.V1943R3.Available && !CommunR3.Retired){selection=MoteurTest.V1943R3;profil191=C1927.Initial(selection);return;}
+            if(MoteurTest.V1943.Available && !Commun43.Retired){
+                selection=MoteurTest.V1943; profil191=C1927.Initial(selection); return;
             }
             if(MoteurTest.V1942.Available){
                 selection=MoteurTest.V1942;

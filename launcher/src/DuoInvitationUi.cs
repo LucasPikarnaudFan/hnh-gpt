@@ -15,12 +15,12 @@ namespace Hnh {
 
   bool ValidInvitation(string code){
    return code!=null&&code.Length>=10&&code.Length<=1800&&Regex.IsMatch(code,version.Code)&&
-     (version==VersionDuo.Commune||!Regex.IsMatch(code,@"\AHNH(?:9|10)\.c\."));
+     (version!=null&&version.Recent||!Regex.IsMatch(code,@"\AHNH(?:9|10)\.c\."));
   }
   static string MessageText(string text){
    // The child only supplies public status messages. Tickets are clipboard-only.
    if(String.IsNullOrWhiteSpace(text)||text.Length>2048||
-      Regex.IsMatch(text,@"HNH(?:[7-9]|10)\.|[A-Za-z0-9+/_=-]{60,}|PRIVATE KEY"))return null;
+      Regex.IsMatch(text,@"D43[IL][0-6]|HNH(?:[7-9]|10)\.|[A-Za-z0-9+/_=-]{60,}|PRIVATE KEY"))return null;
    return text;
   }
   void ForgetInvitations(){
@@ -53,13 +53,20 @@ namespace Hnh {
    };
    StopCountdown();countdown=clock;clock.Tick+=(s,e)=>update();clock.Start();update();
   }
-  void CopyTicket(bool legacy){
+  void CopyTicket(bool legacy,bool classic=false){
    string code=legacy?legacyInvitation:invitation;
    if(!active||cancelling||!ValidInvitation(code))return;
    if(expires>0&&expires<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()){
     Status("Invitation expirée. Recrée le salon.",alert);return;
    }
    try{
+    if(!legacy&&!classic&&(version==VersionDuo.Pc43||version==VersionDuo.R3)){
+     string brief=Invitation43.Short(code);
+     if(brief.Length<code.Length&&Invitation43.Expand(brief)==code){
+      Clipboard.SetText(brief,TextDataFormat.UnicodeText);
+      Status("Code court copié · "+brief.Length+" caractères. Envoie-le en privé à ton ami sur PC43.");return;
+     }
+    }
     Clipboard.SetText(code);
     Status(legacy?"Invitation pour la 1.9.40 copiée. Envoie-la en privé.":"Invitation copiée. Envoie-la en privé puis attends que ton ami rejoigne le salon.");
    }catch{Status("Le presse-papiers est occupé. Réessaie de copier l’invitation.",alert);}
@@ -71,7 +78,12 @@ namespace Hnh {
        T("2    Ton ami choisit Rejoindre puis Coller l’invitation.",16,white),
        T(diag?"3    Comparez les six chiffres pour tester la connexion sans lancer le jeu.":
         "3    Le bouton de lancement apparaîtra ici quand ton ami aura rejoint. Comparez alors vos six chiffres.",16,white));
-   var copy=Btn("Copier l’invitation",()=>CopyTicket(false),pink);
+   bool pc43=(version==VersionDuo.Pc43||version==VersionDuo.R3);
+   var copy=Btn(pc43?"Copier le code court":"Copier l’invitation",()=>CopyTicket(false),pink);
+   if(pc43){
+    var compat=Btn("Copier le code classique",()=>CopyTicket(false,true));
+    ShowCountdown(copy,compat);Add(copy,compat,T("Le code court se colle sur PC43. Si la messagerie le modifie, envoie le code classique.",13,muted));
+   }else
    if(legacyInvitation!=null){
     var old=Btn("Copier pour la 1.9.40",()=>CopyTicket(true));old.FontSize=13;old.MinHeight=35;
     ShowCountdown(copy,old);Add(copy,old);
@@ -87,7 +99,7 @@ namespace Hnh {
        T(previewInternet?Privacy:"Connexion au réseau privé de ton ami.",14,muted),
        T(diag?"Vous testerez la connexion pendant huit secondes. Pour jouer ensuite, demande une invitation de partie.":
         "En rejoignant, tu acceptes le lancement sur ce PC. Comparez les six chiffres de vive voix. L’hôte déclenchera le démarrage des deux jeux.",16,white));
-   if(!diag&&version==VersionDuo.Commune){
+   if(!diag&&version!=null&&version.Recent){
     Add(T(PcInfo(),14,cyan,true),Btn("Réglages PC",()=>EditPc(true)));
    }
    var join=Btn(diag?"Rejoindre le test":"Rejoindre et lancer le jeu",()=>Start("invite",preview,null,guestCode),pink);

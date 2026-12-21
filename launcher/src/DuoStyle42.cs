@@ -53,7 +53,7 @@ namespace Hnh {
    var logo=T("HNH  /  ONLINE",27,Sunset(),true);
    logo.FontFamily=new FontFamily("Segoe UI Black");logo.FontStyle=FontStyles.Italic;
    place(logo,17,7);place(T("DUO     •     Choisis la version de ton ami",14,white,true),18,46);
-   if(SystemParameters.ClientAreaAnimation){
+   if(Motion43.Enabled&&SystemParameters.ClientAreaAnimation){
     var rise=new TranslateTransform();orb.RenderTransform=rise;
     rise.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(16,0,TimeSpan.FromMilliseconds(850)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
    }

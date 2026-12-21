@@ -54,7 +54,7 @@ class TestStreamline {
             string dir=(string)g.GetProperty("StreamlinePath",S).GetValue(null);
             Check(dir==Path.Combine(root,"modules","streamline-2.14.16"),"Isolation");
             Func<bool> ready=()=>(bool)kit.GetProperty("Ready",S).GetValue(null);
-            Func<string[]> modes=()=>(string[])video.GetMethod("Available",S).Invoke(null,new object[]{"X",Path.Combine(root,"Duo-42","online")});
+            Func<string[]> modes=()=>(string[])video.GetMethod("Available",S).Invoke(null,new object[]{"X",Path.Combine(root,"PC43-R3","Duo-43","profils")});
             Func<string,int> max=name=>(int)g.GetMethod("MaxDlss",S).Invoke(null,new object[]{name});
             Check(max("NVIDIA GeForce RTX 5080")==4 && max("GeForce RTX 4070 Ti")==2 && max("RTX 3080")==0,"Cartes");
             Check(!(bool)u.GetProperty("GameActive",S).GetValue(null),"Essai réservé à une machine hors partie");
@@ -93,6 +93,14 @@ class TestStreamline {
             Set(g,"MaxCard",new Lazy<int>(()=>2));
             manual();
             Check(modes().Contains("dlss-2x") && !modes().Contains("dlss-3x"),"Modes RTX 40");
+            foreach(var speed in new[]{"3x","4x"}){
+                string key="hnh-"+speed;
+                Check(modes().Contains(key),"HNH RTX 40 "+speed);
+                Func<string,bool,string> effective=(route,up)=>(string)video.GetMethod("Effective",S)
+                    .Invoke(null,new object[]{route+"-"+key,modes(),up});
+                Check(effective("dxgi",true)=="dxgi-"+key,"DirectX 12");
+                Check(effective("vkplus",true)=="vkplus-off-off" && effective("dxgi",false)=="dxgi-off-off","Sortie non compatible");
+            }
             Check(stamp==File.GetLastWriteTimeUtc(dll),"Réinstallation inutile");
             var content=File.ReadAllBytes(dll);
             content[0]^=1;File.WriteAllBytes(dll,content);

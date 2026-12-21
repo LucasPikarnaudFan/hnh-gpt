@@ -1,0 +1,56 @@
+intro="""# Lire cet audit
+
+Commencer par 12_ANALYSE/RAPPORT.html. Ouvrir 13_GRAPHIQUES/DASHBOARD.html après extraction pour examiner les blocs ou sélectionner une image. Les fichiers 03, 04 à 11 et 14 permettent de contester les chiffres indépendamment. Les calculs reproductibles et les contrôles sont dans 16 et 18.
+
+[M] mesure directe, [C] calcul, [E] estimation, [H] hypothèse, [I] inconnu, [R] rapporté. Une relecture ne constitue jamais une nouvelle partie. Un audit dit complet signifie que la durée demandée a été atteinte et que les blocs contrôlés sont valides. La couverture est toujours partielle en l’absence de certains capteurs. Vérifier 18_CONTROLE/COUVERTURE_CAPTEURS.csv."""
+arch="""# Chemin de l’image
+
+HNH PC43 exécute la simulation locale et traite les listes graphiques sur des travailleurs. Le passage par l’envoi différé peut déplacer le travail d’un fil à l’autre. Préparation, transferts et reconstruction d’images se chevauchent entre images. Suivre la demande, la mise en file, les attentes, le drain et la présentation. Le mode hybride conserve le rendu DirectX 12. La présentation peut être déléguée à Vulkan.
+
+Le launcher WPF réserve la session solo. Il vérifie la politique du binaire existant et la séparation des modes, duplique le profil dans un dossier frère du cache, conserve le cache chaud et demande la génération coupée. Les relevés du moteur Rust passent par ses journaux existants et les sondes sélectionnées au départ. Le lecteur Python est indépendant et à priorité basse. Aucun retour synchrone de sa part sur le chemin de dessin. Les intervalles sont contrôlés au passage des blocs. Les métriques privées des fils sont déportées vers un fichier temporaire pour limiter la RAM. La compression débute après la collecte, éventuellement pendant le jeu à priorité basse.
+
+Le nombre de travailleurs et le budget varient selon le profil. Le vecteur policy dans configuration.json correspond dans l’ordre à deux étages, envoi anticipé, pipelines différés, routage C29, fils rendu, traduction, pipelines en monde, pas de préparation et écarts GPU. Une valeur non numérique reste nulle. screen indique largeur, hauteur et fréquence déclarées du bureau principal. dimm contient capacité en octets, type SMBIOS et vitesse configurée par module (groupes de trois, code 26 pour DDR4, 34 pour DDR5). Une fenêtre BAR1 proche de la mémoire totale est compatible avec ReBAR, sans preuve suffisante de son utilisation effective par ressource. Ces paramètres demandés sont distincts des mesures effectives."""
+graph="""flowchart LR
+  A[Simulation] --> B[Listes]
+  B --> C[Préparation et traduction]
+  C --> D[Envoi différé]
+  E[Stockage] --> F[RAM et décompression]
+  F --> G[Transferts]
+  G --> H[VRAM]
+  H --> I[Travaux GPU]
+  D --> I
+  I --> J[Reconstruction]
+  J --> K[Présentation]
+  K -. clôtures .-> D
+  D -. compteurs .-> M[Collecteur indépendant]
+  K -. intervalles .-> M
+  N[Sondes Windows et pilote] --> M
+  M --> O[Rapport et ZIP locaux]
+"""
+method="""# Méthode et horloges
+
+[M] Chaque ligne frames conserve un intervalle entre présentations moteur en µs entières. frame_id est un ordinal d’audit à partir de 1. source_id est l’indice d’intervalle d’origine. block_id joint toutes les lignes à chronologie. Les compteurs de soumission et les indices GPU n’appartiennent pas au même espace. [E] timestamp_us individuel obtenu à rebours depuis l’heure UTC de fin de bloc par cumul des intervalles. Aucun recalage artificiel entre blocs. Le premier bloc peut avoir une présentation de plus que d’intervalles. Une fin non émise par le moteur ne peut être reconstruite. Les sommes, nombres et génération sont confrontés à la ligne récapitulative. Toutes les pointes des blocs retenus sont conservées.
+
+[C] FPS = 1 000 000 × N / somme des µs. Les 1 % et 0,1 % bas utilisent le même rapport sur les durées les plus longues, effectif arrondi au supérieur. Percentiles au rang supérieur. Budget exact de 1/60 s. Excès cumulé par intervalle positif uniquement. L’écart de la moyenne au budget est une autre statistique. Saccade au-delà de 50 et jusqu’à 100 ms, gel au-delà de 100 ms. Le débit réellement affiché par la dalle est inconnu.
+
+[E] Jeu effectif si le bloc valide dépasse 1 000 dessins par image, a au moins un échantillon de focus et tous les points disponibles au premier plan, sans génération rapportée. Détection imparfaite, une cinématique peut ressembler au jeu. Sans focus mesurable, phase inconnue. Les autres phases demeurent consultables. Arrêt au premier bloc complet franchissant la cible, donc dépassement possible du dernier bloc. Les blocs avec génération non nulle sont conservés à part. dense est un critère graphique, pas une identification géographique.
+
+[M] Sondes du collecteur sur horloge monotone ancrée en UTC à l’arrivée du processus. Écart de l’horloge murale suivi dans focus. Le pilote et le moteur ne publient pas une origine de temps commune à toutes les files. Les timestamps GPU exploitables gardent leur fréquence et leurs ticks propres. L’association temporelle est au niveau de la fenêtre. La relecture historique utilise la première ligne UTC comme origine et les échantillons externes à la milliseconde.
+
+En direct le lecteur revisite les journaux toutes les 100 ms environ. Intervalles visés des sondages 1 s léger, 650 ms complet ou passages courts et 350 ms en détail. Les passages courts commencent au premier bloc complet après le repère. Les fenêtres de travail et de présentation sont retenues une seule fois à effectif identique, de zéro à quatre millisecondes après la fin du bloc. Leurs moyennes ne datent aucune image précise. Ring des 32 derniers points, journal de base conservé en continu. Le détail est demandé jusqu’à cinq secondes après détection dans le budget de la moitié de la durée cible en adaptatif. En cas de remontée tardive d’un bloc, le détail rétroactif est impossible. Les échantillons PCIe sont espacés de 10 s en adaptatif et 2 s en approfondi. Rafraîchissement du rôle des fils espacé. Les sondes moteur sélectionnées au lancement restent à pas fixe.
+
+Les frises présentent les sondages de quatre fils les plus actifs par point, le CSV contient tous les fils disponibles. Les captures détaillées sont définies par les bornes des épisodes et les références dans les tables originales. Les copies, compteurs, sorties et gels sont regroupés pour éviter les duplications. Voir BLOCAGES et les quatre guides d’architecture."""
+limits="""[I] Pas de mesure indépendante de latence physique clavier-photon, de consommation de chaque unité GPU, de fréquence réelle par cœur, de coût propre du DLSS ou de chaque shader, d’occupation de chaque passe, de migration des fils, ni de validité visuelle. Pas de chaînes complètes avec identifiants GPU et simulation communs. Aucun compteur absent n’est une mesure nulle. Les captures graphiques et traces externes sont exclues. Une acquisition PIX ou Nsight risquerait de changer la charge. Une mesure ETW ou PresentMon n’est pas incluse. La file de copie n’est pas datée indépendamment. Absence d’une ligne de pipeline ou de ressource perdue ne vaut pas absence d’événement. Les dernières secondes avant fermeture peuvent manquer si aucun bloc complet n’a été publié."""
+bench="""# Coût de la collecte
+
+[M] banc.json provient d’une copie locale de la trace PC43 du 20 décembre 2026. Trois relectures par mode en rotation. off lit uniquement les intervalles et les comptages de référence. leger et complet utilisent les mêmes décodeurs car le journal historique est figé. Les séries Windows archivées sont communes aux trois traitements. Les nombres de FPS sont invariants par construction sur la même trace. Ces tests vérifient la fidélité et le coût de décodage hors ligne.
+
+Les échantillons complémentaires leger et complet reproduisent 15 appels sur un processus Python distinct du moteur, avec délais de 500 et 320 ms. Le second inclut un relevé PCIe. Une mesure CPU a la granularité du compteur de processus. Les durées murales incluent les attentes. Une capture directe conserve les coûts des appels et le cumul CPU du lecteur. Les appels GPU supplémentaires, la mémoire du jeu et les pertes de FPS ne sont pas isolables hors jeu. L’objectif de moins de 1 % reste non certifié. [M] banc-direct.json contient en complément deux passages par mode sur un processus de test temporisé, 360 intervalles de réveil par passage à 16,67 ms visées. off omet réellement le collecteur, les deux autres lancent le paquet Python avec sondes sur le processus de test. L’ordre est inversé au second passage. Aucun rendu, aucun titre et aucun journal graphique dans ce test. Les fréquences de réveil ne représentent pas les FPS du jeu. private_bytes_visible_at_stop compte les octets des petits fichiers visibles au moment de la demande d’arrêt, hors journal, exécutable et tampon temporaire. peak_sample_ws_B est un pic échantillonné de mémoire résidente du collecteur. Les statistiques de relecture et les essais synthétiques ne sont jamais incorporés aux intervalles de la session."""
+privacy="""# Validation locale
+
+Liste positive de fichiers produits dans un dossier neuf, aucun journal source ni contenu libre recopié. Filtres de colonnes et métadonnées, rôles normalisés et identifiants locaux, libellés de marqueurs prédéfinis. Contrôle des extensions, absence de liens, décodage UTF-8, cohérence des colonnes et des calculs, détection de chemins et de motifs sensibles. Pas d’identifiant unique, d’adresse réseau, de profil de joueur, de capture, d’asset, de binaire ou de secret autorisé. Le matériel générique et la date peuvent néanmoins rendre une session reconnaissable.
+
+Manifest hors lui-même et liste des empreintes. SHA256SUMS couvre également le manifeste, hors lui-même. Comparaison des noms, contrôle CRC et relecture SHA-256 de chaque membre avant renommage du ZIP. L’empreinte de l’archive est écrite à côté de celle-ci. Aucune transmission réseau."""
+dico="""# Dictionnaire des tables
+
+Les colonnes sont énumérées ci-dessous avec unité lorsque définie par le nom. Pour la provenance détaillée et la fréquence, voir METHODE, les guides d’architecture et COUVERTURE_CAPTEURS. Les cellules vides signifient inconnu. timestamp_us désigne l’instant du relevé ou du rapport relatif au début. wall_us mesure sa fenêtre. Les champs per_frame sont ramenés à l’image. *_id est une clé locale. Intervalle natif duration_us, start_us et end_us en microsecondes. valid indique la concordance avec le récapitulatif moteur. draws mesure les dessins soumis dans la fenêtre. prep_us, gpu_wait_us, copy_us, back_us en sont des sommes CPU. submit_ms, lag_ms, host_present_ms et drain_present_ms sont des moyennes du moteur. local et shared désignent les segments DXGI. extra est le total de bloc, jamais une répartition présumée. first indique le premier intervalle du bloc. Les compteurs carte sont globaux, les moteurs hnh sont filtrés par processus. En l’absence d’identifiant de session dans une ligne, le ZIP est la portée de jointure."""

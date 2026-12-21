@@ -21,7 +21,10 @@ namespace Hnh {
         internal const string Sha=PaquetPublic.Commun;
         internal const string ScanHash=PaquetPublic.Sonde;
         internal static string Outil {get{return Path.Combine(VersionDuo.Commune.Base,"Outils","HNH-Config.exe");}}
-        internal static string Workspace {get{return Path.Combine(Gpt.ProfileRoot,"versions","1.9.42");}}
+        internal static string Repere {get{return Path.Combine(Gpt.ProfileRoot,"versions","volume-1942-X.txt");}}
+        internal static string Workspace {get{
+            return Path.Combine(Gpt.ProfileRoot,"versions","1.9.42");
+        }}
         internal static bool Retired {get{return File.Exists(Path.Combine(Workspace,"repli-c21.txt"));}}
         static void Exiger(bool ok,string s){if(!ok)throw new IOException(s);}
         static void Local(string file){for(string p=Path.GetFullPath(file);p!=null;p=Path.GetDirectoryName(p))Gpt.Plain(p);}
@@ -36,7 +39,7 @@ namespace Hnh {
             catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
         }}
         internal static bool Offered {get{return Gpt.Exists(Gpt.ProfileRoot) && Gpt.LabPresent &&
-            !Directory.Exists(Workspace) && !File.Exists(Workspace);}}
+            (C1927.Small || !File.Exists(Repere)) && !Directory.Exists(Workspace) && !File.Exists(Workspace);}}
         internal static void Scanner(){
             if(!LancementVodka.VodkaTourne())Gpt.InstallerSonde42(Outil);
         }

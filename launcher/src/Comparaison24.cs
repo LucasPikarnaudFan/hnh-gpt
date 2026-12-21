@@ -354,7 +354,7 @@ namespace Hnh {
                     contenu.Children.Add(Ui.Note("Les bilans seront disponibles à la fermeture du jeu."));
                     return;
                 }
-                var titres=new[]{MoteurTest.V1919,MoteurTest.V1920,MoteurTest.V1921,MoteurTest.V1922,MoteurTest.V1923,MoteurTest.V1925,MoteurTest.V1926,MoteurTest.V1927,MoteurTest.V1929,MoteurTest.V1930,MoteurTest.V1931,MoteurTest.V1931B,MoteurTest.V1931C,MoteurTest.V1942}.Where(t=>t.AllowedPlatform).ToArray();
+                var titres=new[]{MoteurTest.V1919,MoteurTest.V1920,MoteurTest.V1921,MoteurTest.V1922,MoteurTest.V1923,MoteurTest.V1925,MoteurTest.V1926,MoteurTest.V1927,MoteurTest.V1929,MoteurTest.V1930,MoteurTest.V1931,MoteurTest.V1931B,MoteurTest.V1931C,MoteurTest.V1942,MoteurTest.V1943,MoteurTest.V1943R3}.Where(t=>t.AllowedPlatform).ToArray();
                 int droite=Array.IndexOf(titres,selection);
                 if(droite<0)droite=titres.Length-1;
                 Bilan24[] donnees,precedentes;

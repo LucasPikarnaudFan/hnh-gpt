@@ -1,4 +1,4 @@
-﻿// HNH Launcher : la disposition VODKA (12 déc. 2026, tâche 16 de TABLEAU-EQUIPE.md).
+// HNH Launcher : la disposition VODKA (12 déc. 2026, tâche 16 de TABLEAU-EQUIPE.md).
 //
 // Depuis le 12 déc. 2026, le jeu se lance par VODKA 0.6.3 (skuza, GPL-3.0-or-later, fourche de
 // larp). Un « paquet » VODKA est un dossier :
@@ -166,7 +166,8 @@ namespace Hnh
         public string Donnees { get { return DossierDonnees.Length > 0 ? DossierDonnees : Dossier; } }
         public bool DonneesAPart { get { return DossierDonnees.Length > 0 && !Vodka.Memes(DossierDonnees, Dossier); } }
         public string Data { get { return Path.Combine(Donnees, "data", Vodka.Titre); } }
-        public string Reglages { get { return Path.Combine(Data, "settings.ini"); } }
+        internal string ReglagesC23;
+        public string Reglages { get { return ReglagesC23 ?? Path.Combine(Data, "settings.ini"); } }
         public string Sauvegardes { get { return Path.Combine(Data, "saves"); } }
         // Les options du jeu (storage\settings\settings.xml, cloudcache, cloudpers...), gardées avec la partie
         // (revue 55, point 2.1 ; décision D10 pour la copie du banc).

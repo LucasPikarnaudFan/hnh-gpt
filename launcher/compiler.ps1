@@ -37,6 +37,43 @@ if($DuoLocal){
 }
 $probeHash=(Get-FileHash -LiteralPath $probe).Hash
 if(!$DuoLocal -and $probeHash -ne $manifest.sonde){throw 'Empreinte de la sonde PC non conforme'}
+
+function Get-EditionHash([string]$rev){
+    if($DuoLocal){return (Get-FileHash "$PSScriptRoot\..\duo\sortie\$rev\vodka.exe").Hash}
+    return ($manifest.duos | Where-Object revision -eq $rev).sha256
+}
+# Les outils de mesure sont fournis intégralement en source, sans trace de partie.
+function New-AnalyseArchive([string]$name){
+    $path=Join-Path $Sortie "$name.pyz"
+    $out=[IO.File]::Create($path)
+    try{
+        $zip=[IO.Compression.ZipArchive]::new($out,[IO.Compression.ZipArchiveMode]::Create,$true)
+        try{
+            foreach($f in (Get-ChildItem -LiteralPath "$PSScriptRoot\analyses\$name" -File | Sort-Object Name)){
+                if($f.Extension -notin '.py','.json','.md','.html','.txt','.csv'){throw 'Type de source inattendu'}
+                $entry=$zip.CreateEntry($f.Name)
+                $entry.LastWriteTime=[DateTimeOffset]::new(2026,1,1,0,0,0,[TimeSpan]::Zero)
+                $stream=$entry.Open()
+                try{$stream.Write([IO.File]::ReadAllBytes($f.FullName))}finally{$stream.Dispose()}
+            }
+        }finally{$zip.Dispose()}
+    }finally{$out.Dispose()}
+    return $path
+}
+$hunter=New-AnalyseArchive 'hunter'
+$bilan=New-AnalyseArchive 'bilan'
+$diag=if($DuoLocal){"$PSScriptRoot\..\duo\sortie\r2\vodka.exe"}else{"$PSScriptRoot\..\duo\target\r2\vodka.exe"}
+$diagHash=(Get-FileHash -LiteralPath $diag).Hash
+if(!$DuoLocal -and $diagHash -ne $manifest.diagnostic.sha256){throw 'Moteur de diagnostic différent'}
+$r2=Join-Path $Sortie 'c23r2.gz'
+$stream=[IO.File]::Create($r2)
+try{
+    $z=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal)
+    try{
+        $f=[IO.File]::OpenRead($diag)
+        try{$f.CopyTo($z)}finally{$f.Dispose()}
+    }finally{$z.Dispose()}
+}finally{$stream.Dispose()}
 $assembly=Join-Path $Sortie 'Version.cs'
 @"
 using System.Reflection;
@@ -49,15 +86,17 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$Version.0")]
 [assembly: AssemblyInformationalVersion("$Version")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; } }
+namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal const string R3="$(Get-EditionHash '43r3')"; } }
+namespace Hnh { internal static class C23Embarque {public const string Hash="$diagHash"; public const string Collector="$((Get-FileHash -LiteralPath $hunter).Hash)";} }
 "@ | Set-Content -LiteralPath $assembly -Encoding UTF8
 $opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$r\hnh-launcher-neutre.ico","/win32manifest:$r\app.manifest")
+$opts+=@('/parallel-','/define:HNH_C23_VALIDATE_PROBES',"/resource:$hunter,hunter.pyz","/resource:$bilan,bilan.pyz","/resource:$r2,c23r2.gz")
 $opts+="/resource:$archive,moteur.gz"
 $opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
 $opts+="/resource:$r\duo-rc3-hnh.sha256,duo-rc3-hnh.sha256"
-if(($manifest.duos.revision -join ',') -ne '42,07,06'){throw 'Révisions Duo manquantes'}
+if(($manifest.duos.revision -join ',') -ne '42,07,06,43r3,43'){throw 'Révisions Duo manquantes'}
 foreach($edition in $manifest.duos){
     $rev=$edition.revision
     $duo=Join-Path $PSScriptRoot "..\duo\online\Duo-C22-$rev"
@@ -108,5 +147,10 @@ if($TestSource){$opts+=@('/target:exe','/main:Hnh.Smoke',"/out:$Sortie\test.exe"
 else{$opts+=@('/target:winexe',"/out:$Sortie\HNH GPT Launcher.exe")}
 $units=@(Get-ChildItem -LiteralPath "$PSScriptRoot\src" -Filter '*.cs' | Sort-Object Name | ForEach-Object {$_.FullName})
 (Get-Process -Id $PID).PriorityClass='Idle'
-& $csc @opts $assembly @units
+# Le chemin de chaque module est explicite et peut contenir des espaces.
+$response=Join-Path $Sortie 'launcher.rsp'
+$arguments=@($opts | Where-Object {$_ -ne '/noconfig'})+@($assembly)+$units
+$lines=[string[]]($arguments | ForEach-Object {'"'+$_+'"'})
+[IO.File]::WriteAllLines($response,$lines,[Text.UTF8Encoding]::new($true))
+& $csc /noconfig "@$response"
 if($LASTEXITCODE -ne 0){throw "Compilation impossible, code $LASTEXITCODE"}

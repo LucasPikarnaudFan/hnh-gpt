@@ -1,4 +1,4 @@
-﻿// HNH Launcher : jouer sous VODKA (12 déc. 2026, tâche 16 ; refait le 12 déc. au soir, tâche 49,
+// HNH Launcher : jouer sous VODKA (12 déc. 2026, tâche 16 ; refait le 12 déc. au soir, tâche 49,
 // d'après la revue 37, points 3.1, 3.2 et 3.3, et la décision D1 du chef de projet).
 //
 //  « Continuer ma partie » : la partie du joueur continue, là où il l'a laissée. C'est la seule voie,
@@ -503,7 +503,7 @@ namespace Hnh
         // Le numéro du vodka.exe de ce chemin quand sa fenêtre est là ; 0 sinon.
         public static int FenetreDuJeu(string exe)
         {
-            foreach (Process x in Process.GetProcessesByName("vodka"))
+            foreach (Process x in Process.GetProcessesByName("vodka").Concat(Process.GetProcessesByName(Gpt.R2Name)))
             {
                 using (x)
                 {
@@ -521,7 +521,7 @@ namespace Hnh
 
         public static bool VodkaTourne()
         {
-            foreach(string name in new[]{"vodka","larp-coop","larp"}) {
+            foreach(string name in new[]{"vodka",Gpt.R2Name,"larp-coop","larp"}) {
                 Process[] l = Process.GetProcessesByName(name);
                 foreach (Process x in l) x.Dispose();
                 if(l.Length>0)return true;

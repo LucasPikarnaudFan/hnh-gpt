@@ -34,23 +34,43 @@ namespace Hnh {
             var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
             stable.ToolTip="Ta progression et tes réglages habituels";
             var row=Ui.Rangee(stable);
+            if(MoteurTest.V1943.Available){
+                var pc43=ChoixVersion("1.9.43  ·  PC43",selection==MoteurTest.V1943,libre,()=>ChoisirMoteur(MoteurTest.V1943));
+                pc43.ToolTip="Profil PC43 indépendant. Fichiers, chargement, envoi GPU et mémoire.";
+                AutomationProperties.SetAutomationId(pc43,"solo-1943");
+                row.Children.Insert(0,pc43);
+            }else if(Commun43.Offered){
+                var create43=ChoixVersion("Préparer PC43",false,libre,()=>Agir(Preparer43));
+                AutomationProperties.SetAutomationId(create43,"preparer-1943");
+                row.Children.Insert(0,create43);
+            }
             if(MoteurTest.V1942.Available){
                 var pc=ChoixVersion("1.9.42   ·   PC",selection==MoteurTest.V1942,libre,()=>ChoisirMoteur(MoteurTest.V1942));
                 pc.ToolTip="Même moteur qu’Online. Progression solo indépendante du salon.";
                 AutomationProperties.SetAutomationId(pc,"solo-1942");
-                row.Children.Insert(0,pc);
+                row.Children.Insert(row.Children.Count>1?1:0,pc);
             }else if(Commun42.Offered){
                 var pc=ChoixVersion("Préparer 1.9.42  ·  "+Gpt.ProfileName,false,libre,()=>Agir(Preparer42));
                 pc.ToolTip="Reprendre les sauvegardes et les caches du profil habituel de cette console.";
-                row.Children.Insert(0,pc);
+                row.Children.Insert(row.Children.Count>1?1:0,pc);
             }
             if(ProfilRC3.Offered){
                 var rc3=ChoixVersion("Préparer "+C1931C.Build+" · "+Gpt.ProfileName,false,libre,()=>Agir(()=>PreparerRC3()));
                 rc3.ToolTip="Nouvelle partie avec progression et cache séparés sur "+Gpt.ProfileName+".";
                 row.Children.Add(rc3);
             }
+            if(MoteurTest.V1943R3.Available){
+                var r3=ChoixVersion("PC43 R3",selection==MoteurTest.V1943R3,libre,()=>ChoisirMoteur(MoteurTest.V1943R3));
+                r3.ToolTip="1.9.43 R3  ·  Même moteur qu’en Duo. Sauvegardes et caches séparés de PC43.";
+                AutomationProperties.SetAutomationId(r3,"solo-1943r3");
+                row.Children.Insert(0,r3);
+            }else if(CommunR3.Offered){
+                var next=ChoixVersion("Préparer PC43 R3",false,libre,()=>Agir(PreparerR3));
+                AutomationProperties.SetAutomationId(next,"preparer-1943r3");
+                row.Children.Insert(0,next);
+            }
             foreach(var test in MoteurTest.All) {
-                if(test==MoteurTest.V1942 || (!test.Available && selection!=test))continue;
+                if(MoteurTest.Pc43(test) || test==MoteurTest.V1942 || (!test.Available && selection!=test))continue;
                 var button=ChoixVersion(test.Build+(test.SupportsSends?"  ·  Avancé":test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
                 button.ToolTip="Progression indépendante, DLSS Qualité 1440p et génération désactivée";
                 if(test.SharedModes)button.ToolTip="DirectX 12 par défaut. Présentation Vulkan disponible avec rendu 3D DirectX 12.";
@@ -138,7 +158,7 @@ namespace Hnh {
                     actual=="failure"||actual=="incident"?"Incident de présentation. Relance le jeu en DirectX 12.":
                     "Les relevés ne permettent pas de confirmer la présentation.";
                 content.Children.Add(Ui.Note(report));
-                if(selection==MoteurTest.V1942){
+                if(selection==MoteurTest.V1942||MoteurTest.Pc43(selection)){
                     var pc=Val(meta,"HNH_GPT_1942_PLAN","");
                     if(pc!="")content.Children.Add(Ui.Note("Moteur commun   ·   "+(pc=="auto"?"Adaptatif":pc=="latency"?"Latence":"Fixe")+
                         "   ·   Fils demandés   "+Val(meta,"LARP_THIN_THREADS","—")+" pour la traduction, "+Val(meta,"LARP_IN_WORLD_PIPELINE_WORKERS","—")+" pour les pipelines en jeu."));

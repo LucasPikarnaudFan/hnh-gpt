@@ -164,7 +164,7 @@ namespace Hnh {
             bool created;
             using(var gate=new Mutex(true,"HNH-GPT-session",out created)){
                 if(!created||LancementVodka.VodkaTourne())throw new IOException("Ferme la partie avant d’enregistrer.");
-                Commun42.Verifier(p.Dossier);
+                if(MoteurTest.Pc43(MoteurTest.For(p)))CommunR3.Verifier43(p.Dossier);else Commun42.Verifier(p.Dossier);
                 string file=p.Reglages,backup=file+".avant-image42";
                 Gpt.Plain(file);
                 if(!File.ReadAllBytes(file).SequenceEqual(old))throw new IOException("Réglages modifiés entre-temps. Rouvre les réglages.");
@@ -207,11 +207,11 @@ namespace Hnh {
     sealed partial class VuePrincipale {
         FrameworkElement Image42(PaquetVodka p,bool libre){
             Action<bool> edit=undo=>{
-                if(VerrouVersion||selection!=MoteurTest.V1942)return;
+                if(VerrouVersion||(selection!=MoteurTest.V1942 && !MoteurTest.Pc43(selection)))return;
                 try{Visuel42.Solo(Window.GetWindow(this),p,undo);Rafraichir();}
                 catch(Exception ex){MessageBox.Show(ex.Message,"Graphismes 1.9.42");}
             };
-            return Ui.Pile(Ui.Rangee(Button24("modes42","Tous les modes",false,libre,()=>{Heritage42.Solo();Rafraichir();}),Button24("graph42","Graphismes  ·  PS5 Pro et RT",false,libre,()=>edit(false)),
+            return Ui.Pile(Ui.Rangee(Button24("modes42","Tous les modes",false,libre,()=>{Heritage42.Solo(p.Dossier);Rafraichir();}),Button24("graph42","Graphismes  ·  PS5 Pro et RT",false,libre,()=>edit(false)),
                 Button24("graph42-annuler","Annuler le dernier réglage",false,libre&&File.Exists(p.Reglages+".avant-image42"),()=>edit(true))),
                 Ui.Note("Le style PS5 Pro est facultatif. Les ombres RT expérimentales peuvent réduire les FPS. Pour mesurer les performances, garde les réglages de départ."));
         }

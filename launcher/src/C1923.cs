@@ -13,7 +13,7 @@ namespace Hnh {
         internal const string ExplicitProvider="Ancien profil Auto. Désactive la génération, choisis DLSS-G ou FSR puis le multiplicateur.";
         internal static bool Retired {get{return File.Exists(Path.Combine(Workspace,"repli-c21.txt"));}}
         internal static bool Profile(PaquetVodka p){return p!=null && MoteurTest.For(p)?.Choices==true;}
-        internal static bool Explicit(string g){return g=="dlss" || g=="fsr";}
+        internal static bool Explicit(string g){return g=="dlss" || g=="fsr" || g=="hnh";}
         internal static bool CanScale(PaquetVodka p,string scaler) {
             if(!Profile(p))return false;
             if(scaler=="dlss")return File.Exists(Path.Combine(p.Bin,"dlss","nvngx_dlss.dll"));
@@ -37,7 +37,7 @@ namespace Hnh {
             var g=ini.Valeur("frame_generator");
             if(!Gpt.Gen(ini))return "Désactivée";
             if(!Explicit(g))return "Fournisseur à choisir";
-            return (g=="dlss"?"DLSS-G":"FSR")+" ×"+ini.Valeur("frame_generation").TrimEnd('x');
+            return (g=="dlss"?"DLSS-G":g=="hnh"?"HNH FG":"FSR")+" ×"+ini.Valeur("frame_generation").TrimEnd('x');
         }
         static bool Counter(string line,string key,out ulong value) {
             var match=Regex.Match(line,@"\b"+key+@"=(\d+)(?=\s|,|$)");

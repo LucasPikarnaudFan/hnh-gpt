@@ -19,7 +19,7 @@ namespace Hnh {
             if(File.Exists(Self.Location+".sig")) {
                 Regular(Self.Location+".sig");
                 File.Copy(Self.Location+".sig",copy+".sig");
-            } else Download(dir,Tag(Current),true);
+            } else throw new IOException("Extrais le ZIP HNH FG en entier pour conserver le fichier .sig à côté du launcher.");
             if(Verified(copy,copy+".sig")!=Current || !SameBytes(copy,Self.Location))throw new InvalidDataException("Signature invalide.");
             Gpt.CheckEmbedded();
             using(Gate()) {
@@ -52,7 +52,7 @@ namespace Hnh {
         }
         static void Shortcut() {
             try {
-                string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"HNH GPT Launcher.lnk");
+                string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"HNH FG RTX 40 - Essai 1.11.5.lnk");
                 if(File.Exists(link))return;
                 object shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                 object shortcut=shell.GetType().InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{link});
@@ -66,7 +66,7 @@ namespace Hnh {
             if(File.Exists(Installed) && File.Exists(Installed+".sig") && Verified(Installed,Installed+".sig")>=Current) {
                 if(Gpt.RedirectInstalled()) return 0;
             }
-            if(MessageBox.Show("Installer HNH GPT "+Current.ToString(3)+" et son moteur dans\n"+Root+
+            if(MessageBox.Show("Installer HNH FG expérimental "+Current.ToString(3)+" et son moteur dans\n"+Root+
                 " ?\n\nFerme toute autre fenêtre HNH GPT avant de continuer. Tes sauvegardes et réglages restent en place.",
                 "HNH GPT",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return 0;
             InstallBundle();

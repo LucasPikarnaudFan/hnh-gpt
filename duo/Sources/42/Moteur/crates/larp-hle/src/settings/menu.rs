@@ -1221,6 +1221,20 @@ mod tests {
     }
 
     #[test]
+    fn hnh_fg_ini_is_distinct_from_dlss() {
+        for n in [3,4] {
+            let mut s=open_menu();
+            s.path=std::env::temp_dir().join(format!("hnh-fg-{}-{n}.ini",std::process::id()));
+            let raw=format!("[picture]\nframe_generator = hnh\nframe_generation = {n}x\n");
+            s.file=file::File::parse(&raw);
+            s.opts=super::super::options(&s.path,&s.file);
+            let read=|target|s.opts.iter().find(|o|o.def.target==target).unwrap().written();
+            assert_eq!(read(Target::FrameGenerator),Some(4.0));
+            assert_eq!(read(Target::FrameGeneration),Some(f64::from(n-1)));
+        }
+    }
+
+    #[test]
     fn c21_f10_roundtrip_real_settings() {
         // Test a locked measurement session and an ordinary request. No device, input capture or game.
         let mut s=open_menu();

@@ -10,7 +10,7 @@ namespace Hnh {
         internal Button BoutonOnline(bool libre){
             var b=Ui.Bouton("ONLINE  ·  DUO",()=>Agir(OuvrirSalon),null,true);
             b.Foreground=Ui.B("Cyan");
-            b.Margin=new Thickness(10,0,0,0);b.ToolTip="Duo 1.9.42, 1.9.40 et 1.9.39.1 • Héberger ou rejoindre sur Series X ou S";
+            b.Margin=new Thickness(10,0,0,0);b.ToolTip="Duo PC43 R3, 1.9.43, 1.9.42, 1.9.40 et 1.9.39.1 • Héberger ou rejoindre sur Series X ou S";
             System.Windows.Automation.AutomationProperties.SetName(b,"Online à deux");
             SurvolGpt(b,-2,true);return b;
         }

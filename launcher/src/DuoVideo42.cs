@@ -11,8 +11,8 @@ namespace Hnh {
  internal sealed class DuoVideo42 {
   internal const string Default="dxgi-off-off";
   internal static readonly string[] Routes={"DirectX 12","Vulkan hybride +"};
-  static readonly string[] Keys={"off-off","dlss-2x","dlss-3x","dlss-4x","fsr-2x"};
-  static readonly string[] Names={"Désactivée","DLSS-G ×2","DLSS-G ×3","DLSS-G ×4","FSR ×2"};
+  static readonly string[] Keys={"off-off","dlss-2x","dlss-3x","dlss-4x","fsr-2x","hnh-3x","hnh-4x"};
+  static readonly string[] Names={"Désactivée","DLSS-G ×2","DLSS-G ×3","DLSS-G ×4","FSR ×2","HNH FG ×3 · essai","HNH FG ×4 · essai"};
   static string FileName(string serie,string home){
    return Path.Combine(DuoSetup.Profile(home,serie),"video-42.txt");
   }
@@ -33,7 +33,9 @@ namespace Hnh {
    var pack=new PaquetVodka{Dossier=Gpt.Pack(serie=="S"?Gpt.ProfileS:Gpt.Root)};
    var installed=Path.Combine(Path.GetDirectoryName(home),DuoSetup.Mod);
    var bin=Directory.Exists(installed)?installed:Path.Combine(CoopGpt.Root,"bin");
-   return Options(Gpt.MaxGeneration(pack,"dlss"),Fsr(bin));
+   var modes=Options(Gpt.MaxGeneration(pack,"dlss"),Fsr(bin));
+   bool supportsHnh=Chemins.Memes(home,VersionDuo.R3.Home)||Chemins.Memes(home,VersionDuo.Commune.Home);
+   return supportsHnh&&Gpt.MaxCard.Value>=2?modes.Concat(Keys.Skip(5)).ToArray():modes;
   }
   static string Read(string serie,string home){
    try{
@@ -49,6 +51,7 @@ namespace Hnh {
    if(sep<0)return Default;
    string route=request.Substring(0,sep),mode=request.Substring(sep+1);
    if((route!="dxgi"&&route!="vkplus")||!Keys.Contains(mode))return Default;
+   if(route!="dxgi"&&mode.StartsWith("hnh-",StringComparison.Ordinal))return route+"-off-off";
    return route+"-"+(reconstruction&&modes.Contains(mode)?mode:Keys[0]);
   }
   internal readonly string Value,Summary;

@@ -25,7 +25,7 @@ namespace Hnh
     sealed class Ambiance
     {
         public const int ImagesParSeconde = 30;
-        const double SecondesEntreDeuxRegards = 4;
+        const double SecondesEntreDeuxRegards = 8;
 
         // Windows veut-il des animations, et ce PC peut-il les dessiner sans peine ? Non si
         // « Afficher les animations dans Windows » est désactivé, ni sans carte graphique.
@@ -216,7 +216,7 @@ namespace Hnh
             if (guet == null)
             {
                 guet = new DispatcherTimer(DispatcherPriority.Background, fil) { Interval = TimeSpan.FromSeconds(SecondesEntreDeuxRegards) };
-                guet.Tick += (s, e) => RegarderLeJeu();
+                guet.Tick += (s, e) => {if(FenetreActive && !(JeuLanceDIci!=null && JeuLanceDIci()))RegarderLeJeu();};
             }
             guet.Start();
             // (D'abord savoir si le jeu tourne : l'ambiance ne démarre qu'après la réponse.)

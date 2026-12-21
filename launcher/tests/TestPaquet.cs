@@ -18,6 +18,57 @@ class TestPaquet {
         using(var sha=SHA256.Create())using(var f=File.OpenRead(path))return BitConverter.ToString(sha.ComputeHash(f)).Replace("-","");
     }
     static void Check(bool ok,string s) {if(!ok)throw new Exception(s);}
+    // Test de sélection sans carte, moteur démarré ni modification d'un profil existant.
+    static void CheckHnhModes(Assembly a,Type g,string lab) {
+        var gpu=g.GetField("MaxCard",Flags);
+        var previous=gpu.GetValue(null);
+        string mock=(string)g.GetField("Root",Flags).GetValue(null);
+        Isolate(g,"ProfileRoot",mock);
+        try {
+            var video=a.GetType("Hnh.DuoVideo42",true);
+            var c21=a.GetType("Hnh.C21",true);
+            var type=a.GetType("Hnh.PaquetVodka",true);
+            var pack=Activator.CreateInstance(type);
+            type.GetField("Cle").SetValue(pack,"test19431");
+            string dir=(string)Call(a.GetType("Hnh.CommunR3",true),"get_Workspace");
+            Check(dir.StartsWith(mock+"\\",StringComparison.Ordinal),"Profil de test");
+            type.GetField("Dossier").SetValue(pack,dir);
+            var path=(string)type.GetProperty("Reglages").GetValue(pack);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(Path.Combine(dir,"serie.txt"),"X");
+            gpu.SetValue(null,new Lazy<int>(()=>2));
+            var modes=(string[])Call(video,"Available","X",Path.Combine(mock,"PC43-R3","Duo-43","profils"));
+            var oldModes=(string[])Call(video,"Available","X",Path.Combine(mock,"Duo-43","profils"));
+            Check(Array.IndexOf(oldModes,"hnh-3x")<0 && Array.IndexOf(oldModes,"hnh-4x")<0,"Profil PC43 classique");
+            var bin=Directory.CreateDirectory(Path.Combine(dir,"VODKA")).FullName;
+            Call(a.GetType("Hnh.CommunR3",true),"Extraire",bin);
+            Check(Hash(Path.Combine(bin,"vodka.exe"))==(string)a.GetType("Hnh.CommunR3",true).GetField("Sha",Flags).GetRawConstantValue(),"Moteur R3");
+            Check((int)Call(c21,"Capacity",pack,"hnh")==4 && (int)Call(c21,"Capacity",pack,"dlss")<=2,"Plafonds");
+            foreach(var speed in new[]{"3x","4x"}){
+                string key="hnh-"+speed;
+                File.WriteAllText(path,"[picture]\nframe_generator=hnh\nframe_generation="+speed+"\nupscaler=dlss\nframe_warp=off\n");
+                if(!(bool)Call(a.GetType("Hnh.GptUpdate",true),"Playing")){
+                    Call(c21,"Save",pack,"frame_generation","off",false);
+                    Call(c21,"Save",pack,"frame_generator","hnh",false);
+                    Call(c21,"Save",pack,"frame_generation",speed,false);
+                    Check(File.ReadAllText(path).Replace(" ","").Contains("frame_generation="+speed),"Sauvegarde du réglage R3");
+                }
+                Call(c21,"Launchable",pack,0);
+                bool refused=false;
+                try{Call(c21,"Launchable",pack,1);}catch(TargetInvocationException ex) when(ex.InnerException is IOException){refused=true;}
+                Check(refused,"Solo Vulkan");
+                Check((string)Call(video,"Effective","dxgi-"+key,modes,true)=="dxgi-"+key,"Duo DXGI");
+                Check((string)Call(video,"Effective","vkplus-"+key,modes,true)=="vkplus-off-off","Duo Vulkan");
+                Check((string)Call(video,"Effective","dxgi-"+key,modes,false)=="dxgi-off-off","Duo reconstruction");
+            }
+            gpu.SetValue(null,new Lazy<int>(()=>0));
+            Check((int)Call(c21,"Capacity",pack,"hnh")==0,"Carte non ciblée");
+            Console.WriteLine("Solo et Duo, RTX 40 simulée, profils HNH FG ×3 et ×4 en DirectX 12 OK.");
+        } finally {
+            gpu.SetValue(null,previous);
+            Isolate(g,"ProfileRoot",(string)g.GetField("Root",Flags).GetValue(null));
+        }
+    }
     [STAThread] static int Main(string[] args) {
         try {
             string file=Path.GetFullPath(args[0]);
@@ -31,6 +82,8 @@ class TestPaquet {
             Environment.SetEnvironmentVariable("HNH_GPT_DONNEES",Path.Combine(lab,"preferences"));
             Isolate(g,"Root",root);Isolate(g,"ProfileS",Path.Combine(root,"Series-S"));Isolate(g,"ProfileRoot",root);
             Isolate(u,"Root",root);Isolate(u,"Installed",installed);Isolate(u,"Area",Path.Combine(root,".hnh-gpt-update"));
+            CheckHnhModes(a,g,lab);
+            Call(g,"CheckR2");
             var engine=(string)Call(g,"get_LabExe");
             Check(engine.StartsWith(root+"\\",StringComparison.Ordinal),"Moteur non isolé");
             bool net=Array.IndexOf(args,"--public")>=0;
@@ -54,10 +107,10 @@ class TestPaquet {
                 Check(Hash(engine)==expected,"Moteur absent");
                 var online=a.GetType("Hnh.DuoFiles",true);
                 var versions=a.GetType("Hnh.VersionDuo",true);
-                foreach(var field in new[]{"Actuelle","Precedente","Compatible"}){
+                foreach(var field in new[]{"Actuelle","R3","Commune","Precedente","Compatible"}){
                     var pack=versions.GetField(field,Flags).GetValue(null);
                     string rev=(string)versions.GetField("Revision",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(pack);
-                    string salon=Path.Combine(root,"Duo-"+rev,"online","Duo-C22-05");
+                    string salon=Path.Combine((string)versions.GetProperty("Base",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(pack),"online","Duo-C22-05");
                     if(field!="Actuelle")Call(a.GetType("Hnh.PaquetDuo",true),"Preparer",pack);
                     Check((int)Call(online,"Verify",salon,true,pack)==21,"Inventaire Duo");
                     string plugin=Path.Combine(salon,"acteurs","C22Duo.compat.dll");
@@ -156,6 +209,32 @@ class TestPaquet {
                         var soloEngine=Path.Combine(commonRoot,"VODKA","vodka.exe");
                         Check(Hash(soloEngine)==(string)common.GetField("Sha",Flags).GetRawConstantValue(),"Moteur 1.9.42");
                         Call(common,"CheckSoloProfile");
+                        var v42=model.GetField("V1942",Flags).GetValue(null);
+                        int dx=(int)Call(dual,"Initial",v42);
+                        var p42=inspect.Invoke(v42,new object[]{dx});
+                        var c21=a.GetType("Hnh.C21",true);
+                        var gpu=g.GetField("MaxCard",Flags);
+                        var savedGpu=gpu.GetValue(null);
+                        try {
+                            gpu.SetValue(null,new Lazy<int>(()=>2));
+                            Check((int)Call(c21,"Capacity",p42,"hnh")==4,"HNH FG sur RTX 40");
+                            Check((int)Call(c21,"Capacity",p42,"dlss")<=2,"Plafond DLSS-G RTX 40");
+                            Call(c21,"Save",p42,"frame_generation","off",false);
+                            Call(c21,"Save",p42,"frame_generator","hnh",false);
+                            foreach(string speed in new[]{"3x","4x"}){
+                                Call(c21,"Save",p42,"frame_generation",speed,false);
+                                Call(c21,"Launchable",p42,dx);
+                                var path=(string)p42.GetType().GetProperty("Reglages",Instance).GetValue(p42);
+                                string text=File.ReadAllText(path).Replace(" ","");
+                                Check(text.Contains("frame_generator=hnh")&&text.Contains("frame_generation="+speed),"Configuration HNH "+speed);
+                                bool refused=false;
+                                try{Call(c21,"Launchable",p42,dx+1);}
+                                catch(TargetInvocationException ex) when(ex.InnerException is IOException){refused=true;}
+                                Check(refused,"HNH FG accepté sur Vulkan");
+                            }
+                            Call(c21,"Save",p42,"frame_generation","off",false);
+                            Console.WriteLine("RTX 40 simulée, HNH ×3/×4 DX12 et refus Vulkan OK.");
+                        } finally {gpu.SetValue(null,savedGpu);}
                         Console.WriteLine("Solo 1.9.42 "+serie+" vérifié, reprise isolée et précontrôle moteur OK.");
                         lastFolder=folder;
                         Console.WriteLine("Series "+serie+" isolée, Direct3D, 4 modes GPU et 8 profils de lancement OK. Aucune partie lancée.");

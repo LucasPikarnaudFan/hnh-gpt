@@ -93,8 +93,9 @@ namespace Hnh
             var ini=new IniVodka(PaquetCommun.Reglages);
             bool playing=LancementVodka.VodkaTourne();
             bool pret=p.Pret && !E.Occupe && E.Charge && !playing;
-            var page=Ui.Pile(HeroGpt(pret,playing));
-            if(EnEssai)page.Children.Add(Profils191(pret));
+            var page=Ui.Pile(C21.Private?HeroGpt(pret,playing):Accueil43(pret,playing));
+            if(!C21.Private)page.Children.Add(Version43(pret));
+            if(EnEssai)page.Children.Add(MoteurTest.Pc43(selection)&&!C21.Private?Rapide43(pret):Profils191(pret));
             page.Children.Add(CarteCoopGpt(pret));
             if(!p.Pret)page.Children.Add(Ui.Carte(Ui.Puce("Mauvais","Installation incomplète. "+string.Join(", ",p.Manques)),
                 p.ManqueVc?Ui.Bouton(InstallUnClic.BoutonVc,()=>Ouvrir(InstallUnClic.LienVcRedist)):null));

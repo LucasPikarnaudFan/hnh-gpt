@@ -25,34 +25,34 @@ namespace Hnh
 
         const string Xaml = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
-  <SolidColorBrush x:Key='Fond' Color='#0F0824'/>
+  <SolidColorBrush x:Key='Fond' Color='#0E0C1E'/>
   <LinearGradientBrush x:Key='Carte' StartPoint='0,0' EndPoint='0,1'>
-    <GradientStop Color='#FA211C3A' Offset='0'/>
-    <GradientStop Color='#FA18152E' Offset='1'/>
+    <GradientStop Color='#FC201C37' Offset='0'/>
+    <GradientStop Color='#FC19162C' Offset='1'/>
   </LinearGradientBrush>
   <LinearGradientBrush x:Key='CarteDense' StartPoint='0,0' EndPoint='0,1'>
-    <GradientStop Color='#FA221848' Offset='0'/>
-    <GradientStop Color='#FA170F33' Offset='1'/>
+    <GradientStop Color='#FC251D42' Offset='0'/>
+    <GradientStop Color='#FB18142B' Offset='1'/>
   </LinearGradientBrush>
   <LinearGradientBrush x:Key='BordCarte' StartPoint='0,0' EndPoint='1,1'>
-    <GradientStop Color='#58E59BFF' Offset='0'/>
-    <GradientStop Color='#38B69BFF' Offset='0.45'/>
-    <GradientStop Color='#42FF8A97' Offset='1'/>
+    <GradientStop Color='#43F4AEEC' Offset='0'/>
+    <GradientStop Color='#29F1CBFF' Offset='0.45'/>
+    <GradientStop Color='#3BC293F7' Offset='1'/>
   </LinearGradientBrush>
-  <SolidColorBrush x:Key='Volet' Color='#FC100D24'/>
-  <SolidColorBrush x:Key='Bande' Color='#F0140D2D'/>
+  <SolidColorBrush x:Key='Volet' Color='#FE110F23'/>
+  <SolidColorBrush x:Key='Bande' Color='#FB151326'/>
   <SolidColorBrush x:Key='Pastille' Color='#DB140C2C'/>
-  <SolidColorBrush x:Key='Champ' Color='#EB2D2256'/>
+  <SolidColorBrush x:Key='Champ' Color='#FF2A2642'/>
   <SolidColorBrush x:Key='Creux' Color='#D10A0518'/>
-  <SolidColorBrush x:Key='Bord' Color='#574D7F'/>
-  <SolidColorBrush x:Key='Texte' Color='#F3EEFB'/>
-  <SolidColorBrush x:Key='Doux' Color='#C3BDD8'/>
-  <SolidColorBrush x:Key='Accent' Color='#FF8FC4'/>
-  <SolidColorBrush x:Key='Cyan' Color='#72EAE3'/>
-  <SolidColorBrush x:Key='Bon' Color='#5EE6A8'/>
-  <SolidColorBrush x:Key='Alerte' Color='#FFD166'/>
+  <SolidColorBrush x:Key='Bord' Color='#514762'/>
+  <SolidColorBrush x:Key='Texte' Color='#FFF6F0'/>
+  <SolidColorBrush x:Key='Doux' Color='#C3BCD3'/>
+  <SolidColorBrush x:Key='Accent' Color='#FF91B7'/>
+  <SolidColorBrush x:Key='Cyan' Color='#78EFDB'/>
+  <SolidColorBrush x:Key='Bon' Color='#70E8C2'/>
+  <SolidColorBrush x:Key='Alerte' Color='#FFCB82'/>
   <SolidColorBrush x:Key='Mauvais' Color='#FF8A7E'/>
-  <SolidColorBrush x:Key='Encre' Color='#1B0B2E'/>
+  <SolidColorBrush x:Key='Encre' Color='#230F28'/>
   <SolidColorBrush x:Key='Voile' Color='#DB07031A'/>
   <SolidColorBrush x:Key='Eclat' Color='#1FFFFFFF'/>
   <LinearGradientBrush x:Key='Neon' StartPoint='0,0' EndPoint='1,0'>
@@ -65,12 +65,12 @@ namespace Hnh
     <GradientStop Color='#FFA45C' Offset='1'/>
   </LinearGradientBrush>
   <LinearGradientBrush x:Key='Trait' StartPoint='0,0' EndPoint='1,0'>
-    <GradientStop Color='#72EAE3' Offset='0'/>
+    <GradientStop Color='#78EFDB' Offset='0'/>
     <GradientStop Color='#FF61AB' Offset='1'/>
   </LinearGradientBrush>
   <LinearGradientBrush x:Key='Filet' StartPoint='0,0' EndPoint='1,0'>
     <GradientStop Color='#B3FF5FAE' Offset='0'/>
-    <GradientStop Color='#42FF8A97' Offset='0.5'/>
+    <GradientStop Color='#3BC293F7' Offset='0.5'/>
     <GradientStop Color='#3362E4FF' Offset='1'/>
   </LinearGradientBrush>
   <LinearGradientBrush x:Key='FiletDebout' StartPoint='0,0' EndPoint='0,1'>
@@ -87,15 +87,15 @@ namespace Hnh
 
   <Style x:Key='Focus'>
     <Setter Property='Control.Template'><Setter.Value><ControlTemplate>
-      <Rectangle Margin='-3' RadiusX='11' RadiusY='11' Stroke='#72EAE3' StrokeThickness='2' SnapsToDevicePixels='True'/>
+      <Rectangle Margin='-3' RadiusX='11' RadiusY='11' Stroke='#78EFDB' StrokeThickness='2' SnapsToDevicePixels='True'/>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
 
   <ControlTemplate x:Key='ModeleBouton' TargetType='Button'>
     <Grid x:Name='g' RenderTransformOrigin='0.5,0.5'>
       <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
-      <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8' SnapsToDevicePixels='True'/>
-      <Border x:Name='lueur' CornerRadius='8' Background='{StaticResource Eclat}' Opacity='0' IsHitTestVisible='False'/>
+      <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='10' SnapsToDevicePixels='True'/>
+      <Border x:Name='lueur' CornerRadius='10' Background='{StaticResource Eclat}' Opacity='0' IsHitTestVisible='False'/>
       <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='Center' VerticalAlignment='Center'/>
     </Grid>
     <ControlTemplate.Triggers>
@@ -107,8 +107,8 @@ namespace Hnh
   <ControlTemplate x:Key='ModeleJouer' TargetType='Button'>
     <Grid x:Name='g' RenderTransformOrigin='0.5,0.5'>
       <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
-      <Border Background='{TemplateBinding Background}' CornerRadius='12' SnapsToDevicePixels='True'/>
-      <Border CornerRadius='12' IsHitTestVisible='False'>
+      <Border Background='{TemplateBinding Background}' CornerRadius='14' SnapsToDevicePixels='True'/>
+      <Border CornerRadius='14' IsHitTestVisible='False'>
         <Border.Background>
           <LinearGradientBrush StartPoint='0,0' EndPoint='0,1'>
             <GradientStop Color='#52FFFFFF' Offset='0'/>
@@ -116,7 +116,7 @@ namespace Hnh
           </LinearGradientBrush>
         </Border.Background>
       </Border>
-      <Border x:Name='lueur' CornerRadius='12' Background='{StaticResource Eclat}' Opacity='0' IsHitTestVisible='False'/>
+      <Border x:Name='lueur' CornerRadius='14' Background='{StaticResource Eclat}' Opacity='0' IsHitTestVisible='False'/>
       <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center' Margin='{TemplateBinding Padding}'>
         <Path Data='M0,0 L14,8.5 L0,17 Z' Fill='{TemplateBinding Foreground}' VerticalAlignment='Center' Margin='0,0,13,0'/>
         <ContentPresenter VerticalAlignment='Center'/>
@@ -239,7 +239,7 @@ namespace Hnh
           <Grid DockPanel.Dock='Left' Width='20' Height='20' Margin='0,1,11,0' VerticalAlignment='Top'>
             <Border x:Name='c' CornerRadius='5' Background='{StaticResource Creux}' BorderBrush='{StaticResource Bord}' BorderThickness='1.5'/>
             <Border x:Name='n' CornerRadius='5' Background='{StaticResource Neon}' Visibility='Hidden'/>
-            <Path x:Name='v' Data='M5,10.4 L8.6,13.8 L15,6' Stroke='#1B0B2E' StrokeThickness='2.4' Visibility='Hidden' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
+            <Path x:Name='v' Data='M5,10.4 L8.6,13.8 L15,6' Stroke='#230F28' StrokeThickness='2.4' Visibility='Hidden' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
           </Grid>
           <ContentPresenter VerticalAlignment='Center'/>
         </DockPanel>
@@ -320,7 +320,7 @@ namespace Hnh
     <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
     <Setter Property='Template'><Setter.Value>
       <ControlTemplate TargetType='TextBox'>
-        <Border x:Name='b' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8'>
+        <Border x:Name='b' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='10'>
           <ScrollViewer x:Name='PART_ContentHost' Margin='{TemplateBinding Padding}'/>
         </Border>
         <ControlTemplate.Triggers>

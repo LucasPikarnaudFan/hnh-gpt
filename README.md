@@ -1,5 +1,17 @@
 # HNH GPT pour Windows
 
+> **Branche expérimentale HNH FG 1.11.5 pour RTX 40.** Lis le [guide de l’essai ×3 et ×4](ESSAI-RTX40.md). Les liens publics ci-dessous renvoient à la version stable 1.10.9. Pour compiler l’essai, utilise la révision 43r3 de cette branche et les instructions de compilation du Duo.
+
+[Télécharger le ZIP de test signé pour Windows](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/download/v1.11.5-rtx40.1/HNH-FG-RTX40-1.11.5-essai.zip) · [Compiler cette version](duo/README.md)
+
+### Développement de HNH FG
+
+La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de F10. Le [module Rust](duo/Sources/43r3/Moteur/crates/larp-gpu/src/dlssfg/hnh.rs) conserve l’image précédente et protège les descripteurs jusqu’à la fin du travail GPU. Le [shader](duo/Sources/43r3/Moteur/crates/larp-gpu/src/dlssfg/hnh.hlsl) reconstruit chaque instant en utilisant les mouvements du jeu et les profondeurs des deux images. Après une coupure de caméra, une longue pause ou un changement de résolution, une image réelle réinitialise l’historique.
+
+Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
+
+### Version stable
+
 [**Télécharger HNH GPT pour Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Versions et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases)
 
 Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.10.9 intègre le moteur PC 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.

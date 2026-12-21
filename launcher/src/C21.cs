@@ -36,7 +36,7 @@ namespace Hnh {
         }
         static bool GenKnown(IniVodka i){
             var g=i.Valeur("frame_generator");
-            return (g=="fsr"||g=="dlss")&&new[]{"2x","3x","4x","off"}.Contains(i.Valeur("frame_generation"));
+            return C1923.Explicit(g)&&new[]{"2x","3x","4x","off"}.Contains(i.Valeur("frame_generation"));
         }
         // Version 1 of the settings.ini contract. No changes to the ordinary package.
         internal static string Workspace {get{return Path.Combine(Gpt.Root,"profils-gpt","1920");}}
@@ -60,6 +60,7 @@ namespace Hnh {
             return 0;
         }
         internal static int Capacity(PaquetVodka p,string which){
+            if(which=="hnh")return Gpt.MaxGeneration(p,which);
             return Limit(which,Gpt.Fsr(p),Gpt.KitC21,Gpt.MaxGeneration(p,"dlss"));
         }
         internal static bool Admissible(PaquetVodka p,IniVodka ini){
@@ -69,11 +70,11 @@ namespace Hnh {
             if(C1923.Profile(p) && (!C1923.Supports(p,g,mul) || ini.Valeur("frame_warp")=="on"))return false;
             if(C1922.Supports(p,g,mul))g="fsr";
             var reflex=ini.Valeur("reflex");
-            return (g=="fsr"||reflex=="on"||reflex=="boost") && ini.Valeur("upscaler")!="off"
+            return (g=="fsr"||g=="hnh"||reflex=="on"||reflex=="boost") && ini.Valeur("upscaler")!="off"
                 && Gpt.Possible(p,g,mul);
         }
         internal static void Launchable(PaquetVodka p,int mode) {
-            if(MoteurTest.For(p)==MoteurTest.V1942){Commun42.Verifier(p.Dossier);}else if(C1931C.Is(p)){if(C1931C.Retired)throw new IOException("Essai 1.9.31 RC3 suspendu.");}else if(C1931B.Is(p)){if(C1931B.Retired)throw new IOException("Essai 1.9.31 RC2 suspendu.");}else if(C1931.Is(p)){if(C1931.Retired)throw new IOException("Essai 1.9.31 suspendu.");}else if(C1930.Is(p)){if(C1930.Retired)throw new IOException("Essai 1.9.30 suspendu.");}else if(C1929.Is(p)){if(C1929.Retired)throw new IOException("Essai 1.9.29 suspendu.");}else if(C1927.Is(p)){
+            if(MoteurTest.Pc43(MoteurTest.For(p))){CommunR3.Verifier43(p.Dossier);}else if(MoteurTest.For(p)==MoteurTest.V1942){Commun42.Verifier(p.Dossier);}else if(C1931C.Is(p)){if(C1931C.Retired)throw new IOException("Essai 1.9.31 RC3 suspendu.");}else if(C1931B.Is(p)){if(C1931B.Retired)throw new IOException("Essai 1.9.31 RC2 suspendu.");}else if(C1931.Is(p)){if(C1931.Retired)throw new IOException("Essai 1.9.31 suspendu.");}else if(C1930.Is(p)){if(C1930.Retired)throw new IOException("Essai 1.9.30 suspendu.");}else if(C1929.Is(p)){if(C1929.Retired)throw new IOException("Essai 1.9.29 suspendu.");}else if(C1927.Is(p)){
                 if(C1927.Retired)throw new IOException("Version suspendue pour ce profil.");
             }else if(C1926.Profile(p)){
                 if(C1926.Retired)throw new IOException("Essai suspendu. Sélectionne la 1.9.25.");
@@ -90,6 +91,8 @@ namespace Hnh {
             if(!string.IsNullOrEmpty(ini.Erreur)||!ini.Existe)throw new IOException("Profil de jeu indisponible.");
             Validate(ini);
             if(C1923.Profile(p) && Gpt.Gen(ini)){
+                if(ini.Valeur("frame_generator")=="hnh" && (MoteurTest.Vulkan1918(mode)||!Admissible(p,ini)))
+                    throw new IOException("Pour HNH FG, sélectionne DirectX 12, active la reconstruction et désactive Frame Warp.");
                 if(!C1923.Explicit(ini.Valeur("frame_generator")))throw new IOException(C1923.ExplicitProvider);
                 if(ini.Valeur("frame_warp")=="on")throw new IOException("Désactive Frame Warp dans F10 avant d’utiliser la génération.");
             }
@@ -128,8 +131,8 @@ namespace Hnh {
                     bool v23=C1923.Profile(p);
                     bool combo=vk && C1922.Profile(p);
                     if(v23 && C1926.Suspended(MoteurTest.For(p)))throw new IOException("Essai suspendu.");
-                    if(MoteurTest.For(p)==MoteurTest.V1942){
-                        Commun42.Verifier(p.Dossier);
+                    if(MoteurTest.Pc43(MoteurTest.For(p))||MoteurTest.For(p)==MoteurTest.V1942){
+                        if(MoteurTest.Pc43(MoteurTest.For(p)))CommunR3.Verifier43(p.Dossier);else Commun42.Verifier(p.Dossier);
                         if(key.StartsWith("traduction",StringComparison.Ordinal) || key=="envoi26" || key=="memoire25" || key=="essai1921")
                             throw new IOException("Réglage réservé aux anciennes versions.");
                     }
@@ -194,8 +197,43 @@ namespace Hnh {
                         C1921.Save(v,C1922.Profile(p),v23,C1925.Profile(p),C1926.Profile(p),C1927.Is(p),C1929.Is(p),C1930.Is(p),C1931.Is(p),C1931B.Is(p),C1931C.Is(p));
                         return;
                     }
+                    if(key=="clarte43"){
+                        if(!MoteurTest.Pc43(MoteurTest.For(p)) || (v!="native"&&v!="quality"&&v!="gpu"&&v!="balance"))throw new IOException("Profil PC43 requis.");
+                        string up=ini.Valeur("upscaler");
+                        if(!C1923.CanScale(p,up)||up=="off"||up=="default")
+                            up=Gpt.MaxCard.Value>=2 && C1923.CanScale(p,"dlss")?"dlss":"fsr";
+                        if(!C1923.CanScale(p,up))throw new IOException("Reconstruction compatible introuvable.");
+                        if(C1927.Small && v=="native" && up!="dlss")throw new IOException("Le natif sur Series S nécessite DLSS.");
+                        int tier43=Clarte43.Current(C1927.Platform,ini.Valeur("resolution"));
+                        var clearer=v=="gpu"||v=="balance"?Clarte43.Profile(up=="dlss",tier43,v=="gpu"):Clarte43.Image(v=="native",up=="dlss");
+                        Visuel42.Encode(clearer);
+                        ini.Poser("upscaler",up);
+                        var optional=Clarte43.Profile(up=="dlss",tier43,true);
+                        foreach(var item in Visuel42.Items){
+                            if(clearer.ContainsKey(item.Key))item.Set(ini,clearer[item.Key]);
+                            else if(optional.ContainsKey(item.Key))item.Set(ini,"default");
+                        }
+                        key="frame_generation";v="off";
+                    }
+                    if(key=="qualite43"){
+                        if(!MoteurTest.Pc43(MoteurTest.For(p)) || !C1923.Supports(p,v,"2x"))
+                            throw new IOException("Génération ×2 indisponible sur ce profil.");
+                        // Keep the installed reconstruction provider when it is supported.
+                        // Preserve the selected presentation route and explicit boost.
+                        string up=ini.Valeur("upscaler");
+                        if(!C1923.CanScale(p,up))up=C1923.CanScale(p,"dlss")&&Gpt.MaxCard.Value>=2?"dlss":"fsr";
+                        if(!C1923.CanScale(p,up))throw new IOException("Reconstruction compatible introuvable.");
+                        if(ini.Valeur("ray_reconstruction")=="on"&&up!="dlss")
+                            throw new IOException("Sélectionne DLSS pour la reconstruction des rayons.");
+                        ini.Poser("upscaler",up);ini.Poser("upscaler_mode","quality");
+                        ini.Poser("upscaler_sharpening","0.2");ini.Poser("motion_blur","off");
+                        if(up=="dlss")ini.Poser("upscaler_sharpener","rcas");
+                        ini.Poser("frame_generator",v);
+                        key="frame_generation";v="2x";
+                    }
                     switch(key){
                         case "frame_generation":
+                            if(vk && v!="off" && ini.Valeur("frame_generator")=="hnh")throw new IOException("HNH FG demande DirectX 12.");
                             if(v23 && v!="off" && !C1923.Explicit(ini.Valeur("frame_generator")))throw new IOException(C1923.ExplicitProvider);
                             if(v23 && v!="off" && ini.Valeur("frame_warp")=="on")throw new IOException("Désactive Frame Warp dans F10 avant la génération.");
                             if(v!="off"&&(!counts.Contains(v)||!Gpt.Possible(p,ini.Valeur("frame_generator"),v)))throw new IOException("Mode indisponible pour ce fournisseur.");
@@ -203,6 +241,7 @@ namespace Hnh {
                             if(!Admissible(p,ini))throw new IOException("Active la reconstruction avant la génération.");
                             break;
                         case "frame_generator":
+                            if(vk && v=="hnh")throw new IOException("HNH FG demande DirectX 12.");
                             if(Capacity(p,v)<2)throw new IOException("Fournisseur absent ou non détecté. Vérifie les capacités dans F10.");
                             if(v23 && Gpt.Gen(ini) && !C1923.Explicit(ini.Valeur("frame_generator")))throw new IOException(C1923.ExplicitProvider);
                             if(Gpt.Gen(ini)&&!Gpt.Possible(p,v,ini.Valeur("frame_generation")))throw new IOException("Choisis d’abord Désactivé ou ×2.");
@@ -278,6 +317,7 @@ namespace Hnh {
             bool oldAuto=v23 && !C1923.Explicit(g);
             bool hybridFsr=vk&&chosen==MoteurTest.V1922;
             int max=hybridFsr?C21.Capacity(p,"fsr"):C21.Capacity(p,g);
+            if(vk && g=="hnh")max=0;
             Action<string,string> set=(k,v)=>{
                 if(VerrouVersion||selection!=chosen||vk!=MoteurTest.Vulkan1918(profil191))return;
                 overwrite24=null;
@@ -306,7 +346,9 @@ namespace Hnh {
                 if(oldAuto)msg=Gpt.Gen(ini)?C1923.ExplicitProvider:"Choisis un fournisseur pour afficher les multiplicateurs disponibles.";
                 else if(ini.Valeur("frame_warp")=="on")msg="Désactive Frame Warp dans F10 avant d’utiliser la génération.";
                 else if(ini.Valeur("upscaler")=="off")msg="Active la reconstruction pour générer des images.";
+                else if(g=="hnh"&&vk)msg="HNH FG demande DirectX 12. Sélectionne cette présentation ou désactive la génération.";
                 else if(max<2)msg="Fournisseur indisponible sur cette carte ou module absent. La sélection est conservée.";
+                else if(g=="hnh")msg="HNH FG expérimental · Images interpolées par le moteur. Des défauts visuels et de la latence sont possibles.";
                 else if(!Gpt.Gen(ini))msg="Choisis le générateur puis le multiplicateur. Tu peux aussi les modifier en jeu dans F10.";
                 else if(vk && g=="dlss")msg="DLSS-G sous Vulkan   ·   Mode expérimental. Garde la fenêtre au premier plan pour générer des images.";
                 else if(vk)msg="FSR ×2 sous Vulkan   ·   Pour changer de générateur dans F10, désactive d’abord la génération.";
@@ -315,6 +357,8 @@ namespace Hnh {
             bool changeProvider=!oldAuto || !Gpt.Gen(ini);
             var providers=Ui.Rangee(button("frame_generator","dlss","DLSS-G",changeProvider&&!hybridFsr&&C21.Capacity(p,"dlss")>=2),
                 button("frame_generator","fsr","FSR",changeProvider&&Gpt.Fsr(p)));
+            if((chosen==MoteurTest.V1942 || chosen==MoteurTest.V1943R3) && C21.Capacity(p,"hnh")>=2)
+                providers.Children.Add(button("frame_generator","hnh","HNH FG · essai",changeProvider&&!vk));
             var modes=Ui.Rangee(button("frame_generation","off","Désactivé",true));
             if(hybridFsr){
                 var fsr2=ChoixVersion("FSR ×2",g!="dlss" && m=="2x",libre && max>=2,()=>set("frame_generation","2x"));
@@ -353,6 +397,8 @@ namespace Hnh {
             if(v23){resolution.Margin=new Thickness(0,8,0,4);fgLabel.Margin=new Thickness(0,10,0,4);}
             FrameworkElement settings=Ui.Pile(resolution,image,fgLabel,Ui.Rangee(providers,modes),Ui.Note(msg),Ui.Rangee(readout,sharp,apply,reset));
             if(v23)settings=Tabs24(settings,p,ini,libre,vk,set);
+            if(chosen==MoteurTest.V1943R3)return Ui.Pile(ChoixPlanR3(libre),Image42(p,libre),settings);
+            if(chosen==MoteurTest.V1943)return Ui.Pile(ChoixPlan43(libre),Image42(p,libre),settings);
             if(chosen==MoteurTest.V1942)return Ui.Pile(ChoixPlan42(libre),Image42(p,libre),settings);
             if(chosen!=null && chosen.SupportsSends)settings=Ui.Pile(Envois26(libre,set),Memoire25(libre,set),settings);
             else if(chosen==MoteurTest.V1925)settings=Ui.Pile(Memoire25(libre,set),settings);

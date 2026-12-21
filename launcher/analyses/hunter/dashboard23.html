@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>HNH Performance Hunter · C23 R2 · Diagnostic</title>
+<style>
+:root{color-scheme:dark;--bg:#100e21;--box:#1c1932;--line:#393351;--fg:#fffaf1;--sub:#c0bbd8;--mint:#74f6e2;--hot:#ff80a3;--sand:#ffdc9b;--mono:Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 85% 0,#341c45,transparent 37rem) no-repeat,var(--bg);color:var(--fg);font:14px/1.5 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+a{color:inherit;text-decoration:none}
+aside{position:fixed;inset:0 auto 0 0;width:218px;background:#151229;border-right:1px solid var(--line);padding:30px 14px;overflow:auto}
+.brand{font-size:19px;line-height:1.15;font-weight:650;letter-spacing:-.4px;margin:0 10px 32px}
+.brand svg{display:block;width:46px;margin-bottom:12px}
+.brand span,.eyebrow{display:block;color:var(--mint);letter-spacing:1.7px;font:700 12px/1.8 var(--mono);text-transform:uppercase}
+nav a{display:flex;align-items:center;gap:12px;border-radius:8px;padding:10px 12px;color:var(--sub);margin:3px 0}
+nav a[aria-current]{background:#302949;color:var(--fg);font-weight:600;box-shadow:inset 3px 0 var(--mint)}
+nav i{display:block;width:18px;color:var(--mint);font:12px var(--mono)}
+aside p{padding:16px 10px;color:var(--sub);font-size:12px;border-top:1px solid var(--line);line-height:1.8}
+main{margin-left:218px;padding:30px clamp(18px,3vw,60px) 60px;max-width:1850px}
+header,.flex,.bar,.legend,.control,.metrics{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.flex{justify-content:space-between}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(25px,3vw,34px);letter-spacing:-.9px;line-height:1.25}
+h2{font-size:18px;font-weight:600;letter-spacing:-.25px}
+h3{font-size:15px;margin-top:12px}
+small,.note,.legend,footer{font-size:13px;color:var(--sub)}
+.note,footer{margin-top:10px}
+.badge{color:var(--sand);font-weight:600;font-size:12px;border:1px solid #6b5260;background:#342339;border-radius:24px;padding:5px 12px}
+.metrics{border:1px solid var(--line);border-radius:14px;margin:20px 0 12px;padding:4px 0;background:#1f1938cc;gap:0}
+.metric{flex:1;padding:13px 18px;white-space:nowrap;min-width:122px}
+.metric+.metric{border-left:1px solid var(--line)}
+.metric b{display:block;font-size:24px;line-height:1.3;font-weight:600}
+.metric:first-child b,strong{color:var(--mint)}
+.hot{color:var(--hot)}
+.bar{background:#100e21f5;position:sticky;top:0;z-index:3;padding:11px 0;margin:6px 0 16px;border-bottom:1px solid var(--line)}
+.bar output{font:13px var(--mono);color:var(--mint);margin-right:auto}
+button,select,input,.btn{font:inherit;color:var(--fg);background:#292444;border:1px solid #494263;padding:6px 10px;border-radius:7px;min-height:34px}
+button,.btn,select{cursor:pointer}
+button:hover,.btn:hover,nav a:hover,select:hover{background:#413859}
+button:disabled{opacity:.5;cursor:default}
+input{width:98px;background:#110d24}
+:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+section{padding:20px 22px 16px;background:var(--box);border:1px solid var(--line);border-radius:14px;min-width:0;position:relative;scroll-margin:105px}
+#charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.wide{grid-column:1/-1}
+.code{color:var(--mint);font:13px var(--mono);background:#203537;padding:4px 7px;border-radius:5px;margin-right:10px}
+.legend{gap:6px 17px;margin:10px 0 0}
+.legend span:before{content:"";display:inline-block;width:9px;height:9px;background:var(--c);border-radius:2px;margin-right:7px}
+.legend button{font-size:12px;min-height:25px;padding:2px 6px}
+.legend button[aria-pressed=false]{opacity:.55;text-decoration:line-through}
+.plot{position:relative;margin:8px 0 0;user-select:none;touch-action:pan-y;cursor:crosshair}
+.plot canvas{display:block;width:100%}
+.plot:after{content:"";position:absolute;top:6px;bottom:25px;left:var(--cursor);border-left:1px dashed #fff9;display:var(--show,none);pointer-events:none}
+.range{position:absolute;background:#74f6e229;inset:4px auto 23px;pointer-events:none}
+#tip{position:fixed;display:none;background:#0e0b21f7;border:1px solid #635880;padding:9px 13px;border-radius:9px;font-size:13px;pointer-events:none;z-index:10;box-shadow:0 8px 22px #0005;max-width:325px}
+.empty{border:1px dashed #4e4669;border-radius:8px;padding:14px 16px;margin-top:14px;color:var(--sub)}
+.empty b{color:var(--sand)}
+.list{overflow:auto;max-height:420px;margin-top:10px}
+table{width:100%;text-align:left;border-collapse:collapse;font-size:13px}
+th,td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:0;z-index:1;background:#26213e;color:var(--sub);font-weight:500;white-space:nowrap}
+td:first-child{color:#ede8ff}
+td .btn,td button{font-size:13px;min-height:24px;padding:2px 6px;white-space:nowrap}
+.hist{min-width:70px;background:#100e21;height:9px;border-radius:5px;overflow:hidden}
+.hist i{display:block;height:100%;background:var(--mint)}
+dialog{background:var(--bg);color:var(--fg);border:1px solid #544970;border-radius:17px;width:min(1050px,96vw);max-height:94vh;padding:0}
+dialog::backdrop{background:#050318ce}
+dialog header{position:sticky;top:0;z-index:5;background:#221d3c;padding:14px 22px}
+#detail{padding:0 22px 24px}
+#detail td{min-width:140px}
+#detail .list{max-height:none}
+#detail th{position:static}
+#detail td:first-child{width:28%;color:var(--sub)}
+summary{cursor:pointer;color:var(--mint);margin:10px 0}
+@media(max-width:1250px){#charts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:920px){aside{position:static;width:auto;padding:12px}.brand{margin:0;display:flex;align-items:center;gap:10px}.brand svg{margin:0;width:30px}nav{display:flex;overflow:auto}nav a{white-space:nowrap}nav i,aside p{display:none}main{margin:0;padding:16px}section{padding:14px}section{scroll-margin:145px}.metric b{font-size:21px}}
+@media(max-width:560px){.bar{position:static}.metric{padding:8px 12px}.flex{gap:6px}h2{font-size:16px}}
+</style>
+</head>
+<body>
+<aside>
+<div class="brand"><svg viewBox="0 0 56 41" fill="none" stroke-width="4" stroke-linejoin="round" aria-hidden="true"><path stroke="#ff80a3" d="M3 27a24 24 0 0 1 48 0M5 33h44M10 39h34"/><path stroke="#74f6e2" d="M0 22h15l6-9 7 15 7-10 3 4h18"/></svg><span>HNH · C23</span>Performance<br>Hunter</div>
+<nav id="nav" aria-label="Analyses"></nav>
+<p>[M] Mesuré<br>[C] Calculé<br>[E] Estimation<br>[H] Hypothèse<br>[I] Inconnu<br><br>Lecture locale · Hors ligne</p>
+</aside>
+<main>
+<header><div><span class="eyebrow" id="meta"></span><h1 id="title"></h1></div><div class="badge" id="state"></div></header>
+<div id="metrics" class="metrics"></div>
+<div class="note" id="scope"></div>
+<div class="bar">
+<output id="extent"></output>
+<button id="minus" aria-label="Dézoomer">−</button><button id="plus" aria-label="Zoomer">+</button>
+<button id="all">Tout voir</button>
+<select aria-label="Centrer sur une phase" id="phase"><option value="">Aller à un bloc…</option></select>
+<form id="search" class="control"><input required type="number" min="1" step="1" placeholder="N° image" aria-label="Numéro d’image" id="number"><button>Inspecter</button></form>
+</div>
+<div id="charts"></div>
+<footer>Glissez pour définir une période commune. Cliquez sur un intervalle moteur pour ouvrir sa fiche. Les fins d’intervalle sont reconstruites [C]. Les courbes denses conservent les extrêmes par colonne de pixels. Les points GPU sont placés à la publication du rapport, sans correspondance établie avec une image moteur.</footer>
+</main>
+<div id="tip"></div>
+<dialog id="inspector" aria-labelledby="heading"><header><h2 id="heading"></h2><button id="close">Fermer ×</button></header><div id="detail"></div></dialog>
+<script>
+'use strict';
+const data=__HNH_DATA__;
+const {frames:F={},blocks:B=[],tables:T={},markers:M=[],summary:S={},incidents:I=[],diagnostics:D=[],comparaisons:C=[]}=data;
+const $=id=>document.getElementById(id), ok=Number.isFinite, esc=v=>String(v??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]));
+const formats=[0,1,2,3,4].map(maximumFractionDigits=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits}));
+const fmt=(n,d=2)=>ok(n)?formats[d].format(n):'—', ms=n=>ok(n)?fmt(n,3)+' ms':'[I] Non mesuré', pad=n=>String(n).padStart(2,'0');
+function time(t,precise=false){
+ if(!ok(t))return '—';
+ let a=Math.floor(Math.abs(t)/1000);
+ return (t<0?'−':'')+pad(Math.floor(a/60000))+':'+pad(Math.floor(a/1000)%60)+(precise?','+String(a%1000).padStart(3,'0'):'');
+}
+const pages={
+ DASHBOARD:['Vue d’ensemble',1,3,4,5,2,23],CPU:['Processeur',6,7,8,15],GPU:['Carte graphique',9,27,31,11,12],TRADUCTION:['Traduction',10,13,14],MEMOIRE:['Mémoire',16,17,21],STREAMING:['Streaming',18,19,20,29],LATENCE:['Latence',22,28,32],INCIDENTS:['Incidents',24,25],COMPARAISONS:['Comparaisons',26],COUVERTURE:['Instrumentation',30]
+};
+const titles=['','Cadence moteur','Génération et présentation déclarées','Intervalles moteur','Évolution du 1 % bas','Évolution du 0,1 % bas','Préparation CPU par bloc','Chronologie des fils CPU','Activité des cœurs','Segments GPU par file','Entre les soumissions','Activité et puissance GPU','Familles de rendu','Coût de la traduction','Commandes par image','Attentes et synchronisations','Mémoire système','Mémoire vidéo et budget','Activité du stockage','Textures et niveaux de détail','Chargement des pipelines','Copies mémoire','Délai logiciel et commandes','Répartition du budget de 60 FPS','Incidents et repères','Principaux blocages','Passages à 38–42 et 55 FPS ou plus','Intervalles entre listes GPU','Présentation côté hôte','Ressources et omissions','Couverture et coût des mesures','Délai avant envoi et préparation associée','Présence effective à l’écran'];
+const palette=['#74f6e2','#ff80a3','#ffdc9b','#ac9aff','#79baff','#f4ac78','#dd9fff','#abe67f'];
+const id=n=>'G'+pad(n), phaseName=p=>({jeu:'Jeu',jeu_fg:'Génération active',avant_test:'Avant le test',apres_test:'Après le test',pause:'Pause',demarrage:'Démarrage',chargement:'Chargement',inconnu:'Phase inconnue',hors_focus:'Arrière-plan'}[p]||'Phase inconnue');
+const num=(r,k,scale=1)=>ok(r?.[k])?r[k]/scale:null, per=(r,k,scale=1000)=>r?.frames>0?num(r,k,scale*r.frames):null;
+const budgetUs=1e6/60, positive=n=>Number.isSafeInteger(n)&&n>0;
+const game=b=>b?.valid===1&&b.phase==='jeu'&&b.extra===0&&b.foreground===1&&ok(b.draws_per_frame)&&b.draws_per_frame>1000;
+const valid=i=>F.valid?.[i]===1&&positive(F.duration_us?.[i])&&verified.has(F.block_id?.[i]);
+const verified=new Set(), rejected=new Set();
+const byID=new Map(), byBlock=new Map(B.map(b=>[b.block_id,b])), groups=new Map(), frames=[], rowsByTime=[];
+let begin=Infinity,end=-Infinity;
+function include(t){if(ok(t)){begin=Math.min(begin,t);end=Math.max(end,t)}}
+for(let i=0;i<(F.frame_id||[]).length;i++){
+ const key=F.block_id?.[i],t=F.timestamp_us?.[i],d=F.duration_us?.[i],fid=F.frame_id[i];
+ if(!positive(fid)||fid!==i+1||byID.has(fid)){
+  rejected.add(key);
+  if(byID.has(fid))rejected.add(F.block_id[byID.get(fid)]);
+  continue;
+ }
+ byID.set(fid,i);
+ if(!Number.isSafeInteger(t)||!positive(d)||F.valid?.[i]!==1||F.phase?.[i]!==byBlock.get(key)?.phase){
+  rejected.add(key);continue;
+ }
+ rowsByTime.push(i);include(t);include(t-d);
+ if(!groups.has(key))groups.set(key,[]);
+ groups.get(key).push(i);
+}
+const stamp=i=>F.timestamp_us[i], order=(a,b)=>stamp(a)-stamp(b);
+for(const [j,b] of B.entries())if(b.block_id!==j+1)rejected.add(b.block_id);
+for(const b of B){
+ include(b.start_us);include(b.end_us);
+ const ids=groups.get(b.block_id)||[];
+ let t=b.end_us-b.total_us;
+ if(rejected.has(b.block_id)||b.valid!==1||!positive(b.count)||b.count!==ids.length||
+    !positive(b.total_us)||!positive(b.frames)||!Number.isSafeInteger(b.extra)||b.extra<0||
+    b.phase==='jeu'&&!game(b)||ids.some(i=>(t+=F.duration_us[i])!==stamp(i))||t!==b.end_us){
+  groups.delete(b.block_id);continue;
+ }
+ verified.add(b.block_id);b.fps=1e6*ids.length/b.total_us;
+ for(const i of ids)frames.push(i);
+ const durations=ids.map(i=>F.duration_us[i]).sort((a,b)=>b-a);
+ for(const pct of [1,0.1]){
+  const slow=durations.slice(0,Math.ceil(durations.length*pct/100));
+  if(slow.length)b['low'+pct]=1e6*slow.length/slow.reduce((a,v)=>a+v,0);
+ }
+}
+rowsByTime.sort(order);frames.sort(order);
+for(const arr of [M,I,...Object.values(T)])if(Array.isArray(arr))for(const r of arr)include(r.timestamp_us);
+if(!ok(begin))begin=0;if(!ok(end)||end<=begin)end=begin+1e6;
+let lo=begin,hi=end,page,paints=[],hidden=new Set(),shown=0,comparison=null;
+function lower(a,t,get){let l=0,h=a.length;while(l<h){let m=(l+h)>>1;if(get(a[m])<t)l=m+1;else h=m}return l}
+function closest(a,t,get){let j=lower(a,t,get);return j&&(!a[j]&&j===a.length||t-get(a[j-1])<=get(a[j])-t)?a[j-1]:a[j]}
+const nearest=t=>closest(rowsByTime,t,stamp);
+const missing=why=>'<div class="empty"><b>[I] Non mesuré</b> · '+esc(why)+'</div>';
+const note=s=>'<p class="note">'+s+'</p>', metric=(k,v)=>'<div class="metric"><small>'+k+'</small><b>'+v+'</b></div>';
+const table=(heads,rows)=>'<div class="list"><table><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const bar=(n,scale,c=palette[0])=>'<div class="hist"><i style="width:'+Math.min(100,scale>0?100*n/scale:0)+'%;background:'+c+'"></i></div>';
+const anchor=i=>i==null?'—':'<a class="btn" href="#IMAGE-'+F.frame_id[i]+'">Image '+F.frame_id[i]+'</a>';
+const blocks=B.filter(b=>verified.has(b.block_id)),playing=blocks.filter(game);
+const played=frames.filter(i=>game(byBlock.get(F.block_id[i])));
+const whole=played.map(i=>F.duration_us[i]).sort((a,b)=>a-b);
+const totalUs=whole.reduce((s,d)=>s+d,0);
+const low=den=>{const k=Math.ceil(whole.length/den);return k?1e6*k/whole.slice(-k).reduce((s,d)=>s+d,0):null};
+const mismatch=ok(S.count)&&S.count!==whole.length||ok(S.all_count)&&S.all_count!==(F.frame_id||[]).length;
+function fillHeader(){
+ $('meta').textContent=[S.series,S.api,S.mode].filter(Boolean).join('  ·  ')||'HNH Performance Hunter';
+ const n=whole.length, all=(F.frame_id||[]).length,extra=blocks.reduce((s,b)=>s+b.extra,0);
+ const absent=playing.filter(b=>!ok(b.submit_ms));
+ const state=!n?'Jeu non mesuré':mismatch?'Périmètre divergent':S.partial||blocks.length!==B.length||frames.length!==all?'Capture partielle':'Cadence recalculée';
+ $('state').textContent=[S.replay?'Relecture':'Capture',state,n?time(totalUs,true):'—'].join(' · ');
+ $('metrics').innerHTML=[['FPS moteur',n?1e6*n/totalUs:null],['1 % bas',low(100)],['0,1 % bas',low(1000)],['P99 · ms',n?whole[Math.ceil(.99*n)-1]/1000:null],['Moyenne · ms',n?totalUs/n/1000:null],['Intervalles',n]].map(([k,v])=>metric(k,fmt(v,3))).join('');
+ $('scope').textContent='Jeu [C] · '+fmt(n)+' intervalles de '+fmt(playing.length)+' blocs au premier plan, sans génération, au-delà de 1 000 dessins par image. Toutes phases · '+fmt(frames.length)+' intervalles valides sur '+fmt(all)+' et '+(blocks.length?fmt(extra):'—')+' images supplémentaires déclarées. Soumission en jeu · '+fmt(playing.length-absent.length)+' / '+fmt(playing.length)+' blocs'+(absent.length?' (absents · '+absent.slice(0,8).map(b=>b.block_id).join(', ')+(absent.length>8?'…':'')+')':'')+'. Les courbes couvrent aussi les phases hors jeu. Affichage physique et latence des commandes non mesurés. Le tiret indique une valeur absente.';
+ $('phase').innerHTML+=B.map((b,i)=>'<option value="'+i+'">'+time(b.start_us)+' · '+phaseName(b.phase)+' · '+fmt(b.fps,1)+' FPS</option>').join('');
+ $('nav').innerHTML=Object.entries(pages).map(([k,[v]],i)=>'<a href="#'+k+'" id="nav'+k+'"><i>'+pad(i+1)+'</i>'+v+'</a>').join('');
+}
+
+// Les valeurs manquantes ne participent ni à l’échelle ni aux tracés.
+const series=(name,rows,key,scale=1)=>({name,rows:rows||[],x:r=>r.timestamp_us??r.end_us,y:typeof key==='function'?key:r=>num(r,key,scale),points:rows===I});
+const frameSeries=(name,y)=>({name,rows:frames,x:stamp,y});
+const block=(n,k,d)=>series(n,blocks,k,d);
+const cols=(key,dict,d=1)=>Object.entries(dict).map(([k,n])=>series(n,T[key],k,d));
+function split(key,group,field){
+ let m=new Map();
+ for(const r of T[key]||[]){const g=group(r);if(!m.has(g))m.set(g,[]);m.get(g).push(r)}
+ return Array.from(m,([n,a])=>series(n,a,field));
+}
+const plots=new Map();
+function plot(unit,lines,why,threshold=null,height=182){
+ let key='p'+plots.size;
+ const live=[],absent=[];
+ for(let s of lines){
+  s.n=s.rows.reduce((a,r)=>a+Number(ok(s.x(r))&&s.x(r)>=lo&&s.x(r)<=hi&&ok(s.y(r))),0);
+  if(s.n)live.push(s);
+  else absent.push(esc(s.name));
+ }
+ if(!live.length)return missing(lines.some(s=>s.rows.some(r=>ok(s.x(r))&&ok(s.y(r))))?'Aucune valeur dans la période sélectionnée.':why);
+ const legend=live.map((s,i)=>{
+  s.color=palette[i%palette.length];s.hide=hidden.has(key+'-'+i);
+  return '<button data-line="'+key+'-'+i+'" aria-pressed="'+!s.hide+'"><span style="--c:'+s.color+'">'+esc(s.name)+' · n = '+fmt(s.n,0)+'</span></button>';
+ }).join('');
+ const node='<div class="legend">'+esc(unit)+legend+(threshold?'<span style="--c:#ffdc9b">Cible '+fmt(threshold)+'</span>':'')+'</div><div class="plot" id="'+key+'"><canvas height="'+height+'" aria-label="'+esc(unit)+'"></canvas><div class="range"></div></div>';
+ plots.set(key,{height,live,unit,threshold});
+ return node+(absent.length?note('[I] Non mesuré · '+absent.join(', ')+' — '+esc(why)):'');
+}
+function surface(node,h){
+ const canvas=node.querySelector('canvas'),w=Math.max(120,Math.floor(node.clientWidth)),ratio=Math.min(2,window.devicePixelRatio||1);
+ canvas.style.height=h+'px';canvas.width=w*ratio;canvas.height=h*ratio;
+ const ctx=canvas.getContext('2d');ctx.scale(ratio,ratio);ctx.font='12px Segoe UI';ctx.lineWidth=1;
+ return [ctx,w];
+}
+function grid(ctx,w,h,left,max){
+ ctx.textAlign='right';ctx.fillStyle='#bab4d5';ctx.strokeStyle='#393451';ctx.lineWidth=1;
+ for(let j=0;j<=4;j++){
+  const y=12+j*(h-39)/4;
+  ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-7,y);ctx.stroke();
+  if(max)ctx.fillText(fmt(max*(4-j)/4,max<1?3:max<10?2:1),left-9,y+4);
+ }
+ let ticks=Math.max(1,Math.floor((w-left)/110));
+ for(let j=0;j<=ticks;j++){
+  ctx.textAlign=j===0?'left':j===ticks?'right':'center';
+  ctx.fillText(time(lo+(hi-lo)*j/ticks,hi-lo<12e6),left+(w-left-8)*j/ticks,h-5);
+ }
+}
+function controls(node,left,w,hit){
+ const range=node.querySelector('.range'),tip=$('tip');
+ let drag=null;
+ const coord=e=>Math.min(w-8,Math.max(left,e.clientX-node.getBoundingClientRect().left));
+ const toTime=x=>lo+(x-left)*(hi-lo)/(w-left-8);
+ function reset(){tip.style.display='none';range.style.width='0';node.style.removeProperty('--show');drag=null}
+ node.onpointerdown=e=>{if(e.button)return;drag=coord(e);node.setPointerCapture(e.pointerId)};
+ node.onpointermove=e=>{
+  const x=coord(e),t=toTime(x);
+  node.style.setProperty('--show','block');node.style.setProperty('--cursor',x+'px');
+  if(drag!=null){range.style.left=Math.min(x,drag)+'px';range.style.width=Math.abs(x-drag)+'px'}
+  const p=hit(t,e.clientY-node.getBoundingClientRect().top);
+  tip.innerHTML='<strong>'+time(t,true)+'</strong><br>'+(p?.html||'Aucune mesure à proximité');
+  tip.style.display='block';tip.style.left=Math.max(4,Math.min(innerWidth-tip.offsetWidth-5,e.clientX+14))+'px';tip.style.top=Math.max(3,Math.min(innerHeight-tip.offsetHeight-5,e.clientY+12))+'px';
+ };
+ node.onpointerleave=()=>{if(drag==null)reset()};
+ node.onpointercancel=reset;
+ node.onpointerup=e=>{
+  if(drag==null)return;
+  const x=coord(e),p=drag,t=toTime(x);
+  reset();
+  if(Math.abs(x-p)>5)setRange(Math.min(t,toTime(p)),Math.max(t,toTime(p)));
+  else {const i=hit(t,e.clientY-node.getBoundingClientRect().top)?.i;if(i!=null)location.hash='IMAGE-'+F.frame_id[i]}
+ };
+ node.ondblclick=()=>setRange(begin,end);
+}
+function draw(key,{live,height:h,unit,threshold}){
+ const node=$(key),[c,w]=surface(node,h),left=63,span=w-left-8,x=t=>left+(t-lo)*span/(hi-lo);
+ let max=threshold||0,any=false;
+ const visible=live.filter(s=>!s.hide);
+ for(const s of visible){
+  const bins=s.bins=new Array(span+1);
+  for(const r of s.rows){
+   const t=s.x(r);if(!ok(t)||t<lo||t>hi)continue;
+   const y=s.y(r);if(!ok(y))continue;
+   max=Math.max(max,y);any=true;
+   const j=Math.round(x(t)-left),a=bins[j];
+   if(!a)bins[j]={min:r,max:r};
+   else if(y>s.y(a.max))a.max=r;else if(y<s.y(a.min))a.min=r;
+  }
+ }
+ max=max?max*1.08:1;
+ const y=v=>h-27-v*(h-39)/max;
+ grid(c,w,h,left,max);
+ if(threshold){
+  c.strokeStyle='#ffdc9b';c.setLineDash([6,5]);c.beginPath();c.moveTo(left,y(threshold));c.lineTo(w-8,y(threshold));c.stroke();c.setLineDash([]);
+ }
+ if(!any){c.fillStyle='#c0bbd8';c.textAlign='center';c.fillText(visible.length?'Aucune valeur dans la période':'Séries masquées',w/2,h/2)}
+ for(const s of visible){
+  let prev=null,prevRow;
+  c.lineWidth=1.5;c.strokeStyle=c.fillStyle=s.color;c.beginPath();
+  for(let j=0;j<s.bins.length;j++){
+   let a=s.bins[j];if(!a)continue;
+   const first=s.x(a.min)<s.x(a.max)?a.min:a.max,second=first===a.min?a.max:a.min;
+   if(s.points||prev===null||j-prev>32||s.x===stamp&&F.block_id[first]!==F.block_id[prevRow]||s.x!==stamp&&s.x(first)-s.x(prevRow)>1.5*(first.elapsed_us||first.wall_us||first.interval_us||6e6))c.moveTo(left+j,y(s.y(first)));
+   else c.lineTo(left+j,y(s.y(first)));
+   c.lineTo(left+j,y(s.y(second)));prev=j;prevRow=second;
+   const radius=s.points?3.5:1.3;
+   c.fillRect(left+j-radius,y(s.y(second))-radius,radius*2,radius*2);
+  }
+  c.stroke();
+ }
+ controls(node,left,w,(t,py)=>{
+  let best=Infinity,point;
+  for(const s of visible){
+   const j=Math.round(x(t)-left);
+   for(let k=j-15;k<=j+15;k++){
+    const a=s.bins[k];if(!a)continue;
+    for(const r of [a.min,a.max]){
+     const d=Math.abs(k-j)*5+Math.abs(py-y(s.y(r)));
+     if(d>=best)continue;
+     best=d;
+     const i=s.x===stamp?r:s.report?undefined:r.frame_id!=null?byID.get(r.frame_id):undefined;
+     const tag=s.report?' · publication du rapport '+fmt(r.report_id,0):i!=null?' · image '+F.frame_id[i]:'';
+     point={t:s.x(r),i,html:esc(s.name)+' · '+fmt(s.y(r),3)+' '+esc(unit)+'<br>'+time(s.x(r),true)+tag+(r.category?'<br>'+esc(r.category):'')};
+    }
+   }
+  }
+  return point;
+ });
+}
+function heat(key,label,getName,getValue,why){
+ const groups=new Map();
+ for(const r of T[key]||[]){
+  const value=getValue(r),t=r.timestamp_us;
+  if(!ok(value)||!ok(t)||t<lo||t>hi)continue;
+  const name=getName(r);
+  if(!groups.has(name))groups.set(name,{name,rows:[],total:0});
+  let g=groups.get(name);g.rows.push(r);g.total+=value;
+ }
+ if(!groups.size)return T[key]?.length?note('Aucun relevé exploitable dans cette période.') :missing(why);
+ const sorted=[...groups.values()].sort((a,b)=>b.total-a.total),rows=sorted.slice(0,40);
+ const k='h'+paints.length;
+ paints.push(()=>{
+  let node=$(k),h=rows.length*23+39,[c,w]=surface(node,h),left=Math.min(172,w*.43),x=t=>left+(t-lo)*(w-left-8)/(hi-lo);
+  grid(c,w,h,left,null);
+  rows.forEach((g,j)=>{
+   c.textAlign='left';c.fillStyle='#cbc5da';c.fillText(g.name,0,24+j*23,left-5);
+   for(const r of g.rows){
+    let x1=x(r.timestamp_us),x0=ok(r.wall_us)?Math.max(left,x(r.timestamp_us-r.wall_us)):x1-2;
+    c.fillStyle='rgba(116,246,226,'+Math.min(1,.12+.0088*getValue(r))+')';
+    c.fillRect(x0,11+j*23,Math.max(1,x1-x0),16);
+   }
+  });
+  controls(node,left,w,(t,py)=>{
+   const g=rows[Math.floor((py-10)/23)];if(!g)return;
+   const r=g.rows[lower(g.rows,t,r=>r.timestamp_us)];
+   if(!r||r.timestamp_us-t>(r.wall_us??2*(hi-lo)/(w-left-8)))return;
+   return {html:esc(g.name)+' · '+fmt(getValue(r))+' '+label+'<br>Fin '+time(r.timestamp_us,true)+(ok(r.cpu_us)?' · CPU '+ms(r.cpu_us/1000):'')};
+  });
+ });
+ return note('Intensité en '+label+' · '+rows.length+' sur '+sorted.length+' pistes, triées par cumul des valeurs visibles.')+'<div class="list"><div class="plot" id="'+k+'"><canvas></canvas><div class="range"></div></div></div>';
+}
+// L'heure affichée est celle du rapport. Aucune recherche d'une image par proximité temporelle.
+const reportNote='Points échantillonnés à la publication du rapport, toutes phases. Aucune correspondance individuelle établie avec les intervalles moteur. Les files peuvent travailler en parallèle.';
+const queueName=q=>({graphics:'Graphique',compute:'Calcul'}[q]||'Autre file');
+const measured=x=>ok(x)&&x>=0;
+const reportKey=r=>r.report_id+'|'+r.queue;
+function indexReports(rows){
+ const result=new Map();
+ for(const r of rows||[]){
+  if(!positive(r.report_id)||!r.queue)continue;
+  const key=reportKey(r);
+  if(!result.has(key))result.set(key,[]);
+  result.get(key).push(r);
+ }
+ return result;
+}
+function reports(){
+ const gaps=indexReports(T.gpu_temps_non_attribues), coverage=indexReports(T.gpu_couverture), out=[],bad=[];
+ for(const [key,items] of indexReports(T.gpu_queues)){
+  const q=items[0];
+  if(items.length!==1||!positive(q.frames)||!ok(q.timestamp_us)){
+   bad.push({...q,reason:'Rapport dupliqué ou incomplet'});continue;
+  }
+  const row={...q,segments:measured(q.ms_per_frame)?q.ms_per_frame:null};
+  const get=family=>{
+   const candidates=(gaps.get(key)||[]).filter(r=>r.family===family);
+   if(!candidates.length)return null;
+   const v=candidates[0];
+   if(candidates.length!==1||v.frames!==q.frames||v.timestamp_us!==q.timestamp_us||!measured(v.ms_per_frame)){
+    bad.push({...q,reason:'Rapprochement refusé · '+family});return null;
+   }
+   return v.ms_per_frame;
+  };
+  row.gaps=get('all_gaps');row.unsent=get('unsent');
+  if(measured(row.gaps)&&measured(row.segments)&&row.gaps>row.segments)
+   bad.push({...row,reason:'Entre-listes supérieurs aux segments · périmètres distincts'});
+  if(measured(row.unsent)&&measured(row.gaps)&&row.unsent>row.gaps+.001){
+   bad.push({...row,reason:'Sous-total incohérent · avant envoi'});row.unsent=null;
+  }
+  const c=coverage.get(key)||[];
+  if(c.length){
+   const v=c[0],parts=['before','fifo','worker','entry','pre_prepare','prepare','ready'];
+   const ticks=parts.map(k=>v[k+'_ticks']);
+   if(c.length!==1||!positive(v.hz)||!ok(v.timestamp_us)||v.timestamp_us>q.timestamp_us||
+      !Number.isSafeInteger(v.joins)||v.joins<0||!ticks.every(x=>Number.isSafeInteger(x)&&x>=0)||
+      !measured(v.joined_unsent_us)||Math.abs(ticks.reduce((s,d)=>s+d,0)*1e6/v.hz-v.joined_unsent_us)>1e-6){
+    bad.push({...q,reason:'Couverture C21 incohérente'});
+   }else if(v.joins>0){
+    for(const k of parts)row[k]=v[k+'_ticks']*1000/(v.hz*q.frames);
+    row.joined=v.joined_unsent_us/(1000*q.frames);
+   }
+  }
+  out.push(row);
+ }
+ return {rows:out,bad};
+}
+const gpu=reports();
+const reportSeries=(name,rows,field)=>({...series(name,rows,field),report:true,points:true});
+const reportLines=(label,field)=>[...new Set(gpu.rows.map(r=>r.queue))].map(q=>
+ reportSeries(label+' · '+queueName(q),gpu.rows.filter(r=>r.queue===q),field));
+function reportStatus(){
+ const problems=gpu.bad.filter(inRange);
+ if(!problems.length)return '';
+ return '<details><summary>'+fmt(problems.length)+' avertissements de périmètre et de jointure</summary>'+
+ table(['Rapport','File','Segments (ms)','Entre-listes (ms)','Observation'],problems.map(r=>[
+  fmt(r.report_id),queueName(r.queue),fmt(r.segments,3),fmt(r.gaps,3),esc(r.reason)]))+'</details>';
+}
+function gapDetails(){
+ const others=(T.gpu_temps_non_attribues||[]).filter(r=>!['all_gaps','unsent'].includes(r.family));
+ const groups=new Map();
+ for(const r of others){
+  const key=queueName(r.queue)+' · '+r.family;
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(r);
+ }
+ return '<h3>Autres entrées du classement</h3>'+plot('ms / image échantillonnée',
+  [...groups].map(([label,rows])=>reportSeries(label,rows,'ms_per_frame')),noGPU)+
+  note('Les sous-totaux se recouvrent. « readback_estimate » est une estimation de lecture en retour. Les lignes visibles du classement ne constituent pas une ventilation exhaustive.');
+}
+function familyPlots(){
+ const controls=indexReports(T.gpu_familles_controle);
+ const full=(T.gpu_familles||[]).filter(r=>{
+  const c=controls.get(reportKey(r));
+  return r.scope==='segment'&&c?.length===1&&c[0].status==='concordant'&&positive(r.frames)
+   &&r.frames===c[0].frames&&r.timestamp_us===c[0].timestamp_us&&measured(r.ms_per_frame);
+ });
+ let out=note(reportNote);
+ if(full.length){
+  const keys=new Map();
+  for(const r of full){
+   const k=queueName(r.queue)+' · '+r.family;
+   if(!keys.has(k))keys.set(k,[]);
+   keys.get(k).push(r);
+  }
+  out+='<h3>Familles avant classement · rapports concordants</h3>'+plot('ms / image échantillonnée',
+   [...keys].map(([k,rs])=>reportSeries(k,rs,'ms_per_frame')),noGPU);
+ }else out+=missing('Ventilation exhaustive par famille indisponible. Détail tronqué lorsque le classement omet des lots.');
+ return out+'<h3>Extrait des lots visibles</h3>'+plot('ms / image échantillonnée',
+  split('gpu_passes',r=>queueName(r.queue)+' · '+r.family+' #'+r.batch_id,'ms_per_frame')
+   .slice(0,12).map(s=>({...s,report:true,points:true})),noGPU)+
+   note('Douze premiers lots rencontrés au maximum, à l’heure de publication. Classement de la session ci-dessous [C].')+rankGPU();
+}
+const noGPU='La trace ne contient pas les requêtes GPU différées nécessaires pour cette série.';
+const noSys='Compteur Windows ou pilote absent, échantillon initial incomplet ou relecture sans cette sonde.';
+const noLog='Le journal moteur ne fournit pas ce compteur sur les blocs exploitables.';
+const noPlay='Aucun bloc de jeu valide pour ce calcul.';
+function chart(n){
+ const body=content(n);
+ return '<section id="'+id(n)+'" class="'+([2,4,5,16,17,18,19,20,29].includes(n)?'':'wide')+'"><h2><span class="code">'+id(n)+'</span>'+titles[n]+'</h2>'+body+'</section>';
+}
+function content(n){
+ switch(n){
+ case 1:return plot('FPS moteur',[block('Moyenne du bloc','fps')],noLog,60,220)+note('Nombre d’intervalles par bloc valide divisé par leur durée cumulée en secondes [C]. Glissez pour zoomer sur une période.');
+ case 2:return plot('par seconde',[block('Supplémentaires déclarées',r=>r.extra*1e6/r.total_us),block('Présentations estimées [E]',r=>(r.count+r.extra)*1e6/r.total_us)],noLog)+note('Estimation par bloc sur les intervalles et les images supplémentaires déclarés par le moteur. Affichage physique [I] non mesuré.');
+ case 3:return plot('ms',[frameSeries('Intervalle moteur [M]',i=>F.duration_us[i]/1000)],noLog,budgetUs/1000,228)+note('La cible de 16,67 ms apparaît en pointillé. Un dépassement mesure l’écart à la cible, sans indiquer le temps récupérable.');
+ case 4:case 5:return plot('FPS',[block('Bas du bloc',n===4?'low1':'low0.1')],noPlay,n===4?55:null)+note('[C] Inverse de la durée moyenne des '+(n===4?'1':'0,1')+' % d’intervalles les plus longs du bloc, effectif arrondi au supérieur.');
+ case 6:return plot('ms / image du bloc',[block('Préparation CPU',r=>per(r,'prep_us'))],noLog)+note('Total de préparation du bloc divisé par son nombre d’images. La part liée au délai avant envoi sur les listes échantillonnées figure en G31.')+missing('Début exact des travaux sur une horloge CPU/GPU commune. La calibration absolue de la carte n’est pas exportée.');
+ case 7:return heat('cpu_par_fil','%',r=>'Fil '+r.thread_id+' · '+(r.role||'rôle inconnu'),r=>r.cpu_pct,noSys)+note('[C] Frise des fils les plus chargés à chaque sondage. Chaque bande couvre l’intervalle mesuré. Une zone vide ne prouve aucune inactivité. Les débuts de tâches et leurs dépendances restent inconnus.');
+ case 8:return heat('cpu_par_coeur','%',r=>'CPU '+r.logical_id+' · '+(r.core_type||'?'),r=>r.busy_pct,noSys)+plot('%',cols('cpu_global',{system_pct:'Système',p_pct:'P-cores',e_pct:'E-cores',top_thread_pct:'Fil le plus actif'}),noSys);
+ case 9:return note(reportNote)+plot('ms / image échantillonnée',reportLines('Segments','segments'),noGPU,budgetUs/1000)+note('Durées des segments horodatés. Les intervalles entre listes sont présentés séparément en G27. Aucune addition ni soustraction ne permet ici de déduire le temps d’image.')+reportStatus()+'<h3>Activité des moteurs du processus</h3>'+plot('%',cols('gpu_moteurs',{hnh_3d_pct:'3D',hnh_compute_pct:'Calcul',hnh_copy_pct:'Copie'}),noSys);
+ case 10:return plot('ms / image',[series('Première → dernière',T.intervalles_soumission,r=>per(r,'span_us')),series('Entre les appels',T.lots_commandes,r=>per(r,'between_us')),series('Dans les appels',T.lots_commandes,r=>per(r,'inside_us'))],noLog)+note('[C] Fenêtres C30. Les temps peuvent inclure du travail concurrent. Les appels incluent le dernier appel.');
+ case 11:return plot('%',cols('gpu_global',{util_gpu_pct:'Carte',util_mem_pct:'Activité mémoire'}),noSys)+plot('W',cols('gpu_global',{power_mW:'Puissance carte'},1000),noSys)+note('Sondes de la carte entière [M]. Occupation des unités de calcul [I] non mesurée par ces compteurs.');
+ case 12:return familyPlots();
+ case 13:return plot('ms / image',cols('cout_traduction',{worker_us_per_frame:'Exécution du fil d’envoi',take_us_per_frame:'Prise des listes',full_us_per_frame:'File pleine',drain_present_us_per_frame:'Attente à la présentation'},1000),noLog)+note('Les durées de la couche de compatibilité se recouvrent. Traduction pure [I] non mesurée séparément.');
+ case 14:return plot('dessins / image',[block('Dessins','draws_per_frame')],noLog)+plot('nombre / image',cols('cout_traduction',{lists_per_frame:'Listes',submissions_per_frame:'Soumissions',signals_waits_per_frame:'Signaux et attentes'}),noLog);
+ case 15:return plot('ms / image du bloc',[block('Attente GPU côté hôte',r=>per(r,'gpu_wait_us')),block('Fence','fence_wait_ms'),block('Vidage','drain_present_ms')],noLog)+plot('ms / image de la fenêtre',cols('presentation',{thin_wait_us_per_frame:'Attente thin du présentateur',worker_thin_wait_us_per_frame:'Attente thin du travailleur'},1000),noLog)+note('Attentes distinctes à la publication des fenêtres de présentation. Une valeur manquante reste inconnue.');
+ case 16:return plot('Gio',cols('ram',{working_B:'Résidente',private_B:'Engagée privée',available_B:'Disponible système'},2**30),noSys);
+ case 17:return plot('Gio',[block('Usage local','local_used',2**30),block('Budget local','local_budget',2**30),...cols('gpu_global',{vram_board_B:'Carte entière'},2**30)],noSys);
+ case 18:return plot('Mio / s',[...cols('lectures',{disk_read_Bps:'Lecture disque système',disk_write_Bps:'Écriture disque système'},2**20),...cols('stockage',{read_Bps:'Lecture du processus',write_Bps:'Écriture du processus'},2**20)],noSys)+plot('ms',[series('Lecture disque système',T.lectures,r=>num(r,'disk_read_s',.001))],noSys)+note('Les entrées-sorties du processus incluent le cache.');
+ case 19:{
+  const a=T.chargements?.filter(r=>r.scope==='5s');
+  return plot('compteur',cols('mipmaps',{requests:'Requêtes',lod_down:'LOD réduits',lod_up:'LOD augmentés',lost_levels:'Niveaux perdus',evicted:'Évictions'}),noLog)+
+  plot('ms / 5 s',[series('Décompression',a,'inflate_ms'),series('BCPack',a,'bcpack_ms'),series('Attente jeu',a,'attente_jeu_ms')],'Aucun relevé de chargement G0 par période de cinq secondes pour cette valeur.')+
+  note('Le cache de niveaux de détail et les chargements ne suffisent pas à établir une cause visuelle.');
+ }
+ case 20:return plot('ms',cols('attentes_pipelines',{us:'Attente cumulée',max_us:'Attente maximale'},1000),noLog)+plot('compteur',cols('attentes_pipelines',{hints:'Indications',late:'Retards',waits:'Attentes'}),noLog)+note('[I] Non mesuré · la durée de compilation seule est absente du journal.');
+ case 21:return plot('Mio / bloc',[block('Copies','copy_bytes',2**20),block('Retours','back_bytes',2**20)],noLog)+plot('ms / image',[block('Copies',r=>per(r,'copy_us')),block('Retours',r=>per(r,'back_us'))],noLog);
+ case 22:return plot('ms',[block('Départ après mise en file','lag_ms'),...cols('cout_traduction',{max_lag_us:'Retard maximal du fil'},1000)],noLog)+missing('Latence entrée–écran. Aucun identifiant ne relie une entrée, la caméra et l’affichage physique.');
+ case 23:return budget();
+ case 24:return incidents();
+ case 25:return ranking();
+ case 26:return comparisons();
+ case 27:return note(reportNote)+plot('ms / image échantillonnée',reportLines('Total entre listes','gaps'),noGPU)+note('La durée entre listes ne prouve aucune inactivité de la carte. Avant envoi (G31) est déjà inclus dans cette durée.')+gapDetails();
+ case 28:return plot('ms / image',[block('Appel hôte','host_present_ms'),block('Vidage avant présentation','drain_present_ms'),block('Maintien','held_ms')],noLog)+note('Durées déclarées par la couche HNH. La décomposition Vulkan indépendante reste [I] non mesurée.');
+ case 29:return plot('nombre / bloc',[block('Dessins écartés','dropped'),block('Omissions de maillage','mesh')],noLog)+note('[I] Non mesuré · aucune comparaison visuelle appariée. Le journal ne relie pas chaque omission à une ressource indisponible.');
+ case 30:return coverage();
+ case 31:return note(reportNote)+plot('ms / image échantillonnée',reportLines('Avant envoi','unsent'),noGPU)+
+  note('Sous-total des intervalles entre listes, lorsqu’il apparaît au classement. Les étapes ci-dessous ne couvrent que les liens C21 disponibles, selon la fréquence de chaque file.')+
+  '<h3>Préparation sur les liens C21</h3>'+plot('ms / image échantillonnée',reportLines('Préparation associée','prepare'),noGPU)+
+  '<h3>Autres étapes sur les liens C21</h3>'+plot('ms / image échantillonnée',[...reportLines('Avant entrée en file CPU','before'),...reportLines('Dans la file CPU','fifo')],noGPU)+
+  note('Ces étapes ne couvrent pas tout le délai avant envoi. Elles peuvent coïncider avec d’autres travaux. Aucun gain de temps établi.')+gpuTimeline();
+ case 32:return missing('Aucune mesure de présence physique à l’écran. Les appels hôtes (G28) et les déclarations du moteur (G02) ne permettent pas de connaître cette cadence ni le délai entrée–écran.');
+ }
+}
+
+function budget(){
+ const bins=[8330,budgetUs,20000,25000,33330,50000,100000,250000,1e6,Infinity], names=['≤ 8,33','> 8,33 à 1/60 s','> 1/60 s à 20','> 20 à 25','> 25 à 33,33','> 33,33 à 50','> 50 à 100','> 100 à 250','> 250 à 1 000','> 1 000'];
+ let rows=names.map(categorie=>({categorie,frames:0,excess_us:0})),total=0,count=0,sum=0,under=0;
+ for(let j=lower(played,lo,stamp);j<played.length;j++){
+  const i=played[j];if(stamp(i)>hi)break;
+  const d=F.duration_us[i],r=rows[bins.findIndex(b=>d<=b)],x=Math.max(3*d-50000,0);
+  r.frames++;r.excess_us+=x/3;total+=x;sum+=d;count++;if(d<50000)under+=x;
+ }
+ if(!count)return note('Aucune image de jeu valide dans cette période.');
+ const a=rows[6].frames,b=rows.slice(7).reduce((s,r)=>s+r.frames,0);
+ const slow=(a+b)*60e6/sum,freeze=b*60e6/sum;
+ const part=total?fmt(100*under/total)+' %':'—';
+ total/=3;
+ return note('Jeu dans la période · '+fmt(count)+' intervalles · '+fmt(total/1000,3)+' ms de retard positif cumulé [C] · '+part+' sous 50 ms. Écart signé entre la moyenne et le budget de 1/60 s · '+fmt((sum/count-budgetUs)/1000,3)+' ms.')+
+ note(fmt(a)+' saccades de plus de 50 à 100 ms inclus · '+fmt(b)+' gels au-delà de 100 ms. Par minute · '+fmt(slow)+' au-delà de 50 ms, gels compris · '+fmt(freeze)+' au-delà de 100 ms.')+
+ table(['Durée (ms)','Images','Répartition','Excès (ms)','Part de l’excès',''],rows.map(r=>[esc(r.categorie),fmt(r.frames),bar(r.frames,count),fmt(r.excess_us/1000),total?fmt(100*r.excess_us/total)+' %':'—',total?bar(r.excess_us,total,palette[1]):'—']));
+}
+const inRange=r=>ok(r.timestamp_us)&&r.timestamp_us>=lo&&r.timestamp_us<=hi;
+function gpuTimeline(){
+ const rows=(T.gpu_timestamps||[]).filter(r=>inRange(r)&&positive(r.hz)&&[r.unsent_us,r.sent_pending_us,r.duration_us].every(measured)&&r.duration_us>0);
+ const legend=note('Extraits C21 [C] classés par écart avant envoi, 100 au maximum. Chaque ligne commence à la fin de la liste précédente selon l’horloge de sa file. Les durées relatives ont été converties en amont. L’heure de publication permet de zoomer, sans rattachement à une image moteur.');
+ if(!rows.length)return legend+((T.gpu_timestamps||[]).length?note('Aucun extrait dans la période.') :missing('Pas de paire de listes GPU horodatées dans cette capture.'));
+ const values=rows.sort((a,b)=>b.unsent_us-a.unsent_us).slice(0,100);
+ const scale=Math.max(...values.map(r=>(r.unsent_us+r.sent_pending_us+r.duration_us)/1000));
+ return legend+'<div class="legend"><span style="--c:#ffdc9b">Avant envoi</span><span style="--c:#ff80a3">Envoi → exécution</span><span style="--c:#74f6e2">Liste GPU</span></div>'+
+ table(['Rapport','File','Horloge locale · 0 à '+fmt(scale)+' ms','Avant envoi','En attente','Liste'],values.map(r=>{
+  const parts=[r.unsent_us,r.sent_pending_us,r.duration_us].map(v=>ok(v)?v/1000:null);
+  return ['<button data-center="'+r.timestamp_us+'">Nº '+fmt(r.report_id,0)+' · '+time(r.timestamp_us,true)+'</button>',esc(r.queue),' <div class="hist" style="display:flex;min-width:170px;height:13px">'+parts.map((v,j)=>ok(v)?'<i title="'+ms(v)+'" style="background:'+palette[2-j]+';width:'+100*v/scale+'%"></i>':'').join('')+'</div>',...parts.map(ms)];
+ }));
+}
+function rankGPU(){
+ const top=T.gpu_pipelines_couteux||[];
+ return top.length?table(['Rang','File','Famille','Lot','Cumul (ms)','P95 (ms)','P99 (ms)','Max (ms)'],top.map(r=>[fmt(r.rank),esc(r.queue),esc(r.family),fmt(r.batch_id),fmt(r.total_ms),fmt(r.p95_window_ms),fmt(r.p99_window_ms),fmt(r.max_ms)])):note('Classement indisponible faute de durées par lot.');
+}
+function incidents(){
+ const list=[...I,...M].filter(inRange).sort((a,b)=>a.timestamp_us-b.timestamp_us);
+ if(!list.length)return note('Aucun incident ni marqueur enregistré dans cette période.');
+ return plot('ms',[series('Pic par incident',I,'peak_us',1000)],'Aucun pic chiffré associé aux marqueurs.',50)+
+ note('L’heure ouvre une fenêtre de ±5 secondes. Le numéro ouvre l’image la plus lente des blocs de l’incident, ou la plus proche du marqueur.')+
+ table(['Heure','Source','Déclencheur','Pic','Fiche','Hypothèse','Confiance'],list.map(r=>[
+ '<button data-center="'+r.timestamp_us+'">'+time(r.timestamp_us,true)+'</button>',r.category?'Manuel':'Nº '+fmt(r.incident_id),esc(r.category||r.declencheurs).replaceAll('|',' · '),ms(num(r,'peak_us',1000)),anchor(byID.get(r.frame_id)??nearest(r.timestamp_us)),esc(r.cause||'—'),esc(r.confiance||'—')
+ ]));
+}
+function ranking(){
+ return note('Jeu · session entière. Le classement repose sur les dépassements des images associées à chaque hypothèse [H]. Le temps effectivement récupérable reste inconnu.')+
+ [['Freins persistants',data.persistants],['Saccades et gels',data.temporaires]].map(([label,rows])=>'<h3>'+label+'</h3>'+(rows?.length?
+ table(['Rang','Famille','Images','Excès (ms)','Poids','Confiance','Test'],rows.map(r=>[fmt(r.rang),esc(r.famille),fmt(r.frames),fmt(r.excess_us/1000),bar(r.part_pct,100)+fmt(r.part_pct)+' %',esc(r.confiance),esc(r.test)])):note('Aucun classement disponible pour cette catégorie.'))).join('');
+}
+function comparisons(){
+ const focus=playing.filter(b=>b.end_us>=lo&&b.end_us<=hi&&((b.fps>=38&&b.fps<=42)||b.fps>=55));
+ const points=focus.map(b=>({...b,timestamp_us:b.end_us,frame_id:F.frame_id[peak(b.block_id)]}));
+ let out=note('Les groupes couvrent la session de jeu entière. « Dense » désigne au moins 8 000 dessins par image en moyenne. Plusieurs groupes peuvent inclure les mêmes blocs.');
+ out+=!mismatch&&C.length?table(['Groupe','Blocs','FPS moteur','1 % bas','P99 (ms)','Dessins / image','Retard positif par intervalle (ms)','Part du retard < 50 ms'],C.map(r=>[esc(r.groupe),fmt(r.blocks),fmt(r.fps),fmt(r.low1),fmt(num(r,'p99_us',1000)),fmt(r.draws_per_frame),fmt(num(r,'mean_excess_us',1000)),ok(r.ordinary_pct)?fmt(r.ordinary_pct)+' %':'—'])):missing(mismatch?'Effectif divergent, comparaisons suspendues.':noPlay);
+ out+='<h3>Blocs dans la période sélectionnée</h3>';
+ if(!focus.length)return out+note('Aucun passage à 38–42 ou au moins 55 FPS dans cette période.');
+ const low=points.filter(b=>b.fps<=42),fast=points.filter(b=>b.fps>=55);
+ return out+plot('FPS',[series('38–42 FPS',low,'fps'),series('55 FPS et plus',fast,'fps')],'Aucun bloc de cette plage dans la période.',60)+
+ table(['Fin du bloc','FPS','Dessins / image','GPU global','Pic','Fiche du pic'],focus.map(b=>{const i=peak(b.block_id);return [time(b.end_us,true),fmt(b.fps),fmt(b.draws_per_frame),ok(b.util_gpu_pct)?fmt(b.util_gpu_pct)+' %':'—',ms(F.duration_us[i]/1000),anchor(i)]}));
+}
+function coverage(){
+ const keys=[['cpu_global','CPU','process_cores'],['cpu_par_fil','Fils CPU','cpu_pct'],['cpu_par_coeur','Cœurs','busy_pct'],['gpu_global','Carte GPU','util_gpu_pct'],['gpu_moteurs','Moteur 3D','hnh_3d_pct'],['gpu_queues','Segments GPU par file','ms_per_frame'],['gpu_couverture','Rapports C21 par file','joins'],['gpu_familles','Familles avant classement','ms_per_frame'],['ram','RAM','working_B'],['stockage','E/S','read_Bps'],['lectures','Disque','disk_read_Bps'],['cout_traduction','Envoi','worker_us_per_frame'],['presentation','Attente du travailleur','worker_thin_wait_us_per_frame'],['presentation','Attente du présentateur','thin_wait_us_per_frame'],['cout_tracker','Collecteur','cpu_us']];
+ return plot('ms / relevé',cols('cout_tracker',{sample_us:'Temps écoulé',cpu_us:'CPU collecteur'},1000),noSys)+
+ note('Ces durées décrivent le sondage. La variation des FPS imputable au tracker exige une comparaison de banc. Couverture [C] calculée sur les lignes exportées dans la période. Les fils les plus chargés sont retenus dans cette vue.')+
+ table(['Capteur','Champ','Valeurs','Lignes','Couverture'],keys.map(([k,label,field])=>{
+ const a=(T[k]||[]).filter(inRange),n=a.reduce((s,r)=>s+Number(ok(r[field])),0);
+ return [label,esc(field),a.length?fmt(n):'—',a.length?fmt(a.length):'—',a.length?bar(n,a.length)+fmt(100*n/a.length)+' %':'[I] Non mesuré · aucun relevé'];
+ }));
+}
+function peak(key){
+ let pick;
+ for(let i of groups.get(key)||[])if(pick==null||F.duration_us[i]>F.duration_us[pick])pick=i;
+ return pick;
+}
+const blockAt=i=>byBlock.get(F.block_id[i])||{};
+function neighbor(i){
+ const a=blockAt(i);
+ if(!(a.draws_per_frame>0))return;
+ let b,dist=Infinity;
+ for(const c of blocks){
+  if(c===a||a.phase!==c.phase||!groups.has(c.block_id)||!ok(c.draws_per_frame))continue;
+  const d=Math.abs(a.draws_per_frame-c.draws_per_frame)/a.draws_per_frame;
+  if(d<=.1&&(d<dist||d===dist&&Math.abs(c.fps-a.fps)>Math.abs(b.fps-a.fps))){dist=d;b=c}
+ }
+ if(!b)return;
+ const ids=groups.get(b.block_id);
+ return ids.reduce((j,k)=>Math.abs(F.duration_us[k]-1e6/b.fps)<Math.abs(F.duration_us[j]-1e6/b.fps)?k:j);
+}
+const unknown='[I] Non mesuré';
+function profile(i){
+ const b=blockAt(i),d=D.find(r=>r.block_id===b.block_id),t=stamp(i),duration=F.duration_us[i]/1000;
+ const inBlock=r=>r.timestamp_us>=b.start_us&&r.timestamp_us<=b.end_us;
+ const io=(T.stockage||[]).filter(r=>inBlock(r)&&ok(r.read_Bps));
+ const hottest=(T.cpu_par_fil||[]).filter(r=>inBlock(r)&&ok(r.cpu_pct)).sort((a,b)=>b.cpu_pct-a.cpu_pct)[0];
+ const marker=M.filter(r=>Math.abs(r.timestamp_us-t)<=5e6);
+ const pct=v=>ok(v)?fmt(v)+' %':unknown;
+ const incident=I.find(r=>r.frame_id===F.frame_id[i]);
+ const unit=(v,u)=>ok(v)?fmt(v)+' '+u:unknown;
+ return [
+ ['Fin reconstruite [C]',time(t,true)+' · '+fmt(t,0)+' µs'],
+ ['Intervalle moteur [M]',ms(duration)+(valid(i)?'':' · invalide, exclu des calculs')],
+ ['Budget 60 FPS', '16,666667 ms'],
+ ['Dépassement [C]',valid(i)?'<strong>'+ms(Math.max(0,duration-budgetUs/1000))+'</strong>':'[I] Intervalle invalide'],
+ ['Repères à ±5 s',marker.map(r=>esc(r.category)+' · '+time(r.timestamp_us,true)).join('<br>')||'Aucun marqueur'],
+ ['Bloc et phase',fmt(b.block_id)+' · '+phaseName(b.phase)+' · '+unit(b.fps,'FPS')],
+ ['Charge [C]',unit(b.draws_per_frame,'dessins / image')],
+ ['CPU · préparation moyenne',ms(per(b,'prep_us'))],
+ ['Fil le plus actif',hottest?'Nº '+fmt(hottest.thread_id)+' · '+esc(hottest.role)+' · '+pct(hottest.cpu_pct)+' à '+time(hottest.timestamp_us,true):pct(b.top_thread_pct)],
+ ['GPU · activité globale',pct(b.util_gpu_pct)],
+ ['GPU · segments de cet intervalle','[I] Non mesuré. Les rapports GPU sont visibles à leur heure de publication en G09.'],
+ ['GPU en attente de commandes','[I] Impossible à établir pour cette image sans rattachement des lots GPU.'],
+ ['CPU · attente du GPU',ms(per(b,'gpu_wait_us'))+' par image du bloc'],
+ ['Envoi · retard moyen',ms(b.lag_ms)+' · maximum '+ms(num(d,'delai_soumission_us_max',1000))],
+ ['Traduction · attente maximale',ms(num(d,'attente_traduction_us_max',1000))+' · traduction isolée [I]'],
+ ['Ressource manquante','Omissions du bloc · '+unit(b.dropped,'dessins')+' · disponibilité individuelle [I]'],
+ ['Pipelines · compilation','Attente maximale · '+ms(num(b,'pso_long',1000))+' · compilation seule [I]'],
+ ['Copies · moyenne',ms(per(b,'copy_us'))+' · blocage [I]'],
+ ['Synchronisations','Fence · '+ms(b.fence_wait_ms)+' · attente thin du présentateur · '+ms(b.thin_wait_ms)],
+ ['Stockage · pic de lecture du processus',io.length?unit(Math.max(...io.map(r=>r.read_Bps))/2**20,'Mio/s'):unknown],
+ ['Attente volontaire','[I] Aucun lien avec un temporisateur ou une consigne.'],
+ ['Présentation hôte',ms(b.host_present_ms)+' · maximum lent '+ms(num(d,'presentation_ns_max',1e6))],
+ ['Affichage physique',unknown],
+ ['Latence des commandes',unknown],
+ ['Comparaison visuelle',unknown],
+ ['Incident dont cette image est le pic',incident?'Nº '+fmt(incident.incident_id)+' · '+esc(incident.declencheurs).replaceAll('|',' · '):'Aucun pic lié'],
+ ['Hypothèse du bloc [H]',d?esc(d.cause)+' · confiance '+esc(d.confiance):'[I] Aucun diagnostic lié'],
+ ['Indice du bloc',d&&ok(d.valeur)?esc(d.indicateur)+' · '+(ok(d.observed_us)?ms(d.observed_us/1000):fmt(d.valeur,4)):unknown],
+ ['Autres hypothèses',esc(d?.alternatives||'Indéterminées')],
+ ['Temps bloquant confirmé',ms(num(d,'blocking_us',1000))],
+ ['Part inexpliquée','[I] Non quantifiable. '+esc(d?.manques||'Pas de chemin critique relié à cette image.')],
+ ['Essai proposé [H]',esc(d?.test||'Relier les fins des tâches, les soumissions et les présentations à charge équivalente.')]
+ ];
+}
+function inspect(i,j=null){
+ if(i==null)return;
+ shown=i;comparison=j;
+ const a=profile(i),b=j!=null?profile(j):null,k=neighbor(i);
+ let diff=b&&blockAt(i).draws_per_frame>0&&ok(blockAt(j).draws_per_frame)?100*(blockAt(j).draws_per_frame/blockAt(i).draws_per_frame-1):null;
+ $('heading').textContent='Pourquoi cette image est-elle lente ?';
+ $('detail').innerHTML='<div class="metrics">'+metric('Image',fmt(F.frame_id[i]))+metric('Durée',ms(F.duration_us[i]/1000))+metric('Budget','16,67 ms')+metric('Excès',valid(i)?ms(Math.max(0,F.duration_us[i]/1000-budgetUs/1000)):'—')+'</div>'+
+ '<div class="control"><button id="prev" '+(i===0?'disabled':'')+'>← Précédente</button><button id="next" '+(i>=F.frame_id.length-1?'disabled':'')+'>Suivante →</button><button id="focus">Voir ±5 s</button><button id="auto" '+(k==null?'disabled':'')+'>Charge similaire</button><form id="pair" class="control"><input type="number" step="1" min="1" required id="other" placeholder="Nº image" aria-label="Image à comparer"><button>Comparer</button></form>'+(b?'<button id="single">Retirer</button>':'')+'</div>'+
+ note('Appariement [E] · autre bloc de même phase à ±10 % de dessins par image, puis intervalle le plus proche de sa moyenne. '+(k==null?'Aucun bloc comparable. ':'')+(b?'Écart de charge demandé · '+(ok(diff)?fmt(diff)+' %':'[I]'):'') )+
+ note('Seuls les intervalles sont individuels. Les capteurs ci-dessous décrivent le bloc ou les relevés publiés pendant celui-ci. Le fil le plus actif ne permet pas de désigner celui qui a retardé une tâche.')+
+ table(['Indicateur','Image '+F.frame_id[i],...(b?['Image '+F.frame_id[j]]:[])],a.map(([name,value],m)=>[name,value,...(b?[b[m][1]]:[])]));
+ $('prev').onclick=()=>location.hash='IMAGE-'+F.frame_id[i-1];
+ $('next').onclick=()=>location.hash='IMAGE-'+F.frame_id[i+1];
+ $('auto').onclick=()=>inspect(i,k);
+ $('focus').onclick=()=>{closeProfile();selectPage('DASHBOARD');setRange(stamp(i)-5e6,stamp(i)+5e6);history.replaceState(null,'','#G03');$('G03').scrollIntoView()};
+ $('pair').onsubmit=e=>{e.preventDefault();const p=byID.get(+$('other').value);if(p==null)invalid($('other'));else inspect(i,p)};
+ if(b)$('single').onclick=()=>inspect(i);
+ if(!$('inspector').open)$('inspector').showModal();
+ $('inspector').scrollTop=0;
+}
+function invalid(input){input.setCustomValidity('Numéro absent de cette session.');input.reportValidity();input.oninput=()=>input.setCustomValidity('')}
+function closeProfile(){
+ if($('inspector').open)$('inspector').close();
+ if(location.hash.startsWith('#IMAGE-'))history.replaceState(null,'','#'+page);
+}
+function redraw(){
+ for(let [k,obj] of plots)draw(k,obj);
+ for(let fn of paints)fn();
+}
+function render(){
+ paints=[];plots.clear();
+ $('extent').textContent=time(lo,true)+' → '+time(hi,true);
+ $('charts').innerHTML=pages[page].slice(1).map(chart).join('');
+ redraw();
+}
+function navigate(){
+ const token=location.hash.slice(1).toUpperCase();
+ if(token.startsWith('IMAGE-')&&byID.has(+token.slice(6))){
+  if(!page){selectPage('DASHBOARD')}
+  inspect(byID.get(+token.slice(6)));return;
+ }
+ closeProfile();
+ const target=Object.keys(pages).find(k=>pages[k].slice(1).some(n=>id(n)===token));
+ selectPage(target||(Object.hasOwn(pages,token)?token:'DASHBOARD'));
+ if(target)$(token).scrollIntoView();else window.scrollTo(0,0);
+}
+function selectPage(key){
+ page=key;hidden.clear();$('title').textContent=pages[key][0];
+ for(const p of Object.keys(pages))$('nav'+p).toggleAttribute('aria-current',key===p);
+ render();
+}
+function setRange(a,b){
+ a=Math.max(begin,a);b=Math.min(end,b);if(!(b>a))return;
+ lo=a;hi=b;$('tip').style.display='none';render();
+}
+function zoom(f){
+ const radius=(hi-lo)*f/2,mid=(lo+hi)/2;
+ setRange(mid-radius,mid+radius);
+}
+$('plus').onclick=()=>zoom(.5);$('minus').onclick=()=>zoom(2);
+$('all').onclick=()=>setRange(begin,end);
+$('close').onclick=closeProfile;
+$('inspector').oncancel=e=>{e.preventDefault();closeProfile()};
+$('phase').onchange=e=>{if(e.target.value==='')return;let b=B[+e.target.value];setRange(b.start_us,b.end_us);e.target.value=''};
+$('search').onsubmit=e=>{e.preventDefault();if(byID.has(+$('number').value))location.hash='IMAGE-'+Number($('number').value);else invalid($('number'))};
+$('charts').onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.center){const t=+b.dataset.center;setRange(t-5e6,t+5e6)}
+ if(b.dataset.line){
+  const key=b.dataset.line,[p,j]=key.split('-'),obj=plots.get(p);
+  hidden.has(key)?hidden.delete(key):hidden.add(key);
+  obj.live[j].hide=hidden.has(key);b.setAttribute('aria-pressed',String(!obj.live[j].hide));draw(p,obj);
+ }
+};
+let timer;
+window.addEventListener('resize',()=>{clearTimeout(timer);timer=setTimeout(redraw,100)});
+window.addEventListener('hashchange',navigate);
+fillHeader();navigate();
+</script>
+</body>
+</html>
+

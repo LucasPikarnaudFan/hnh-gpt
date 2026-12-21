@@ -16,14 +16,14 @@ namespace Hnh {
   const string PcName="pc-c36.ini";
    // The hardware helper is local, version-pinned and has no network code.
    // Return no detail on a failed check. The engine can still choose its own budgets.
-   internal static string HardwareSummary(){
+   internal static string HardwareSummary(VersionDuo selected=null){
     try{
-     var root=VersionDuo.Commune.Base;
+     var root=(selected==VersionDuo.R3?selected:VersionDuo.Actuelle).Base;
      var d=Path.Combine(root,"Outils");
      var file=Path.Combine(d,"HNH-Config.exe");
      Plain(root);Plain(d);Plain(file);
      if(Directory.GetFiles(d).Any(n=>Path.GetExtension(n).Equals(".dll",StringComparison.OrdinalIgnoreCase)))return null;
-     if(new FileInfo(file).Length>1024*1024||DuoFiles.Hash(file)!=Commun42.ScanHash.ToLowerInvariant())return null;
+     if(new FileInfo(file).Length>1024*1024||DuoFiles.Hash(file)!="72433a6b2dcf80448d0bfc53dfd3621977b9dbd8c8ab8e7f3bf50df5c1d74e57")return null;
      var info=new System.Diagnostics.ProcessStartInfo(file,"--scan"){
       WorkingDirectory=d,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
       WindowStyle=System.Diagnostics.ProcessWindowStyle.Hidden};
@@ -32,7 +32,7 @@ namespace Hnh {
       if(proc==null||!proc.WaitForExit(2500)||proc.ExitCode!=0)return null;
       var line=proc.StandardOutput.ReadToEnd().Trim();
       if(!Regex.IsMatch(line,@"\A36(?:-[0-9]{1,8}){8}\z"))return null;
-      var a=Array.ConvertAll(line.Split('-'),int.Parse);
+      var a=Array.ConvertAll(line.Split('-'),int.Parse); Clarte43.RecordProbe(a[6],a[7]);
       string cpu=a[2]==0?"CPU auto":a[2]+" cœurs"+(a[3]>0&&a[3]<a[2]?" dont "+a[3]+" rapides":"");
       return cpu+"    ·    "+Math.Round(a[4]/1024.0)+" Gio RAM    ·    "+(a[6]>0?Math.Round(a[6]/1024.0)+" Gio VRAM":"GPU auto");
      }
@@ -97,7 +97,7 @@ namespace Hnh {
   }
   System.Threading.Tasks.Task<string> capabilities;
   void ShowHardware(TextBlock label){
-   if(capabilities==null)capabilities=System.Threading.Tasks.Task.Run(()=>DuoSetup.HardwareSummary());
+   if(capabilities==null)capabilities=System.Threading.Tasks.Task.Run(()=>DuoSetup.HardwareSummary(version));
    var ui=Dispatcher;
    capabilities.ContinueWith(task=>{
     if(ui.HasShutdownStarted||ui.HasShutdownFinished)return;
@@ -194,7 +194,7 @@ namespace Hnh {
     try{
      var profile=ReadMap(Path.Combine(f.FullName,"profil-pc.json"),16384);
      string code=Part(profile,"code") as string;
-     if(!DuoSetup.ValidPc(serie,code)||(Part(profile,"version") as string)!="1.9.42")continue;
+     if(!DuoSetup.ValidPc(serie,code)||(Part(profile,"version") as string)!=version.Numero)continue;
      var report=ReadMap(Path.Combine(f.FullName,"bilan.json"),131072);
      var pc=Part(report,"pc") as Dictionary<string,object>;
      if(!true.Equals(Part(report,"lancementDemande"))||!1.Equals(Part(pc,"schema"))||Part(pc,"toutes")==null)continue;
@@ -204,7 +204,7 @@ namespace Hnh {
    }
    return list;
   }
-  void ResultPage(){if(version==VersionDuo.Commune&&!active&&!preparing)ShowResults(LastSessions(),0);}
+  void ResultPage(){if(version!=null&&version.Recent&&!active&&!preparing)ShowResults(LastSessions(),0);}
   void ShowResults(List<PcResult> list,int view){
    Reset();
    Add(T("Mes résultats    /    Series "+serie,26,white,true));
@@ -263,7 +263,7 @@ namespace Hnh {
   }
   void PcPage(){EditPc(false);}
   void EditPc(bool joining){
-   if(version!=VersionDuo.Commune||active||preparing)return;
+   if((version==null||!version.Recent)||active||preparing)return;
    if(joining&&(guestCode==null||preview!="partie"))return;
    Reset();
    string chosen=serie;
@@ -313,7 +313,7 @@ namespace Hnh {
    }
    redraw();
    Add(T("Réglages PC    /    Series "+chosen,26,white,true),
-       T("Duo 1.9.42   •   Profil de cette console",14,muted,true));
+       T("Duo "+version.Numero+"   •   Profil local",14,muted,true));
    if(joining)ShowCountdown();
    const string invalidName="Utilise 1 à 16 lettres sans accent, chiffres, tirets (-) ou tirets bas (_).";
    Func<string,string,string,TextBox> nameField=(caption,initialText,note)=>{
@@ -351,8 +351,11 @@ namespace Hnh {
     if(!reconstruction&&generation.SelectedIndex!=0)generation.SelectedIndex=0;
     generation.IsEnabled=reconstruction&&video.Labels.Length>1;
     bool dlss=(generation.SelectedItem as string??"").StartsWith("DLSS-G",StringComparison.Ordinal);
+    bool hnh=(generation.SelectedItem as string??"").StartsWith("HNH FG",StringComparison.Ordinal);
+    if(hnh&&route.SelectedIndex!=0){generation.SelectedIndex=0;videoNote.Text="HNH FG demande DirectX 12. Choisis DirectX 12 avant de sélectionner ×3 ou ×4.";return;}
     string help=!reconstruction?"Active la reconstruction pour générer des images.":
      !generation.IsEnabled?"Aucun générateur compatible détecté. Vérifie la carte et les modules installés.":
+     hnh?"HNH FG expérimental · Deux ou trois images intermédiaires. Des défauts visuels et de la latence sont possibles.":
      dlss?"DLSS-G active Reflex. Garde la fenêtre de jeu au premier plan.":
      generation.SelectedIndex>0?"FSR ×2 ajoute une image par image réelle. La reconstruction reste indépendante.":
      "Le jeu démarrera sans génération. Tu peux modifier ce choix dans F10.";
@@ -366,6 +369,38 @@ namespace Hnh {
    var graph=Visuel42.Choisir(chosen,setup.Home);StyleChoix42(graph);
    System.Windows.Automation.AutomationProperties.SetName(graph,"Préréglage graphique");
    Add(hardware,videoGrid,videoNote);
+   if((version==VersionDuo.Pc43||version==VersionDuo.R3)){
+    var off43=Btn("Sans génération",()=>{generation.SelectedIndex=0;refresh();});
+    Action<string> net43=style=>{
+     bool native=style=="native";
+     if(up.SelectedIndex==0||up.SelectedIndex==4)up.SelectedIndex=Gpt.MaxCard.Value>=2?1:2;
+     if(native&&chosen=="S"&&up.SelectedIndex!=1){Status("Sur Series S, le natif nécessite DLSS. Utilise Net et fluide avec les autres cartes.",alert);return;}
+     mode.SelectedIndex=native?4:1;edge.SelectedIndex=native?0:3;generation.SelectedIndex=0;
+     int tier=Clarte43.Current(chosen,null);
+     bool tuned=style=="gpu"||style=="balance";
+     graph.Tag=tuned?Clarte43.Profile(up.SelectedIndex==1,tier,style=="gpu"):Clarte43.Image(native,up.SelectedIndex==1);graph.SelectedIndex=3;refresh();
+     if(tuned){Status((style=="gpu"?"Priorité FPS":"GPU adaptatif")+" · "+Clarte43.Label(tier)+" · Qualité sans génération. Enregistre pour appliquer.");return;}
+     Status((native?"Natif · Charge GPU plus élevée. ":"Net et fluide · Qualité. ")+"Flous coupés, génération désactivée. Enregistre pour appliquer.");
+    };
+    var still43=Btn("Net et fluide",()=>net43("quality"));
+    var native43=Btn("Netteté native",()=>net43("native"));
+    var gpu43=Btn("Priorité FPS",()=>net43("gpu"));
+    var smart43=Btn("GPU adaptatif",()=>net43("balance"));
+    var clean43=Btn("Qualité ×2",()=>{
+     int n=Array.FindIndex(video.Labels,t=>t.StartsWith("DLSS-G ×2",StringComparison.Ordinal));
+     if(n<1)n=Array.FindIndex(video.Labels,t=>t.StartsWith("FSR ×2",StringComparison.Ordinal));
+     if(n<1){Status("Aucun module ×2 compatible détecté.",alert);return;}
+     if(up.SelectedIndex==4||up.SelectedIndex==0)up.SelectedIndex=video.Labels[n].StartsWith("DLSS")?1:2;
+     mode.SelectedIndex=1;edge.SelectedIndex=2;
+     var clean=new Dictionary<string,string>{{"motion_blur","off"},{"upscaler_mode","quality"},{"upscaler_sharpening","0.2"}};
+     if(up.SelectedIndex==1)clean["upscaler_sharpener"]="rcas";
+     graph.Tag=clean;graph.SelectedIndex=3;
+     generation.SelectedIndex=n;refresh();
+     Status("Profil Qualité ×2 sélectionné. Enregistre pour remplacer le préréglage graphique du Duo.");
+    },cyan);
+    clean43.IsEnabled=video.Labels.Length>1;
+    Add(Row(still43,native43),Row(smart43,gpu43),Row(off43,clean43),T("GPU adaptatif ajuste les effets à ta carte et à la définition de sortie. Priorité FPS réduit aussi les ombres et les reflets. Profils expérimentaux sans génération.",13,muted));
+   }
    if(video.Fallback)Add(T("Le réglage vidéo mémorisé est invalide ou indisponible. La génération reste coupée sur ce PC.",13,alert));
    ShowHardware(hardware);
    Add(grid1,grid2,Btn("Tous les modes",()=>Heritage42.EditerDuo(chosen,setup.Home)),
@@ -376,7 +411,7 @@ namespace Hnh {
        T("Performances",16,white,true),Row(modes),info,Row(defaults,reference),title,
        Row(buttons[0],buttons[1],buttons[2]),Row(buttons[3],buttons[4],buttons[5]),
        Row(Btn("Annuler",back),Btn("Enregistrer",()=>{
-        if(version!=VersionDuo.Commune||serie!=chosen||active||preparing)return;
+        if((version==null||!version.Recent)||serie!=chosen||active||preparing)return;
         if(!DuoNom42.Valide(online.Text)){online.Focus();online.BringIntoView();return;}
         if(!DuoNom42.Valide(friend.Text)){friend.Focus();friend.BringIntoView();return;}
         if(new[]{up,mode,edge,cap,graph,route,generation}.Any(box=>box.SelectedIndex<0)){Status("Complète chaque réglage avant d’enregistrer.",alert);return;}
