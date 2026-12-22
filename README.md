@@ -1,12 +1,22 @@
 # HNH GPT pour Windows
 
-## HNH GPT 1.11.7 · Installation en un clic et Histoire de l’hôte
+## HNH GPT 1.11.8 · Correctif Online Duo
 
 Ferme le jeu, ouvre **Mises à jour** et clique une fois sur **Mettre à jour**. Laisse le launcher vérifier la signature et redémarrer. Attends ensuite la fin des téléchargements. Tu gardes ton raccourci et tes profils.
 
 Le launcher installe PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
 
-[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.7) · [Compilation](duo/README.md)
+[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.8) · [Compilation](duo/README.md)
+
+### Rejoindre une partie après la mise à jour
+
+Sur les deux PC, ferme le jeu et le salon, puis mets le launcher à jour. Rouvre **Online · Duo**, choisis **PC43 R3** et crée une nouvelle invitation. Le correctif s’applique automatiquement à l’hôte et à l’invité, y compris avec **Histoire de l’hôte**.
+
+La 1.11.8 désactive le repère natif sur la carte du jeu. Ce repère est suspecté de provoquer un blocage à l’arrivée du partenaire. Le radar à l’écran, le pseudo et la distance restent disponibles. Les essais ont été faits avec deux clients simulés. Le résultat en partie par Internet reste à confirmer.
+
+**Pour le kit Duo autonome R3 1.11.7 uniquement**, [télécharge le correctif invité](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/download/v1.11.8/HNH-Duo-1.11.8-Correctif-X-S.zip). Une fois Duo fermé, extrais `HNH-Duo-118.exe` à côté de `HNH-Duo-43.exe` et ouvre le nouveau fichier. Le launcher complet intègre déjà la correction.
+
+### Génération d’images
 
 Sur RTX 40, choisis **PC43 R3 → DirectX 12 → HNH FG · essai → ×3 ou ×4**. Le mode reste expérimental. Le launcher conserve la limite ×2 pour le fournisseur DLSS-G sur RTX 40.
 
@@ -16,7 +26,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.11.7 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.11.8 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -30,7 +40,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Installez le launcher **1.11.7 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.11.8 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -90,7 +100,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.7 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.8 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -116,7 +126,7 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.11.7, un clic vérifie aussi les composants sans redémarrage.
+**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.11.8, un clic vérifie aussi les composants sans redémarrage.
 
 À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
 

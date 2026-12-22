@@ -409,6 +409,10 @@ namespace Hnh {
     if(closeAfter&&!closed&&!active)Close();
    }
   }
+  // Au premier contact, garder le radar à l’écran et éviter le repère natif de carte.
+  internal static void RadarDuo118(ProcessStartInfo relay,bool game){
+   if(game)relay.EnvironmentVariables["HNH_GPT_1942_MAP"]="0";
+  }
   void StartRelay(string action,string mode,string host,string code,bool game){
    object ephemeral=null,partner=null;
    if(action=="hote"||action=="invite"||action=="temoin"){
@@ -426,8 +430,6 @@ namespace Hnh {
    if(erreurNode!=null){Status(erreurNode,alert);return;}
    var p=new ProcessStartInfo(executable,"salon.cjs"){WorkingDirectory=relay,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
     RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
-   try{Gpt.SupportRelais(p);}catch(IOException){Status("Bibliothèques du salon absentes ou invalides. Clique sur « Mettre à jour » hors partie.",alert);return;}
-   catch(UnauthorizedAccessException){Status("Accès aux bibliothèques du salon refusé.",alert);return;}
    foreach(var k in p.EnvironmentVariables.Keys.Cast<string>().Where(k=>new[]{"LARP_","VICTORY_","HNH_","C22_","NODE_","OPENSSL_","SSLKEYLOGFILE"}.Any(pre=>k.StartsWith(pre,StringComparison.OrdinalIgnoreCase))).ToArray())
     p.EnvironmentVariables.Remove(k);
    p.EnvironmentVariables["HNH_DUO_INSTALL"]=setup.Root(serie);
@@ -447,13 +449,14 @@ namespace Hnh {
      p.EnvironmentVariables["HNH_DUO_ALIAS"]=DuoNom42.Valeur(serie,setup.Home,action);
     if(game&&mode=="partie"&&(action=="hote"||action=="invite"))
      p.EnvironmentVariables["HNH_DUO_NICK"]=DuoNom42.LirePseudo(serie,setup.Home);
-    if(game&&Environment.GetEnvironmentVariable("HNH_GPT_1942_MAP")=="0")
-     p.EnvironmentVariables["HNH_GPT_1942_MAP"]="0";
     try{p.EnvironmentVariables["HNH_DUO_MODES"]=Heritage42.LireDuo(serie,setup.Home);}
     catch{Status("Profil de modes invalide. Vérifie le dossier du profil et les droits locaux.",alert);return;}
    }
    p.EnvironmentVariables["PATH"]=Environment.SystemDirectory+";"+Environment.GetFolderPath(Environment.SpecialFolder.Windows)+(game?";"+version.CoopBin:"");
+   try{Gpt.SupportRelais(p);}catch(IOException){Status("Bibliothèques du salon absentes ou invalides. Clique sur « Mettre à jour » hors partie.",alert);return;}
+   catch(UnauthorizedAccessException){Status("Accès aux bibliothèques du salon refusé.",alert);return;}
    try{
+    RadarDuo118(p,game);
     proc=Process.Start(p);
    }catch{Status("Impossible de démarrer le relais local. Vérifie que le dossier Duo est complet et accessible.",alert);return;}
    active=true;choice.IsEnabled=false;finished=ok=opening=inGame=cancelling=closeAfter=pendingConfirmation=false;

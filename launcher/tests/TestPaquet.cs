@@ -68,6 +68,23 @@ class TestPaquet {
             Isolate(g,"ProfileRoot",(string)g.GetField("Root",Flags).GetValue(null));
         }
     }
+    static void CheckRadar(Assembly a){
+        var window=a.GetType("Hnh.DuoWindow",true);
+        const string key="HNH_GPT_1942_MAP";
+        string before=Environment.GetEnvironmentVariable(key);
+        foreach(string value in new string[]{null,"0","1","invalid"})
+        foreach(bool game in new[]{false,true}){
+            var relay=new ProcessStartInfo { UseShellExecute=false };
+            if(value==null)relay.EnvironmentVariables.Remove(key);
+            else relay.EnvironmentVariables[key]=value;
+            relay.EnvironmentVariables["HNH_DUO_ALIAS"]="TEST";
+            Call(window,"RadarDuo118",relay,game);
+            Check(relay.EnvironmentVariables[key]==(game?"0":value),"Repère natif Duo");
+            Check(relay.EnvironmentVariables["HNH_DUO_ALIAS"]=="TEST","Pseudo du partenaire");
+            Check(Environment.GetEnvironmentVariable(key)==before,"Environnement global");
+        }
+        Console.WriteLine("Duo avec et sans jeu, réglage du repère isolé, 8 cas OK.");
+    }
     [STAThread] static int Main(string[] args) {
         try {
             string file=Path.GetFullPath(args[0]);
@@ -82,6 +99,7 @@ class TestPaquet {
             Isolate(g,"Root",root);Isolate(g,"ProfileS",Path.Combine(root,"Series-S"));Isolate(g,"ProfileRoot",root);
             Isolate(u,"Root",root);Isolate(u,"Installed",installed);Isolate(u,"Area",Path.Combine(root,".hnh-gpt-update"));
             CheckHnhModes(a,g,lab);
+            CheckRadar(a);
             Call(g,"CheckR2");
             var engine=(string)Call(g,"get_LabExe");
             Check(engine.StartsWith(root+"\\",StringComparison.Ordinal),"Moteur non isolé");

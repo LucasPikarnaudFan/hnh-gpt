@@ -2,7 +2,7 @@
 
 Cette édition expérimentale utilise le moteur PC43 R3 en DirectX 12. HNH FG ajoute deux images en ×3 ou trois en ×4 entre les images rendues. Le moteur utilise les vecteurs de mouvement, la profondeur et deux images successives. Il superpose ensuite les éléments d’interface séparés. HNH FG est un mode expérimental du moteur HNH. La sélection DLSS-G reste limitée à ×2 sur RTX 40 dans le launcher.
 
-## Installer la 1.11.7
+## Installer la 1.11.8
 
 1. Ferme le jeu et la coop. Dans le launcher public, ouvre **Mises à jour**, clique sur **Mettre à jour** et attends le redémarrage puis la fin des téléchargements de la coop et des fichiers graphiques. Le launcher installe le moteur PC43 R3 et les modules du salon R3. La génération d’images reste un choix personnel.
 2. Pour une première installation, ouvre [HNH-GPT-Launcher.exe](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) et suis les instructions. Le jeu et les sauvegardes ne sont pas inclus.
