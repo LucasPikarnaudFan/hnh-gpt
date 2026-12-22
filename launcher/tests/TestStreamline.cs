@@ -28,7 +28,7 @@ class TestStreamline {
     static void Pump(Func<bool> done){
         var frame=new DispatcherFrame();
         var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(50)};
-        var end=DateTime.UtcNow.AddMinutes(3);
+        var end=DateTime.UtcNow.AddMinutes(12);
         timer.Tick+=(o,e)=>{
             if(done() || DateTime.UtcNow>end){timer.Stop();frame.Continue=false;}
         };
@@ -78,9 +78,30 @@ class TestStreamline {
                 Pump(()=>!(bool)view.GetField("recherche",I).GetValue(grid));
                 Console.WriteLine(view.GetField("kitEtat",I).GetValue(grid));
             };
+            var node=a.GetType("Hnh.NodeDuo",true);
+            Set(node,"Systeme",Path.Combine(root,"sans-node","node.exe"));
+            var pack=a.GetType("Hnh.ComposantsGpt",true);
+            var history=a.GetType("Hnh.HistoireR3",true);
+            string visit=Path.Combine(root,"PC43-R3","Duo-43","online",(string)history.GetField("Dossier",S).GetRawConstantValue());
+            string coop=Path.Combine(root,"4PlayersCoop-1.1.0");
+            string mod=Path.Combine(coop,"runtime","shvi","plugins","story_probe.asi");
+            string ini=Path.Combine(coop,"runtime","shvi","coop.ini");
+            Func<string> info=()=>Convert.ToString(view.GetField("composantsEtat",I).GetValue(grid));
+            Func<bool> complete=()=>!(bool)pack.GetProperty("Necessaire",S).GetValue(null);
+            Check(!complete(),"Le profil de test doit être vierge.");
             Set(g,"MaxCard",new Lazy<int>(()=>0));
             auto();
+            Console.WriteLine(info());
             Check(!Directory.Exists(dir),"Installation sur GPU non concerné");
+            Check(complete() && File.Exists(mod) && File.Exists(Path.Combine(visit,"salon.cjs")),"Installation auto "+info());
+            var support=(string)g.GetProperty("SupportDuo",S).GetValue(null);
+            Check(Directory.GetFiles(support).Length==3,"Bibliothèques du relais");
+            var runtime=(string)node.GetProperty("Chemin",S).GetValue(null);
+            Check(runtime.StartsWith(root+"\\",StringComparison.Ordinal) && (bool)node.GetMethod("Valide",S).Invoke(null,new object[]{runtime}),"Node local");
+            Console.WriteLine("Profil vierge, salon PC43 R3, Histoire, Node portable et coop vérifiés.");
+            byte[] pristine=File.ReadAllBytes(ini);
+            File.AppendAllText(ini,"\r\n;profil-test\r\n");
+            var texte=File.ReadAllText(ini);
             Set(g,"MaxCard",new Lazy<int>(()=>4));
             Check(!ready() && !modes().Contains("dlss-3x"),"Kit initial");
             auto();
@@ -90,8 +111,26 @@ class TestStreamline {
             Check((long)progress.GetType().GetField("Received",I).GetValue(progress)>=6491583,"Progression");
             string dll=Path.Combine(dir,"sl.common.dll");
             DateTime stamp=File.GetLastWriteTimeUtc(dll);
+            var shader=Environment.GetEnvironmentVariable("HNH_TEST_SHADERS");
+            if(!string.IsNullOrEmpty(shader)){
+                var profile=Path.Combine(root,"outil","hnh-vodka");
+                var bin=Directory.CreateDirectory(Path.Combine(profile,"VODKA","shader-replace")).FullName;
+                foreach(string f in Directory.GetFiles(shader,"*",SearchOption.AllDirectories)){
+                    string dest=Path.Combine(bin,f.Substring(shader.TrimEnd('\\').Length+1));
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));File.Copy(f,dest);
+                }
+                File.WriteAllText(Path.Combine(profile,"game-dir.txt"),"temoin");
+                File.WriteAllText(Path.Combine(profile,"VODKA","vodka.exe"),"temoin");
+                File.WriteAllBytes(ini,pristine);
+                manual();Console.WriteLine(info());
+                Check(File.Exists(Path.Combine(root,"PC43-R3","Duo-43","Moteur-HNH","vodka.exe")),"Préparation du moteur R3");
+                File.WriteAllText(ini,texte);
+            }
+            File.Delete(mod);
             Set(g,"MaxCard",new Lazy<int>(()=>2));
             manual();
+            Console.WriteLine(info());
+            Check(complete() && File.Exists(mod) && File.ReadAllText(ini)==texte,"Réparation de la coop sans perte de réglages");
             Check(modes().Contains("dlss-2x") && !modes().Contains("dlss-3x"),"Modes RTX 40");
             foreach(var speed in new[]{"3x","4x"}){
                 string key="hnh-"+speed;

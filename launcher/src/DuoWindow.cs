@@ -20,7 +20,7 @@ using System.Web.Script.Serialization;
 namespace Hnh {
  internal sealed partial class DuoWindow:Window {
   string dir;
-  readonly string node=DuoFiles.Node;
+  string node {get{return DuoFiles.Node;}}
   VersionDuo version;
   readonly Border choice=new Border();
   string Check(bool play,string console){return DuoFiles.Check(dir,play,setup.Root(console),console,version);}
@@ -29,7 +29,7 @@ namespace Hnh {
    string path;
    try{path=PaquetDuo.Preparer(next);if(next==VersionDuo.R3)PassifR3.SeedDuo();}
    catch(Exception e){if(version==null)throw;Status(e.Message,alert);return;}
-   dir=path;version=next;setup=new DuoSetup(next.Home);
+   histoireHote=false;dir=path;version=next;setup=new DuoSetup(next.Home);
    Title="HNH Duo  ·  "+next.Numero+"  ·  Series X + S";
    ForgetInvitations();
    choice.Child=Row(
@@ -106,7 +106,7 @@ namespace Hnh {
    panel.Children.Add(badge);panel.Children.Add(choice);panel.Children.Add(bar);
    panel.Children.Add(body);notice.Margin=new Thickness(0,9,0,8);noticeSlot.Child=notice;panel.Children.Add(noticeSlot);
    panel.Children.Add(new Border{Height=1,Background=B("#46425C"),Margin=new Thickness(0,14,0,12)});
-   panel.Children.Add(T("Version expérimentale. Les contrats et duels Duo nécessitent deux clients de la même version. Le scénario, la circulation et les sauvegardes du jeu restent propres à chaque PC.",13,muted));
+   panel.Children.Add(T("Version expérimentale. Les contrats et duels Duo nécessitent deux clients de la même version. Histoire de l’hôte partage le point de départ. La circulation et les scripts de mission restent propres à chaque PC.",13,muted));
    Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
    Closed+=(s,e)=>{closed=true;ForgetInvitations();};
    Closing+=(s,e)=>{
@@ -145,12 +145,14 @@ namespace Hnh {
   bool byInternet=true,previewInternet;
   bool reprendreSoloInvite=true;
   string repriseInviteInfo;
+  bool histoireHote;
   void SwitchTransport(bool value){byInternet=value;Home(0);}
-  void ToggleSerie(){serie=serie=="X"?"S":"X";if(NeedSetup())SetupPage();else Home(tab);}
+  void ToggleSerie(){histoireHote=false;serie=serie=="X"?"S":"X";if(NeedSetup())SetupPage();else Home(tab);}
   const string Privacy="Internet utilise les relais de test iroh (n0). Le service voit ton adresse IP et le trafic chiffré. Une liaison directe peut révéler ton IP à ton ami.";
 
   void Home(int n){
    if(active||preparing)return;
+   if(n!=tab)histoireHote=false;
    tab=n;ForgetInvitations();Reset();
    var heading=new DockPanel{LastChildFill=true};
    var toggle=Btn("Series "+serie+"   ⇄",ToggleSerie);
@@ -163,14 +165,22 @@ namespace Hnh {
     if(version==VersionDuo.R3 && n!=2){
      Add(T(RepriseR3.Texte(serie,n==0?"hote":"invite"),14,cyan,true),
          T(RepriseR3.Destination(serie,true),13,muted));
+     var partager=new CheckBox{Content=n==0?"Histoire de l’hôte   ·   Partager mon point Duo":"Histoire de l’hôte   ·   Suivre mon ami",
+        IsChecked=histoireHote,Foreground=cyan,FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,6,0,6)};
+     var details=T(n==0?"Avec ton accord après vérification du numéro, ton ami reçoit une copie du point automatique. Réserve ce mode à une personne de confiance.":"Une copie du point de ton ami sera chargée dans une visite séparée. Il faut déjà un point automatique compatible sur ce PC. Tes réglages et tes sauvegardes personnelles restent sur ce PC.",14,white);
+     Add(partager,T("Les deux joueurs doivent cocher cette option. Le point de départ est commun. Les missions ne sont pas synchronisées en continu.",13,muted),details);
+     details.Visibility=histoireHote?Visibility.Visible:Visibility.Collapsed;
+     var local=new StackPanel{Visibility=histoireHote?Visibility.Collapsed:Visibility.Visible};
+     partager.Checked+=(s,e)=>{histoireHote=true;local.Visibility=Visibility.Collapsed;details.Visibility=Visibility.Visible;};
+     partager.Unchecked+=(s,e)=>{histoireHote=false;local.Visibility=Visibility.Visible;details.Visibility=Visibility.Collapsed;};
      if(n==1){
       var option=new CheckBox{Content="Reprendre une copie de mon Solo "+serie+" comme invité",
          IsChecked=reprendreSoloInvite,Foreground=white,FontSize=15,FontWeight=FontWeights.SemiBold,
          Margin=new Thickness(0,4,0,6),VerticalContentAlignment=VerticalAlignment.Center};
       option.Checked+=(s,e)=>reprendreSoloInvite=true;
       option.Unchecked+=(s,e)=>reprendreSoloInvite=false;
-      Add(option,T(InviteLocalR3.Source(serie),14,cyan,true),
-          T("Si tu as déjà une histoire Duo invité, elle reste prioritaire. Sinon, le Duo peut reprendre le Solo compatible de cette série et son cache sur ce PC. Aucune sauvegarde envoyée ou fusionnée.",13,muted));
+      local.Children.Add(option);local.Children.Add(T(InviteLocalR3.Source(serie),14,cyan,true));local.Children.Add(
+          T("Si tu as déjà une histoire Duo invité, elle reste prioritaire. Sinon, le Duo peut reprendre le Solo compatible de cette série et son cache sur ce PC. Aucune sauvegarde envoyée ou fusionnée.",13,muted));Add(local);
      }
     }
     Add(Row(Btn("Réglages PC",PcPage),Btn("Résultats",ResultPage)),T(PcInfo(),14,white,true));
@@ -243,7 +253,7 @@ namespace Hnh {
        KeyHint42("F2","Contrat de récupération   ·   100 pts chacun","L’hôte choisit le lieu. Confirmez avec PgUp, fouillez ensemble puis éloignez-vous de 80 m. PgDn annule.",alert),
        KeyHint42("F3","Duel de précision   ·   4 PV","Après Inser, l’hôte propose et l’invité accepte sous 15 s. Restez à pied entre 3 et 40 m. F3 arrête la manche.",pink),
        KeyHint42("PgUp","Défi aller-retour   ·   80 m","L’hôte propose, l’invité confirme les étapes. PgDn annule. Fin sélectionne une voiture.",cyan),
-       T("Les points et les PV du duel sont propres au Duo. Les contrats suivent l’hôte. Chaque PC garde ses sauvegardes du jeu. F10 ouvre les réglages.",13,muted));
+       T("Les points et les PV du duel sont propres au Duo. Les contrats suivent l’hôte. En visite, seul l’hôte poursuit la campagne de référence. F10 ouvre les réglages.",13,muted));
   }
   void Help(){
    Reset();
@@ -258,7 +268,7 @@ namespace Hnh {
        T("DÉFI    /    ALLER-RETOUR",14,cyan,true),
        T("À moins de 10 m, l’hôte lance le défi avec Page précédente (PgUp). L’invité confirme avec PgUp au départ, à 80 m puis au retour. Page suivante (PgDn) interrompt le défi.",15,white),
        T("SCÉNARIO    /    REPÈRES MANUELS",14,cyan,true),
-       T(version==VersionDuo.Compatible?"Début sur X puis S pour confirmer le même objectif. Inser pour signaler un désaccord. Les scripts et la progression restent locaux.":"L’hôte place un point puis appuie sur Début. L’invité confirme avec Début. À l’arrivée, confirmez tous les deux. Inser signale un désaccord. Les scripts et sauvegardes restent locaux.",15,white),
+       T(version==VersionDuo.Compatible?"Début sur X puis S pour confirmer le même objectif. Inser pour signaler un désaccord. Les scripts et la progression restent locaux.":"L’hôte place un point puis appuie sur Début. L’invité confirme avec Début. À l’arrivée, confirmez tous les deux. Inser signale un désaccord. Les scripts restent locaux. Seul le mode Histoire transfère le point de départ.",15,white),
        T("CIBLE    /    EN JEU LIBRE UNIQUEMENT",14,cyan,true),
        T("Hors mission et à pied, chacun confirme avec Inser. Visez le même adversaire isolé et appuyez sur Suppr, hôte puis invité.",15,muted),
        T(version==VersionDuo.Compatible?"Au signal Tir duo, tirez une fois chacun.":"Au signal Tir duo, un seul tire et l’autre maintient sa visée.",15,white),
@@ -346,6 +356,7 @@ namespace Hnh {
   void End(int exit){
    if(version==VersionDuo.R3&&modeName=="partie")PassifR3.AfterDuo(!cancelling&&exit==0&&finished&&ok&&relayError==null);
    repriseInviteInfo=null;
+   if(modeName=="partie")histoireHote=false;
    bool cancelled=cancelling;
    active=opening=inGame=cancelling=false;
    friendName=null;presence=null;
@@ -377,7 +388,7 @@ namespace Hnh {
   }
   async void PrepareGame(string action,string mode,string host,string code){
    string selectedSerie=serie;
-   bool reprendre=version==VersionDuo.R3&&action=="invite"&&mode=="partie"&&reprendreSoloInvite;
+   bool reprendre=version==VersionDuo.R3&&action=="invite"&&mode=="partie"&&reprendreSoloInvite&&!histoireHote;
    preparing=true;choice.IsEnabled=body.IsEnabled=false;
    Status("Préparation et vérification du moteur HNH Duo…");
    try{
@@ -404,8 +415,19 @@ namespace Hnh {
     try{ephemeral=DuoIdentity.Create(action=="invite");if(action=="temoin")partner=DuoIdentity.Create(true);}
     catch{Status("Windows ne peut pas créer la session privée. Vérifie .NET Framework 4.8.",alert);return;}
    }
-   var p=new ProcessStartInfo(node,"salon.cjs"){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
+   bool histoire=game&&version==VersionDuo.R3&&mode=="partie"&&histoireHote&&(action=="hote"||action=="invite");
+   string relay=dir;
+   if(histoire){
+    try{relay=HistoireR3.Preparer(dir);}
+    catch{Status("Le module Histoire n’a pas passé la vérification. La partie reste fermée.",alert);return;}
+   }
+   string executable=node;
+   string erreurNode=Runtime(executable);
+   if(erreurNode!=null){Status(erreurNode,alert);return;}
+   var p=new ProcessStartInfo(executable,"salon.cjs"){WorkingDirectory=relay,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
     RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+   try{Gpt.SupportRelais(p);}catch(IOException){Status("Bibliothèques du salon absentes ou invalides. Clique sur « Mettre à jour » hors partie.",alert);return;}
+   catch(UnauthorizedAccessException){Status("Accès aux bibliothèques du salon refusé.",alert);return;}
    foreach(var k in p.EnvironmentVariables.Keys.Cast<string>().Where(k=>new[]{"LARP_","VICTORY_","HNH_","C22_","NODE_","OPENSSL_","SSLKEYLOGFILE"}.Any(pre=>k.StartsWith(pre,StringComparison.OrdinalIgnoreCase))).ToArray())
     p.EnvironmentVariables.Remove(k);
    p.EnvironmentVariables["HNH_DUO_INSTALL"]=setup.Root(serie);
@@ -453,12 +475,11 @@ namespace Hnh {
     Dispatcher.Invoke(()=>End(rc));
    });
    bool internet=(action=="hote"&&host==null&&byInternet)||(action=="invite"&&previewInternet);
-   if(internet)Send(new{action,mode,code,serie,internet,ephemeral,partner});
-   else Send(new{action,mode,host,code,serie,internet,ephemeral,partner});
+   if(internet)Send(new{action,mode,code,serie,internet,ephemeral,partner,histoire});
+   else Send(new{action,mode,host,code,serie,internet,ephemeral,partner,histoire});
   }
   internal static string Runtime(string node){
-   if(!File.Exists(node))return "Node.js 24 x64 est absent. Installe-le dans Program Files pour utiliser le Duo.";
-   try{if(FileVersionInfo.GetVersionInfo(node).FileMajorPart<24)return "Node.js 24 x64 ou plus récent est nécessaire.";}catch{return "Version de Node.js illisible.";}
+   if(!NodeDuo.Valide(node))return "Node.js x64 indisponible. Ferme le salon, puis clique sur « Mettre à jour » dans le launcher.";
    return null;
   }
  }

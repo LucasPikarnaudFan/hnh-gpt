@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 namespace Hnh {
  internal static class DuoFiles {
   internal const string Package="Duo-C22-05",Plugin="acteurs/C22Duo.compat.dll";
-  internal static string Node{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");}}
+  internal static string Node{get{return NodeDuo.Chemin;}}
   static void Plain(string p){
    if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Dossier ou fichier Online redirigé.");
   }

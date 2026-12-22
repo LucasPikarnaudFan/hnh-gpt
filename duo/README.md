@@ -1,10 +1,14 @@
-# HNH Duo dans le launcher 1.11.6
+# HNH Duo dans le launcher 1.11.7
 
 Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon s’ouvre sur PC43 R3. PC43 classique et la [1.9.42 PC](PC42.md) restent disponibles avec leurs réglages précédents. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 
 Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne **online/Duo-C22-05**. Les versions ont chacune leur dossier. PC43 R3 utilise **PC43-R3/Duo-43**. Le solo et le Duo en 1.9.42 utilisent le même exécutable de moteur dans deux espaces séparés.
 
 [Trajet à deux](Sources/Essais/TRAJET.md) · [Défi Aller-retour](Sources/Essais/MISSIONS.md) · [Indicateurs de combat](Sources/Essais/COMBAT.md) · [Crédits et licences](NOTICES.md)
+
+## Histoire de l’hôte
+
+Avec PC43 R3, les deux joueurs peuvent [choisir un point de départ commun](../README.md#histoire-de-lhôte-sur-pc43-r3). Les cinq scripts de [histoire](histoire) complètent le salon R3. Le compilateur les embarque dans le launcher. À l’installation, le launcher vérifie leurs empreintes et prépare une copie du salon dans un dossier distinct. Le mode normal conserve ses scripts.
 
 ## Reconstruire les modules
 

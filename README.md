@@ -1,10 +1,12 @@
 # HNH GPT pour Windows
 
-## HNH GPT 1.11.6 · Reprise invité et bilans Solo/Duo
+## HNH GPT 1.11.7 · Installation en un clic et Histoire de l’hôte
 
-Dans le launcher public, ferme le jeu puis clique sur **Mises à jour → Mettre à jour**. Laisse la barre de progression aller au bout. Le launcher vérifie la signature, redémarre et installe le moteur PC43 R3. Tu conserves ton raccourci et tes anciens profils.
+Ferme le jeu, ouvre **Mises à jour** et clique une fois sur **Mettre à jour**. Laisse le launcher vérifier la signature et redémarrer. Attends ensuite la fin des téléchargements. Tu gardes ton raccourci et tes profils.
 
-[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.6) · [Compilation](duo/README.md)
+Le launcher installe PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
+
+[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.7) · [Compilation](duo/README.md)
 
 Sur RTX 40, choisis **PC43 R3 → DirectX 12 → HNH FG · essai → ×3 ou ×4**. Le mode reste expérimental. Le launcher conserve la limite ×2 pour le fournisseur DLSS-G sur RTX 40.
 
@@ -14,21 +16,21 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Un seul téléchargement réunit le launcher et le moteur HNH GPT. Les mises à jour fonctionnent sans compte GitHub. La version 1.11.6 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.11.7 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
 Il faut Windows 10 ou 11 x64 avec .NET Framework 4.8, un processeur x86-64-v3 avec AVX2, une installation HNH compatible et ta propre copie locale du jeu. Les bases prises en charge sont HNH 0.7.1 lot 2 et HNH 0.7.6, build 5168dd67. Garde les composants Direct3D de ta base HNH. Certaines options demandent des modules graphiques supplémentaires déjà installés sur ton PC.
 
 1. Ferme le jeu et les autres fenêtres HNH GPT. Télécharge [HNH-GPT-Launcher.exe](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) depuis ce dépôt. Si tu utilisais le launcher privé, fais cette étape une fois pour passer au canal public.
-2. Ouvre le fichier et confirme l’installation. Le programme récupère sa signature sur GitHub si elle ne se trouve pas à côté du fichier. Il crée un raccourci **HNH GPT Launcher** sur le Bureau.
+2. Ouvre le fichier, confirme l’installation puis laisse le launcher terminer ses téléchargements. Le programme récupère sa signature sur GitHub si elle ne se trouve pas à côté du fichier. Il crée un raccourci **HNH GPT Launcher** sur le Bureau.
 3. Si ton profil GPT existe déjà, tu le retrouves au démarrage. Sinon, ouvre **Profils et sauvegardes** et choisis **Associer Series X** ou **Associer Series S**. Choisis l’exécutable de ta copie locale puis, si demandé, le fichier `VODKA\vodka.exe` de ton installation HNH.
 
 Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur GPT s’installe dans un sous-dossier distinct. Le launcher vérifie le moteur et utilise le composant Direct3D de l’installation locale. Le profil de jeu, les réglages et les sauvegardes restent sur le PC.
 
 ## Coop et salon Online
 
-Installez le launcher **1.11.6 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Installez le launcher **1.11.7 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -40,6 +42,14 @@ Installez le launcher **1.11.6 sur les deux PC**. Dans **Online · Duo**, choisi
 
 PC43 R3, PC43, la 1.9.42 et la 1.9.40 utilisent le même format de code. Vérifiez la version affichée des deux côtés pour profiter des mêmes activités. Si votre partenaire a choisi 1.9.39.1, choisissez aussi cette version et recréez l’invitation. Les profils et caches de chaque version restent distincts.
 
+### Histoire de l’hôte sur PC43 R3
+
+Ce mode facultatif partage un point de départ. Le launcher ne partage aucune sauvegarde pendant une mise à jour. Pour jouer ensemble, chaque PC doit déjà avoir un point automatique Duo compatible (`SARC0015`).
+
+1. Ouvrez **Online · Duo → PC43 R3**. Dans **Héberger**, l’hôte coche **Histoire de l’hôte · Partager mon point Duo**. Dans **Rejoindre**, l’invité coche **Histoire de l’hôte · Suivre mon ami**.
+2. Transmettez l’invitation en privé, comparez les six chiffres et confirmez tous les deux. Choisissez ce mode uniquement avec une personne de confiance. L’invité reçoit une copie du point de scénario que son PC peut conserver.
+3. La visite s’ouvre dans un dossier séparé chez l’invité. Les missions ne se synchronisent pas en continu. Laissez la case décochée sur les deux PC pour jouer avec vos progressions locales.
+
 ### Reprendre son Solo comme invité dans PC43 R3
 
 Dans **Rejoindre**, vérifie la série, le profil et la date du point de scénario affiché. La case de reprise locale est cochée par défaut. Décoche-la avant de vérifier l’invitation si tu préfères démarrer sans cette copie.
@@ -50,7 +60,7 @@ PC43 R3 conserve un bilan distinct pour le Solo et pour le Duo. Une session inte
 
 ### Tester la connexion à deux
 
-Le diagnostic fonctionne avant d’associer le jeu. Sur chaque PC, installe les bibliothèques Visual C++ x64 et Node.js 24 x64 ou plus récent dans le dossier par défaut. Si Duo demande un dossier de jeu, choisis **Accéder au salon sans configurer le jeu**.
+Le diagnostic fonctionne avant d’associer le jeu. Le launcher prépare les bibliothèques du salon et utilise Node.js x64 version 24 ou ultérieure. Au besoin, il récupère [Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt) en version portable avec sa licence, soit environ 38 Mo. Il vérifie l’archive avant extraction. Cette copie reste dans le dossier du launcher. Si Duo demande un dossier de jeu, choisis **Accéder au salon sans configurer le jeu**.
 
 1. L’hôte clique sur **Online · Duo → Héberger**, choisit **Internet** ou **Réseau local ou VPN**, puis lance **Tester la connexion à deux sans le jeu**.
 2. L’hôte transmet l’invitation en privé. Elle expire après deux minutes. L’invité ouvre **Online → Rejoindre → Coller l’invitation**, puis **Rejoindre le test**.
@@ -62,13 +72,13 @@ Le mode Internet peut utiliser les relais de test iroh de n0, qui voient les adr
 
 Pour jouer, chaque PC doit avoir une installation HNH associée et sa propre copie locale du jeu en version **1.0.2.1**. Le diagnostic du salon reste accessible sans jeu.
 
-1. Clique sur **Installer la coop**. Le launcher télécharge automatiquement les ZIP Windows de [LarpCity 1.2.4](https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.2.4) et de [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0), soit environ 143 Mo. Il vérifie les deux empreintes SHA-256 et installe uniquement les composants de la coop et leurs notices. L’installation se termine après vérification des 261 fichiers attendus. Tu peux annuler le téléchargement et l’extraction.
+1. **Mettre à jour** suffit pour récupérer la coop. Si elle manque, le launcher télécharge automatiquement les ZIP Windows de [LarpCity 1.2.4](https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.2.4) et de [4PlayersCoop 1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0), soit environ 143 Mo. Il vérifie les deux empreintes SHA-256 et installe uniquement les composants de la coop et leurs notices. L’installation se termine après vérification des 261 fichiers attendus. Tu peux annuler le téléchargement et l’extraction.
 2. **Coop locale** permet de jouer à 2, 3 ou 4 sur le même PC, avec une seule caméra et un périphérique par joueur. Ouvre le menu en jeu avec F8 ou en cliquant sur les deux sticks. Utilise **P2 → Create P2** pour ajouter le deuxième joueur.
 3. **Online** propose une coop expérimentale à deux, avec une caméra par PC. Sur chaque poste, sélectionne ta console et lance **Tester seul → Vérifier les fichiers**. Le salon prépare son propre moteur dans `Duo-42`, `Duo-07` ou `Duo-06` à partir du launcher, de la coop installée et des fichiers graphiques de la base HNH. Il vérifie les 179 fichiers avant de jouer. **Dossier du jeu** permet de choisir une autre copie locale pour Duo sans changer le dossier du profil solo. Créez ensuite une nouvelle invitation pour la partie et gardez les salons ouverts.
 
-Si la coop est déjà installée, le launcher la conserve avec ses sauvegardes. Si tu as déjà LarpCity 1.2.4 sur ton PC, tu peux aussi ouvrir **Coop locale → Utiliser une base LarpCity déjà installée**. Pour une installation depuis des ZIP locaux, place les archives intactes `larp-v1.2.4-windows-FULL.zip` et `4PlayersCoop-v1.1.0-Windows-x64.zip` dans le dossier `HNH-GPT-local` avant de cliquer sur **Installer la coop**.
+Si la coop est déjà installée, le launcher la conserve avec ses sauvegardes. Si tu as déjà LarpCity 1.2.4 sur ton PC, tu peux aussi ouvrir **Coop locale → Utiliser une base LarpCity déjà installée**. Pour une installation depuis des ZIP locaux, place les archives intactes `larp-v1.2.4-windows-FULL.zip` et `4PlayersCoop-v1.1.0-Windows-x64.zip` dans le dossier `HNH-GPT-local` avant de cliquer sur **Mettre à jour**.
 
-La connexion entre deux réseaux Internet et une partie réelle sur deux PC restent à vérifier. Les repères ne synchronisent ni le scénario officiel, ni l’IA, ni la progression. En cas de coupure pendant un tir partagé, les deux parties peuvent afficher des PV différents. Arrêtez l’essai sur cette cible.
+Le mode Histoire a été testé avec deux clients simulés sur un seul PC. La connexion entre deux réseaux Internet et une partie réelle sur deux PC restent à vérifier. Les repères ne synchronisent ni le scénario officiel, ni l’IA, ni la progression. En cas de coupure pendant un tir partagé, les deux parties peuvent afficher des PV différents. Arrêtez l’essai sur cette cible.
 
 ### Régler la génération d’images en Duo
 
@@ -80,7 +90,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.6 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.7 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -106,7 +116,7 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Si tu es déjà à jour, la fenêtre reste ouverte et affiche une confirmation.
+**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.11.7, un clic vérifie aussi les composants sans redémarrage.
 
 À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
 

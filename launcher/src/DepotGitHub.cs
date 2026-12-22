@@ -255,6 +255,12 @@ namespace Hnh
             return Envoyer(url, new DemandeHttp { Accept = "application/octet-stream", DelaiMs = 60000 }, false, arret);
         }
 
+        internal static ReponseHttp NodePortable(CancellationToken arret)
+        {
+            var url = new Uri("https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip");
+            return Envoyer(url, new DemandeHttp { Accept = "application/octet-stream", DelaiMs = 60000 }, false, arret);
+        }
+
         static ReponseHttp Envoyer(Uri u, DemandeHttp d, bool avecJeton, CancellationToken arret)
         {
             Preparer();

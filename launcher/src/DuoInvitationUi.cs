@@ -102,6 +102,9 @@ namespace Hnh {
    if(!diag&&version!=null&&version.Recent){
     Add(T(PcInfo(),14,cyan,true),Btn("Réglages PC",()=>EditPc(true)));
    }
+   if(!diag&&version==VersionDuo.R3)Add(T(histoireHote?
+     "Histoire de l’hôte   ·   Tu acceptes de charger une copie de son point Duo dans une visite séparée. Rejoins uniquement une personne de confiance.":
+     "Progression locale   ·   Pour jouer sur son point, reviens en arrière et coche Histoire de l’hôte.",15,cyan,true));
    var join=Btn(diag?"Rejoindre le test":"Rejoindre et lancer le jeu",()=>Start("invite",preview,null,guestCode),pink);
    ShowCountdown(join);
    Add(join,Btn("Retour",()=>Home(1)));
@@ -123,6 +126,9 @@ namespace Hnh {
    SessionHeading(host?"Ton ami a rejoint":"En attente de l’hôte");
    noticeSlot.Child=null;
    Add(T("Comparez les six chiffres de vive voix. En cas de différence, annulez le salon.",16,white),notice);
+   if(!diag&&histoireHote&&version==VersionDuo.R3)Add(T(host?
+    "En confirmant, tu envoies à cet invité une copie de ton point de scénario Duo. Il pourra la conserver.":
+    "Après confirmation, tu recevras le point de ton ami dans une visite séparée.",15,alert,true));
    if(host){
     pendingConfirmation=true;
     Add(T(diag?"Tu vas démarrer le test de connexion.":"Après ton accord, chaque PC vérifiera son profil et lancera le jeu.",15,muted));

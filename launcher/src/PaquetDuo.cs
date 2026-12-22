@@ -43,8 +43,9 @@ namespace Hnh {
         const string BaseZip="larp-v1.2.4-windows-FULL.zip";
         const string ModZip="4PlayersCoop-v1.1.0-Windows-x64.zip";
 
-        static void Libre(){
+        static void Libre(bool reparer=false){
             if(LancementVodka.VodkaTourne())throw new IOException("Ferme le jeu avant de préparer la coop.");
+            if(reparer){CheckLocal(Root);return;}
             if(Directory.Exists(Root)||File.Exists(Root))throw new IOException("Un dossier coop existe déjà. Aucun fichier remplacé.");
         }
         static void CheckLocal(string path){
@@ -109,8 +110,31 @@ namespace Hnh {
             }
         }
 
+        static string[] Inventaire(){
+            var lignes=Encoding.UTF8.GetString(Gpt.Resource("coop-110.sha256")).TrimStart('\uFEFF')
+                .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries);
+            if(lignes.Length!=261)throw new InvalidDataException("Inventaire coop incomplet.");
+            return lignes;
+        }
+        // Restaurer uniquement les fichiers manquants de l'inventaire signé.
+        // Les réglages, profils et sauvegardes ne sont jamais remplacés.
+        internal static void Completer(Suivi suivi,CancellationToken arret){
+            if(!Directory.Exists(Root)){Installer(null,suivi,arret);return;}
+            Libre(true);
+            var lignes=Inventaire();
+            foreach(string nom in new[]{"bin","runtime"}){
+                string d=Path.Combine(Root,nom);if(Directory.Exists(d))Tree(d);
+            }
+            if(lignes.All(l=>File.Exists(Path.Combine(Root,l.Substring(66))))){
+                VerifyFiles(Root,arret);return;
+            }
+            ExtrairePaquet(null,suivi,arret,true);
+        }
         internal static void Installer(string bin,Suivi suivi,CancellationToken arret) {
-            Libre();
+            ExtrairePaquet(bin,suivi,arret,false);
+        }
+        static void ExtrairePaquet(string bin,Suivi suivi,CancellationToken arret,bool reparer) {
+            Libre(reparer);
             Gpt.MakeFolder(Gpt.Root);
             if(bin!=null)CheckLocal(bin);
             arret.ThrowIfCancellationRequested();
@@ -118,14 +142,12 @@ namespace Hnh {
             using(var baseStream=bin==null?Archive(true,suivi,arret):null)
             using(var mod=new ZipArchive(modStream,ZipArchiveMode.Read))
             using(var larp=baseStream==null?null:new ZipArchive(baseStream,ZipArchiveMode.Read)){
-                Libre();
+                Libre(reparer);
                 var stage=Path.Combine(Gpt.Root,"coop-"+Guid.NewGuid().ToString("N"));
                 Gpt.MakeFolder(stage);
                 try {
                     // Les destinations proviennent du manifeste signé, jamais du contenu du ZIP.
-                    var lines=Encoding.UTF8.GetString(Gpt.Resource("coop-110.sha256")).TrimStart('\uFEFF')
-                        .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries);
-                    if(lines.Length!=261)throw new InvalidDataException("Inventaire coop incomplet.");
+                    var lines=Inventaire();
                     suivi.Commencer("Installation de LarpCity et de la coop",0,lines.Length);
                     suivi.SansOctets=true;
                     Interlocked.Exchange(ref suivi.UnitesTotal,lines.Length);
@@ -169,9 +191,20 @@ namespace Hnh {
                     using(var gate=new Mutex(true,"HNH-GPT-session",out own)){
                         if(!own)throw new IOException("Une session est en cours.");
                         try{
-                            Libre();
+                            Libre(reparer);
                             arret.ThrowIfCancellationRequested();
-                            Directory.Move(stage,Root);
+                            if(!reparer)Directory.Move(stage,Root);
+                            else{
+                                foreach(var row in lines){
+                                    string key=row.Substring(66);
+                                    string dest=Path.Combine(Root,key);
+                                    if(File.Exists(dest))continue;
+                                    arret.ThrowIfCancellationRequested();
+                                    Gpt.MakeFolder(Path.GetDirectoryName(dest));
+                                    File.Move(Path.Combine(stage,key),dest);
+                                }
+                                VerifyFiles(Root,arret);
+                            }
                         }finally{gate.ReleaseMutex();}
                     }
                 }finally{
@@ -200,6 +233,71 @@ namespace Hnh {
             },"Annuler");
             if(ok){coopDetails=true;Dire("LarpCity 1.2.4 et 4PlayersCoop 1.1.0 sont prêts.","Bon");}
             Rafraichir();
+        }
+    }
+}
+
+
+// Private story relay. The ordinary Duo folder, its checks and sessions stay in place.
+namespace Hnh {
+    internal static class HistoireR3 {
+        internal const string Dossier="Histoire-R3-6968bdf69675";
+        internal static string Preparer(string standard){
+            var v=VersionDuo.R3;
+            if(!Chemins.Memes(standard,Path.Combine(v.Base,"online",DuoFiles.Package)))throw new IOException();
+            DuoFiles.Verify(standard,true,v);
+            var expected=DuoFiles.Inventory(v);
+            var replacements=new System.Collections.Generic.Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){
+                {"hote-local.cjs","eb279d51f0a7eaabb7b1c3125b494326b4b0689897a327dd5c9e7b1f9d9a095a"},
+                {"liaison.cjs","10d3bbe7f6cf943c353be0478fcbf90e0d976990192fa5b4fed9e6d1455af278"},
+                {"salon.cjs","838c6a121c4aa9b10577abaf4ad79e205e8636772a095c6daac7fd71e487d097"},
+                {"snapshots.cjs","eb29ed8a4a300b99d0867627265c5aa2e78da35b4ea3013c300b5d2defa9997e"},
+                {"transport/duo.cjs","62fe6736fa68b9cb043d0a061384fbf3da3550e7cc98385154a0314d687d38ab"}
+            };
+            foreach(var pair in replacements){
+                if(!expected.ContainsKey(pair.Key))throw new IOException();
+                expected[pair.Key]=pair.Value;
+            }
+            var parent=Path.GetDirectoryName(standard);
+            var target=Path.Combine(parent,Dossier);
+            if(!Directory.Exists(target)){
+                if(LancementVodka.VodkaTourne())throw new IOException();
+                var tmp=Path.Combine(parent,"r3-"+Guid.NewGuid().ToString("N"));
+                Gpt.MakeFolder(tmp);
+                foreach(var pair in expected){
+                    var dst=Path.Combine(tmp,pair.Key);
+                    Gpt.MakeFolder(Path.GetDirectoryName(dst));
+                    string resource=(replacements.ContainsKey(pair.Key)?"histoire":v.Prefix)+"."+pair.Key;
+                    using(var input=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)){
+                        if(input==null)throw new IOException();
+                        using(var output=new FileStream(dst,FileMode.CreateNew,FileAccess.Write,FileShare.None))input.CopyTo(output);
+                    }
+                }
+                Verifier(tmp,expected);
+                Directory.Move(tmp,target);
+            }
+            Verifier(target,expected);
+            return target;
+        }
+        static void Verifier(string root,System.Collections.Generic.Dictionary<string,string> expected){
+            int count=0;
+            Action<string,string> visit=null;
+            visit=(dir,prefix)=>{
+                Gpt.Plain(dir);
+                foreach(var f in Directory.EnumerateFileSystemEntries(dir)){
+                    Gpt.Plain(f);
+                    string k=prefix+Path.GetFileName(f);
+                    if(Directory.Exists(f)){
+                        if(!expected.Keys.Any(x=>x.StartsWith(k+"/",StringComparison.Ordinal)))throw new IOException();
+                        visit(f,k+"/");
+                    }else{
+                        string digest;
+                        if(!expected.TryGetValue(k,out digest)||DuoFiles.Hash(f)!=digest)throw new IOException();
+                        count++;
+                    }
+                }
+            };
+            visit(root,"");if(count!=expected.Count)throw new IOException();
         }
     }
 }

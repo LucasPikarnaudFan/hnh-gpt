@@ -143,6 +143,10 @@ foreach($edition in $manifest.duos){
         $opts+="/resource:$file,duo-$rev.$key"
     }
 }
+# Les cinq scripts de visite utilisent le moteur et les profils R3 du joueur.
+foreach($script in 'hote-local.cjs','liaison.cjs','salon.cjs','snapshots.cjs','transport/duo.cjs'){
+    $opts+="/resource:$PSScriptRoot\..\duo\histoire\$script,histoire.$script"
+}
 if($TestSource){$opts+=@('/target:exe','/main:Hnh.Smoke',"/out:$Sortie\test.exe",$TestSource)}
 else{$opts+=@('/target:winexe',"/out:$Sortie\HNH GPT Launcher.exe")}
 $units=@(Get-ChildItem -LiteralPath "$PSScriptRoot\src" -Filter '*.cs' | Sort-Object Name | ForEach-Object {$_.FullName})

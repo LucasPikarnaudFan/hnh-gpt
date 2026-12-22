@@ -12,13 +12,23 @@ namespace Hnh {
     sealed partial class VuePrincipale {
         string majEtat="La recherche automatique se fait à l’ouverture du launcher.";
         string kitEtat="Vérification automatique des fichiers DLSS-G à l’ouverture.";
-        bool recherche, demandeMaj;
+        bool recherche, demandeMaj, composantsEnCours;
+        string composantsEtat="Moteur, Duo, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js.";
         GptUpdate.Attempt suiviMaj;
         ProgressBar barreMaj;
         TextBlock detailMaj;
 
         void AfficherAvancementMaj() {
             if(Page!=1 || barreMaj==null || suiviMaj==null)return;
+            if(composantsEnCours && E.Suivi!=null){
+                var travail=E.Suivi;
+                bool connu=travail.SansOctets?Interlocked.Read(ref travail.UnitesTotal)>0:travail.OctetsTotal>0;
+                barreMaj.Style=connu?(Style)Ui.Theme[typeof(ProgressBar)]:null;
+                barreMaj.IsIndeterminate=!connu;
+                barreMaj.Value=travail.Part*100;
+                detailMaj.Text=travail.Etape+(connu?"   ·   "+Math.Floor(travail.Part*100)+" %":"");
+                return;
+            }
             long total=Interlocked.Read(ref suiviMaj.Total), recu=Interlocked.Read(ref suiviMaj.Received);
             bool fini=suiviMaj.ReadyId!=null || suiviMaj.CurrentVersion;
             double part=fini?1.0:total>0?Math.Min(1.0,recu/(double)total):0;
@@ -54,6 +64,29 @@ namespace Hnh {
             return false;
         }
 
+        async Task<bool> CompleterMaj(){
+            if(!demandeMaj&&!ComposantsGpt.Necessaire){
+                composantsEtat="Composants installés. Clique sur « Mettre à jour » pour vérifier les fichiers.";
+                return true;
+            }
+            if(VerrouVersion){
+                composantsEtat="Installation différée. Termine l’opération en cours et clique sur « Mettre à jour ».";
+                return false;
+            }
+            composantsEnCours=true;
+            composantsEtat="Installation des composants du launcher…";
+            try{
+                var message=await Travailler("Installation des composants HNH GPT",true,
+                    (s,a)=>ComposantsGpt.Installer(s,a),"Annuler");
+                if(message!=""){
+                    composantsEtat=(message??"Installation interrompue.")+" Clique sur « Mettre à jour » pour réessayer.";
+                    Dire(composantsEtat,"Alerte");return false;
+                }
+                composantsEtat="PC43 R3, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
+                Dire(composantsEtat,"Bon");return true;
+            }finally{composantsEnCours=false;}
+        }
+
         async Task MajGpt(bool manuel=false) {
             if(E.JeuLance || (manuel && VerrouVersion))return;
             if(manuel) {
@@ -76,7 +109,9 @@ namespace Hnh {
                     // L'ancien launcher relance la version signée sans argument. Ce même chemin
                     // couvre donc le premier démarrage après migration et la réparation manuelle.
                     bool current=suiviMaj.CurrentVersion;
+                    bool composantsOk=await CompleterMaj();
                     bool kitOk=await VerifierKit();
+                    if(!composantsOk){Dire(composantsEtat,"Alerte");return;}
                     if(!demandeMaj)return;
                     if(current && kitOk) {
                         suiviMaj.CurrentVersion=true;
@@ -84,10 +119,10 @@ namespace Hnh {
                         AfficherAvancementMaj();
                         await Task.Delay(500);
                     }
-                    Dire(kitOk?majEtat:kitEtat,current && kitOk?"Bon":"Alerte");
+                    Dire(kitOk?majEtat+" "+composantsEtat:kitEtat,current && kitOk?"Bon":"Alerte");
                     return;
                 }
-                kitEtat="Le nouveau launcher vérifiera les fichiers DLSS-G au redémarrage.";
+                kitEtat="Le launcher installera la coop, les modules Duo et les fichiers graphiques au redémarrage.";
                 if(!demandeMaj)return;
                 suiviMaj.Stage="Mise à jour vérifiée. Redémarrage…";
                 AfficherAvancementMaj();
@@ -122,9 +157,11 @@ namespace Hnh {
                 recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
                 Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
                     "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
-                    "« Mettre à jour » vérifie le launcher et le moteur. Après une mise à jour, le launcher redémarre et vérifie aussi DLSS-G."),
+                    "Un clic installe le launcher, le moteur, la coop et les composants compatibles. Après le redémarrage, attends la fin des téléchargements."),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
+                Ui.Carte(Ui.Section("Installation complète"),Ui.Note(composantsEtat),
+                Ui.Note("Le jeu et les fichiers graphiques de ta base HNH restent à associer sur ce PC. Aucune sauvegarde n’est partagée pendant la mise à jour.")),
                 Ui.Carte(Ui.Section("HNH FG ×3 et ×4   /   RTX 40"),
                 Ui.Note("Le moteur PC43 R3 est inclus dans la mise à jour. Sélectionne PC43 R3 en solo ou en coop, puis DirectX 12. Active la reconstruction DLSS ou FSR et coupe Frame Warp."),
                 Ui.Note("Désactive la génération d’images avant de choisir HNH FG · essai, puis ×3 ou ×4. Ce mode expérimental peut ajouter de la latence et des défauts visuels.")),
