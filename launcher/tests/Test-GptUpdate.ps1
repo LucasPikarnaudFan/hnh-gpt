@@ -1,5 +1,6 @@
-﻿$ErrorActionPreference='Stop'
-$lab=Join-Path $PSScriptRoot ([Guid]::NewGuid().ToString('N'))
+$ErrorActionPreference='Stop'
+$testRoot=if($env:HNH_TEST_ROOT){$env:HNH_TEST_ROOT}else{[IO.Path]::GetTempPath()}
+$lab=Join-Path $testRoot ([Guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $lab
 $root=Join-Path $lab 'simulation'
 $null=New-Item -ItemType Directory -Path $root

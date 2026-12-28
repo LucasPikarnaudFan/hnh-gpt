@@ -78,7 +78,7 @@ namespace Hnh {
             e.GotKeyboardFocus+=(s,a)=>go(amplitude);e.LostKeyboardFocus+=(s,a)=>go(0);
         }
         FrameworkElement HeroGpt(bool enabled,bool playing) {
-            bool versions=EnEssai || CommunR3.Offered || Commun43.Offered || Commun42.Offered || ProfilRC3.Offered || MoteurTest.AnyAvailable;
+            bool versions=EnEssai || CommunR4.Offered || CommunR3.Offered || Commun43.Offered || Commun42.Offered || ProfilRC3.Offered || MoteurTest.AnyAvailable;
             var g=new Grid{MinHeight=versions?336:288,Margin=new Thickness(-30,0,-30,0)};
             var mask=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
             mask.GradientStops.Add(new GradientStop(Color.FromArgb(229,15,9,36),0));
@@ -105,8 +105,8 @@ namespace Hnh {
             group.Children.Add(heading);
             if(versions)group.Children.Add(ChoixMoteur(libre));
             if(EnEssai && (MoteurTest.Pc43(selection) || selection==MoteurTest.V1942)){
-                string choice=selection==MoteurTest.V1943R3?CommunR3.Plan:selection==MoteurTest.V1943?Commun43.Plan:Commun42.Plan;
-                group.Children.Add(LabelGpt("SOLO   /   "+(choice=="auto"?"Adaptatif":choice=="latency"?"Latence":"Fixe 1.9.41")+
+                string choice=selection==MoteurTest.V1943R4?"r4":selection==MoteurTest.V1943R3?CommunR3.Plan:selection==MoteurTest.V1943?Commun43.Plan:Commun42.Plan;
+                group.Children.Add(LabelGpt("SOLO   /   "+(choice=="r4"?"Réglages légers":choice=="auto"?"Adaptatif":choice=="latency"?"Latence":"Fixe 1.9.41")+
                     "    ·    "+(MoteurTest.Vulkan1918(profil191)?"Vulkan hybride +":"DirectX 12")+"    ·    "+Gpt.ProfileName,13,"Cyan").Marge(0,0,0,8));
             }
             if(EnEssai&&selection==MoteurTest.V1943R3){

@@ -30,34 +30,36 @@ namespace Hnh {
             if(!active){b.Background=Ink("#291D43");b.Foreground=Ink("#EFE7FF");b.BorderBrush=Ink("#77658D");}
             return b;
         }
+        bool autresVersions;
         FrameworkElement ChoixMoteur(bool libre) {
             var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
             stable.ToolTip="Ta progression et tes réglages habituels";
             var row=Ui.Rangee(stable);
+            var anciens=Ui.Rangee();
             if(MoteurTest.V1943.Available){
                 var pc43=ChoixVersion("1.9.43  ·  PC43",selection==MoteurTest.V1943,libre,()=>ChoisirMoteur(MoteurTest.V1943));
                 pc43.ToolTip="Profil PC43 indépendant. Fichiers, chargement, envoi GPU et mémoire.";
                 AutomationProperties.SetAutomationId(pc43,"solo-1943");
-                row.Children.Insert(0,pc43);
+                anciens.Children.Insert(0,pc43);
             }else if(Commun43.Offered){
                 var create43=ChoixVersion("Préparer PC43",false,libre,()=>Agir(Preparer43));
                 AutomationProperties.SetAutomationId(create43,"preparer-1943");
-                row.Children.Insert(0,create43);
+                anciens.Children.Insert(0,create43);
             }
             if(MoteurTest.V1942.Available){
                 var pc=ChoixVersion("1.9.42   ·   PC",selection==MoteurTest.V1942,libre,()=>ChoisirMoteur(MoteurTest.V1942));
                 pc.ToolTip="Même moteur qu’Online. Progression solo indépendante du salon.";
                 AutomationProperties.SetAutomationId(pc,"solo-1942");
-                row.Children.Insert(row.Children.Count>1?1:0,pc);
+                anciens.Children.Insert(anciens.Children.Count,pc);
             }else if(Commun42.Offered){
                 var pc=ChoixVersion("Préparer 1.9.42  ·  "+Gpt.ProfileName,false,libre,()=>Agir(Preparer42));
                 pc.ToolTip="Reprendre les sauvegardes et les caches du profil habituel de cette console.";
-                row.Children.Insert(row.Children.Count>1?1:0,pc);
+                anciens.Children.Insert(anciens.Children.Count,pc);
             }
             if(ProfilRC3.Offered){
                 var rc3=ChoixVersion("Préparer "+C1931C.Build+" · "+Gpt.ProfileName,false,libre,()=>Agir(()=>PreparerRC3()));
                 rc3.ToolTip="Nouvelle partie avec progression et cache séparés sur "+Gpt.ProfileName+".";
-                row.Children.Add(rc3);
+                anciens.Children.Add(rc3);
             }
             if(MoteurTest.V1943R3.Available){
                 var r3=ChoixVersion("PC43 R3",selection==MoteurTest.V1943R3,libre,()=>ChoisirMoteur(MoteurTest.V1943R3));
@@ -69,6 +71,17 @@ namespace Hnh {
                 AutomationProperties.SetAutomationId(next,"preparer-1943r3");
                 row.Children.Insert(0,next);
             }
+            if(MoteurTest.V1943R4.Available){
+                var r4=ChoixVersion("PC43 R4  ·  Solo",selection==MoteurTest.V1943R4,libre,()=>ChoisirMoteur(MoteurTest.V1943R4));
+                r4.ToolTip="1.9.43 R4  ·  Solo Series X en DirectX 12. Sauvegarde et cache séparés.";
+                AutomationProperties.SetAutomationId(r4,"solo-1943r4");
+                row.Children.Insert(0,r4);
+            }else if(CommunR4.Offered){
+                var r4=ChoixVersion("Préparer PC43 R4",false,libre,()=>Agir(PreparerR4));
+                r4.ToolTip="Solo Series X en DirectX 12. Copie ta progression dans un profil séparé.";
+                AutomationProperties.SetAutomationId(r4,"preparer-1943r4");
+                row.Children.Insert(0,r4);
+            }
             foreach(var test in MoteurTest.All) {
                 if(MoteurTest.Pc43(test) || test==MoteurTest.V1942 || (!test.Available && selection!=test))continue;
                 var button=ChoixVersion(test.Build+(test.SupportsSends?"  ·  Avancé":test.SharedModes?"  ·  Privé":test==MoteurTest.V1916?"  ·  Test":""),selection==test,libre && test.Available,()=>ChoisirMoteur(test));
@@ -79,10 +92,22 @@ namespace Hnh {
                 if(test==MoteurTest.V1926)button.ToolTip="Envois GPU adaptatifs, mémoire PC et comparaison avec le témoin.";
                 if(test==MoteurTest.V1925)button.ToolTip="Essais mémoire indépendants. Présentation Vulkan hybride + ou DirectX 12. Génération au choix.";
                 if(test==MoteurTest.V1923)button.ToolTip="Vulkan hybride + par défaut. Génération au choix selon la carte. DLSS-G sur Vulkan est expérimental.";
-                row.Children.Add(button);
+                anciens.Children.Add(button);
             }
             row.Margin=new Thickness(0,0,0,13);
-            return row;
+            if(anciens.Children.Count==0)return row;
+            bool actif=EnEssai && selection!=MoteurTest.V1943R3 && selection!=MoteurTest.V1943R4;
+            string titre=actif?"Version "+selection.Build:"Autres versions";
+            var plus=ChoixVersion(titre+(autresVersions?"  −":"  +"),actif,libre,()=>{
+                autresVersions=!autresVersions;
+                Rafraichir();
+            });
+            plus.ToolTip=autresVersions?"Masquer les anciens profils":"Afficher PC43, 1.9.42 et les anciens profils";
+            AutomationProperties.SetAutomationId(plus,"solo-autres");
+            row.Children.Add(plus);
+            if(!autresVersions)return row;
+            anciens.Margin=new Thickness(0,0,0,13);
+            return Ui.Pile(row,anciens);
         }
         internal static WrapPanel Choix1918(int mode,bool libre,Action<int> choisir,bool direct=false) {
             bool vk=MoteurTest.Vulkan1918(mode);
@@ -103,7 +128,7 @@ namespace Hnh {
             return Ui.Rangee(Ui.Rangee(dx,hybride),Ui.Rangee(a,c,screen,pc));
         }
         FrameworkElement Profils191(bool libre) {
-            var group=(selection!=null && selection.SharedModes)
+            var group=selection==MoteurTest.V1943R4 ? Ui.Rangee() : (selection!=null && selection.SharedModes)
                 ? Choix1918(profil191,libre,mode=>{
                     if(!VerrouVersion && (selection!=null && selection.SharedModes)){overwrite24=null;profil191=mode;Rafraichir();}
                 },selection==MoteurTest.V1919 || MoteurTest.IsModern(selection)) : Ui.Rangee();
@@ -160,7 +185,8 @@ namespace Hnh {
                 content.Children.Add(Ui.Note(report));
                 if(selection==MoteurTest.V1942||MoteurTest.Pc43(selection)){
                     var pc=Val(meta,"HNH_GPT_1942_PLAN","");
-                    if(pc!="")content.Children.Add(Ui.Note("Moteur commun   ·   "+(pc=="auto"?"Adaptatif":pc=="latency"?"Latence":"Fixe")+
+                    if(selection==MoteurTest.V1943R4)content.Children.Add(Ui.Note("Moteur HNH   ·   Réglages légers"));
+                    else if(pc!="")content.Children.Add(Ui.Note("Moteur commun   ·   "+(pc=="auto"?"Adaptatif":pc=="latency"?"Latence":"Fixe")+
                         "   ·   Fils demandés   "+Val(meta,"LARP_THIN_THREADS","—")+" pour la traduction, "+Val(meta,"LARP_IN_WORLD_PIPELINE_WORKERS","—")+" pour les pipelines en jeu."));
                 }
                 if(selection.SupportsSends){
@@ -169,8 +195,8 @@ namespace Hnh {
                     if(selection==MoteurTest.V1931C)content.Children.Add(Ui.Note("Profil RC3   ·   "+Val(meta,"architecture193103","inconnu")+"   ·   "+Val(meta,"architecture_vue193103","à vérifier")+"   ·   "+C1931C.Summary(Val(meta,"traduction193103",""),Val(meta,"traduction_vue193103",""))));
                     if(selection==MoteurTest.V1931)content.Children.Add(Ui.Note("Profil RC1   ·   "+Val(meta,"profil1931","inconnu")+"   ·   "+C1931.Summary(Val(meta,"traduction1931",""),Val(meta,"traduction_vue1931",""))));
                     if(selection.Dual)content.Children.Add(Ui.Note("Console demandée   ·   "+Val(meta,"console_demandee","—")+"    /    Observée   ·   "+Val(meta,"console_observee","—")));
-                    content.Children.Add(Ui.Note("Envois GPU   ·   "+C1926.Summary(Val(meta,"envoi"+selection.Id,""),Val(meta,"envoi_vue"+selection.Id,""))));
-                    content.Children.Add(Ui.Note("Mémoire PC   ·   "+C1925.Summary(Val(meta,"memoire"+selection.Id,""),Val(meta,"memoire_vue"+selection.Id,""))));
+                    if(selection!=MoteurTest.V1943R4)content.Children.Add(Ui.Note("Envois GPU   ·   "+C1926.Summary(Val(meta,"envoi"+selection.Id,""),Val(meta,"envoi_vue"+selection.Id,""))));
+                    if(selection!=MoteurTest.V1943R4)content.Children.Add(Ui.Note("Mémoire PC   ·   "+C1925.Summary(Val(meta,"memoire"+selection.Id,""),Val(meta,"memoire_vue"+selection.Id,""))));
                 }
                 if(selection==MoteurTest.V1925)
                     content.Children.Add(Ui.Note("Mémoire PC   ·   "+C1925.Summary(Val(meta,"memoire1925",""),Val(meta,"memoire_vue1925",""))));

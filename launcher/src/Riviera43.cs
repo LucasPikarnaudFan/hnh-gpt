@@ -68,6 +68,7 @@ namespace Hnh {
             if(!String.IsNullOrEmpty(ini.Erreur))
                 return Ui.Carte(Ui.Puce("Alerte","Lecture des réglages impossible."),Ui.Bouton("Vérifier le profil",()=>Aller(3)));
             bool vk=MoteurTest.Vulkan1918(profil191);
+            bool r4=chosen==MoteurTest.V1943R4;
             bool gen=Gpt.Gen(ini);
             var active=gen?ini.Valeur("frame_generator"):"off";
             var level=ini.Valeur("frame_generation");
@@ -81,14 +82,14 @@ namespace Hnh {
                 profil191=MoteurTest.Mode1918(alt,profil191/2);overwrite24=null;Rafraichir();
             };
             api.Children.Add(Button24("api43-dx","DirectX 12",!vk,free,()=>choose(false)));
-            api.Children.Add(Button24("api43-vk","Vulkan hybride +",vk,free,()=>choose(true),"Rendu DirectX 12 et présentation Vulkan"));
+            if(!r4)api.Children.Add(Button24("api43-vk","Vulkan hybride +",vk,free,()=>choose(true),"Rendu DirectX 12 et présentation Vulkan"));
             var fg=Ui.Rangee();
             Action<string> apply=which=>{
                 if(VerrouVersion||selection!=chosen)return;
                 try{
-                    C21.Save(p,which=="off"?"frame_generation":"qualite43",which,vk);
+                    C21.Save(p,which=="off"?"frame_generation":r4?"generation43":"qualite43",which,vk);
                     Rafraichir();
-                    Dire(which=="off"?"Génération désactivée. F10 reste disponible.":"Profil Qualité ×2 appliqué. Vérifie le résultat dans F10.","Bon");
+                    Dire(which=="off"?"Génération désactivée. F10 reste disponible.":r4?"Génération ×2 choisie pour la prochaine partie. Tes réglages d’image restent les mêmes.":"Profil Qualité ×2 appliqué. Vérifie le résultat dans F10.","Bon");
                 }catch(Exception ex){Dire(ex.Message,"Alerte");}
             };
             fg.Children.Add(Button24("fg43-off","Sans génération",!gen,free,()=>apply("off")));
@@ -96,14 +97,14 @@ namespace Hnh {
                 string id=provider;
                 if(!Gpt.Possible(p,id,"2x"))continue;
                 fg.Children.Add(Button24("fg43-"+id,(id=="dlss"?"DLSS-G":"FSR")+" ×2",active==id&&level=="2x",free,()=>apply(id),
-                    "Qualité, netteté à 20 %, flou de mouvement coupé et Reflex si disponible."));
+                    r4?"Une image ajoutée entre deux images réelles. Tes réglages d’image restent les mêmes, Reflex est allumé.":"Qualité, netteté à 20 %, flou de mouvement coupé et Reflex si disponible."));
             }
             var value=ini.Valeur("upscaler")??"";
             string scale=ini.Valeur("upscaler_mode");
             string sizing=chosen.OutputSize(profil191).Replace("x"," × ")+"    /    "+
                 (value=="default"||value.Length==0?"Auto":value.ToUpperInvariant())+
                 (scale=="native"?(value=="dlss"?" · DLAA":" · Natif"):scale=="quality"?" Qualité":scale=="balanced"?" Équilibré":scale=="performance"?" Performance":"");
-            var footer=Ui.Note(gen?"Les FPS générés sont séparés du rendu réel. Les modes ×3 et ×4 dépendent du GPU.":"Mesure des FPS réels. Tu peux changer de génération dans F10 si le pilote le permet.");
+            var footer=Ui.Note(r4&&E.JeuLance?"Partie en cours : ces boutons se rallument quand tu quittes le jeu. Pendant la partie, la génération se change avec F10.":r4&&!gen?"FPS réels seulement. "+CommunR4.Generation:gen?"Les FPS générés sont séparés du rendu réel. Les modes ×3 et ×4 dépendent du GPU.":"Mesure des FPS réels. Tu peux changer de génération dans F10 si le pilote le permet.");
             var detail=Ui.Pile(LabelGpt("AFFICHAGE",11,"Doux"),LabelGpt(sizing,14,"Texte").Marge(0,4,0,9),api);
             var motion=Ui.Pile(LabelGpt("GÉNÉRATION D’IMAGES",11,"Doux"),status.Marge(0,4,0,9),fg);
             detail.Margin=new Thickness(0,0,26,8);motion.Margin=new Thickness(0,0,0,8);

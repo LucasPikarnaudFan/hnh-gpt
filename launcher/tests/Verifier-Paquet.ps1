@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Fichier, [string]$BaseHnh, [switch]$EnLigne)
 $ErrorActionPreference='Stop'
-$lab=Join-Path $PSScriptRoot ([Guid]::NewGuid().ToString('N'))
+$testRoot=if($env:HNH_TEST_ROOT){$env:HNH_TEST_ROOT}else{[IO.Path]::GetTempPath()}
+$lab=Join-Path $testRoot ([Guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $lab
 $csc=(Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\Roslyn\csc.exe'|Select-Object -First 1).FullName
 if(!$csc){throw "Compilation indisponible"}

@@ -1,12 +1,12 @@
-# HNH Duo dans le launcher 1.11.8
+# HNH Duo dans le launcher 1.11.12
 
-Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon s’ouvre sur PC43 R3. PC43 classique et la [1.9.42 PC](PC42.md) restent disponibles avec leurs réglages précédents. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
+PC43 R4 est réservé au solo Series X. Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon s’ouvre sur PC43 R3. PC43 classique et la [1.9.42 PC](PC42.md) restent disponibles avec leurs réglages précédents. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 
 Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne **online/Duo-C22-05**. Les versions ont chacune leur dossier. PC43 R3 utilise **PC43-R3/Duo-43**. Le solo et le Duo en 1.9.42 utilisent le même exécutable de moteur dans deux espaces séparés.
 
 [Trajet à deux](Sources/Essais/TRAJET.md) · [Défi Aller-retour](Sources/Essais/MISSIONS.md) · [Indicateurs de combat](Sources/Essais/COMBAT.md) · [Crédits et licences](NOTICES.md)
 
-## Connexion en 1.11.8
+## Connexion en 1.11.12
 
 Le launcher désactive le repère de carte natif pour les parties Duo en réglant `HNH_GPT_1942_MAP=0` sur le processus du salon avant son démarrage. Le radar à l’écran reste disponible. La variable ne change pas pour les autres programmes. Le test du paquet contrôle les valeurs absente, 0, 1 et invalide, avec et sans partie. Le [guide de mise à jour](../README.md#rejoindre-une-partie-après-la-mise-à-jour) couvre aussi les kits autonomes.
 
@@ -20,9 +20,11 @@ Les scripts exécutés sont dans [online](online). Les dossiers [Sources/Moteur]
 
 La compilation sous Windows x64 demande PowerShell 7.2 ou ultérieur, Visual Studio 2022 avec les outils C++ x64 et .NET Framework 4.8, un SDK Windows, Python 3 avec le lanceur `py`, Node.js 24 et Rust 1.98.1 MSVC. Choisis un chemin court et une copie de travail neuve.
 
-Depuis la racine du dépôt, après avoir compilé le moteur, exécute les commandes suivantes.
+Depuis la racine du dépôt, exécute les commandes suivantes.
 
 ```powershell
+.\Compiler-Moteur.ps1
+.\Compiler-R4.ps1
 .\duo\Compiler-Duo.ps1
 .\launcher\compiler.ps1 -DuoLocal
 ```

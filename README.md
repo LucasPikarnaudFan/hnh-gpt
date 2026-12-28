@@ -1,18 +1,26 @@
 # HNH GPT pour Windows
 
-## HNH GPT 1.11.8 · Correctif Online Duo
+## HNH GPT 1.11.12 · PC43 R4 en solo
 
 Ferme le jeu, ouvre **Mises à jour** et clique une fois sur **Mettre à jour**. Laisse le launcher vérifier la signature et redémarrer. Attends ensuite la fin des téléchargements. Tu gardes ton raccourci et tes profils.
 
-Le launcher installe PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
+Le launcher installe PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
 
-[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.8) · [Compilation](duo/README.md)
+[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.11.12) · [Compilation](duo/README.md)
+
+### Essayer PC43 R4
+
+Avec un profil **Series X**, ouvre le choix du moteur et sélectionne **Préparer PC43 R4**. Le moteur et ses programmes graphiques sont déjà dans le launcher. Cette première étape crée un profil solo séparé. Tu peux ensuite choisir **PC43 R4 · Solo**. Le bouton **Autres versions** donne accès aux anciens profils.
+
+- R4 utilise DirectX 12. Dans **Graphismes**, le bouton **Les plus beaux** active un préréglage gourmand. **Mes réglages** restaure tes choix.
+- Le **Mode essais** compare les performances pendant la partie. Il est désactivé au départ. Les mesures restent sur ton PC et peuvent occuper de la place.
+- Pour jouer en Duo, utiliser le profil Series S ou essayer HNH FG ×3 et ×4 sur RTX 40, choisis **PC43 R3**.
 
 ### Rejoindre une partie après la mise à jour
 
 Sur les deux PC, ferme le jeu et le salon, puis mets le launcher à jour. Rouvre **Online · Duo**, choisis **PC43 R3** et crée une nouvelle invitation. Le correctif s’applique automatiquement à l’hôte et à l’invité, y compris avec **Histoire de l’hôte**.
 
-La 1.11.8 désactive le repère natif sur la carte du jeu. Ce repère est suspecté de provoquer un blocage à l’arrivée du partenaire. Le radar à l’écran, le pseudo et la distance restent disponibles. Les essais ont été faits avec deux clients simulés. Le résultat en partie par Internet reste à confirmer.
+Le correctif de la 1.11.8 reste actif. Il désactive le repère natif sur la carte du jeu. Ce repère est suspecté de provoquer un blocage à l’arrivée du partenaire. Le radar à l’écran, le pseudo et la distance restent disponibles. Les essais ont été faits avec deux clients simulés. Le résultat en partie par Internet reste à confirmer.
 
 **Pour le kit Duo autonome R3 1.11.7 uniquement**, [télécharge le correctif invité](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/download/v1.11.8/HNH-Duo-1.11.8-Correctif-X-S.zip). Une fois Duo fermé, extrais `HNH-Duo-118.exe` à côté de `HNH-Duo-43.exe` et ouvre le nouveau fichier. Le launcher complet intègre déjà la correction.
 
@@ -26,7 +34,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.11.8 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.11.12 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -40,7 +48,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.11.8 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.11.12 sur les deux PC**. Dans **Online · Duo**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -100,13 +108,19 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.8 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.11.12 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
 Le launcher vérifie les empreintes SHA-256 avant de placer les fichiers dans `modules/streamline-2.14.16`. Ce dossier est partagé par le solo et le Duo. Si le réseau se coupe, relance le launcher ou clique de nouveau sur **Mettre à jour**, même si la version est déjà à jour. Un kit vérifié est réutilisé hors ligne. En cas de contenu inconnu, le launcher laisse le dossier intact. Conserve tes éventuels ajouts dans un autre dossier avant de réessayer.
 
 ## Jouer en solo
+
+### Profil PC43 R4
+
+Le launcher crée le dossier séparé `PC43-R4/Solo-X` à la première préparation. Il copie les sauvegardes et le stockage du premier profil disponible dans cet ordre – R3, PC43, 1.9.42, puis le profil habituel. La progression ne se synchronise ensuite plus entre ces profils. Le cache de R4 démarre vide. Les premières minutes peuvent être moins fluides pendant sa création.
+
+Choisis la génération d’images avant de lancer la partie ou avec F10 en jeu. Si DLSS-G était désactivé au démarrage, relance la partie pour l’activer. Pour quitter R4, reviens au choix du moteur et sélectionne ton ancien profil.
 
 ### Profil PC43 R3
 
@@ -126,7 +140,7 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.11.8, un clic vérifie aussi les composants sans redémarrage.
+**À partir de la 1.10.7**, clique sur **Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.11.12, un clic vérifie aussi les composants sans redémarrage.
 
 À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
 
@@ -142,10 +156,13 @@ Avec PowerShell 7, Visual Studio 2022 et ses outils C++ et .NET Framework 4.8, l
 
 ```powershell
 .\Compiler-Moteur.ps1
+.\Compiler-R4.ps1
 .\duo\Compiler-Duo.ps1
 .\launcher\compiler.ps1 -DuoLocal
 .\launcher\tests\Test-GptUpdate.ps1
 ```
+
+Le script Compiler-R4.ps1 assemble les 976 fichiers répertoriés dans [r4/sources.sha256](r4/sources.sha256), à partir du dossier commun moteur et des fichiers spécifiques de r4/Moteur. Il vérifie leurs empreintes puis compile le moteur et quatre programmes graphiques de remplacement. Le dossier r4/sortie est réservé aux produits de compilation. Pour vérifier uniquement les sources, ajoute le paramètre -SourcesSeules. Le champ soloR4 de versions.json indique la révision de départ et les empreintes des fichiers distribués. Les chemins de compilation et le dossier des diagnostics sont adaptés à une distribution portable.
 
 Pour contrôler le kit avec le ZIP officiel, lance `py -3 launcher/tests/VerifierStreamline.py chemin/streamline-sdk-v2.14.16.zip`. Pour tester le téléchargement et la réparation hors partie, exécute `.\launcher\tests\Test-Streamline.ps1 -Fichier .\HNH-GPT-Launcher.exe` avec le launcher signé et sa signature à côté. Ce test utilise un dossier temporaire.
 

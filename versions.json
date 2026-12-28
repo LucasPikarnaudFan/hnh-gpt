@@ -1,5 +1,5 @@
 {
-  "launcher": "1.11.8",
+  "launcher": "1.11.12",
   "moteur": "1.9.31 RC3",
   "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3",
   "sha256": "1EA7A79B9907FB18CA60BC0D6195FB65735ED6009E2A8D94B695844391A2DA62",
@@ -41,5 +41,93 @@
     "revision": "r2",
     "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3-commun-1942-pc43-c23r2-1112",
     "sha256": "EFF64374160E508FC1B2B4082B392D140A8A94CC1DCD7DEF3699FA2014244377"
+  },
+  "soloR4": {
+    "buildId": "hnh-r4-pc43r3-vodka076-10c70047-202612280355",
+    "revision": "10c700479fc32a09abf8d28aef83cc222ba0e2f2",
+    "sha256": "D5DE7BBCD16D3BA2A6E50B92F5729A95911E1B6377B57B1730E6523C52DD3956",
+    "sources": 976,
+    "programmes": [
+      {
+        "nom": "2dc364df5d3278b8.compute.cbvs",
+        "sha256": "3AB6BA2D15C3B19DE301AB737C06395931CFCD616B697560B2A1F87D7156713C"
+      },
+      {
+        "nom": "2dc364df5d3278b8.compute.dxil",
+        "sha256": "41CA24A4450A9E602BBEABCE12F5B5DD28D81C319059088C034A645949D6B098"
+      },
+      {
+        "nom": "2dc364df5d3278b8.compute.srvs",
+        "sha256": "F9FA7C5A957679E82BBC71C58876BB8AA4F77AD3F1FF15DF305E053498DB89AA"
+      },
+      {
+        "nom": "2dc364df5d3278b8.compute.tsrvs",
+        "sha256": "E8A9E9E7C187D46B2FD4F1FE833448801E9FB10C3F51AB1284D0FE11795FD96A"
+      },
+      {
+        "nom": "2dc364df5d3278b8.compute.tuavs",
+        "sha256": "B6278E47BF62A41455AFEA4FF537355986365A4B1D62F0801F4F44D2CE79DB51"
+      },
+      {
+        "nom": "34fb51b8a0312e82.compute.cbvs",
+        "sha256": "263FE8A1076C8D02E4884568126F944BFD40FB252230D5FA1D3B25FC730A74E5"
+      },
+      {
+        "nom": "34fb51b8a0312e82.compute.dxil",
+        "sha256": "8B5727A4DB0E9B16FE21AC8071394EBEDEB535BE5E9C587FD88509C0C946BFD8"
+      },
+      {
+        "nom": "34fb51b8a0312e82.compute.srvs",
+        "sha256": "588C9D502849876853D5342914AB70ED92D6B79EADC9757433EA4CC6D158B8E6"
+      },
+      {
+        "nom": "34fb51b8a0312e82.compute.tsrvs",
+        "sha256": "A4BF2C4862347108F0B6D3149DFB6C23BE10D8B5634A5B20383949E820C53307"
+      },
+      {
+        "nom": "34fb51b8a0312e82.compute.tuavs",
+        "sha256": "791A1E13FFB5DC1779FD1480C9444C4B10EA13FEEC9FBBF81265B21C74C3CDCC"
+      },
+      {
+        "nom": "940c2635dc1312f4.compute.cbvs",
+        "sha256": "07AA70956A08631F1CE8E2AA4C8352EE5BFB309F9B818F29BBF1AC5CD010A481"
+      },
+      {
+        "nom": "940c2635dc1312f4.compute.dxil",
+        "sha256": "6FA8C43A0C3368FD4189D8E6414B7E21E73775457285FB5D037B714ACAA9CEF1"
+      },
+      {
+        "nom": "940c2635dc1312f4.compute.srvs",
+        "sha256": "4C37B06AB9FBCFD276DD1D231F4FAF84997CB55A5F8384B83C6672DC1A092335"
+      },
+      {
+        "nom": "940c2635dc1312f4.compute.tsrvs",
+        "sha256": "67FA050F4C5B80605847CB8BF75989AE891544A183954F973F3F8874D55BD1B6"
+      },
+      {
+        "nom": "940c2635dc1312f4.compute.tuavs",
+        "sha256": "FEAC2E1A39A8FFDB4D10C533A45143E5DD6925B659978BB669379ED3E47E564A"
+      },
+      {
+        "nom": "f0c91b4d2578f5bf.compute.cbvs",
+        "sha256": "EA97F235F62C45C0E6A9FF8F7D77B4ECAFCE891C9738B44E35CC0BD3AE95A008"
+      },
+      {
+        "nom": "f0c91b4d2578f5bf.compute.dxil",
+        "sha256": "AC3B69F98FD61CD8A626A9383F3727A16C81DF44411BDE22BB6EAD2B270026A6"
+      },
+      {
+        "nom": "f0c91b4d2578f5bf.compute.srvs",
+        "sha256": "96E9A094A8B6502B3FB389B4111A873EB9CAC8D2C67B4EE31BA6169AA9AD7D03"
+      },
+      {
+        "nom": "f0c91b4d2578f5bf.compute.tsrvs",
+        "sha256": "25C26B541ADF19C3EB0D890FEA6EA1468DCD9DCFD05AE94DB208D44670C3AB00"
+      },
+      {
+        "nom": "f0c91b4d2578f5bf.compute.tuavs",
+        "sha256": "F17CB8E57C176CCE1BEA2EC88F95BD281ED8EF18A5480F1C4DB6FB2C86E98B3D"
+      }
+    ]
   }
 }

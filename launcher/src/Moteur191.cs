@@ -81,15 +81,16 @@ namespace Hnh {
         internal static readonly MoteurTest V1942=new MoteurTest("1.9.42","1942",Commun42.Sha,V1919.Modes,V1919.Labels,V1919.Details);
         internal static readonly MoteurTest V1943=new MoteurTest("1.9.43","1943",Commun43.Sha,V1919.Modes,V1919.Labels,V1919.Details);
         internal static readonly MoteurTest V1943R3=new MoteurTest("1.9.43 R3","19431",CommunR3.Sha,V1919.Modes,V1919.Labels,V1919.Details);
-        internal static bool Pc43(MoteurTest m){return m==V1943||m==V1943R3;}
+        internal static readonly MoteurTest V1943R4=new MoteurTest("1.9.43 R4","19434",CommunR4.Sha,V1919.Modes,V1919.Labels,V1919.Details);
+        internal static bool Pc43(MoteurTest m){return m==V1943||m==V1943R3||m==V1943R4;}
         internal bool Dual {get{return Pc43(this) || this==V1942 || this==V1927 || this==V1929 || this==V1930 || this==V1931 || this==V1931B || this==V1931C;}}
-        internal bool ProfileReady {get{return this==V1943R3?CommunR3.Ready:this==V1943?Commun43.Ready:this==V1942?Commun42.Ready:this==V1931C?C1931C.Ready:this==V1931B?C1931B.Ready:this==V1931?C1931.Ready:this==V1930?C1930.Ready:this==V1929?C1929.Ready:this!=V1927||C1927.Ready;}}
+        internal bool ProfileReady {get{return this==V1943R4?CommunR4.Ready:this==V1943R3?CommunR3.Ready:this==V1943?Commun43.Ready:this==V1942?Commun42.Ready:this==V1931C?C1931C.Ready:this==V1931B?C1931B.Ready:this==V1931?C1931.Ready:this==V1930?C1930.Ready:this==V1929?C1929.Ready:this!=V1927||C1927.Ready;}}
         internal bool SupportsSends {get{return this==V1926 || Dual;}}
-        internal bool AllowedPlatform {get{return Gpt.ProfileRoot==Gpt.Root || (C1927.Small && Dual);}}
+        internal bool AllowedPlatform {get{if(this==V1943R4)return !C1927.Small && Gpt.ProfileRoot==Gpt.Root;return Gpt.ProfileRoot==Gpt.Root || (C1927.Small && Dual);}}
         internal bool Choices {get{return this==V1923 || this==V1925 || SupportsSends;}}
         internal bool Modern {get{return this==V1920 || this==V1921 || this==V1922 || Choices;}}
         internal static bool IsModern(MoteurTest m){return m!=null && m.Modern;}
-        internal static readonly MoteurTest[] All={V191,V193,V195,V1916,V1918,V1919,V1920,V1921,V1922,V1923,V1925,V1926,V1927,V1929,V1930,V1931,V1931B,V1931C,V1942,V1943,V1943R3};
+        internal static readonly MoteurTest[] All={V191,V193,V195,V1916,V1918,V1919,V1920,V1921,V1922,V1923,V1925,V1926,V1927,V1929,V1930,V1931,V1931B,V1931C,V1942,V1943,V1943R3,V1943R4};
         internal static bool AnyAvailable {get{return All.Any(m=>m.Available);}}
         internal static int Mode1918(bool vulkan,int profile){return 2*profile+(vulkan?1:0);}
         internal static bool Vulkan1918(int mode){return mode==1 || mode==3 || mode==5 || mode==7;}
@@ -99,7 +100,7 @@ namespace Hnh {
         MoteurTest(string build,string id,string sha,string[] modes,string[] labels,string[] details) {
             Build=build;Id=id;EngineHash=sha;Modes=modes;Labels=labels;Details=details;
         }
-        internal string Root {get{if(this==V1943R3)return CommunR3.Workspace;if(this==V1943)return Commun43.Workspace;if(this==V1942)return Commun42.Workspace;if(this==V1931C)return C1931C.Workspace;if(this==V1931B)return C1931B.Workspace;if(this==V1931)return C1931.Workspace;if(this==V1930)return C1930.Workspace;if(this==V1929)return C1929.Workspace;if(Dual)return C1927.Workspace;if(this==V1926)return C1926.Workspace;if(this==V1925)return C1925.Workspace;if(this==V1923)return C1923.Workspace;if(this==V1922)return C1922.Workspace;if(this==V1921)return C1921.Workspace;if(this==V1920)return C21.Workspace;return Path.Combine(Gpt.Root,"profils-gpt",Id);}}
+        internal string Root {get{if(this==V1943R4)return CommunR4.Workspace;if(this==V1943R3)return CommunR3.Workspace;if(this==V1943)return Commun43.Workspace;if(this==V1942)return Commun42.Workspace;if(this==V1931C)return C1931C.Workspace;if(this==V1931B)return C1931B.Workspace;if(this==V1931)return C1931.Workspace;if(this==V1930)return C1930.Workspace;if(this==V1929)return C1929.Workspace;if(Dual)return C1927.Workspace;if(this==V1926)return C1926.Workspace;if(this==V1925)return C1925.Workspace;if(this==V1923)return C1923.Workspace;if(this==V1922)return C1922.Workspace;if(this==V1921)return C1921.Workspace;if(this==V1920)return C21.Workspace;return Path.Combine(Gpt.Root,"profils-gpt",Id);}}
         internal string Key {get{return "test"+Id;}}
         internal bool SharedModes {get{return this==V1918 || this==V1919 || Modern;}}
         internal bool NewEngine {get{return this==V193 || this==V195 || this==V1916 || SharedModes;}}
@@ -130,7 +131,7 @@ namespace Hnh {
         }
         internal PaquetVodka Inspect(int mode=0) {
             Check(AllowedPlatform,"Cette version ne prend pas en charge le profil actif.");
-            if(this==V1943R3)CommunR3.Verifier(Root);else if(this==V1943)Commun43.Verifier(Root);else if(this==V1942)Commun42.Verifier(Root);else if(this==V1931C)C1931C.VerifyRoot(Root);else if(this==V1931B)C1931B.VerifyRoot(Root);else if(this==V1931)C1931.VerifyRoot(Root);else if(this==V1930)C1930.VerifyRoot(Root);else if(this==V1929)C1929.VerifyRoot(Root);else if(Dual)C1927.VerifyRoot(Root);
+            if(this==V1943R4)CommunR4.Verifier(Root);else if(this==V1943R3)CommunR3.Verifier(Root);else if(this==V1943)Commun43.Verifier(Root);else if(this==V1942)Commun42.Verifier(Root);else if(this==V1931C)C1931C.VerifyRoot(Root);else if(this==V1931B)C1931B.VerifyRoot(Root);else if(this==V1931)C1931.VerifyRoot(Root);else if(this==V1930)C1930.VerifyRoot(Root);else if(this==V1929)C1929.VerifyRoot(Root);else if(Dual)C1927.VerifyRoot(Root);
             Check(!Equal(Root,Original) && !Equal(Root,Gpt.Root),"La copie de test doit rester séparée.");
             Real(Root);
             foreach(string extra in new[]{"logs","avant-test"}) {
@@ -275,7 +276,7 @@ namespace Hnh {
                 C1922.Configure(cmd,true,mode);
                 C1923.Configure(cmd,p,mode);
                 Controls24.Configure(cmd,Root);
-                if(this==V1943R3)CommunR3.Configurer(cmd,p,mode,probe!=null);else if(this==V1943)Commun43.Configurer(cmd,p,mode,probe!=null);else Commun42.Configurer(cmd,p,mode,probe!=null);
+                if(this==V1943R4)CommunR4.Configurer(cmd,p,mode);else if(this==V1943R3)CommunR3.Configurer(cmd,p,mode,probe!=null);else if(this==V1943)Commun43.Configurer(cmd,p,mode,probe!=null);else Commun42.Configurer(cmd,p,mode,probe!=null);
                 return;
             }
             C1921.Configure(cmd,this==V1921 || this==V1922 || Choices,mode,this==V1922,this==V1923,this==V1925,this==V1926,this==V1927,this==V1929,this==V1930,this==V1931,this==V1931B,this==V1931C);
@@ -354,7 +355,7 @@ namespace Hnh {
                 }
                 Guard();
             }
-            if(Pc43(this))Commun43.ControlerSolo(cmd);else if(this==V1942)Commun42.ControlerSolo(cmd);
+            if(this==V1943R4){CommunR4.ControlerSolo(cmd);CommunR4.PreparerMesures(cmd);}else if(Pc43(this))Commun43.ControlerSolo(cmd);else if(this==V1942)Commun42.ControlerSolo(cmd);
             return GptSession.Execute(p,cmd,"off");
         }
     }

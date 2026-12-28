@@ -27,6 +27,19 @@ namespace Hnh {
         }
         internal static void CheckEmbedded() {
             CheckR2();
+            var app=Assembly.GetExecutingAssembly();
+            using(var src=app.GetManifestResourceStream("solo-r4.gz"))
+            using(var gz=new GZipStream(src,CompressionMode.Decompress))
+            using(var h=SHA256.Create()){
+                if(BitConverter.ToString(h.ComputeHash(gz)).Replace("-","")!=PaquetPublic.R4)
+                    throw new InvalidDataException("Moteur R4 intégré non conforme.");
+                foreach(var row in PaquetPublic.ProgrammesR4){
+                    using(var shader=app.GetManifestResourceStream("r4."+row.Substring(66))){
+                        if(shader==null||BitConverter.ToString(h.ComputeHash(shader)).Replace("-","")!=row.Substring(0,64))
+                            throw new InvalidDataException("Programme graphique R4 non conforme.");
+                    }
+                }
+            }
             using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("moteur.gz"))
             using(var gz=new GZipStream(src,CompressionMode.Decompress))
             using(var h=SHA256.Create()){
@@ -57,11 +70,25 @@ namespace Hnh {
             InstallVerified(R3Exe,PaquetPublic.R3,()=>new GZipStream(Assembly.GetExecutingAssembly()
                 .GetManifestResourceStream("duo-43r3.gz"),CompressionMode.Decompress));
         }
+        internal static string R4Exe {get{return Path.Combine(Root,"moteurs-gpt",PaquetPublic.R4.Substring(0,16),"VODKA","vodka.exe");}}
+        internal static void InstallR4() {
+            InstallVerified(R4Exe,PaquetPublic.R4,()=>new GZipStream(Assembly.GetExecutingAssembly()
+                .GetManifestResourceStream("solo-r4.gz"),CompressionMode.Decompress));
+            InstallR4Shaders(Path.GetDirectoryName(R4Exe));
+        }
+        static void InstallR4Shaders(string bin) {
+            foreach(var row in PaquetPublic.ProgrammesR4){
+                var name=row.Substring(66);
+                InstallVerified(Path.Combine(bin,"shader-replace",name),row.Substring(0,64),
+                    ()=>Assembly.GetExecutingAssembly().GetManifestResourceStream("r4."+name));
+            }
+        }
         internal static void PrepareEngine(string profile) {
             if(LancementVodka.VodkaTourne()) {EngineStatus="Moteur en cours d’utilisation.";return;}
             InstallVerified(LabExe,LabHash,()=>new GZipStream(Assembly.GetExecutingAssembly()
                 .GetManifestResourceStream("moteur.gz"),CompressionMode.Decompress));
             InstallR3();
+            InstallR4();
             if(!Exists(profile)) {EngineStatus="Moteur installé. Associe ta copie locale dans Profils et sauvegardes.";return;}
             // Seul le composant Direct3D déjà présent chez le joueur est recopié à côté du moteur.
             string local=Path.Combine(Pack(profile),"VODKA","D3D12","D3D12Core.dll");

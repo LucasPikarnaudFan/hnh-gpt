@@ -99,6 +99,10 @@ class TestPaquet {
             Isolate(g,"Root",root);Isolate(g,"ProfileS",Path.Combine(root,"Series-S"));Isolate(g,"ProfileRoot",root);
             Isolate(u,"Root",root);Isolate(u,"Installed",installed);Isolate(u,"Area",Path.Combine(root,".hnh-gpt-update"));
             CheckHnhModes(a,g,lab);
+            // Le profil factice RTX 40 ne doit pas masquer la création réelle sur Series X.
+            var mockR3=(string)Call(a.GetType("Hnh.CommunR3",true),"get_Workspace");
+            Check(mockR3==Path.Combine(root,"PC43-R3","Solo-X"),"Profil de simulation R3");
+            Directory.Move(mockR3,Path.Combine(lab,"simulation-rtx40"));
             CheckRadar(a);
             Call(g,"CheckR2");
             var engine=(string)Call(g,"get_LabExe");
@@ -122,6 +126,17 @@ class TestPaquet {
                 Call(g,"Init");
                 string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
                 Check(Hash(engine)==expected,"Moteur absent");
+                var installedR4=(string)Call(g,"get_R4Exe");
+                var r4Hash=(string)a.GetType("Hnh.CommunR4",true).GetField("Sha",Flags).GetRawConstantValue();
+                Check(installedR4.StartsWith(root+"\\",StringComparison.Ordinal) && Hash(installedR4)==r4Hash,"Installation automatique R4");
+                var programs=(string[])a.GetType("Hnh.PaquetPublic",true).GetField("ProgrammesR4",Flags).GetValue(null);
+                Check(programs.Length==20,"Inventaire R4");
+                string graphics=Path.Combine(Path.GetDirectoryName(installedR4),"shader-replace");
+                foreach(var line in programs)Check(Hash(Path.Combine(graphics,line.Substring(66)))==line.Substring(0,64),"Programme R4");
+                File.WriteAllText(Path.Combine(graphics,programs[0].Substring(66)),"test");
+                Call(g,"InstallR4");
+                Check(Hash(Path.Combine(graphics,programs[0].Substring(66)))==programs[0].Substring(0,64),"Réparation R4");
+                Console.WriteLine("PC43 R4 installé, 20 fichiers graphiques vérifiés et réparation OK");
                 var installedR3=(string)Call(g,"get_R3Exe");
                 var r3Hash=(string)a.GetType("Hnh.CommunR3",true).GetField("Sha",Flags).GetRawConstantValue();
                 Check(installedR3.StartsWith(root+"\\",StringComparison.Ordinal) && Hash(installedR3)==r3Hash,"Installation automatique R3");
@@ -237,6 +252,35 @@ class TestPaquet {
                         var r3=a.GetType("Hnh.CommunR3",true);
                         Call(r3,"Creer",serie);
                         Call(r3,"CheckSoloProfile");
+                        var r4=a.GetType("Hnh.CommunR4",true);
+                        Check((bool)Call(r4,"get_Offered")==!small,"Sélection de la console R4");
+                        if(!small){
+                            Call(r4,"Creer",serie);
+                            Check((bool)Call(r4,"get_Ready") && !(bool)Call(r4,"get_Offered"),"Création du profil R4");
+                            string solo=(string)Call(r4,"get_Workspace");
+                            Check(solo==Path.Combine(root,"PC43-R4","Solo-X"),"Dossier R4");
+                            var save4=Path.Combine(solo,"data",Path.GetFileName(ordinary),"saves","test.txt");
+                            Check(File.ReadAllText(save4)=="copie","Progression R4");
+                            File.WriteAllText(save4,"nouvelle partie");
+                            Check(File.ReadAllText(copied)=="copie" && File.ReadAllText(witness)=="original","Indépendance de la partie R4");
+                            var v4=model.GetField("V1943R4",Flags).GetValue(null);
+                            var profile4=inspect.Invoke(v4,new object[]{0});
+                            foreach(var line in programs)Check(Hash(Path.Combine(solo,"VODKA","shader-replace",line.Substring(66)))==line.Substring(0,64),"Profil graphique R4");
+                            Check(!(bool)Call(r4,"get_Essais"),"Mesures actives par défaut");
+                            Call(r4,"ChoisirEssais",true);
+                            Check((bool)Call(r4,"get_Essais"),"Activation des essais R4");
+                            Call(r4,"ChoisirEssais",false);
+                            Check((int)Call(r4,"Controler")==0,"Contrôle R4 DirectX 12");
+                            var preset=a.GetType("Hnh.PlusBeaux",true);
+                            string settings=Path.Combine(solo,"data",Path.GetFileName(ordinary),"settings.ini");
+                            string initial=Hash(settings);
+                            Call(preset,"Choisir",profile4,true);
+                            Check((bool)Call(preset,"Allume",profile4) && Hash(settings)!=initial,"Graphismes R4");
+                            Call(preset,"Choisir",profile4,true);
+                            Call(preset,"Choisir",profile4,false);
+                            Check(!(bool)Call(preset,"Allume",profile4) && Hash(settings)==initial,"Retour aux réglages initiaux");
+                            Console.WriteLine("PC43 R4, profil indépendant, précontrôle DX12, mode essais et restauration exacte des réglages OK.");
+                        }
                         var vR3=model.GetField("V1943R3",Flags).GetValue(null);
                         int dx=(int)Call(dual,"Initial",vR3);
                         var pR3=inspect.Invoke(vR3,new object[]{dx});

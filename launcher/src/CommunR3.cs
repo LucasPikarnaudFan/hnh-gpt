@@ -36,7 +36,7 @@ namespace Hnh {
         static void Exiger(bool ok,string s){if(!ok)throw new IOException(s);}
         static void Local(string file){for(string p=Path.GetFullPath(file);p!=null;p=Path.GetDirectoryName(p))Gpt.Plain(p);}
         internal static void Verifier43(string dir){
-            if(Chemins.Memes(dir,Workspace))Verifier(dir);else Commun43.Verifier(dir);
+            if(Chemins.Memes(dir,CommunR4.Workspace))CommunR4.Verifier(dir);else if(Chemins.Memes(dir,Workspace))Verifier(dir);else Commun43.Verifier(dir);
         }
         internal static void Verifier(string dir){
             Exiger(!Retired && Chemins.Memes(dir,Workspace),"Emplacement du profil 1.9.43 R3 invalide.");
@@ -162,7 +162,7 @@ namespace Hnh {
             }
         }
         // Copy only the player's chosen profile, never merge two histories.
-        static void Copier(string source,string target){
+        internal static void Copier(string source,string target){
             if(!Directory.Exists(source))return;
             Gpt.Plain(source);Gpt.MakeFolder(target);
             foreach(string path in Directory.EnumerateFiles(source)){

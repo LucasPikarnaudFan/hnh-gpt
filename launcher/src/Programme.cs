@@ -18,6 +18,7 @@ namespace Hnh {
                 if(args.Length==1 && args[0]=="--controle-paquet"){Gpt.CheckEmbedded();MoteurDuo.VerifierRessource(VersionDuo.R3);MoteurDuo.VerifierRessource(VersionDuo.Pc43);MoteurDuo.VerifierRessource(VersionDuo.Commune);MoteurDuo.VerifierRessource(VersionDuo.Precedente);MoteurDuo.VerifierRessource(VersionDuo.Compatible);return 0;}
                 if(!test && !GptUpdate.IsInstalled && args.Length==0)return GptUpdate.Setup();
                 if(args.Length==1 && args[0]=="--controle-r3")return C1927.Enter(C1927.Selected())?CommunR3.VerifierInstallation():65;
+                if(args.Length==1 && args[0]=="--controle-r4")return C1927.Enter(C1927.Selected())?CommunR4.Controler():65;
                 Gpt.Init();
                 if (test) return Gpt.Check();
                 
@@ -56,7 +57,7 @@ namespace Hnh {
             }
             catch(Exception e) {
                 try { Journal.Erreur("Démarrage GPT",e); } catch { }
-                if (!test && !commun && !(args.Length==1 && args[0]=="--controle-r3") && !(args.Length==1 && args[0]=="--controle-paquet")) MessageBox.Show(e.Message, Appli.Nom, MessageBoxButton.OK, MessageBoxImage.Error);
+                if (!test && !commun && !(args.Length==1 && args[0]=="--controle-r3") && !(args.Length==1 && args[0]=="--controle-r4") && !(args.Length==1 && args[0]=="--controle-paquet")) MessageBox.Show(e.Message, Appli.Nom, MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
         }

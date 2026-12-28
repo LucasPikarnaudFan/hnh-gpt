@@ -29,6 +29,31 @@ try {
         try{$f.CopyTo($z)}finally{$f.Dispose()}
     }finally{$z.Dispose()}
 }finally{$stream.Dispose()}
+$target4=Join-Path $PSScriptRoot '..\r4\sortie\moteur\target'
+$exe4=Join-Path $target4 'x86_64-pc-windows-msvc\release\vodka.exe'
+$hash4=(Get-FileHash -LiteralPath $exe4).Hash
+if(!$DuoLocal -and $hash4 -ne $manifest.soloR4.sha256){throw 'Empreinte PC43 R4 invalide'}
+$resources4=@()
+$shaders4=@()
+foreach($item in $manifest.soloR4.programmes){
+    $nom=$item.nom
+    if($nom -cnotmatch '^[0-9a-f]{16}\.compute\.(dxil|cbvs|srvs|tsrvs|tuavs)$'){throw 'Nom de programme R4 invalide'}
+    $file4=Join-Path $target4 "shader-replace\$nom"
+    $sum4=(Get-FileHash -LiteralPath $file4).Hash
+    if(!$DuoLocal -and $sum4 -ne $item.sha256){throw "Programme R4 différent $nom"}
+    $resources4+="/resource:$file4,r4.$nom"
+    $shaders4+='"'+$sum4+'  '+$nom+'"'
+}
+if(($shaders4 | Sort-Object -Unique).Count -ne 20){throw 'Inventaire R4 incomplet'}
+$archive4=Join-Path $Sortie 'solo-r4.gz'
+$stream=[IO.File]::Create($archive4)
+try {
+    $z=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal)
+    try{
+        $f=[IO.File]::OpenRead($exe4)
+        try{$f.CopyTo($z)}finally{$f.Dispose()}
+    }finally{$z.Dispose()}
+}finally{$stream.Dispose()}
 $commun=$manifest.duos[0].sha256
 $probe=Join-Path $r 'HNH-Config.exe'
 if($DuoLocal){
@@ -86,12 +111,14 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$Version.0")]
 [assembly: AssemblyInformationalVersion("$Version")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal const string R3="$(Get-EditionHash '43r3')"; } }
+namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal const string R4="$hash4"; internal static readonly string[] ProgrammesR4={$($shaders4 -join ',')}; internal const string R3="$(Get-EditionHash '43r3')"; } }
 namespace Hnh { internal static class C23Embarque {public const string Hash="$diagHash"; public const string Collector="$((Get-FileHash -LiteralPath $hunter).Hash)";} }
 "@ | Set-Content -LiteralPath $assembly -Encoding UTF8
 $opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$r\hnh-launcher-neutre.ico","/win32manifest:$r\app.manifest")
 $opts+=@('/parallel-','/define:HNH_C23_VALIDATE_PROBES',"/resource:$hunter,hunter.pyz","/resource:$bilan,bilan.pyz","/resource:$r2,c23r2.gz")
 $opts+="/resource:$archive,moteur.gz"
+$opts+="/resource:$archive4,solo-r4.gz"
+$opts+=$resources4
 $opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }

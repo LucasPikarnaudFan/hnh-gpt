@@ -215,6 +215,13 @@ namespace Hnh {
                         }
                         key="frame_generation";v="off";
                     }
+                    // PC43 R4 : la génération seule, les réglages d’image du joueur restent les mêmes.
+                    if(key=="generation43"){
+                        if(MoteurTest.For(p)!=MoteurTest.V1943R4 || !C1923.Supports(p,v,"2x"))
+                            throw new IOException("Génération ×2 indisponible sur ce profil.");
+                        ini.Poser("frame_generator",v);
+                        key="frame_generation";v="2x";
+                    }
                     if(key=="qualite43"){
                         if(!MoteurTest.Pc43(MoteurTest.For(p)) || !C1923.Supports(p,v,"2x"))
                             throw new IOException("Génération ×2 indisponible sur ce profil.");
@@ -397,6 +404,7 @@ namespace Hnh {
             if(v23){resolution.Margin=new Thickness(0,8,0,4);fgLabel.Margin=new Thickness(0,10,0,4);}
             FrameworkElement settings=Ui.Pile(resolution,image,fgLabel,Ui.Rangee(providers,modes),Ui.Note(msg),Ui.Rangee(readout,sharp,apply,reset));
             if(v23)settings=Tabs24(settings,p,ini,libre,vk,set);
+            if(chosen==MoteurTest.V1943R4)return Ui.Pile(NoteR4(libre),GraphismesR4(p,libre),Image42(p,libre),settings);
             if(chosen==MoteurTest.V1943R3)return Ui.Pile(ChoixPlanR3(libre),Image42(p,libre),settings);
             if(chosen==MoteurTest.V1943)return Ui.Pile(ChoixPlan43(libre),Image42(p,libre),settings);
             if(chosen==MoteurTest.V1942)return Ui.Pile(ChoixPlan42(libre),Image42(p,libre),settings);

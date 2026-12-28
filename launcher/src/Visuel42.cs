@@ -211,7 +211,8 @@ namespace Hnh {
                 try{Visuel42.Solo(Window.GetWindow(this),p,undo);Rafraichir();}
                 catch(Exception ex){MessageBox.Show(ex.Message,"Graphismes 1.9.42");}
             };
-            return Ui.Pile(Ui.Rangee(Button24("modes42","Tous les modes",false,libre,()=>{Heritage42.Solo(p.Dossier);Rafraichir();}),Button24("graph42","Graphismes  ·  PS5 Pro et RT",false,libre,()=>edit(false)),
+            // « Tous les modes » règle les anciens moteurs : le R4 a sa liste fixe.
+            return Ui.Pile(Ui.Rangee(selection==MoteurTest.V1943R4?null:Button24("modes42","Tous les modes",false,libre,()=>{Heritage42.Solo(p.Dossier);Rafraichir();}),Button24("graph42","Graphismes  ·  PS5 Pro et RT",false,libre,()=>edit(false)),
                 Button24("graph42-annuler","Annuler le dernier réglage",false,libre&&File.Exists(p.Reglages+".avant-image42"),()=>edit(true))),
                 Ui.Note("Le style PS5 Pro est facultatif. Les ombres RT expérimentales peuvent réduire les FPS. Pour mesurer les performances, garde les réglages de départ."));
         }

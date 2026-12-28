@@ -82,7 +82,7 @@ namespace Hnh {
                     composantsEtat=(message??"Installation interrompue.")+" Clique sur « Mettre à jour » pour réessayer.";
                     Dire(composantsEtat,"Alerte");return false;
                 }
-                composantsEtat="PC43 R3, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
+                composantsEtat="PC43 R4, PC43 R3, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
                 Dire(composantsEtat,"Bon");return true;
             }finally{composantsEnCours=false;}
         }
@@ -173,7 +173,7 @@ namespace Hnh {
                     if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
                     else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
                 },null,libre&&!recherche&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
-                Ui.Carte(Ui.Section("PC43 R3   /   Solo et Duo"),Ui.Note("La 1.9.31 RC3 reste accessible depuis l’accueil."),Ui.Note(Gpt.EngineStatus),
+                Ui.Carte(Ui.Section("PC43 R4   /   Solo     ·     R3   /   Solo et Duo"),Ui.Note("Sur Series X, sélectionne « Préparer PC43 R4 » pour créer ton profil solo en DirectX 12. Pour le Duo, choisis PC43 R3."),Ui.Note(Gpt.EngineStatus),
                 Ui.Champ("Canal","Public   /   mises à jour GitHub signées"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
         }
         static FrameworkElement Compare(string label,string value) {
