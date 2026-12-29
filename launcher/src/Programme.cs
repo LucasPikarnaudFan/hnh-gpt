@@ -24,11 +24,11 @@ namespace Hnh {
                 
                 if (commun) return Commun43.VerifierInstallation();
                 if (args.Length==1 && args[0]=="--verifier-version") {
-                    var status=GptUpdate.Check(Gpt.Root,false);
+                    var status=GptUpdate.Check(GptUpdate.Repertoire,false);
                     File.WriteAllText(Path.Combine(Gpt.Root,"version-verifiee.txt"),status);
                     return status.Contains("est à jour")?0:20;
                 }
-                if (!Chemins.Memes(Chemins.Exe, Path.Combine(Gpt.Root, Appli.NomExe)) &&
+                if (!Chemins.Memes(Chemins.Exe, Path.Combine(GptUpdate.Repertoire, Appli.NomExe)) &&
                     Gpt.RedirectInstalled()) return 0;
                 bool first;
                 using (var guard = new Mutex(true, "HNH-GPT-Launcher-fenetre", out first)) {

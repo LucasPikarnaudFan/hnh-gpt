@@ -24,8 +24,23 @@ namespace Hnh
         const string Last = "precedent.txt";
         const string Skip = "ignore.txt";
         static readonly Version Minimum = new Version(1, 7, 2, 0);
-        static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Documents", "Codex", "HNH-GPT-local");
+        // Une édition privée peut déjà occuper le nom historique. Elle reste intacte.
+        // Seuls le programme public et son assistant changent alors de répertoire.
+        static string InstallationPublique(string profil) {
+            var normal=Path.Combine(profil,App);
+            var publicDir=Path.Combine(profil,"Launcher-public");
+            var p=Path.Combine(publicDir,App);
+            var self=typeof(GptUpdate).Assembly.Location;
+            if(Same(self,p)||self.StartsWith(Path.Combine(publicDir,Work)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+                return publicDir;
+            if(Same(self,normal))return profil;
+            if(File.Exists(normal)&&!File.Exists(normal+".sig"))return publicDir;
+            if(!File.Exists(normal)&&File.Exists(p)&&File.Exists(p+".sig"))return publicDir;
+            return profil;
+        }
+        internal static string Repertoire {get{return Root;}}
+        static readonly string Root = InstallationPublique(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Documents", "Codex", "HNH-GPT-local"));
         static readonly string Installed = Path.Combine(Root, App);
         static readonly string Area = Path.Combine(Root, Work);
         static readonly Assembly Self = typeof(GptUpdate).Assembly;

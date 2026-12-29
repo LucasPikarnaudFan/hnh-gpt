@@ -103,6 +103,65 @@ static class TestAssociation {
         return !String.IsNullOrEmpty(child) && Path.IsPathRooted(child) &&
             Path.GetFullPath(child).StartsWith(Path.GetFullPath(parent).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase);
     }
+    // Inventaire duo-43r3.sha256 limité aux six DLL. Ce processus ne lance pas l'association.
+    static readonly string[] CoopDll={
+        "D3D12/D3D12Core.dll","dlss/nvngx_dlss.dll","dlss/nvngx_dlssd.dll",
+        "fsr/amd_fidelityfx_framegeneration_dx12.dll","fsr/amd_fidelityfx_loader_dx12.dll",
+        "fsr/amd_fidelityfx_upscaler_dx12.dll"
+    };
+    static void CopyCoop(string source) {
+        string bin=Path.Combine((string)Call(gpt.Assembly.GetType("Hnh.CoopGpt",true),"get_Root"),"bin");
+        Check(Under(root,bin),"Coop hors du profil de test");
+        foreach(string name in CoopDll) {
+            string from=Path.Combine(source,"VODKA",name),to=Path.Combine(bin,name);
+            Plain(from);
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            Plain(Path.GetDirectoryName(to));
+            File.Copy(from,to);
+        }
+    }
+    // Processus distincts pour le premier démarrage et la réouverture. Aucune base HNH fournie.
+    static void Fresh(string lab,bool reopen) {
+        string library=Path.Combine(lab,"Mes titres"),game=Path.Combine(library,"Mon dossier personnalisé");
+        string x=Pack(root),s=Pack(small);
+        if(!reopen) {
+            Empty("Préparation du PC neuf");
+            Check(Directory.GetFiles(lab,"*",SearchOption.AllDirectories).Length==CoopDll.Length,"Le PC neuf doit contenir seulement les six DLL");
+            Game(game);
+        }
+        var checkGame=Witness(game);
+        var r4=gpt.Assembly.GetType("Hnh.CommunR4",true);
+        string solo=(string)Call(r4,"get_Workspace");
+        Check(Under(root,solo),"R4 hors du profil de test");
+        Action verify=()=>{
+            Linked(game);checkGame();
+            Expect(Save(x),"partie X");Expect(Storage(x),"options X");
+            Expect(Save(s),"partie S");Expect(Storage(s),"options S");
+            Expect(Save(solo),"suite R4");
+        };
+        if(reopen)verify();
+        Apply(new[]{library});
+        Linked(game);checkGame();
+        foreach(string pack in new[]{x,s}) {
+            Plain(Path.Combine(Data(pack),"settings.ini"));
+            foreach(string name in CoopDll)Plain(Path.Combine(pack,"VODKA",name));
+            Plain(Path.Combine(pack,"VODKA","shader-replace","nvidia-od","191ecaed66eea3b1.compute.dxil"));
+        }
+        Call(gpt,"Init");
+        Check((bool)Call(gpt.Assembly.GetType("Hnh.C1927",true),"Enter","X"),"Profil X indisponible sur le PC neuf");
+        if(!reopen) {
+            Put(Save(x),"partie X");Put(Storage(x),"options X");
+            Put(Save(s),"partie S");Put(Storage(s),"options S");
+            if(!(bool)Call(r4,"get_Ready"))Call(r4,"Creer","X");
+            Expect(Save(solo),"partie X");
+            Put(Save(solo),"suite R4");
+        }
+        Check((bool)Call(r4,"get_Ready"),"Profil R4 absent");
+        verify();
+        Apply(new[]{library});
+        verify();
+        Console.WriteLine((reopen?"Réouverture":"PC neuf")+" sans base HNH, Duo X/S, jeu intact, R4 et sauvegardes distinctes OK.");
+    }
     // Vérifie la commande préparée sans démarrer le moteur ni charger le menu.
     static void CheckMods() {
         var a=gpt.Assembly;
@@ -251,11 +310,14 @@ static class TestAssociation {
     [STAThread] static int Main(string[] args) {
         try {
             string mode=args[2];
-            Check(mode=="auto"||mode=="choix"||mode=="ancien","Scénario inconnu");
-            string lab=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,mode);
-            Check(!Directory.Exists(lab),"Dossier d'essai occupé");
+            bool fresh=mode=="neuf"||mode=="reouverture";
+            Check(mode=="auto"||mode=="choix"||mode=="ancien"||mode=="copie-coop"||fresh,"Scénario inconnu");
+            string lab=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,fresh||mode=="copie-coop"?"neuf":mode);
+            if(fresh)Plain(lab);
+            else Check(!Directory.Exists(lab),"Dossier d'essai occupé");
             root=Path.Combine(lab,"profil");small=Path.Combine(root,"Series-S");
-            Directory.CreateDirectory(root);
+            if(fresh)Plain(root);
+            else Directory.CreateDirectory(root);
             Environment.SetEnvironmentVariable("HNH_GPT_DONNEES",Path.Combine(lab,"preferences"));
             var a=Assembly.LoadFile(Path.GetFullPath(args[0]));
             gpt=a.GetType("Hnh.Gpt",true);duo=a.GetType("Hnh.DuoSetup",true);
@@ -265,7 +327,9 @@ static class TestAssociation {
             Set(gpt,"HnhSaves",Path.Combine(lab,"ancienne-base","saves"));
             Set(u,"Root",root);Set(u,"Installed",Path.Combine(root,"HNH GPT Launcher.exe"));
             Set(u,"Area",Path.Combine(root,".hnh-gpt-update"));
-            Run(mode,lab,Path.GetFullPath(args[1]));
+            if(mode=="copie-coop")CopyCoop(Path.GetFullPath(args[1]));
+            else if(fresh)Fresh(lab,mode=="reouverture");
+            else Run(mode,lab,Path.GetFullPath(args[1]));
             return 0;
         }catch(Exception e){Console.Error.WriteLine(e.GetBaseException());return 1;}
     }

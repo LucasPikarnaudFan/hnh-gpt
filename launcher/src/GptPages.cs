@@ -82,7 +82,7 @@ namespace Hnh {
                     composantsEtat=(message??"Installation interrompue.")+" Clique sur « Mettre à jour » pour réessayer.";
                     Dire(composantsEtat,"Alerte");return false;
                 }
-                composantsEtat="PC43 R4, PC43 R3, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
+                composantsEtat="PC43 R4, PC43 R3, Mods, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
                 Dire(composantsEtat,"Bon");return true;
             }finally{composantsEnCours=false;}
         }
@@ -103,14 +103,24 @@ namespace Hnh {
             try {
                 if(Page==1)Rafraichir();
                 timer.Start();
-                majEtat=await Task.Run(()=>GptUpdate.CheckCore(Gpt.Root,true,suiviMaj));
+                majEtat=await Task.Run(()=>GptUpdate.CheckCore(GptUpdate.Repertoire,true,suiviMaj));
                 Journal.Info(majEtat);
                 if(suiviMaj.ReadyId==null) {
                     // L'ancien launcher relance la version signée sans argument. Ce même chemin
                     // couvre donc le premier démarrage après migration et la réparation manuelle.
                     bool current=suiviMaj.CurrentVersion;
-                    if(demandeMaj&&!ProfilsPrets)await AssocierLocalement();
                     bool composantsOk=await CompleterMaj();
+                    // Premier passage sur un PC qui ne possédait que le jeu. Les DLL de
+                    // la coop viennent d’arriver, on peut maintenant créer les deux profils.
+                    if(!ProfilsPrets && (demandeMaj || (detection!=null&&detection.Jeu!=null&&CoopGpt.Ready))){
+                        await AssocierLocalement();
+                        if(ProfilsPrets&&CoopGpt.Ready&&!Directory.Exists(VersionDuo.R3.CoopBin)){
+                            bool pret=await Travailler(L("Préparation du Duo","Setting up Duo"),false,(s,a)=>{
+                                MoteurDuo.Preparer(C1927.Platform,VersionDuo.R3);return true;
+                            });
+                            if(!pret){composantsOk=false;composantsEtat=L("Préparation du Duo à reprendre.","Retry Duo setup.");}
+                        }
+                    }
                     bool kitOk=await VerifierKit();
                     if(!composantsOk){Dire(composantsEtat,"Alerte");return;}
                     if(!demandeMaj)return;
@@ -146,6 +156,20 @@ namespace Hnh {
                 if(Page==1)Rafraichir();
             }
         }
+        // Tous les accès utilisent le même transfert et la même progression.
+        Button BoutonMajDirecte() {
+            bool libre=!VerrouVersion&&!demandeMaj&&!GptUpdate.GameActive;
+            var b=Ui.Bouton(demandeMaj?L("Mise à jour en cours…","Updating…"):L("Mettre à jour","Update"),()=>{
+                if(VerrouVersion||demandeMaj||GptUpdate.GameActive)return;
+                Aller(1);
+                Agir(()=>MajGpt(true));
+            },null,libre);
+            b.ToolTip=libre?L("Installer ou réparer le launcher et ses composants","Install or repair the launcher and its components"):
+                L("Attends la fin de la partie ou de l’opération en cours.","Wait for the game or operation to finish.");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(b,"maj-directe");
+            return b;
+        }
+
         FrameworkElement PageGptUpdate() {
             bool libre=!VerrouVersion;
             barreMaj=new ProgressBar { Minimum=0, Maximum=100, Height=12, Margin=new Thickness(0,6,0,9),
@@ -160,7 +184,7 @@ namespace Hnh {
                     "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
                     L("Un clic installe le launcher, le moteur, la coop, les mods hors ligne et les composants compatibles. Après le redémarrage, attends la fin des téléchargements.","One click installs the launcher, engine, co-op, offline mods and compatible components. Wait for downloads to finish after the restart.")),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
-                Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
+                Ui.Bouton(L("Dernière version sur GitHub","Latest release on GitHub"),()=>Ouvrir(Gpt.Repo+"/releases/latest")))),
                 Ui.Carte(Ui.Section(L("Installation complète","Complete installation")),Ui.Note(composantsEtat),
                 Ui.Note(L("Le launcher recherche le jeu et la base HNH sur ton PC et crée les profils manquants. Les anciennes sauvegardes sont conservées.","The launcher finds the game and HNH on your PC and creates missing profiles. Existing saves are kept."))),
                 Ui.Carte(Ui.Section("HNH FG ×3 et ×4   /   RTX 40"),
@@ -171,9 +195,9 @@ namespace Hnh {
                 Ui.Carte(Ui.Section("Retour à la version précédente"),
                 Ui.Note("Le retour restaure la version précédente et son moteur associé. Tes parties et réglages restent en place."),
                 Ui.Rangee(Ui.Bouton("Restaurer la version précédente",()=>{
-                    if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
+                    if(GptUpdate.Rollback(GptUpdate.Repertoire)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
                     else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
-                },null,libre&&!recherche&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
+                },null,libre&&!recherche&&File.Exists(Path.Combine(GptUpdate.Repertoire,".hnh-gpt-update","precedent.txt"))))),
                 Ui.Carte(Ui.Section(L("PC43 R4   /   Solo     ·     R3   /   Solo et Duo","PC43 R4   /   Solo     ·     R3   /   Solo and Duo")),Ui.Note(L("Sur Series X, sélectionne « Préparer PC43 R4 » pour créer ton profil solo en DirectX 12. Pour le Duo, choisis PC43 R3.","On Series X, choose “Set up PC43 R4” to create a DirectX 12 solo profile. For Duo, use PC43 R3.")),Ui.Note(Gpt.EngineStatus),
                 Ui.Champ("Canal",L("Public   /   mises à jour GitHub signées","Public   /   signed GitHub updates")),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
         }
@@ -354,6 +378,7 @@ namespace Hnh {
             bool idle=!E.Occupe&&!LancementVodka.VodkaTourne();
             bool x=Gpt.Exists(Gpt.Root),s=Gpt.Exists(Gpt.ProfileS);
             var p=Ui.Pile(Ui.Titre("Sauvegardes"),
+                Ui.Rangee(BoutonMajDirecte(),Ui.Note("HNH GPT  "+Appli.VersionTexte)),
                 Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
 
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),

@@ -11,14 +11,15 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Hnh {
-    // La colonne de gauche : six pages pour jouer, deux pour le reste, et la langue. Les pages techniques gardent leur numéro ; on y va
-    // par « Paramètres » ou par « Aide », et un bouton ramène d’où l’on vient.
+    // Les six pages de jeu défilent. Les mises à jour, les paramètres, l’aide et la langue restent accessibles en bas.
     sealed partial class VuePrincipale {
         static string L(string fr,string en){return Langue.L(fr,en);}
         internal const int PageCommandesNo=12, PageParametresNo=13, PageAideNo=14;
-        static readonly int[] Haut={0,5,PageCommandesNo,11,2,8}, Bas={PageParametresNo,PageAideNo};
+        // Haut fixe aussi les raccourcis Alt+1 à Alt+7 dans Keys43.
+        const int PageMisesAJourNo=1;
+        static readonly int[] Haut={0,5,PageCommandesNo,11,2,8,PageMisesAJourNo}, Bas={PageParametresNo,PageAideNo};
         static readonly Dictionary<int,int> Parents=new Dictionary<int,int>{
-            {4,PageParametresNo},{1,PageParametresNo},{9,PageParametresNo},{10,PageParametresNo},
+            {4,PageParametresNo},{9,PageParametresNo},{10,PageParametresNo},
             {3,PageAideNo},{6,PageAideNo},{7,PageAideNo}};
         static int EntreeDe(int page){int p;return Parents.TryGetValue(page,out p)?p:page;}
         // Le nom de la version choisie, celui de ses boutons.
@@ -88,6 +89,7 @@ namespace Hnh {
             var bas=new StackPanel{Margin=new Thickness(0,4,0,12)};
             DockPanel.SetDock(bas,Dock.Bottom);nav.Children.Add(bas);
             bas.Children.Add(LineGpt(.12).Marge(22,0,22,6));
+            bas.Children.Add(Entree(PageMisesAJourNo));
             foreach(int i in Bas)bas.Children.Add(Entree(i));
             bas.Children.Add(ChoixLangue(false).Marge(22,12,12,2));
             var ancien=piedNav.Parent as Panel;
@@ -95,7 +97,7 @@ namespace Hnh {
             piedNav.FontSize=12.5;
             piedNav.Margin=new Thickness(24,6,12,0);bas.Children.Add(piedNav);
             var liste=new StackPanel();
-            foreach(int i in Haut)liste.Children.Add(Entree(i));
+            foreach(int i in Haut)if(i!=PageMisesAJourNo)liste.Children.Add(Entree(i));
             nav.Children.Add(new ScrollViewer{Content=liste,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
             // Une page sans entrée à elle partage celle de sa page mère.
             foreach(var kv in Parents)onglets[kv.Key]=onglets[kv.Value];

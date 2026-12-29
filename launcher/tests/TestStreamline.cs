@@ -115,21 +115,27 @@ class TestStreamline {
             Check((long)progress.GetType().GetField("Received",I).GetValue(progress)>=6491583,"Progression");
             string dll=Path.Combine(dir,"sl.common.dll");
             DateTime stamp=File.GetLastWriteTimeUtc(dll);
-            var shader=Environment.GetEnvironmentVariable("HNH_TEST_SHADERS");
-            if(!string.IsNullOrEmpty(shader)){
-                var profile=Path.Combine(root,"outil","hnh-vodka");
-                var bin=Directory.CreateDirectory(Path.Combine(profile,"VODKA","shader-replace")).FullName;
-                foreach(string f in Directory.GetFiles(shader,"*",SearchOption.AllDirectories)){
-                    string dest=Path.Combine(bin,f.Substring(shader.TrimEnd('\\').Length+1));
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest));File.Copy(f,dest);
-                }
-                File.WriteAllText(Path.Combine(profile,"game-dir.txt"),"temoin");
-                File.WriteAllText(Path.Combine(profile,"VODKA","vodka.exe"),"temoin");
-                File.WriteAllBytes(ini,pristine);
-                manual();Console.WriteLine(info());
-                Check(File.Exists(Path.Combine(root,"PC43-R3","Duo-43","Moteur-HNH","vodka.exe")),"Préparation du moteur R3");
-                File.WriteAllText(ini,texte);
+            // Simuler le PC de destination, sans aucune installation préalable de HNH.
+            var local=Directory.CreateDirectory(Path.Combine(root,"XboxGames","Jeu")).FullName;
+            string jeu=Path.Combine(local,"game_scarlett_master.exe");
+            using(var writer=new BinaryWriter(File.Create(jeu))){
+                writer.Write((ushort)0x5A4D);writer.Seek(60,SeekOrigin.Begin);
+                writer.Write(64);writer.Write(0x4550);writer.Write((ushort)0x8664);
+                writer.Write((ushort)0);writer.Write(1794606036U);
             }
+            File.WriteAllBytes(ini,pristine);
+            view.GetMethod("Aller",I).Invoke(grid,new object[]{0});
+            Check(Buttons(grid).Any(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="maj-directe"),"Mise à jour dès l’accueil");
+            manual();Console.WriteLine(info());
+            foreach(string home in new[]{root,Path.Combine(root,"Series-S")}){
+                var profil=Path.Combine(home,"outil","hnh-vodka");
+                Check(File.ReadAllText(Path.Combine(profil,"game-dir.txt")).Trim()==local,"Association automatique après mise à jour");
+                Check(File.Exists(Path.Combine(profil,"VODKA","D3D12","D3D12Core.dll")),"Bibliothèque Direct3D");
+            }
+            Check(File.Exists(Path.Combine(root,"PC43-R3","Duo-43","Moteur-HNH","vodka.exe")),"Préparation du moteur R3");
+            Console.WriteLine("Accueil sans HNH, clic direct, deux profils et moteur Duo prêts.");
+            File.WriteAllText(ini,texte);
+            view.GetMethod("Aller",I).Invoke(grid,new object[]{1});
             File.WriteAllText(trainer,"incomplet");
             File.Delete(mod);
             Set(g,"MaxCard",new Lazy<int>(()=>2));

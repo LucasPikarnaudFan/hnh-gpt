@@ -44,7 +44,7 @@ namespace Hnh {
             using(var mem=new MemoryStream()) { src.CopyTo(mem); return mem.ToArray(); }
         }
         public static bool RedirectInstalled() {
-            string exe = Path.Combine(Root,Appli.NomExe);
+            string exe = Path.Combine(GptUpdate.Repertoire,Appli.NomExe);
             if (!File.Exists(exe) || !File.Exists(exe+".sig")) return false;
             using(var rsa = new RSACryptoServiceProvider()) {
                 rsa.PersistKeyInCsp=false;

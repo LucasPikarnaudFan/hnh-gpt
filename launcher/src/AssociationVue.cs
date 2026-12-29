@@ -29,6 +29,7 @@ namespace Hnh {
                     "Finding the game and linking Series X and S profiles"),false,(suivi,token)=>
                         AssociationLocale.Appliquer(endroits,choixJeuLocal,choixBaseLocale,token));
                 if(r==null||r.Occupe)return;
+                rechercheConsole=false;
                 detection=r;
                 string aChoisir=console??(actif?ancien:AssociationLocale.Pret(Gpt.Root)?Gpt.Root:Gpt.ProfileS);
                 if(AssociationLocale.Pret(aChoisir)&&(!actif||aChoisir!=ancien)){
@@ -46,7 +47,7 @@ namespace Hnh {
                           "Series X and S linked. Each profile keeps its own saves."),"Bon");
                 }else if(manuel)Aller(4);
                 Rafraichir();
-            }finally{rechercheConsole=false;}
+            }finally{if(rechercheConsole){rechercheConsole=false;if(!ProfilsPrets)Rafraichir();}}
         }
 
         void ChoisirFichierLocal(bool jeu){
@@ -63,10 +64,8 @@ namespace Hnh {
                 choixJeuLocal=dossier;
             }else{
                 var parent=Directory.GetParent(dossier);
-                if(parent==null || !Path.GetFileName(dossier).Equals("VODKA",StringComparison.OrdinalIgnoreCase)){
-                    Dire(L("Choisis le fichier VODKA\\vodka.exe de HNH.","Choose the HNH VODKA\\vodka.exe file."),"Alerte");return;
-                }
-                choixBaseLocale=parent.FullName;
+                choixBaseLocale=parent!=null && Path.GetFileName(dossier).Equals("VODKA",StringComparison.OrdinalIgnoreCase)
+                    ?parent.FullName:dossier;
             }
             Agir(()=>AssocierLocalement(null,true));
         }
@@ -87,8 +86,8 @@ namespace Hnh {
                         string chemin=dir;
                         contenu.Children.Add(Ui.Bouton(chemin,()=>{choixJeuLocal=chemin;Agir(()=>AssocierLocalement(null,true));},null,ok));
                     }
-                }else if(r.Jeu==null)contenu.Children.Add(Ui.Note(L("Jeu Xbox Series 1.0.2.1 introuvable. Vérifie que le disque du jeu est branché.",
-                    "Xbox Series 1.0.2.1 game not found. Make sure your game drive is connected.")));
+                }else if(r.Jeu==null)contenu.Children.Add(Ui.Note(L("Jeu local non détecté. Branche son disque et relance la détection. Si nécessaire, sélectionne game_scarlett_master.exe (Xbox Series 1.0.2.1).",
+                    "Game not detected. Connect the drive and scan again, or select game_scarlett_master.exe (Xbox Series 1.0.2.1).")));
                 else contenu.Children.Add(Ui.Champ(L("Jeu détecté","Game found"),r.Jeu));
                 if(r.Base==null && r.Bases.Count>1){
                     contenu.Children.Add(Ui.Note(L("Choisis la base HNH à utiliser pour les nouveaux profils.","Choose the HNH installation to use for new profiles.")));
@@ -96,14 +95,18 @@ namespace Hnh {
                         string chemin=dir;
                         contenu.Children.Add(Ui.Bouton(chemin,()=>{choixBaseLocale=chemin;Agir(()=>AssocierLocalement(null,true));},null,ok));
                     }
-                }else if(r.Base==null && r.Bases.Count==0)
-                    contenu.Children.Add(Ui.Note(L("Base HNH introuvable. Le solo nécessite HNH 0.7.1 lot 2 ou 0.7.6 déjà installé sur ce PC.",
-                        "No HNH installation found. Solo requires HNH 0.7.1 lot 2 or 0.7.6 installed on this PC.")));
+                }else if(r.Base==null && r.Bases.Count==0){
+                    contenu.Children.Add(Ui.Note(CoopGpt.Ready?
+                        L("La base HNH est incluse. Elle sera préparée dès que le jeu sera détecté.",
+                          "HNH is included and will be set up once the game is detected."):
+                        L("Le launcher installe la base HNH avec les composants de la coop. Si le téléchargement s’est arrêté, clique sur « Mettre à jour ».",
+                          "The launcher sets up HNH with the co-op components. If the download stopped, click Update.")));
+                }
             }
             contenu.Children.Add(Ui.Rangee(Ui.Bouton(L("Relancer la détection","Scan again"),()=>{
                 choixJeuLocal=choixBaseLocale=null;Agir(()=>AssocierLocalement(null,true));},"Principal",ok),
                 Ui.Bouton(L("Choisir le jeu…","Choose game…"),()=>ChoisirFichierLocal(true),null,ok),
-                Ui.Bouton(L("Choisir HNH…","Choose HNH…"),()=>ChoisirFichierLocal(false),null,ok)));
+                Ui.Bouton(L("Base HNH existante…","Existing HNH folder…"),()=>ChoisirFichierLocal(false),null,ok)));
             return Ui.Carte(contenu);
         }
     }

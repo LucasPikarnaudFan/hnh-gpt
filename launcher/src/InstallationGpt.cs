@@ -52,7 +52,7 @@ namespace Hnh {
         }
         static void Shortcut() {
             try {
-                string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"HNH GPT Launcher.lnk");
+                string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Same(Root,Gpt.Root)?"HNH GPT Launcher.lnk":"HNH GPT Launcher (GitHub).lnk");
                 if(File.Exists(link))return;
                 object shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                 object shortcut=shell.GetType().InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{link});

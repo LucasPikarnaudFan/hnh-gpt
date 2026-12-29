@@ -14,7 +14,7 @@ namespace Hnh {
         internal static string CoreFile {get{return Path.Combine(EngineDir,"D3D12","D3D12Core.dll");}}
         internal static string EngineStatus = "";
         internal static bool BaseKnown(string sha) {
-            return String.Equals(sha,Hash,StringComparison.OrdinalIgnoreCase) || String.Equals(sha,Base076,StringComparison.OrdinalIgnoreCase);
+            return String.Equals(sha,PaquetPublic.Sha,StringComparison.OrdinalIgnoreCase) || String.Equals(sha,Hash,StringComparison.OrdinalIgnoreCase) || String.Equals(sha,Base076,StringComparison.OrdinalIgnoreCase);
         }
         internal static void Plain(string file) {
             if ((File.GetAttributes(file) & FileAttributes.ReparsePoint)!=0) throw new IOException("Lien refusé dans le dossier du moteur.");
@@ -28,6 +28,7 @@ namespace Hnh {
         internal static void CheckEmbedded() {
             CheckR2();
             KitMods.Verifier();
+            AssociationLocale.Rendu(null,CancellationToken.None);
             var app=Assembly.GetExecutingAssembly();
             using(var src=app.GetManifestResourceStream("solo-r4.gz"))
             using(var gz=new GZipStream(src,CompressionMode.Decompress))
@@ -46,6 +47,10 @@ namespace Hnh {
             using(var h=SHA256.Create()){
                 if(BitConverter.ToString(h.ComputeHash(gz)).Replace("-","")!=LabHash)throw new InvalidDataException("Moteur intégré non conforme.");
             }
+        }
+        internal static void MoteurIntegre(string bin){
+            InstallVerified(Path.Combine(bin,"vodka.exe"),PaquetPublic.Sha,()=>new GZipStream(
+                Assembly.GetExecutingAssembly().GetManifestResourceStream("moteur.gz"),CompressionMode.Decompress));
         }
         static void InstallVerified(string file, string sha, Func<Stream> source) {
             MakeFolder(Path.GetDirectoryName(file));

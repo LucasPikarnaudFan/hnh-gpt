@@ -146,6 +146,25 @@ $opts+=$resourcesMods
 $opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
+# Base autonome sur un PC sans installation HNH. Les six bibliothèques
+# graphiques proviennent du paquet de coop vérifié lors de l'installation.
+$variantes=@{}
+foreach($ligne in Get-Content -LiteralPath "$r\duo-rc3-hnh.sha256"){$variantes[$ligne.Substring(66)]=$ligne.Substring(0,64)}
+$rendu=@()
+foreach($ligne in Get-Content -LiteralPath "$r\duo-rc3.sha256"){
+    $nom=$ligne.Substring(66)
+    if(!$nom.StartsWith('shader-replace/')){continue}
+    if($nom -cnotmatch '^shader-replace/(nvidia-od/)?[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface)$'){throw "Fichier de rendu inattendu $nom"}
+    $fichier=Join-Path "$PSScriptRoot\..\rendu\sortie" $nom
+    $somme=(Get-FileHash -LiteralPath $fichier).Hash.ToLowerInvariant()
+    if($somme -cne $ligne.Substring(0,64) -and $somme -cne $variantes[$nom]){throw "Programme graphique incorrect $nom"}
+    $rendu+=($somme+'  '+$nom)
+    $opts+="/resource:$fichier,rendu.$($nom.Replace('/','.'))"
+}
+if($rendu.Count -ne 166){throw 'Rendu incomplet'}
+$listeRendu=Join-Path $Sortie 'rendu.sha256'
+[IO.File]::WriteAllLines($listeRendu,[string[]]$rendu,[Text.Encoding]::ASCII)
+$opts+="/resource:$listeRendu,rendu.sha256"
 $opts+="/resource:$r\duo-rc3-hnh.sha256,duo-rc3-hnh.sha256"
 if(($manifest.duos.revision -join ',') -ne '42,07,06,43r3,43'){throw 'Révisions Duo manquantes'}
 foreach($edition in $manifest.duos){

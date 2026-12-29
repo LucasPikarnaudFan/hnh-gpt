@@ -45,7 +45,7 @@ namespace Hnh {
             bool restore=File.Exists(Path.Combine(baseDir,"lot2-original"));
             string wanted=restore?Hash:sha;
             string current=Digest(bin);
-            if(current==wanted || current==Base076) return;
+            if(current==wanted || current==Base076 || current==PaquetPublic.Sha) return;
             string receipt=Path.Combine(baseDir,"gpt-moteur.txt");
             string oldSha=File.Exists(receipt)?File.ReadAllText(receipt).Trim():"";
             if(current!=Hash && current!=sha && current!=oldSha) throw new IOException("Base différente du lot 2. Bascule du moteur annulée.");

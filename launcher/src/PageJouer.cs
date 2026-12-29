@@ -61,7 +61,15 @@ namespace Hnh {
             string mot=joue?L("PARTIE EN COURS","GAME RUNNING"):mods?L("JOUER AVEC LES MODS","PLAY WITH MODS"):neuve?L("COMMENCER","START"):
                 !EnEssai&&Gpt.Trial!="off"?L("LANCER L’ESSAI","START THE TRIAL"):L("CONTINUER","CONTINUE");
             var jouer=Ui.BoutonJouer(mot,()=>Agir(()=>ContinuerPartie()),pret&&!E.JeuLance,haloJouer);
-            SurvolGpt(jouer,-2,true);devant.Children.Add(jouer);
+            SurvolGpt(jouer,-2,true);
+            var maj=BoutonMajDirecte();
+            maj.Margin=new Thickness(0,0,0,10);
+            maj.MinHeight=Math.Max(42,maj.MinHeight);
+            maj.Focusable=true;
+            maj.IsTabStop=true;
+            if(String.IsNullOrEmpty(AutomationProperties.GetAutomationId(maj)))
+                AutomationProperties.SetAutomationId(maj,"maj-directe");
+            devant.Children.Add(Ui.RangeeCentree(jouer,maj));
             haut.Children.Add(devant);
             if(apparition){
                 Ambiance.Entree(ligne1,-12,0,180);
