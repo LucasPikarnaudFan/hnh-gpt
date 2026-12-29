@@ -405,7 +405,7 @@ namespace Hnh
             if (pre.Count > 0) t += " ; préréglages passés au jeu : " + string.Join(" et ", cfg.NomsPrereglages());
             else if (!E.Reglages.ConfigAuto) t += " ; réglages d'origine, sans préréglage";
             else if (Vodka.BuildDe(p) == Builds.Vodka && cfg.Variables.Count > 0) t += " ; « VODKA » se lance sans préréglage, tel que son auteur le publie";
-            return Ui.Puce("Doux", t + ". Le détail est dans « Réglages du jeu ».");
+            return Ui.Puce("Doux", t + ". Le détail est dans « Image ».");
         }
 
         string LigneTechniqueConfig()
@@ -497,7 +497,7 @@ namespace Hnh
                 string valeur = ini.Valeur(r.Cle);
                 string conseil = r.Conseil(E.Diag);
                 var choix = r.Choix.Select(x => new[] { x[0], x[1], x[0] == conseil ? "conseillé ici" : r.Baisses.Contains(x[0]) ? "baisse la qualité" : "" }).ToArray();
-                c.Children.Add(Choix(r.Nom + " (en service : " + r.NomDe(valeur) + ")", "rv-" + r.Cle, valeur ?? "", Math.Min(4, r.Choix.Length), actif, v => ChangerReglageVodka(ici, v), choix));
+                c.Children.Add(Choix(r.Nom + " (en ce moment : " + r.NomDe(valeur) + ")", "rv-" + r.Cle, valeur ?? "", Math.Min(4, r.Choix.Length), actif, v => ChangerReglageVodka(ici, v), choix));
                 c.Children.Add(Ui.Note(r.Phrase + " Conseillé sur ce PC : " + r.NomDe(conseil) + " (" + r.Pourquoi(E.Diag) + ")."));
                 if (valeur != null && r.Baisses.Contains(valeur)) c.Children.Add(Ui.Puce("Alerte", r.Nom + " : la valeur en service baisse la qualité de l'image."));
             }
@@ -548,25 +548,25 @@ namespace Hnh
             var valeurs = new[] { "0.0005", "0.0008", "0.0011", "0.0015", "0.002", "0.0027", "0.0036", "0.005" };
             bool autre = !valeurs.Contains(sens);
             var choix = valeurs.Select(v => new[] { v, Multiple(v), v == "0.0015" ? "normale" : "" }).ToArray();
-            c.Children.Add(Choix("Sensibilité de la visée" + (autre ? " (en service : " + (sens.Length > 0 ? Multiple(sens) : "normale") + ")" : ""), "sensvodka", sens, 4, !E.Occupe, v => ChangerSourisVodka("AimSensitivity", new[] { "MouseSensitivity" }, v), choix));
+            c.Children.Add(Choix("Sensibilité de la visée" + (autre ? " (en ce moment : " + (sens.Length > 0 ? Multiple(sens) : "normale") + ")" : ""), "sensvodka", sens, 4, !E.Occupe, v => ChangerSourisVodka("AimSensitivity", new[] { "MouseSensitivity" }, v), choix));
             string inv = TouchesVodka.Flag(t.Reglage("InvertY")) == true ? "1" : "0";
             c.Children.Add(Choix("Axe vertical", "invvodka", inv, 2, !E.Occupe, v => ChangerSourisVodka("InvertY", new string[0], v), new[] { "0", "Normal", "" }, new[] { "1", "Inversé", "la souris vers le haut fait baisser la vue" }));
             // (1.7.0) VODKA 0.7.1 : AutoPadLayout (1 d'origine ; mnk.rs, set_auto_pad_layout).
-            if (TouchesVodka.Version07(t.VersionVodka))
+            if (Page != PageCommandesNo && TouchesVodka.Version07(t.VersionVodka))
             {
                 string pad = TouchesVodka.Flag(t.Reglage("AutoPadLayout", "auto_pad_layout")) == false ? "0" : "1";
                 c.Children.Add(Choix("Touches à pied et disposition de la manette du jeu", "padvodka", pad, 2, !E.Occupe, v => ChangerSourisVodka("AutoPadLayout", new[] { "auto_pad_layout" }, v),
-                    new[] { "1", "Adaptées par VODKA", "d'origine" }, new[] { "0", "Telles quelles", "si tes touches suivent déjà la disposition de la manette du jeu" }));
+                    new[] { "1", "Adaptées", "d'origine" }, new[] { "0", "Telles quelles", "si tes touches suivent déjà la disposition de la manette du jeu" }));
             }
             ClavierWindows.Disposition active = ClavierWindows.Active();
             List<ClavierWindows.Disposition> installees = ClavierWindows.Installees();
-            c.Children.Add(Ui.Note("Compte tout de suite, même en pleine partie (VODKA relit le fichier). En jeu, les touches « " + ClavierWindows.Nom("LBracket", active, installees) + " » et « " + ClavierWindows.Nom("RBracket", active, installees) + " » baissent et montent la sensibilité."));
+            c.Children.Add(Ui.Note("Compte tout de suite, même en pleine partie. En jeu, les touches « " + ClavierWindows.Nom("LBracket", active, installees) + " » et « " + ClavierWindows.Nom("RBracket", active, installees) + " » baissent et montent la sensibilité."));
             return carte;
         }
 
         Task ChangerSourisVodka(string cle, string[] alias, string valeur)
         {
-            PaquetVodka p = PaquetCommun;
+            PaquetVodka p = PaquetTouches;
             if (p == null) return Task.FromResult(0);
             try
             {
@@ -576,7 +576,7 @@ namespace Hnh
                 t.Ecrire();
                 Journal.Info("Souris VODKA : " + cle + " = " + valeur + " dans " + t.Chemin);
                 Dire(cle == "InvertY" ? (valeur == "1" ? "Axe vertical inversé." : "Axe vertical normal.")
-                    : cle == "AutoPadLayout" ? (valeur == "1" ? "Touches à pied : adaptées par VODKA." : "Touches à pied : telles quelles.")
+                    : cle == "AutoPadLayout" ? (valeur == "1" ? "Touches à pied : adaptées." : "Touches à pied : telles quelles.")
                     : "Sensibilité de la visée : " + Multiple(valeur) + ".", "Bon");
             }
             catch (Exception e) { Journal.Erreur("Souris VODKA non écrite", e); Dire("Le réglage n'a pas pu être écrit : " + e.Message, "Mauvais"); }
@@ -595,11 +595,11 @@ namespace Hnh
             ClavierWindows.Disposition active = ClavierWindows.Active();
             List<ClavierWindows.Disposition> installees = ClavierWindows.Installees();
             var autres = installees.Where(d => d.Genre != active.Genre).ToList();
-            c.Children.Add(Ui.Puce("Doux", "Disposition du clavier active dans Windows : " + active.Nom + (autres.Count > 0 ? " ; aussi installée : " + string.Join(", ", autres.Select(d => d.Nom)) : "") + ". VODKA lit chaque touche par le caractère qu'elle écrit dans la disposition active : les noms ci-dessous sont ceux de cette disposition, et, entre parenthèses, la lettre à la même place dans l'autre."));
+            c.Children.Add(Ui.Puce("Doux", "Clavier choisi dans Windows : " + (active.Genre == "autre" ? active.Nom : active.Genre) + ". Le jeu suit les lettres de ce clavier" + (autres.Count > 0 ? " ; entre parenthèses, la touche au même endroit sur ton autre clavier (" + string.Join(", ", autres.Select(d => d.Genre == "autre" ? d.Nom : d.Genre).Distinct()) + ")." : ".")));
             if (active.Genre == "AZERTY" && t.De("MoveUp").Jetons.Contains("W") && t.De("MoveLeft").Jetons.Contains("A"))
                 c.Children.Add(Ui.Puce("Alerte", "Avec la disposition AZERTY active, les touches W A S D sont éparpillées (W en bas à gauche, A en haut à gauche). Avec la disposition QWERTY (Windows + Espace pour changer), ce sont les touches gravées Z Q S D d'un clavier AZERTY. Ou change les touches ici."));
             if (!t.Existe) c.Children.Add(Ui.Puce("Doux", "Pas encore de fichier de touches sur ce PC : le jeu le fera au premier lancement, avec ses touches d'origine (celles-ci). Tu peux déjà les changer ici."));
-            c.Children.Add(Ui.Note("Clique « Changer », puis appuie sur la touche voulue (ou un bouton de côté de la souris). Échap annule. Les clics gauche, droit et molette restent sur leurs actions. Une touche peut servir à plusieurs actions (VODKA le fait d'origine : Espace saute à pied et freine en voiture)."));
+            c.Children.Add(Ui.Note("Clique « Changer », puis appuie sur la touche voulue (ou un bouton de côté de la souris). Échap annule. Les clics gauche, droit et molette restent sur leurs actions. Une touche peut servir à plusieurs actions (Espace saute à pied et freine en voiture)."));
             if (messageTouches.Length > 0) c.Children.Add(Ui.Puce(couleurTouches, messageTouches));
             foreach (string g in TouchesVodka.Groupes)
             {
@@ -609,8 +609,8 @@ namespace Hnh
                     TouchesVodka.Action ici = a;
                     bool attend = captureCommande == a.Cle;
                     var ligne = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-                    ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
-                    ligne.ColumnDefinitions.Add(new ColumnDefinition());
+                    ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5, GridUnitType.Star) });
+                    ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
                     ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     var nom = Ui.Pile(Ui.Txt(a.Libelle, 14.5, "Texte", true), Ui.Txt(a.Role, 12.5, "Doux"));
                     nom.Margin = new Thickness(0, 0, 12, 0);
@@ -624,8 +624,10 @@ namespace Hnh
                     ligne.Children.Add(tt);
                     var boutons = attend
                         ? Ui.Rangee(Ui.Bouton("Annuler", () => { captureCommande = null; Rafraichir(); }))
-                        : Ui.Rangee(Ui.Bouton("Changer", () => { captureCommande = ici.Cle; captureEnPlus = false; messageTouches = ""; Rafraichir(); }, null, !E.Occupe),
-                                    ici.Unique ? null : Ui.Bouton("+ Ajouter", () => { captureCommande = ici.Cle; captureEnPlus = true; messageTouches = ""; Rafraichir(); }, null, !E.Occupe && ici.Jetons.Count < 4).Marge(8, 0, 0, 0));
+                        : Ui.Rangee(Ui.Bouton("Changer", () => { captureCommande = ici.Cle; captureEnPlus = false; messageTouches = ""; Rafraichir(); }, null, !E.Occupe).Marge(0, 0, 8, 2),
+                                    Ui.Bouton("+ Ajouter", () => { captureCommande = ici.Cle; captureEnPlus = true; messageTouches = ""; Rafraichir(); }, null, !E.Occupe && !ici.Unique && ici.Jetons.Count < 4).Marge(0, 0, 0, 2));
+                    // (Une seule touche possible : la place du second bouton reste vide, les « Changer » sont alignes.)
+                    if (!attend && ici.Unique) boutons.Children[1].Visibility = Visibility.Hidden;
                     boutons.VerticalAlignment = VerticalAlignment.Center;
                     Grid.SetColumn(boutons, 2);
                     ligne.Children.Add(boutons);
@@ -633,13 +635,13 @@ namespace Hnh
                 }
             }
             c.Children.Add(Ui.Rangee(Ui.Bouton("Touches d'origine…", () => Agir(() => TouchesOrigineVodka()), null, !E.Occupe)).Marge(0, 8, 0, 4));
-            c.Children.Add(Ui.Note("Gardées par VODKA : F5 (clavier « à pied » au volant), F6 (souris libre), F7 (première personne), F8 (caméra en voiture), F9 (compteur), F10 (menu), « " + ClavierWindows.Nom("LBracket", active, installees) + " » et « " + ClavierWindows.Nom("RBracket", active, installees) + " » (sensibilité), Alt + Entrée (fenêtre). Dans les réglages de la manette du jeu, le schéma doit être « Classique ». Un changement compte tout de suite, même en pleine partie."));
+            c.Children.Add(Ui.Note("Déjà prises : F5 (clavier « à pied » au volant), F6 (souris libre), F7 (première personne), F8 (caméra en voiture), F9 (compteur), F10 (menu), « " + ClavierWindows.Nom("LBracket", active, installees) + " » et « " + ClavierWindows.Nom("RBracket", active, installees) + " » (sensibilité), Alt + Entrée (fenêtre). Dans les réglages de la manette du jeu, le schéma doit être « Classique ». Un changement compte tout de suite, même en pleine partie."));
             return carte;
         }
 
         async Task TouchesOrigineVodka()
         {
-            PaquetVodka p = PaquetCommun;
+            PaquetVodka p = PaquetTouches;
             if (p == null) return;
             if (!await QuestionTouchesOrigine()) return;
             try
@@ -648,8 +650,8 @@ namespace Hnh
                 if (t.Erreur.Length > 0) throw new IOException(t.Erreur);
                 t.RemettreOrigine();
                 t.Ecrire();
-                Journal.Info("Touches d'origine de VODKA remises dans " + t.Chemin);
-                messageTouches = "Touches d'origine de VODKA remises."; couleurTouches = "Bon";
+                Journal.Info("Touches d'origine remises dans " + t.Chemin);
+                messageTouches = "Touches d'origine remises."; couleurTouches = "Bon";
             }
             catch (Exception e) { Journal.Erreur("Touches d'origine (VODKA)", e); messageTouches = "Les touches n'ont pas pu être écrites : " + e.Message; couleurTouches = "Mauvais"; }
             Rafraichir();
@@ -660,7 +662,7 @@ namespace Hnh
         {
             string cle = captureCommande;
             bool enPlus = captureEnPlus;
-            PaquetVodka p = PaquetCommun;
+            PaquetVodka p = PaquetTouches;
             try
             {
                 var t = new TouchesVodka(p.Touches, VersionTouchesVodka);
@@ -684,8 +686,8 @@ namespace Hnh
                 t.PoserAction(a);
                 t.Ecrire();
                 captureCommande = null;
-                var aussi = t.Actions.Where(x => x != a && x.Jetons.Any(j => TouchesVodka.Code(j) == TouchesVodka.Code(jeton))).Select(x => x.Libelle).ToList();
-                messageTouches = "« " + a.Libelle + " » : " + string.Join("  ·  ", a.Jetons.Select(j => ClavierWindows.Nom(j, active, installees))) + "."
+                var aussi = t.Actions.Where(x => x != a && x.Jetons.Any(j => TouchesVodka.Code(j) == TouchesVodka.Code(jeton))).Select(x => Langue.F(x.Libelle)).ToList();
+                messageTouches = "« " + Langue.F(a.Libelle) + " » : " + string.Join("  ·  ", a.Jetons.Select(j => ClavierWindows.Nom(j, active, installees))) + "."
                     + (aussi.Count > 0 ? " Cette touche sert aussi à : " + string.Join(", ", aussi) + " (à vérifier si c'est dans la même situation)." : "")
                     + (LancementVodka.VodkaTourne() ? " Compte tout de suite dans la partie en cours." : "");
                 couleurTouches = aussi.Count > 0 ? "Alerte" : "Bon";
@@ -707,7 +709,7 @@ namespace Hnh
         {
             return Ui.Carte(
                 Ui.Section("Menu en jeu"),
-                Ui.Puce("Bon", "F10 ouvre le menu de VODKA par-dessus le jeu : image, réglages et touches (« Commandes »), changés sans quitter la partie. Il lit et écrit les mêmes fichiers que cette page."),
+                Ui.Puce("Bon", "F10 ouvre le menu par-dessus le jeu : image, réglages et touches (« Commandes »), changés sans quitter la partie. Il lit et écrit les mêmes fichiers que cette page."),
                 Ui.Puce("Doux", "En coop locale, F8 ou les deux sticks ouvrent le menu des joueurs. Une seule caméra pour deux à quatre personnes."),
                 Ui.Rangee(Ui.Bouton("Coop locale",()=>{coopDetails=true;Aller(0);})));
         }
@@ -727,6 +729,7 @@ namespace Hnh
         // (LancementVodka.Partie). La partie, l'image et les touches sont celles du paquet commun (D1).
         async Task ContinuerPartie()
         {
+            if(versionAttendue){AuRetour();return;}
             if(EnEssai){await Jouer191();return;}
             PaquetVodka p = PaquetActif, c = PaquetCommun;
             if (p == null || c == null) return;
@@ -839,7 +842,7 @@ namespace Hnh
 
         internal Task<bool> QuestionTouchesOrigine()
         {
-            return Demander("Remettre les touches d'origine ?", "Toutes les touches reprennent celles d'origine de VODKA (W A S D pour se déplacer, F pour les véhicules, Espace pour sauter...), et la sensibilité de la souris redevient normale. Une copie de tes touches actuelles est gardée à côté du fichier.", "Remettre les touches d'origine");
+            return Demander("Remettre les touches d'origine ?", "Toutes les touches reprennent celles d'origine (W A S D pour se déplacer, F pour les véhicules, Espace pour sauter...), et la sensibilité de la souris redevient normale. Une copie de tes touches actuelles est gardée à côté du fichier.", "Remettre les touches d'origine");
         }
 
         // Lance, laisse le clavier au jeu quand sa fenêtre est là, revient à la fin.

@@ -69,7 +69,7 @@ namespace Hnh
             ((StackPanel)jeu.Child).Children.Add(boutons.Marge(0, 14, 0, 4));
             // (Le secours choisi alors que notre build VODKA est là : le dire, et où revenir.)
             if (E.Vodka.Paquets.Count > 0)
-                ((StackPanel)jeu.Child).Children.Add(Ui.Puce("Alerte", E.Vodka.Repli.Length > 0 ? E.Vodka.Repli : "Le jeu se lance avec le secours, l'ancienne base. Notre build sur VODKA se choisit dans « Lancement », carte « Version du jeu »."));
+                ((StackPanel)jeu.Child).Children.Add(Ui.Puce("Alerte", E.Vodka.Repli.Length > 0 ? E.Vodka.Repli : "Le jeu se lance avec le secours, l'ancienne base. Notre build sur VODKA se choisit dans « Version du jeu »."));
             if (E.Pont != null && E.Pont.Valide)
                 ((StackPanel)jeu.Child).Children.Add(Ui.Note("Préréglage : " + Diagnostic.NomPrereglage(E.Prereglage) + ". " + E.Pont.TexteReglages));
             p.Children.Add(jeu);
@@ -406,8 +406,10 @@ namespace Hnh
             var p = Ui.Pile(Ui.Titre("Diagnostic", Ui.Rangee(
                 Ui.Bouton("Refaire le diagnostic", () => Agir(() => RefaireDiagnostic()), null, !E.Occupe),
                 Ui.Bouton("Créer un rapport…", () => Aller(6))).Marge(0, 12, 0, 0)));
+            if (EnEssai) MontrerFin(p);
             // Chaque groupe a son dessin (croix, triangle, coche, anneau), ses mots et sa couleur.
             var lignes = new List<FrameworkElement>();
+            var fin = Ui.Pile();
             Action<string, Gravite, string, string> groupe = (titre, g, couleur, siVide) =>
             {
                 List<Constat> constats = d.De(g).ToList();
@@ -421,7 +423,7 @@ namespace Hnh
                 lignes.Add(tete);
                 foreach (Constat k in constats) { FrameworkElement l = Ui.Puce(couleur, k.Texte); pc.Children.Add(l); lignes.Add(l); }
                 if (constats.Count == 0) pc.Children.Add(Ui.Note(siVide));
-                p.Children.Add(Ui.AvecBarre(c, teinte));
+                (g == Gravite.NonVerifie ? fin : p).Children.Add(Ui.AvecBarre(c, teinte));
                 // (La coche d'un groupe vert se trace quand on arrive sur la page.)
                 if (apparition && teinte == "Bon") Ambiance.Tracer(((FrameworkElement)tete.Tag).Tag as System.Windows.Shapes.Shape, Ui.LongueurCoche, 420, 260);
             };
@@ -431,11 +433,17 @@ namespace Hnh
             groupe("Ce qui n'a pas pu être vérifié", Gravite.NonVerifie, "Doux", null);
             // (En arrivant sur la page, ces lignes apparaissent l'une après l'autre.)
             if (apparition) Ambiance.Cascade(lignes);
-            p.Children.Add(Ui.Carte(
+            fin.Children.Add(Ui.Carte(
                 Ui.Section("Préréglage conseillé"),
                 Ui.Txt(Diagnostic.NomPrereglage(d.Prereglage) + " : " + d.PrereglagePourquoi),
                 Ui.Note("Seuils utilisés : " + d.OrigineSeuils + ". Ceux marqués « provisoire » n'ont pas encore été confirmés par une mesure.").Marge(0, 8, 0, 8)));
+            var releve = Ui.Carte(Ui.Section("Dernière partie, en détail"));
+            var pf = (StackPanel)releve.Child;
 
+            // (Les remèdes et les journaux de l'ancien jeu ne disent rien de la version choisie : elle a les siens.)
+            if (EnEssai) ProblemesPartie(p, fin, d);
+            else
+            {
             // Problèmes connus.
             var pb = Ui.Carte(Ui.Section("Problèmes connus et corrections"));
             var pp = (StackPanel)pb.Child;
@@ -459,7 +467,7 @@ namespace Hnh
             DernierPlantage x = E.Plantage;
             var pl = Ui.Carte(Ui.Section("Dernière partie et dernier plantage"));
             var px = (StackPanel)pl.Child;
-            if (x == null || x.Rien) px.Children.Add(Ui.Note("Aucun journal de jeu ni fichier de vidage : rien à signaler."));
+            if (x == null || x.Rien) px.Children.Add(Ui.Note("Aucun plantage à signaler."));
             else
             {
                 if (x.Explications.Count == 0) px.Children.Add(Ui.Puce("Bon", DernierPlantage.SansPlantage));
@@ -468,23 +476,26 @@ namespace Hnh
                 {
                     px.Children.Add(Ui.Puce("Alerte", e.TitreDate, 15.5));
                     px.Children.Add(Ui.Txt(e.Texte).Marge(Ui.Retrait, 0, 0, 4));
-                    px.Children.Add(Ui.Note("Reconnu à : " + e.Indice + ".").Marge(Ui.Retrait, 0, 0, 8));
+                    pf.Children.Add(Ui.Note(e.TitreDate + " Reconnu à : " + e.Indice + "."));
                 }
-                if (x.JournalJeu.Length > 0) px.Children.Add(Ui.Note("Journal lu : " + Path.GetFileName(x.JournalJeu) + " (" + Texte.Taille(x.JournalTaille) + ", " + x.JournalDate.ToString("dd/MM/yyyy HH:mm", Texte.Fr) + "), " + x.NombreErreurs + " ligne(s) d'erreur."));
-                foreach (string l in x.CartePerdue.Take(3)) px.Children.Add(MonoLigne(l));
-                foreach (string l in x.Paniques.Take(3)) px.Children.Add(MonoLigne(l));
-                if (x.Vidage != null) px.Children.Add(Ui.Note("Fichier de vidage : " + Path.GetFileName(x.Vidage.Fichier) + ". " + x.Vidage.Resume()));
-                if (x.Plantages.Count > 0) px.Children.Add(Ui.Note("crashes.log, dernier enregistrement : " + x.Plantages[x.Plantages.Count - 1]));
+                if (x.JournalJeu.Length > 0) pf.Children.Add(Ui.Note("Journal lu : " + Path.GetFileName(x.JournalJeu) + " (" + Texte.Taille(x.JournalTaille) + ", " + x.JournalDate.ToString("dd/MM/yyyy HH:mm", Texte.Fr) + "), " + x.NombreErreurs + " ligne(s) d'erreur."));
+                foreach (string l in x.CartePerdue.Take(3)) pf.Children.Add(MonoLigne(l));
+                foreach (string l in x.Paniques.Take(3)) pf.Children.Add(MonoLigne(l));
+                if (x.Vidage != null) pf.Children.Add(Ui.Note("Fichier de vidage : " + Path.GetFileName(x.Vidage.Fichier) + ". " + x.Vidage.Resume()));
+                if (x.Plantages.Count > 0) pf.Children.Add(Ui.Note("crashes.log, dernier enregistrement : " + x.Plantages[x.Plantages.Count - 1]));
                 if (x.TexteLanceur.Count > 0)
                 {
-                    px.Children.Add(Ui.Txt("Résumé de la dernière partie (le même que celui du lanceur)", 14.5, "Texte", true).Marge(0, 8, 0, 6));
-                    px.Children.Add(MonoLigne(string.Join("\n", x.TexteLanceur)));
+                    pf.Children.Add(Ui.Txt("Résumé de la dernière partie (le même que celui du lanceur)", 14.5, "Texte", true).Marge(0, 8, 0, 6));
+                    pf.Children.Add(MonoLigne(string.Join("\n", x.TexteLanceur)));
                 }
             }
             p.Children.Add(pl);
+            }
 
             // Détail.
-            p.Children.Add(Ui.Carte(Ui.Section("Détail du matériel"), MonoLigne(d.VersTexte().Substring(Math.Max(0, d.VersTexte().IndexOf("DÉTAIL", StringComparison.Ordinal))))));
+            if (pf.Children.Count > 1) fin.Children.Add(releve);
+            fin.Children.Add(Ui.Carte(Ui.Section("Détail du matériel"), MonoLigne(d.VersTexte().Substring(Math.Max(0, d.VersTexte().IndexOf("DÉTAIL", StringComparison.Ordinal))))));
+            p.Children.Add(Repli("details-diagnostic", L("Détails techniques", "Technical details"), L("Préréglage conseillé, dernière partie, matériel de ce PC.", "Recommended preset, last session, this PC’s hardware."), () => fin));
             return p;
         }
 
@@ -588,8 +599,8 @@ namespace Hnh
             champRapport = new TextBox { Text = E.DossierRapport };
             champRapport.TextChanged += (s, e) => E.DossierRapport = champRapport.Text;
             p.Children.Add(Ui.Carte(
-                Ui.Txt("Un rapport est un fichier zip à donner à la personne qui t'aide : diagnostic du PC, journal du launcher, trois derniers journaux du jeu, dernier fichier de vidage, réglages, résultat de la dernière vérification."),
-                Ui.Puce("Alerte", Rapport.Avertissement).Marge(0, 12, 0, 10),
+                Ui.Txt(EnEssai ? RapportPartie.Contenu : "Un rapport est un fichier zip à donner à la personne qui t'aide : diagnostic du PC, journal du launcher, trois derniers journaux du jeu, dernier relevé de plantage, réglages, résultat de la dernière vérification."),
+                Ui.Puce(EnEssai ? "Accent" : "Alerte", EnEssai ? RapportPartie.Avertissement : Rapport.Avertissement).Marge(0, 12, 0, 10),
                 Ui.Champ("Dossier du rapport", ""),
                 Ui.Saisie(champRapport, Ui.Bouton("Parcourir…", () => { string d = ChoixDossier.Demander(Fenetre, "Choisir le dossier où ranger le rapport", champRapport.Text); if (d != null) champRapport.Text = d; }, null, !E.Occupe)),
                 Ui.Bouton("Créer un rapport", () => Agir(() => CreerRapport()), "Principal", !E.Occupe)));
@@ -713,11 +724,11 @@ namespace Hnh
                     corps.Children.Add(Ui.Rangee(
                         Ui.Bouton("Préparer les shaders maintenant", () => Agir(() => PreparerShaders(true)), "Principal", !E.Occupe),
                         Ui.Bouton("Plus tard", () => AllerEtape(7), null, !E.Occupe)));
-                    corps.Children.Add(Ui.Note("« Plus tard » : la préparation se fera depuis la page « Lancement »."));
+                    corps.Children.Add(Ui.Note("« Plus tard » : la préparation se fera depuis la page « Version du jeu »."));
                     break;
                 default:
                     corps.Children.Add(Ui.Puce("Bon", "HNH build est installé dans " + E.Racine + "."));
-                    corps.Children.Add(Ui.Note("Préréglage retenu d'après le matériel : " + Diagnostic.NomPrereglage(E.Prereglage) + " (il se change dans « Lancement »). La prochaine fois, lance « " + Appli.NomExe + " » depuis ce dossier."));
+                    corps.Children.Add(Ui.Note("Préréglage retenu d'après le matériel : " + Diagnostic.NomPrereglage(E.Prereglage) + " (il se change dans « Version du jeu »). La prochaine fois, lance « " + Appli.NomExe + " » depuis ce dossier."));
                     corps.Children.Add(Ui.Rangee(Ui.Bouton("Terminer", () => Agir(() => QuitterAssistant()), "Principal")));
                     break;
             }

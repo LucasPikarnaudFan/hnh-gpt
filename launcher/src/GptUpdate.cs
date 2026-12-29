@@ -113,8 +113,13 @@ namespace Hnh
         {
             Regular(source);
             if (File.Exists(destination)) Regular(destination);
-            if (!MoveFileEx(source, destination, 0x1 | 0x8)) throw new IOException(
-                "Renommage impossible (" + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ").");
+            if (MoveFileEx(source, destination, 0x1 | 0x8)) return;
+            int code = Marshal.GetLastWin32Error();
+            Journal.Info("Renommage impossible (" + code.ToString(CultureInfo.InvariantCulture) + ") : " + destination);
+            if (source.EndsWith(".tmp", StringComparison.Ordinal)) try { File.Delete(source); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            bool programme = destination.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || destination.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+            throw new IOException(programme ? Langue.L("Un fichier de cette version n’a pas pu être remplacé. Ferme le jeu et réessaie.", "A file of this version could not be replaced. Close the game and try again.")
+                : Langue.L("Le réglage n’a pas pu être enregistré. Ferme le jeu et réessaie.", "The setting could not be saved. Close the game and try again."));
         }
 
         static void Write(string name, string value)

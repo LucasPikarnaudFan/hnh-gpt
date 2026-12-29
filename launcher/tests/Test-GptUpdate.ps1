@@ -21,6 +21,8 @@ function Replace-Block([string]$t,[string]$start,[string]$end,[string]$code){
 }
 $s=Replace-Block $s 'static readonly string Root =' 'static readonly string Installed' ('static readonly string Root = @"'+$root+'";')
 $stub=@'
+    static class Journal { internal static void Info(string text){} }
+    static class Langue { internal static string L(string fr,string en){return fr;} }
 static bool Playing() { return File.Exists(Path.Combine(Root, "game")); }
 static string LatestTag(){ return File.ReadAllText(Path.Combine(Path.GetDirectoryName(Root),"hors-ligne","tag")); }
 static void Download(string cwd,string tag,bool signatureOnly) {

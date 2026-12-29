@@ -81,11 +81,12 @@ namespace Hnh {
   void Add(params UIElement[] all){foreach(var item in all)body.Children.Add(item);}
   void Status(string text,Brush color=null){
    notice.FontSize=14;notice.LineHeight=21;notice.TextAlignment=TextAlignment.Left;
-   notice.Text=text??"";notice.Foreground=color??cyan;
+   notice.Text=(text??"").Replace("Commandes → fin GPU","Délai des commandes, jusqu’à la carte graphique");notice.Foreground=color??cyan;
    notice.Visibility=String.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;
+   string pose=notice.Text;
    if(notice.IsLoaded&&notice.Visibility==Visibility.Visible&&(color==alert||preparing&&!active))
     Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
-     if(!closed&&notice.Text==text)notice.BringIntoView();
+     if(!closed&&notice.Text==pose)notice.BringIntoView();
     }));
   }
   void Reset(){

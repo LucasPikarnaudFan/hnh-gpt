@@ -305,7 +305,7 @@ namespace Hnh {
             CopyTree(Path.Combine(Root,"data"),Path.Combine(dir,"data"));
             return dir;
         }
-        static void CopyTree(string from,string to) {
+        internal static void CopyTree(string from,string to) {
             Real(from);
             Directory.CreateDirectory(to);
             foreach(string f in Directory.GetFiles(from)){

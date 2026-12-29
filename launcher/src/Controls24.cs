@@ -89,7 +89,10 @@ namespace Hnh {
         int panel24;
         string overwrite24;
         internal void RestoreHome24(){
-            if(!Gpt.Exists(Gpt.ProfileRoot) || LancementVodka.VodkaTourne())return;
+            versionAttendue=false;
+            if(!Gpt.Exists(Gpt.ProfileRoot))return;
+            if(IllisibleR4){versionAttendue=true;essaisVersion++;return;}
+            essaisVersion=0;
             foreach(var engine in new[]{MoteurTest.V1943R4,MoteurTest.V1943R3,MoteurTest.V1943,MoteurTest.V1942,MoteurTest.V1931C,MoteurTest.V1931B,MoteurTest.V1931,MoteurTest.V1930,MoteurTest.V1929,MoteurTest.V1927,MoteurTest.V1926,MoteurTest.V1925,MoteurTest.V1923}){
                 if(!engine.Available || C1926.Suspended(engine))continue;
                 var pref=Controls24.Read(engine.Root);

@@ -157,7 +157,7 @@ namespace Hnh {
    }
   }
   ComboBox Choice(string title,string[] labels,int index,Grid grid,int col){
-   var box=new ComboBox{ItemsSource=labels,SelectedIndex=index,FontSize=14,Padding=new Thickness(9,6,9,6),MinHeight=34,MaxDropDownHeight=295};
+   var box=new ComboBox{ItemsSource=Langue.Liste(labels),SelectedIndex=index,FontSize=14,Padding=new Thickness(9,6,9,6),MinHeight=34,MaxDropDownHeight=295};
    StyleChoix42(box);
    System.Windows.Automation.AutomationProperties.SetName(box,title);
    var panel=new StackPanel{Margin=new Thickness(0,0,col==0?10:0,10)};
@@ -252,7 +252,7 @@ namespace Hnh {
            container.Children.Add(T("Images ajoutées ou dessins omis. Les fenêtres concernées sont exclues des comparaisons.",13,alert));
       container.Children.Add(T("RAM résidente   "+NumberOf(Part(row,"ram_residente_mio") as Dictionary<string,object>,"moy"," Mio","0")+
         "    ·    VRAM locale   "+NumberOf(Part(row,"vram_locale_mio") as Dictionary<string,object>,"moy"," Mio","0"),13,muted));
-      if(p[2]=="1")container.Children.Add(T("Lecture des commandes → fin GPU, médiane de la session   "+
+      if(p[2]=="1")container.Children.Add(T("Délai des commandes jusqu’à la carte graphique, médiane de la partie   "+
         NumberOf(Part(item.pc,"lecture_fin_gpu") as Dictionary<string,object>,"p50_ms"," ms"),13,muted));
      }
      Add(edge);
@@ -290,10 +290,10 @@ namespace Hnh {
       selected==1?"Limite la compilation de fond sur les gros CPU. Certains chargements peuvent durer plus longtemps.":
       "Reprend les réglages de la 1.9.41. La qualité d’image reste identique entre profils.";
     for(int i=0;i<6;i++){
-     buttons[i].Content=(state[i]?"✓  ":"+  ")+PcModules[i];
+     buttons[i].Content=(state[i]?"✓  ":"+  ")+Langue.F(PcModules[i]);
      buttons[i].Foreground=state[i]?cyan:muted;
      buttons[i].Background=state[i]?B("#12383D"):card;
-     System.Windows.Automation.AutomationProperties.SetName(buttons[i],PcModules[i]+(state[i]?" activé":" désactivé"));
+     System.Windows.Automation.AutomationProperties.SetName(buttons[i],Langue.F(PcModules[i])+(state[i]?" activé":" désactivé"));
     }
     defaults.Background=mask=="111111"?cyan:card;defaults.Foreground=mask=="111111"?B("#111324"):white;
     reference.Background=mask=="000000"?pink:card;reference.Foreground=mask=="000000"?B("#111324"):white;

@@ -23,16 +23,8 @@ namespace Hnh {
         bool hunterBusy;
         string hunterSeries;
         static ComboBox Pick23(string[] items,int selected,double width){
-            var combo = new ComboBox{ItemsSource=items,SelectedIndex=selected,Width=width,MinHeight=33,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,12,10)};
-            combo.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ComboBox'>
-             <Grid><Border x:Name='surface' Background='#241B40' BorderBrush='#5B487C' CornerRadius='8' BorderThickness='1'/>
-             <ToggleButton IsChecked='{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}' Focusable='False' ClickMode='Press'>
-               <ToggleButton.Template><ControlTemplate TargetType='ToggleButton'><Border Background='Transparent'><TextBlock Foreground='#FFAB88' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,10,0' Text='⌄'/></Border></ControlTemplate></ToggleButton.Template>
-             </ToggleButton><TextBlock Foreground='#FFF7FC' FontSize='13' VerticalAlignment='Center' Margin='11,0,25,0' TextTrimming='CharacterEllipsis' IsHitTestVisible='False' Text='{TemplateBinding Text}'/>
-             <Popup Name='PART_Popup' Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False'>
-             <Border MinWidth='{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}' MaxHeight='280' Background='#FAF7FF' TextElement.Foreground='#18162A' Padding='4' CornerRadius='7'><ScrollViewer><ItemsPresenter/></ScrollViewer></Border></Popup>
-             </Grid><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#FF788C'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='.54'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
-            combo.Foreground=Brushes.Black;return combo;
+            var combo = new ComboBox{ItemsSource=Langue.Liste(items),SelectedIndex=selected,Width=width,MinHeight=33,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,12,10)};
+            combo.Style=Ui.S("Liste");return combo;
         }
         static StackPanel Choice23(string label,ComboBox box){return Ui.Pile(Ui.Txt(label,12.5,"Doux",true),box);}
         void Show23(bool use,string value){
@@ -147,7 +139,7 @@ namespace Hnh {
             apply(chosen,false);
             if(warning!=""){eta.Text=warning;repair.Content="Confirmer le témoin A";repair.Visibility=Visibility.Visible;}
 
-            var a=Pick23(new string[0],-1,245);var b=Pick23(new string[0],-1,245);
+            var a=Pick23(new string[0],-1,290);var b=Pick23(new string[0],-1,290);
             var report=Ui.Bouton("Rapport complet",null);var graphs=Ui.Bouton("Graphiques",null);
             var archive=Ui.Bouton("ZIP pour ChatGPT",null);var folder=Ui.Bouton("Dossier d’audit",null);
             string[] sessions={};
@@ -196,11 +188,11 @@ namespace Hnh {
                     var ok=await Task.Run(()=>{using(var proc=Hunter23.Tool(d,"probe "+p.Serie+" "+p.Presentation))return proc.WaitForExit(30000)&&proc.ExitCode==0;});
                     state.Text=Hunter23.Read(Path.Combine(d,"probe.txt"));
                     string alert=Hunter23.Read(Path.Combine(d,"alerte-budget.txt"));
-                    if(alert!=""&&!state.Text.Contains(alert))state.Text+="\n"+alert;
+                    if(alert!=""&&!state.Text.Contains(Langue.Voir(alert)))state.Text+="\n"+alert;
                     if(!ok)throw new IOException("Collecte indisponible. Vérifie Python 3.12 et les capteurs.");
                     if(launch){
                         if(!MoteurTest.V1943.ProfileReady||!MoteurTest.V1943.Available||series!=C1927.Platform)
-                            throw new IOException("Prépare la PC43 pour la Series "+series+" depuis l’accueil.");
+                            throw new IOException("Prépare la PC43 pour la Series "+series+" dans « Version du jeu ».");
                         R2Contrat.Comparer(arg,read().Commande,"après contrôle");
                         if(p.Niveau==4&&!p.AValide(history()))throw new IOException("Témoin A incomplet ou modifié.");
                         if(LancementVodka.VodkaTourne()||child!=MoteurTest.V1943.SessionArguments(mode))
@@ -294,7 +286,7 @@ namespace Hnh {
                 var left=Hunter23.Read(Path.Combine(lhs,"comparaison.txt")).Split('\n');var right=Hunter23.Read(Path.Combine(rhs,"comparaison.txt")).Split('\n');
                 comparison.Text="A  /  "+string.Join("    ·    ",left)+"\nB  /  "+string.Join("    ·    ",right)+"\nVérifie la charge, le cache et le profil. Le coût des sondes est distinct du gain moteur.";
             });
-            hunterView=Ui.Pile(Ui.Titre("HNH Performance Hunter",Ui.Txt("01   •   Configure ta capture     /     02   •   Joue     /     03   •   Explore le rapport",14,"Texte",true)),
+            hunterView=Ui.Pile(Ui.Titre("HNH Performance Hunter",Ui.Pastille("1. Règle la mesure.  2. Joue.  3. Lis le rapport.")),
               Ui.Carte(Ui.Txt("Diagnostic PC43 R2    •    SERIES "+series+"    /    SOLO    •    SANS GÉNÉRATION",15,"Accent",true),
                 Ui.Note("Le chronomètre avance en jeu au premier plan. La partie continue après l’analyse. Progression sur une copie privée, sans retour automatique vers ta sauvegarde."),
                 Ui.Rangee(guide,quickA,quickB,restore),intent,

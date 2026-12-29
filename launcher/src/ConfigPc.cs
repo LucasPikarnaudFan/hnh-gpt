@@ -1,4 +1,4 @@
-﻿// HNH Launcher 1.7.1 : la config de ce PC (GROSSE, MOYENNE, BASSE) et ses préréglages, passés au jeu.
+// HNH Launcher 1.7.1 : la config de ce PC (GROSSE, MOYENNE, BASSE) et ses préréglages, passés au jeu.
 //  - La carte : DXGI, comme VODKA (launcher\src-tauri\src\pcsetup.rs, facts ; crates\larp-gpu\src\host.rs, select_device et
 //    adapter_memory) : la première carte matérielle dans l'ordre « haute performance » de Windows (IDXGIFactory6), sinon
 //    celle qui a le plus de mémoire dédiée (IDXGIFactory1). Sa mémoire dédiée (DedicatedVideoMemory) est celle que lit VODKA.
@@ -85,7 +85,7 @@ namespace Hnh
         public string Phrase()
         {
             ImageVodka i = Image;
-            return NomNiveau + (i != null ? ", " + i.Nom : "") + " : " + Pourquoi + ".";
+            return NomNiveau + (i != null ? ", " + Langue.F(i.Nom) : "") + " : " + Pourquoi + ".";
         }
 
         // ---------- La détection ----------
@@ -231,7 +231,7 @@ namespace Hnh
             rg.ImageAvantConfig = LignesImage(ini);
             ini.PoserImage(cible);
             ini.Ecrire();
-            return "image " + cible.Nom + ", conseillée pour ce PC (config " + c.NomNiveau + ") ; « Réglages du jeu », carte « Ce PC », la remet comme avant";
+            return "image " + cible.Nom + ", conseillée pour ce PC (config " + c.NomNiveau + ") ; « Image », carte « Ce PC », la remet comme avant";
         }
     }
 

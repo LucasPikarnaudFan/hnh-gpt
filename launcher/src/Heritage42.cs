@@ -62,7 +62,7 @@ namespace Hnh {
                 if(LancementVodka.VodkaTourne())throw new IOException("Les modes se règlent avant de lancer une partie.");
                 var initial=Read(dir,duo);
                 var state=Decode(initial,duo);
-                var frame=new Window{Title="HNH   /   Tous les modes",Width=Math.Min(840,SystemParameters.WorkArea.Width),Height=Math.Min(780,SystemParameters.WorkArea.Height),
+                var frame=new Window{Resources=Ui.Theme,Title="HNH   /   Tous les modes",Width=Math.Min(840,SystemParameters.WorkArea.Width),Height=Math.Min(780,SystemParameters.WorkArea.Height),
                     MinWidth=540,MinHeight=400,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=ColorOf("#100E21"),FontFamily=new FontFamily("Segoe UI")};
                 var owner=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.IsActive&&w!=frame);
                 if(owner!=null)frame.Owner=owner;
@@ -79,8 +79,8 @@ namespace Hnh {
                     if(duo?i>10&&i<17:i==10||i==17)continue;
                     string label=(string)((object[])groups[i])[0];
                     var line=new DockPanel{Margin=new Thickness(0,4,8,4)};
-                    var b=controls[i]=new ComboBox{Width=293,FontSize=14,MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center,Foreground=Brushes.Black,Padding=new Thickness(9,3,7,3)};
-                    b.ItemsSource=Choices(i).Cast<object[]>().Select(r=>(string)r[0]).ToArray();
+                    var b=controls[i]=new ComboBox{Style=Ui.S("Liste"),Width=293};
+                    b.ItemsSource=Choices(i).Cast<object[]>().Select(r=>Langue.Voir((string)r[0])).ToArray();
                     b.SelectedIndex=state[i];
                     AutomationProperties.SetName(b,label);
                     DockPanel.SetDock(b,Dock.Right);line.Children.Add(b);line.Children.Add(Note(label,"#F8F3FF",14));list.Children.Add(line);

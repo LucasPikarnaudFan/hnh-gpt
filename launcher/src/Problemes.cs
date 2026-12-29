@@ -52,7 +52,7 @@ namespace Hnh
             new Correction { Cle = "reinitialiser-reglages", Bouton = "Réinitialiser les réglages", Question = "Les deux fichiers de réglages (outil\\lanceur-reglages.json et victory-settings.txt) vont être renommés en « .sauvegarde-date » : rien n'est supprimé, et le lanceur repartira de ses réglages d'origine. Pour revenir en arrière, il suffira de leur rendre leur nom." },
             new Correction { Cle = "vider-cache", Bouton = "Vider le cache de shaders", Question = "Le dossier du cache de shaders va être renommé en « cache.ancien-date » : rien n'est supprimé. L'outil en refera un neuf ; la préparation des shaders sera à refaire (plusieurs minutes)." },
             new Correction { Cle = "anciens-caches", Bouton = "Supprimer les anciens caches…", Question = "Les anciens caches de shaders mis de côté (dossiers « cache.ancien-… ») vont être SUPPRIMÉS pour de bon. C'est la seule action du launcher qui efface des fichiers ; le cache en service n'est pas touché." },
-            new Correction { Cle = "lancement", Bouton = "Aller à « Lancement »", Question = null },
+            new Correction { Cle = "lancement", Bouton = "Aller à « Version du jeu »", Question = null },
             new Correction { Cle = "rapport", Bouton = "Créer un rapport", Question = null },
         }.ToDictionary(c => c.Cle);
 
@@ -123,7 +123,7 @@ namespace Hnh
                 Corrections = new[] { "anciens-caches" } },
             new Regle { Cle = "disque-dur", G = Gravite.Limite, Titre = "Le jeu est sur un disque dur",
                 Voir = c => c.D != null && c.D.Disque.EstDisqueDur ? "Le jeu est installé sur un disque dur" + (c.D.Disque.Modele.Length > 0 ? " (" + c.D.Disque.Modele + ")" : "")
-                    + " : chargements longs, textures en retard, saccades en roulant vite. Le remède est de l'installer sur un SSD (« Installation et mises à jour », en choisissant un autre dossier)." : null,
+                    + " : chargements longs, textures en retard, saccades en roulant vite. Le remède est de l'installer sur un SSD (en choisissant un autre dossier à l’installation)." : null,
                 Corrections = new string[0] },
         };
 
@@ -209,7 +209,7 @@ namespace Hnh
             string vers = cache + ".ancien-" + Horodatage();
             Directory.Move(cache, vers);
             Journal.Info("Cache de shaders mis de côté : " + cache + " -> " + vers + " (" + Texte.Taille(taille) + ")");
-            return "Cache de shaders vidé : les " + Texte.Taille(taille) + " d'avant sont gardés dans « " + Path.GetFileName(vers) + " ». La préparation des shaders est à refaire (page « Lancement »).";
+            return "Cache de shaders vidé : les " + Texte.Taille(taille) + " d'avant sont gardés dans « " + Path.GetFileName(vers) + " ». La préparation des shaders est à refaire (page « Version du jeu »).";
         }
 
         public static List<string> AnciensCaches()

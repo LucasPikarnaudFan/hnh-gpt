@@ -372,7 +372,7 @@ namespace Hnh
                 b.PasDemarre = true;
                 b.Lignes.Add("le jeu n'a pas démarré (code " + r.Code + ", après " + Texte.Duree((r.Fin - r.Debut).TotalSeconds) + ")" + (m.Length > 0 ? " : " + m : ""));
                 b.Lignes.AddRange(avant.Skip(Math.Max(0, avant.Count - 8)));
-                b.Message = m.Length > 0 ? "Le jeu n'a pas démarré : " + m + (m.EndsWith(".", StringComparison.Ordinal) ? "" : ".") : "Le jeu n'a pas démarré (code de sortie " + r.Code + "). Le résumé est dans « Lancement ».";
+                b.Message = m.Length > 0 ? "Le jeu n'a pas démarré : " + m + (m.EndsWith(".", StringComparison.Ordinal) ? "" : ".") : "Le jeu n'a pas démarré (code de sortie " + r.Code + "). Le résumé est dans « Mes parties ».";
                 b.Couleur = "Alerte";
             }
             else
@@ -383,8 +383,8 @@ namespace Hnh
                 // (Une partie jouée qui finit sur une erreur : son message, sans le bloc technique.)
                 int debut;
                 string m = r.Code != 0 ? MessageErreur(sortie, out debut) : "";
-                b.Message = !joue ? "Le jeu s'est arrêté sans ouvrir sa fenêtre (code de sortie " + r.Code + "). Le résumé est dans « Lancement »."
-                    : "Partie terminée (code de sortie " + r.Code + ")" + (m.Length > 0 ? " : " + m + (m.EndsWith(".", StringComparison.Ordinal) ? "" : ".") : ".") + " Le résumé est dans « Lancement ».";
+                b.Message = !joue ? "Le jeu s'est arrêté sans ouvrir sa fenêtre (code de sortie " + r.Code + "). Le résumé est dans « Mes parties »."
+                    : "Partie terminée (code de sortie " + r.Code + ")" + (m.Length > 0 ? " : " + m + (m.EndsWith(".", StringComparison.Ordinal) ? "" : ".") : ".") + " Le résumé est dans « Mes parties ».";
                 b.Couleur = r.Code == 0 && joue ? "Bon" : "Alerte";
             }
             if (r.Sortie.Length > 0) b.Lignes.Add("tout ce qu'a écrit le lancement : " + r.Sortie);

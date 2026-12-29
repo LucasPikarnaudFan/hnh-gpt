@@ -76,6 +76,9 @@ namespace Hnh {
         // Le mode essais : le moteur allume et éteint à tour de rôle des réglages pas encore jugés, garde ceux qui font gagner
         // du temps, et note chaque image dans le profil. Éteint, rien de tout cela n’est demandé au moteur.
         const string AJuger="renforts";
+        // Vides : la même liste quand DLSS ajoute des images, et la durée du moteur. Sans juge, tout alterne jusqu’au bout.
+        static readonly string AJugerGeneration="", DureeEssai="";
+        internal static bool Juger=true;
         static string DossierEssais {get{return Path.Combine(Workspace,"essais");}}
         static string Repere {get{return Path.Combine(DossierEssais,"mode-essais.txt");}}
         internal static bool Essais {get{
@@ -93,10 +96,11 @@ namespace Hnh {
             var ini=new IniVodka(p.Reglages);
             string images=Gpt.Gen(ini)?(ini.Valeur("frame_generator")??"auto")+"-"+(ini.Valeur("frame_generation")??"auto"):"reelles";
             string dir=Path.Combine(DossierEssais,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,4));
-            env["LARP_HNH_ESSAIS"]=AJuger;
+            env["LARP_HNH_ESSAIS"]=AJugerGeneration.Length>0&&Gpt.Gen(ini)&&ini.Valeur("frame_generator")=="dlss"?AJugerGeneration:AJuger;
+            if(DureeEssai.Length>0)env["LARP_HNH_ESSAIS_S"]=DureeEssai;
             env["LARP_HNH_ESSAIS_CSV"]=Path.Combine(dir,"essais.csv");
             // Ce qui est gagné avec un moteur et une génération d’images ne vaut que pour eux.
-            env["LARP_HNH_ESSAIS_JUGE"]=Path.Combine(DossierEssais,"juge-"+Sha.Substring(0,8)+"-"+
+            if(Juger)env["LARP_HNH_ESSAIS_JUGE"]=Path.Combine(DossierEssais,"juge-"+Sha.Substring(0,8)+"-"+
                 new string(images.Where(c=>Char.IsLetterOrDigit(c)||c=='-').ToArray())+".txt");
             env["LARP_HNH_LATENCE"]="1";env["LARP_HNH_LATENCE_CSV"]=Path.Combine(dir,"latence.csv");
             env["LARP_HNH_LONGUES"]=Path.Combine(dir,"longues.csv");
@@ -173,79 +177,6 @@ namespace Hnh {
             return 0;
         }
     }
-    // « Les plus beaux » : un clic pose ces valeurs dans les réglages de PC43 R4, l’autre clic remet celles d’avant. La copie
-    // « settings.ini.mes-reglages » fait foi : tant qu’elle est là, le préréglage est allumé. Ce qui change ailleurs entre-temps
-    // (F10, page des réglages) reste.
-    static class PlusBeaux {
-        static readonly string[] Image={"upscaler_mode=native","texture_detail=full","draw_scale=125%"};
-        // Les rayons au niveau de la PS5 Pro, au-dessus pour les reflets et la lumière. « default » : la valeur du jeu.
-        static readonly string[] Avances={
-            "bvh_quality=ultra","rt_directional_shadows=high","rt_local_shadows=high","rt_lod_light_shadows=on",
-            "rt_dynamic_shadows=on","shadow_alpha_shadow_quality=high","global_illumination_quality=ultra",
-            "reflection_quality=ultra","lighting_quality=high","volumetrics_quality=default","volumetrics_lighting_quality=high",
-            "mirror_quality=ultra","subsurface_scatter_quality=high","particle_quality=high","water_reflection_res_x=1024",
-            "water_reflection_res_y=512","lens_flares_screen_res_div_exponent=1","pom_quality=high","shadow_grass_shadows=high",
-            "grass_lod=1.5","tree_quality=high","imposter_quality=high","fur_display_quality=high","vehicle_hd_count=4",
-            "weapon_max_texture_quality=ultra"};
-        static string Garde(PaquetVodka p){return p.Reglages+".mes-reglages";}
-        internal static bool Allume(PaquetVodka p){return File.Exists(Garde(p));}
-        static string Cle(string v){return v.Substring(0,v.IndexOf('='));}
-        static string Valeur(string v){return v.Substring(v.IndexOf('=')+1);}
-        static IniVodka Lire(string file){
-            Gpt.Plain(file);
-            var ini=new IniVodka(file);
-            if(!ini.Existe||ini.Erreur.Length>0)throw new IOException("Réglages illisibles.");
-            return ini;
-        }
-        // Le texte sans les lignes de ces clés. Le reste ne bouge pas.
-        static string Sans(string texte,string[] cles){
-            string fin=texte.Contains("\r\n")?"\r\n":"\n";
-            return String.Join(fin,texte.Split(new[]{fin},StringSplitOptions.None).Where(l=>{
-                string t=l.Trim('\uFEFF',' ','\t');int i=t.IndexOf('=');
-                return i<0||t[0]==';'||t[0]=='#'||t[0]=='['||!cles.Contains(t.Substring(0,i).Trim(),StringComparer.OrdinalIgnoreCase);
-            }));
-        }
-        static void Appliquer(IniVodka ini){
-            foreach(string v in Image)ini.Poser(Cle(v),Valeur(v));
-            foreach(string v in Avances)ini.Poser(Cle(v),Valeur(v),"untested");
-        }
-        internal static void Choisir(PaquetVodka p,bool on){
-            bool seul;
-            using(var gate=new Mutex(true,"HNH-GPT-session",out seul)){
-                if(!seul||LancementVodka.VodkaTourne())throw new IOException("Quitte la partie avant de changer les graphismes.");
-                CommunR4.Verifier(p.Dossier);
-                string garde=Garde(p);
-                bool allume=Allume(p);
-                if(!on&&!allume)return;
-                var ini=Lire(p.Reglages);
-                byte[] neuf;
-                if(on){
-                    Appliquer(ini);
-                    neuf=Encoding.UTF8.GetBytes(ini.Texte());
-                    // Déjà allumé : la copie de « mes réglages » reste celle du premier clic.
-                    if(!allume)Gpt.Atomic(garde,File.ReadAllBytes(p.Reglages));
-                }else{
-                    var mes=Lire(garde);
-                    string[] cles=Image.Concat(Avances).Select(Cle).ToArray();
-                    // Un profil neuf peut ne pas contenir de section [untested].
-                    // Comparer avec le résultat attendu tient compte des sections ajoutées.
-                    var attendu=Lire(garde);
-                    Appliquer(attendu);
-                    if(Sans(ini.Texte(),cles)==Sans(attendu.Texte(),cles))neuf=File.ReadAllBytes(garde);
-                    else{
-                        Action<string[],string> remettre=(liste,section)=>{
-                            foreach(string k in liste.Select(Cle))if(mes.Valeur(k)!=null)ini.Poser(k,mes.Valeur(k),section);
-                        };
-                        remettre(Image,"picture");remettre(Avances,"untested");
-                        neuf=Encoding.UTF8.GetBytes(Sans(ini.Texte(),cles.Where(k=>mes.Valeur(k)==null).ToArray()));
-                    }
-                }
-                Gpt.Atomic(p.Reglages,neuf);
-                if(!File.ReadAllBytes(p.Reglages).SequenceEqual(neuf))throw new IOException("Réglages à vérifier.");
-                if(!on)File.Delete(garde);
-            }
-        }
-    }
     sealed partial class VuePrincipale {
         async Task PreparerR4(){
             if(VerrouVersion||!CommunR4.Offered)return;
@@ -258,29 +189,21 @@ namespace Hnh {
             else Rafraichir();
         }
         FrameworkElement GraphismesR4(PaquetVodka p,bool libre){
-            bool on=PlusBeaux.Allume(p);
-            Action<bool> choisir=v=>{
-                if(VerrouVersion||selection!=MoteurTest.V1943R4)return;
-                try{PlusBeaux.Choisir(p,v);Rafraichir();Dire(v?"« Les plus beaux » pour la prochaine partie.":"Tes réglages sont revenus.","Bon");}
-                catch(Exception ex){Dire(ex.Message,"Alerte");}
-            };
-            return Ui.Pile(
-                Row24("Graphismes",Button24("beaux-off","Mes réglages",!on,libre,()=>choisir(false)),Button24("beaux-on","Les plus beaux",on,libre,()=>choisir(true))),
-                Ui.Note(on?"Le préréglage haute qualité est actif. Si le jeu ralentit ou se ferme, sélectionne « Mes réglages » pour revenir à tes choix."
-                    :"Active le DLAA, augmente la distance d’affichage et améliore les ombres et les reflets. Ces effets peuvent réduire la fluidité. « Mes réglages » restaure tes choix."));
+            return Ui.Pile(AlerteDistance(p,libre),ChoixStyle(p,libre,true));
         }
         FrameworkElement NoteR4(bool libre){
             bool on=CommunR4.Essais;
             Action<bool> choisir=v=>{
                 if(VerrouVersion||selection!=MoteurTest.V1943R4)return;
-                try{CommunR4.ChoisirEssais(v);Rafraichir();Dire(v?"Mode essais allumé pour la prochaine partie.":"Mode essais éteint.","Bon");}
+                try{CommunR4.ChoisirEssais(v);Rafraichir();Dire(v?L("Mode essais allumé pour la prochaine partie.","Trial mode on for your next session."):L("Mode essais éteint.","Trial mode off."),"Bon");}
                 catch(Exception ex){Dire(ex.Message,"Alerte");}
             };
-            return Ui.Pile(Ui.Section("PC43 R4   ·   Solo"),
-                Ui.Note("Le moteur HNH le plus récent, en DirectX 12. Sauvegarde, réglages d’image et cache séparés des autres versions."),
-                Ui.Note(CommunR4.Generation),
-                Row24("Mode essais",Button24("essais-on","Allumé",on,libre,()=>choisir(true)),Button24("essais-off","Éteint",!on,libre,()=>choisir(false))),
-                Ui.Note("Ce mode expérimental compare les performances de plusieurs réglages pendant la partie. Les mesures restent sur ton PC et peuvent prendre de la place. Désactive ce mode en cas de problème."));
+            return Ui.Pile(Ui.Section(L("Mode essais","Trial mode")),
+                Ui.Note((CommunR4.Juger?L("Pendant que tu joues, le moteur compare des réglages de vitesse et garde ceux qui gagnent.","While you play, the engine compares speed settings and keeps the ones that win."):
+                    L("Pendant que tu joues, le moteur compare des réglages de vitesse à tour de rôle.","While you play, the engine compares speed settings in turn."))+
+                    L(" L’image reste la même, les mesures restent sur ce PC. Si le jeu se ferme tout seul, éteins-le ici et rejoue."," The picture stays the same and the measurements stay on this PC. If the game closes on its own, turn it off here and play again.")),
+                Ui.Rangee(Button24("essais-on",L("Allumé","On"),on,libre,()=>choisir(true)),Button24("essais-off",L("Éteint","Off"),!on,libre,()=>choisir(false))).Marge(0,2,0,8),
+                Page==5?null:Ui.Note(CommunR4.Generation));
         }
     }
 }

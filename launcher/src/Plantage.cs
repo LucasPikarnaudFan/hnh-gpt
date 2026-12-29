@@ -262,11 +262,11 @@ namespace Hnh
         {
             new Regle { Cle = "carte-bloquee", Motif = new Regex(@"0x887A0006|DEVICE_HUNG|-2005270522", Sans), Codes = new uint[] { 0x887A0006 },
                 Titre = "La carte graphique a cessé de répondre (code 0x887A0006).",
-                Texte = "Windows a arrêté la carte graphique parce qu'une commande ne passait pas. Deux causes possibles : une commande mal formée envoyée par l'outil (un défaut de cette version de l'outil, pas de ce PC), ou un pilote qui a mis trop de temps (pilote ancien ou instable, overclocking ou undervolt, mémoire graphique pleine). Si cela revient au même endroit du jeu, c'est sans doute l'outil : coche « Mode diagnostic » dans « Lancement », rejoue jusqu'au plantage et crée un rapport. Sinon mets le pilote à jour, enlève tout overclocking, puis essaie le préréglage juste en dessous.",
+                Texte = "Windows a arrêté la carte graphique parce qu'une commande ne passait pas. Deux causes possibles : une commande mal formée envoyée par l'outil (un défaut de cette version de l'outil, pas de ce PC), ou un pilote qui a mis trop de temps (pilote ancien ou instable, overclocking ou undervolt, mémoire graphique pleine). Si cela revient au même endroit du jeu, c'est sans doute l'outil : coche « Mode diagnostic » dans « Version du jeu », rejoue jusqu'au plantage et crée un rapport. Sinon mets le pilote à jour, enlève tout overclocking, puis essaie le préréglage juste en dessous.",
                 Probleme = "carte-perdue" },
             new Regle { Cle = "carte-retiree", Motif = new Regex(@"0x887A0005|DEVICE_REMOVED\b|-2005270523", Sans), Codes = new uint[] { 0x887A0005 },
                 Titre = "Windows a retiré la carte graphique au programme (code 0x887A0005).",
-                Texte = "La carte ou son pilote s'est arrêté pendant le jeu : pilote qui plante, mise à jour du pilote pendant la partie, carte qui surchauffe ou alimentation trop juste. Mets le pilote à jour ; si cela revient, coche « Mode diagnostic » dans « Lancement » : le journal dira quelle commande a fait tomber la carte.",
+                Texte = "La carte ou son pilote s'est arrêté pendant le jeu : pilote qui plante, mise à jour du pilote pendant la partie, carte qui surchauffe ou alimentation trop juste. Mets le pilote à jour ; si cela revient, coche « Mode diagnostic » dans « Version du jeu » : le journal dira quelle commande a fait tomber la carte.",
                 Probleme = "carte-perdue" },
             new Regle { Cle = "carte-reinitialisee", Motif = new Regex(@"0x887A0007|DEVICE_RESET", Sans), Codes = new uint[] { 0x887A0007 },
                 Titre = "La carte graphique a été réinitialisée par Windows (code 0x887A0007).",
@@ -275,7 +275,7 @@ namespace Hnh
             // (Les phrases de l'outil sans code précis : après les trois règles qui en ont un.)
             new Regle { Cle = "carte-perdue", Motif = new Regex(@"device was lost|device removed|host GPU failure", Sans), Codes = new uint[0],
                 Titre = "L'outil a perdu la carte graphique pendant la partie.",
-                Texte = "L'outil a noté que la carte graphique ne lui répondait plus, ou qu'elle a refusé une de ses commandes. Si cela revient au même endroit du jeu, c'est sans doute un défaut de cette version de l'outil : coche « Mode diagnostic » dans « Lancement », rejoue jusqu'au plantage et crée un rapport. Sinon mets le pilote à jour et enlève tout overclocking.",
+                Texte = "L'outil a noté que la carte graphique ne lui répondait plus, ou qu'elle a refusé une de ses commandes. Si cela revient au même endroit du jeu, c'est sans doute un défaut de cette version de l'outil : coche « Mode diagnostic » dans « Version du jeu », rejoue jusqu'au plantage et crée un rapport. Sinon mets le pilote à jour et enlève tout overclocking.",
                 Probleme = "carte-perdue" },
             new Regle { Cle = "pilote-interne", Motif = new Regex(@"0x887A0020|DRIVER_INTERNAL_ERROR", Sans), Codes = new uint[] { 0x887A0020 },
                 Titre = "Le pilote graphique a signalé une erreur interne (code 0x887A0020).",

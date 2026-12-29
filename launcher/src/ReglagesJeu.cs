@@ -376,7 +376,7 @@ namespace Hnh
                 int avant = autre.Jetons.Count;
                 autre.Jetons.RemoveAll(j => Meme(j, jeton) && !string.Equals(j, autre.Fixe, StringComparison.OrdinalIgnoreCase));
                 if (autre.Jetons.Count != avant)
-                    dits.Add("« " + Nom(jeton) + " » était sur « " + autre.Libelle + " » : retirée de là" + (autre.Jetons.Count == 0 ? " (« " + autre.Libelle + " » n'a plus de touche)" : "") + ".");
+                    dits.Add("« " + Nom(jeton) + " » était sur « " + Langue.F(autre.Libelle) + " » : retirée de là" + (autre.Jetons.Count == 0 ? " (« " + Langue.F(autre.Libelle) + " » n'a plus de touche)" : "") + ".");
             }
             if (!enPlus) c.Jetons.RemoveAll(j => !string.Equals(j, c.Fixe, StringComparison.OrdinalIgnoreCase));
             if (!c.Jetons.Any(j => Meme(j, jeton))) c.Jetons.Add(jeton);
@@ -637,7 +637,7 @@ namespace Hnh
         void CaptureClavier(KeyEventArgs e)
         {
             if (captureCommande == null || QuestionOuverte) return;
-            if (Page != 5) { captureCommande = null; return; }
+            if (Page != 5 && Page != PageCommandesNo) { captureCommande = null; return; }
             e.Handled = true;
             Key k = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
             if (k == Key.Escape) { captureCommande = null; Rafraichir(); return; }
@@ -650,7 +650,7 @@ namespace Hnh
         void CaptureSouris(MouseButtonEventArgs e)
         {
             if (captureCommande == null || QuestionOuverte) return;
-            if (Page != 5) { captureCommande = null; return; }
+            if (Page != 5 && Page != PageCommandesNo) { captureCommande = null; return; }
             if (e.ChangedButton != MouseButton.XButton1 && e.ChangedButton != MouseButton.XButton2) return;
             e.Handled = true;
             PoserTouche(0, e.ChangedButton == MouseButton.XButton1 ? "Mouse4" : "Mouse5");
@@ -679,10 +679,10 @@ namespace Hnh
                 List<string> dits = f.Poser(cmd, jeton, enPlus);
                 f.Ecrire();
                 captureCommande = null;
-                messageTouches = "« " + cmd.Libelle + " » : " + f.Touches(cmd) + "." + (dits.Count > 0 ? " " + string.Join(" ", dits) : "")
+                messageTouches = "« " + Langue.F(cmd.Libelle) + " » : " + f.Touches(cmd) + "." + (dits.Count > 0 ? " " + string.Join(" ", dits) : "")
                     + ((jeton == "J" || jeton == "L") ? " (Le banc d'essai ne tournera plus la caméra tout seul : il se sert de J et L.)" : "")
                     + (E.Pont != null && E.Pont.Valide && E.Pont.EnCours ? " Compte au prochain lancement du jeu." : "");
-                couleurTouches = dits.Any(t => t.Contains("n'a plus de touche")) ? "Alerte" : "Bon";
+                couleurTouches = dits.Any(t => t.Contains(Langue.F("n'a plus de touche"))) ? "Alerte" : "Bon";
                 Journal.Info("Touche : " + cmd.Nom + " = " + string.Join(", ", cmd.Jetons));
             }
             catch (Exception e)

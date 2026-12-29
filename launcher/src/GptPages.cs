@@ -157,14 +157,14 @@ namespace Hnh {
                 recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
                 Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
                     "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
-                    "Un clic installe le launcher, le moteur, la coop et les composants compatibles. Après le redémarrage, attends la fin des téléchargements."),
+                    L("Un clic installe le launcher, le moteur, la coop et les composants compatibles. Après le redémarrage, attends la fin des téléchargements.","One click installs the launcher, engine, co-op and compatible components. Wait for downloads to finish after the restart.")),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
-                Ui.Carte(Ui.Section("Installation complète"),Ui.Note(composantsEtat),
-                Ui.Note("Le jeu et les fichiers graphiques de ta base HNH restent à associer sur ce PC. Aucune sauvegarde n’est partagée pendant la mise à jour.")),
+                Ui.Carte(Ui.Section(L("Installation complète","Complete installation")),Ui.Note(composantsEtat),
+                Ui.Note(L("Le jeu et les fichiers graphiques de ta base HNH restent à associer sur ce PC. Aucune sauvegarde n’est partagée pendant la mise à jour.","Link your local game and HNH graphics files on this PC. Updating never shares your saves."))),
                 Ui.Carte(Ui.Section("HNH FG ×3 et ×4   /   RTX 40"),
-                Ui.Note("Le moteur PC43 R3 est inclus dans la mise à jour. Sélectionne PC43 R3 en solo ou en coop, puis DirectX 12. Active la reconstruction DLSS ou FSR et coupe Frame Warp."),
-                Ui.Note("Désactive la génération d’images avant de choisir HNH FG · essai, puis ×3 ou ×4. Ce mode expérimental peut ajouter de la latence et des défauts visuels.")),
+                Ui.Note(L("Le moteur PC43 R3 est inclus dans la mise à jour. Sélectionne PC43 R3 en solo ou en coop, puis DirectX 12. Active la reconstruction DLSS ou FSR et coupe Frame Warp.","The update includes PC43 R3. Select PC43 R3 for solo or co-op, then DirectX 12. Turn on DLSS or FSR upscaling and turn off Frame Warp.")),
+                Ui.Note(L("Désactive la génération d’images avant de choisir HNH FG · essai, puis ×3 ou ×4. Ce mode expérimental peut ajouter de la latence et des défauts visuels.","Turn off frame generation, then select experimental HNH FG and ×3 or ×4. This may add latency and visual artifacts."))),
                 Ui.Carte(Ui.Section("NVIDIA DLSS-G   /   Solo et Duo"),Ui.Note(kitEtat),
                 Ui.Note("Le launcher récupère les fichiers manquants chez NVIDIA. Le choix du multiplicateur reste dans tes réglages.")),
                 Ui.Carte(Ui.Section("Retour à la version précédente"),
@@ -173,8 +173,8 @@ namespace Hnh {
                     if(GptUpdate.Rollback(Gpt.Root)) { majEtat="Retour préparé. Ferme le launcher pour l’appliquer."; Rafraichir(); }
                     else Dire("Aucune version précédente vérifiée n’est disponible.","Alerte");
                 },null,libre&&!recherche&&File.Exists(Path.Combine(Gpt.Root,".hnh-gpt-update","precedent.txt"))))),
-                Ui.Carte(Ui.Section("PC43 R4   /   Solo     ·     R3   /   Solo et Duo"),Ui.Note("Sur Series X, sélectionne « Préparer PC43 R4 » pour créer ton profil solo en DirectX 12. Pour le Duo, choisis PC43 R3."),Ui.Note(Gpt.EngineStatus),
-                Ui.Champ("Canal","Public   /   mises à jour GitHub signées"),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
+                Ui.Carte(Ui.Section(L("PC43 R4   /   Solo     ·     R3   /   Solo et Duo","PC43 R4   /   Solo     ·     R3   /   Solo and Duo")),Ui.Note(L("Sur Series X, sélectionne « Préparer PC43 R4 » pour créer ton profil solo en DirectX 12. Pour le Duo, choisis PC43 R3.","On Series X, choose “Set up PC43 R4” to create a DirectX 12 solo profile. For Duo, use PC43 R3.")),Ui.Note(Gpt.EngineStatus),
+                Ui.Champ("Canal",L("Public   /   mises à jour GitHub signées","Public   /   signed GitHub updates")),Ui.Note("Aucun compte requis. Le launcher ne transmet ni sauvegarde, ni journal, ni fichier du jeu.")));
         }
         static FrameworkElement Compare(string label,string value) {
             var p=Ui.Pile(Ui.Txt(label,13,"Doux"),Ui.Etroit(value,26,"Neon",true));
@@ -316,10 +316,10 @@ namespace Hnh {
         void Basculer(string root) {
             if(VerrouVersion)return;
             if(Gpt.ProfileRoot==Gpt.Root && root==Gpt.ProfileS){
-                retourConsoleX=true; versionConsoleX=selection; modeConsoleX=profil191;
+                retourConsoleX=!versionAttendue; versionConsoleX=selection; modeConsoleX=profil191;
             }
             Gpt.SelectProfile(root);
-            selection=null;profil191=0;panel24=0;overwrite24=null;
+            selection=null;profil191=0;panel24=0;overwrite24=null;versionAttendue=false;
             if(root==Gpt.Root && retourConsoleX){
                 if(versionConsoleX!=null && versionConsoleX.Available && (!versionConsoleX.Choices || !C1926.Suspended(versionConsoleX))){
                     selection=versionConsoleX;profil191=modeConsoleX;
@@ -362,7 +362,7 @@ namespace Hnh {
         FrameworkElement PageGptProfils() {
             if(EnEssai) {
                 var copies191=Path.Combine(selection.Root,"avant-test");
-                return Ui.Pile(Ui.Titre("Profils et sauvegardes"),
+                return Ui.Pile(Ui.Titre("Sauvegardes"),
                     Ui.Carte(Ui.Section(Gpt.ProfileName+"   /   "+selection.Build),
                         Ui.Note("Les profils de cette version partagent la même sauvegarde de test. Une copie est conservée avant chaque lancement."),
                         Ui.Rangee(Ui.Bouton("Voir les copies de test",()=>Ouvrir(copies191),null,Directory.Exists(copies191)))),
@@ -370,7 +370,7 @@ namespace Hnh {
             }
             bool idle=!E.Occupe&&!LancementVodka.VodkaTourne();
             bool x=Gpt.Exists(Gpt.Root),s=Gpt.Exists(Gpt.ProfileS);
-            var p=Ui.Pile(Ui.Titre("Profils"),
+            var p=Ui.Pile(Ui.Titre("Sauvegardes"),
                 Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
                 x||s?null:Ui.Note("Associe ta copie locale du jeu. HNH 0.7.1 lot 2 ou HNH 0.7.6 doit déjà être installé sur ce PC."),
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),

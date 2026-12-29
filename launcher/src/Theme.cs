@@ -255,6 +255,138 @@ namespace Hnh
     </Setter.Value></Setter>
   </Style>
 
+  <Style x:Key='Interrupteur' TargetType='CheckBox'>
+    <Setter Property='Foreground' Value='{StaticResource Texte}'/>
+    <Setter Property='FontSize' Value='14.5'/>
+    <Setter Property='Cursor' Value='Hand'/>
+    <Setter Property='Margin' Value='0,0,0,12'/>
+    <Setter Property='FocusVisualStyle' Value='{StaticResource Focus}'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='CheckBox'>
+        <DockPanel Background='Transparent'>
+          <Grid DockPanel.Dock='Right' Width='48' Height='27' Margin='18,0,0,0' VerticalAlignment='Center'>
+            <Border x:Name='piste' CornerRadius='13.5' Background='{StaticResource Creux}' BorderBrush='{StaticResource Bord}' BorderThickness='1.5'/>
+            <Border x:Name='allume' CornerRadius='13.5' Background='{StaticResource Neon}' Visibility='Hidden'/>
+            <Ellipse x:Name='rond' Width='19' Height='19' Margin='4,0' HorizontalAlignment='Left' Fill='{StaticResource Doux}'/>
+          </Grid>
+          <ContentPresenter VerticalAlignment='Center'/>
+        </DockPanel>
+        <ControlTemplate.Triggers>
+          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='piste' Property='BorderBrush' Value='{StaticResource Accent}'/></Trigger>
+          <Trigger Property='IsChecked' Value='True'>
+            <Setter TargetName='allume' Property='Visibility' Value='Visible'/>
+            <Setter TargetName='rond' Property='HorizontalAlignment' Value='Right'/>
+            <Setter TargetName='rond' Property='Fill' Value='{StaticResource Encre}'/>
+          </Trigger>
+          <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <Style x:Key='Tuile' TargetType='Button' BasedOn='{StaticResource {x:Type Button}}'>
+    <Setter Property='Background' Value='#14FFFFFF'/>
+    <Setter Property='Padding' Value='16,13'/>
+    <Setter Property='Margin' Value='0'/>
+    <Setter Property='HorizontalAlignment' Value='Stretch'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='Button'>
+        <Grid x:Name='g' RenderTransformOrigin='0.5,0.5'>
+          <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
+          <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='12' SnapsToDevicePixels='True'/>
+          <Border x:Name='lueur' CornerRadius='12' Background='{StaticResource Eclat}' Opacity='0' IsHitTestVisible='False'/>
+          <DockPanel Margin='{TemplateBinding Padding}'>
+            <Path DockPanel.Dock='Right' Margin='14,0,2,0' VerticalAlignment='Center' Data='{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}' Stroke='{StaticResource Doux}' StrokeThickness='1.9' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
+            <ContentPresenter VerticalAlignment='{TemplateBinding VerticalContentAlignment}'/>
+          </DockPanel>
+        </Grid>
+        <ControlTemplate.Triggers>
+          @Bouton@
+          <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <Style x:Key='LigneListe' TargetType='ComboBoxItem'>
+    <Setter Property='Foreground' Value='{StaticResource Texte}'/>
+    <Setter Property='FontSize' Value='14'/>
+    <Setter Property='Padding' Value='10,5,14,6'/>
+    <Setter Property='Cursor' Value='Hand'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='ComboBoxItem'>
+        <Border x:Name='fond' CornerRadius='7' Background='Transparent' Padding='{TemplateBinding Padding}'><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property='IsSelected' Value='True'><Setter TargetName='fond' Property='Background' Value='#40FF6FA5'/></Trigger>
+          <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='fond' Property='Background' Value='#33FFFFFF'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key='Liste' TargetType='ComboBox'>
+    <Setter Property='Foreground' Value='{StaticResource Texte}'/>
+    <Setter Property='FontSize' Value='14'/>
+    <Setter Property='MinHeight' Value='34'/>
+    <Setter Property='MaxDropDownHeight' Value='340'/>
+    <Setter Property='Cursor' Value='Hand'/>
+    <Setter Property='FocusVisualStyle' Value='{StaticResource Focus}'/>
+    <Setter Property='ItemContainerStyle' Value='{StaticResource LigneListe}'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='ComboBox'>
+        <Grid x:Name='tout'>
+          <ToggleButton Focusable='False' ClickMode='Press' IsChecked='{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}'>
+            <ToggleButton.Template>
+              <ControlTemplate TargetType='ToggleButton'>
+                <Border x:Name='bord' Background='#291D43' BorderBrush='#77658D' BorderThickness='1' CornerRadius='9'>
+                  <Path HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,1,12,0' Data='M0,0 L4.5,4.5 L9,0' Stroke='{StaticResource Doux}' StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
+                </Border>
+                <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='bord' Property='BorderBrush' Value='{StaticResource Accent}'/></Trigger></ControlTemplate.Triggers>
+              </ControlTemplate>
+            </ToggleButton.Template>
+          </ToggleButton>
+          <TextBlock Margin='12,0,30,1' VerticalAlignment='Center' IsHitTestVisible='False' TextTrimming='CharacterEllipsis' Text='{TemplateBinding Text}'/>
+          <Popup x:Name='PART_Popup' Placement='Bottom' VerticalOffset='3' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>
+            <Border MinWidth='{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}' MaxHeight='{TemplateBinding MaxDropDownHeight}' Background='#1D1433' BorderBrush='#77658D' BorderThickness='1' CornerRadius='10' Padding='4'>
+              <ScrollViewer><ItemsPresenter/></ScrollViewer>
+            </Border>
+          </Popup>
+        </Grid>
+        <ControlTemplate.Triggers><Trigger Property='IsEnabled' Value='False'><Setter TargetName='tout' Property='Opacity' Value='0.5'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key='Curseur' TargetType='Thumb'>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='Thumb'>
+        <Ellipse Width='18' Height='18' Fill='{StaticResource Encre}' Stroke='{StaticResource Accent}' StrokeThickness='4'/>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key='Glissiere' TargetType='RepeatButton'>
+    <Setter Property='Focusable' Value='False'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='RepeatButton'>
+        <Border Background='Transparent' Height='24'><Border Height='5' CornerRadius='2.5' Background='{TemplateBinding Background}' VerticalAlignment='Center'/></Border>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style TargetType='Slider'>
+    <Setter Property='Cursor' Value='Hand'/>
+    <Setter Property='FocusVisualStyle' Value='{StaticResource Focus}'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='Slider'>
+        <Grid x:Name='tout' Background='Transparent' MinHeight='26'>
+          <Track x:Name='PART_Track'>
+            <Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource Glissiere}' Background='{StaticResource Neon}' Command='{x:Static Slider.DecreaseLarge}'/></Track.DecreaseRepeatButton>
+            <Track.Thumb><Thumb Style='{StaticResource Curseur}'/></Track.Thumb>
+            <Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource Glissiere}' Background='#2EFFFFFF' Command='{x:Static Slider.IncreaseLarge}'/></Track.IncreaseRepeatButton>
+          </Track>
+        </Grid>
+        <ControlTemplate.Triggers><Trigger Property='IsEnabled' Value='False'><Setter TargetName='tout' Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
   <Style TargetType='ProgressBar'>
     <Setter Property='Height' Value='10'/>
     <Setter Property='Foreground' Value='{StaticResource Neon}'/>
@@ -393,7 +525,7 @@ namespace Hnh
 
         public static TextBlock Txt(string texte, double taille = 14.5, string couleur = "Texte", bool gras = false)
         {
-            var t = new TextBlock { Text = texte ?? "", FontSize = taille, Foreground = B(couleur), TextWrapping = TextWrapping.Wrap, LineHeight = Math.Round(taille * 1.45) };
+            var t = new TexteHnh { Text = texte ?? "", FontSize = taille, Foreground = B(couleur), TextWrapping = TextWrapping.Wrap, LineHeight = Math.Round(taille * 1.45) };
             if (gras) t.FontWeight = FontWeights.SemiBold;
             return t;
         }
@@ -401,7 +533,7 @@ namespace Hnh
         // Un texte en Bahnschrift étroit (les titres).
         public static TextBlock Etroit(string texte, double taille, string couleur = "Texte", bool gras = false)
         {
-            return new TextBlock
+            return new TexteHnh
             {
                 Text = texte ?? "", FontFamily = Titres, FontSize = taille, FontStretch = FontStretches.Condensed, FontWeight = gras ? FontWeights.Bold : FontWeights.SemiBold,
                 Foreground = B(couleur), TextWrapping = TextWrapping.Wrap, LineHeight = Math.Round(taille * 1.16), LineStackingStrategy = LineStackingStrategy.BlockLineHeight
@@ -415,7 +547,7 @@ namespace Hnh
         {
             var bloc = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 40, 0, 0) };
             bloc.Children.Add(new Border { Width = 44, Height = 3, CornerRadius = new CornerRadius(1.5), Background = B("Trait"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(1, 0, 0, 7) });
-            TextBlock t = Etroit((texte ?? "").ToUpper(Texte.Fr), 42, "Neon", true);
+            TextBlock t = Etroit(Langue.F(texte ?? "").ToUpper(Texte.Fr), 42, "Neon", true);
             t.HorizontalAlignment = HorizontalAlignment.Left;
             bloc.Children.Add(t);
             if (dessous != null) foreach (UIElement e in dessous) if (e != null) bloc.Children.Add(e);
@@ -465,6 +597,9 @@ namespace Hnh
         {
             var p = new StackPanel();
             foreach (UIElement e in contenu) if (e != null) p.Children.Add(e);
+            // (Pas de grand vide sous le dernier element : la carte a deja son bord interieur.)
+            var bas = p.Children.Count == 0 ? null : p.Children[p.Children.Count - 1] as FrameworkElement;
+            if (bas != null && bas.Margin.Bottom > 8) bas.Margin = new Thickness(bas.Margin.Left, bas.Margin.Top, bas.Margin.Right, 2);
             return new Border { Background = B("Carte"), BorderBrush = B("BordCarte"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(22, 17, 22, 12), Margin = new Thickness(0, 0, 0, 14), Child = p };
         }
 

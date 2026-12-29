@@ -37,9 +37,11 @@ namespace Hnh {
             bool fresh=free&&EnEssai&&selection.Dual&&ProfilSansPartie(selection.Root);
             string engine=EnEssai?selection.Build:VersionOrdinaire;
             string route=EnEssai&&MoteurTest.Vulkan1918(profil191)?"Vulkan hybride +":"DirectX 12";
-            var info=LabelGpt(fresh?"Nouvelle partie   /   Aucune sauvegarde sur ce profil":engine+"    /    "+Gpt.ProfileName+(EnEssai?"    /    "+route:""),13,fresh?"Alerte":"Texte");
+            bool mods=EnEssai&&!playing&&ModsActifs;
+            if(mods)fresh=false;
+            var info=LabelGpt(mods?"Avec les mods   /   "+ModsGpt.Resume(ModsGpt.Lire(),2):fresh?"Nouvelle partie   /   Aucune sauvegarde sur ce profil":engine+"    /    "+Gpt.ProfileName+(EnEssai?"    /    "+route:""),13,fresh?"Alerte":"Texte");
             fg.Children.Add(info.Marge(0,0,0,12));
-            string label=playing?"PARTIE EN COURS":fresh?"COMMENCER":EnEssai?"CONTINUER":Gpt.Trial!="off"?"LANCER L’ESSAI":"JOUER";
+            string label=playing?"PARTIE EN COURS":mods?"JOUER AVEC LES MODS":fresh?"COMMENCER":EnEssai?"CONTINUER":Gpt.Trial!="off"?"LANCER L’ESSAI":"JOUER";
             var play=Ui.BoutonJouer(label,()=>Agir(()=>ContinuerPartie()),enabled&&!E.JeuLance,haloJouer);
             var duo=BoutonOnline(free);
             duo.IsEnabled=free;duo.Content="ONLINE   /   DUO   ↗";duo.MinHeight=52;duo.MinWidth=188;
@@ -143,7 +145,7 @@ namespace Hnh {
             if(e.Handled||captureCommande!=null||question!=null||voile.Visibility==Visibility.Visible||
                 Keyboard.Modifiers!=ModifierKeys.Alt||Keyboard.FocusedElement is TextBox||Keyboard.FocusedElement is ComboBox)return;
             var k=e.Key==Key.System?e.SystemKey:e.Key;
-            int dest=k==Key.D1?0:k==Key.D2?5:k==Key.D3?2:k==Key.D4?8:-1;
+            int n=(int)k-(int)Key.D1,dest=n>=0&&n<Haut.Length?Haut[n]:-1;
             if(dest>=0){e.Handled=true;Aller(dest);}
         }
     }

@@ -1,4 +1,4 @@
-# HNH Duo dans le launcher 1.11.12
+# HNH Duo dans le launcher 1.12.0
 
 PC43 R4 est réservé au solo Series X. Choisis **PC43 R3** pour tester HNH FG ×3 et ×4. Le salon s’ouvre sur PC43 R3. PC43 classique et la [1.9.42 PC](PC42.md) restent disponibles avec leurs réglages précédents. La [1.9.40](online/Duo-C22-07/GUIDE.md) et la [1.9.39.1](online/Duo-C22-06/GUIDE.md) restent disponibles. Les deux joueurs choisissent la même version avant de créer une invitation.
 
@@ -6,7 +6,7 @@ Chaque salon possède son propre jeu de 21 modules dans le sous-dossier interne 
 
 [Trajet à deux](Sources/Essais/TRAJET.md) · [Défi Aller-retour](Sources/Essais/MISSIONS.md) · [Indicateurs de combat](Sources/Essais/COMBAT.md) · [Crédits et licences](NOTICES.md)
 
-## Connexion en 1.11.12
+## Connexion en 1.12.0
 
 Le launcher désactive le repère de carte natif pour les parties Duo en réglant `HNH_GPT_1942_MAP=0` sur le processus du salon avant son démarrage. Le radar à l’écran reste disponible. La variable ne change pas pour les autres programmes. Le test du paquet contrôle les valeurs absente, 0, 1 et invalide, avec et sans partie. Le [guide de mise à jour](../README.md#rejoindre-une-partie-après-la-mise-à-jour) couvre aussi les kits autonomes.
 

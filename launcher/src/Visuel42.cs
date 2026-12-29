@@ -67,7 +67,7 @@ namespace Hnh {
             return "v1";
         }
         internal static ComboBox Choisir(string serie,string home){
-            var c=new ComboBox{ItemsSource=Names,MinHeight=33,FontSize=15,VerticalContentAlignment=VerticalAlignment.Center,
+            var c=new ComboBox{ItemsSource=Langue.Liste(Names),MinHeight=33,FontSize=15,VerticalContentAlignment=VerticalAlignment.Center,
                 Margin=new Thickness(0,4,0,6),Foreground=Brushes.Black,Padding=new Thickness(9,4,8,4)};
             AutomationProperties.SetName(c,"Style graphique local");
             string code=Valeur(serie,home);
@@ -101,7 +101,7 @@ namespace Hnh {
             button.Click+=(s,e)=>cmd();return button;
         }
         static bool Edit(Window owner,string serie,Dictionary<string,string> values,bool online){
-            var win=new Window{Title="HNH   /   Graphismes 1.9.42",Width=Math.Min(870,SystemParameters.WorkArea.Width),Height=Math.Min(735,SystemParameters.WorkArea.Height),
+            var win=new Window{Resources=Ui.Theme,Title="HNH   /   Graphismes",Width=Math.Min(870,SystemParameters.WorkArea.Width),Height=Math.Min(735,SystemParameters.WorkArea.Height),
                 MinWidth=560,MinHeight=440,Background=Tone("#100E21"),FontFamily=new FontFamily("Segoe UI"),WindowStartupLocation=WindowStartupLocation.CenterOwner};
             if(owner!=null&&owner.IsVisible)win.Owner=owner;
             var shell=new DockPanel{Margin=new Thickness(24,16,24,16)};
@@ -111,7 +111,7 @@ namespace Hnh {
             var menu=new WrapPanel{Margin=new Thickness(0,8,0,3)};
             var list=new StackPanel();
             var scroller=new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-            string category="Ombres";
+            string category="Image";
             var groups=Items.Select(x=>x.Group).Distinct().ToList();
             var tabs=new Dictionary<string,Button>();
             Action render=()=>{
@@ -119,10 +119,9 @@ namespace Hnh {
                 foreach(var kv in tabs)kv.Value.Background=Tone(kv.Key==category?"#664066":"#25203F");
                 foreach(var o in Items.Where(x=>x.Group==category)){
                     var line=new DockPanel{Margin=new Thickness(0,4,5,4)};
-                    var combo=new ComboBox{Width=195,FontSize=14,MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center,
-                        Foreground=Brushes.Black,Padding=new Thickness(8,3,6,3)};
+                    var combo=new ComboBox{Style=Ui.S("Liste"),Width=215};
                     combo.Items.Add(online?"Hériter du profil":"Par défaut");
-                    foreach(var v in o.Values)combo.Items.Add(o.Label(v));
+                    foreach(var v in o.Values)combo.Items.Add(Langue.Voir(o.Label(v)));
                     string active;
                     combo.SelectedIndex=values.TryGetValue(o.Key,out active)?Array.IndexOf(o.Values,active)+1:0;
                     AutomationProperties.SetName(combo,o.Title);

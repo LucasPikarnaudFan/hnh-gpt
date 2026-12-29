@@ -1,4 +1,4 @@
-﻿// HNH Launcher : ce que font les boutons. Chaque action qui change quelque chose est d'abord
+// HNH Launcher : ce que font les boutons. Chaque action qui change quelque chose est d'abord
 // confirmée dans la fenêtre, puis notée au journal.
 using System;
 using System.Collections.Generic;
@@ -436,10 +436,10 @@ namespace Hnh
             }
             string gene = Gene(true);
             if (gene != null) { Dire(gene, "Alerte"); return; }
-            string question = c.Question;
+            string question = Langue.F(c.Question);
             if (c.Cle == "vider-cache") question += " Taille actuelle du cache : " + Texte.Taille(Problemes.TailleDossier(Problemes.DossierCache)) + ".";
             if (c.Cle == "anciens-caches") question += " À supprimer : " + string.Join(", ", Problemes.AnciensCaches().Select(Path.GetFileName)) + " (" + Texte.Taille(Problemes.TailleAnciensCaches()) + ").";
-            if (!await Demander(c.Bouton.TrimEnd('…') + " ?", question, c.Bouton.TrimEnd('…'), "Annuler", c.Cle == "anciens-caches")) return;
+            if (!await Demander(Langue.F(c.Bouton).TrimEnd('…') + " ?", question, Langue.F(c.Bouton).TrimEnd('…'), "Annuler", c.Cle == "anciens-caches")) return;
             string resultat = null;
             switch (c.Cle)
             {
@@ -448,7 +448,7 @@ namespace Hnh
                     break;
                 case "vider-cache":
                     resultat = await Travailler("Mise de côté du cache de shaders", false, (s, a) => Problemes.ViderCacheShaders());
-                    if (resultat != null && resultat.StartsWith("Cache de shaders vidé", StringComparison.Ordinal)) { E.Reglages.CacheVideLe = DateTime.Now.ToString("dd/MM/yyyy à HH:mm", Texte.Fr); E.Reglages.Enregistrer(); }
+                    if (resultat != null && resultat.StartsWith(Langue.F("Cache de shaders vidé"), StringComparison.Ordinal)) { E.Reglages.CacheVideLe = DateTime.Now.ToString("dd/MM/yyyy à HH:mm", Texte.Fr); E.Reglages.Enregistrer(); }
                     break;
                 case "anciens-caches":
                     resultat = await Travailler("Suppression des anciens caches", false, (s, a) => Problemes.SupprimerAnciensCaches());
@@ -594,7 +594,7 @@ namespace Hnh
             if (r == null) return;
             bool bon = r.Reussi && r.CodeOutil == 0 && !r.Arrete;
             string message = bon ? "Shaders préparés en " + Texte.Duree(r.Secondes) + "."
-                : r.Arrete ? "Préparation arrêtée. Elle pourra être relancée depuis « Lancement »."
+                : r.Arrete ? "Préparation arrêtée. Elle pourra être relancée depuis « Version du jeu »."
                 : "La préparation des shaders s'est arrêtée" + (r.Erreur != null ? " : " + r.Erreur : " (code " + r.CodeOutil + ").") + (r.Textes.Count > 0 ? " " + r.Textes[r.Textes.Count - 1] : "");
             if (bon) { E.Reglages.CacheVideLe = ""; E.Reglages.Enregistrer(); }
             Dire(message, bon ? "Bon" : "Alerte");
@@ -653,14 +653,14 @@ namespace Hnh
             if (r.Essai.Length > 0) E.DernierePartie.Insert(0, r.Essai);
             if (r.Commande.Length > 0) E.DernierePartie.Insert(0, r.Commande);
             if (r.Erreur != null) Dire("Le jeu n'a pas pu être lancé : " + r.Erreur, "Mauvais");
-            else Dire("Partie terminée (code de sortie " + r.CodeOutil + "). Le résumé est dans « Lancement » ; les journaux ont été copiés dans journal\\logs.", r.CodeOutil == 0 ? "Bon" : "Alerte");
+            else Dire("Partie terminée (code de sortie " + r.CodeOutil + "). Le résumé est dans « Mes parties » ; les journaux ont été copiés dans journal\\logs.", r.CodeOutil == 0 ? "Bon" : "Alerte");
             await Travailler("Lecture du journal de la partie", false, (s, a) => { Horizon.LirePont(E); Horizon.LirePlantage(E, false, a); E.Plantage.TexteLanceur.AddRange(r.Textes); Horizon.ChercherProblemes(E); return true; });
             // Comme la fenêtre du lanceur d'origine : après une carte graphique perdue en route
             // (codes 0x887A0005 et 0x887A0006), le mode diagnostic est coché pour la partie suivante.
             if (r.Erreur == null && (r.CodeOutil == unchecked((int)0x887A0005) || r.CodeOutil == unchecked((int)0x887A0006)) && !E.DiagCarte)
             {
                 await ChangerOption("DiagCarte", true);
-                if (E.DiagCarte) Dire("La carte graphique a été perdue pendant la partie. Le « Mode diagnostic » vient d'être coché pour la prochaine : si cela recommence, le journal dira quelle commande l'a fait tomber. Il se décoche dans « Lancement ».", "Alerte");
+                if (E.DiagCarte) Dire("La carte graphique a été perdue pendant la partie. Le « Mode diagnostic » vient d'être coché pour la prochaine : si cela recommence, le journal dira quelle commande l'a fait tomber. Il se décoche dans « Version du jeu ».", "Alerte");
             }
             Rafraichir();
         }
@@ -730,10 +730,12 @@ namespace Hnh
         {
             string d = Chemins.Propre(E.DossierRapport);
             if (d.Length == 0 || !Path.IsPathRooted(d)) { Dire("Indique le dossier où ranger le rapport.", "Alerte"); return; }
-            if (!await Demander("Créer le rapport ?", Rapport.Avertissement + " Il sera rangé dans « " + d + " ».", "Créer le rapport")) return;
+            if (!await Demander("Créer le rapport ?", (EnEssai ? RapportPartie.Avertissement : Rapport.Avertissement) + " Il sera rangé dans « " + d + " ».", "Créer le rapport")) return;
+            string choisie = EnEssai ? selection.Root : null, version = NomVersion;
             ResultatRapport r = await Travailler("Création du rapport", false, (s, a) =>
             {
                 if (E.Diag == null) Horizon.FaireDiagnostic(E, ExeMateriel);
+                if (choisie != null) return RapportPartie.Creer(choisie, version, d, E.Diag);
                 if (E.Plantage == null) Horizon.LirePlantage(E, false, a);
                 return Rapport.Creer(E.Racine, d, E.Diag, E.Plantage);
             });

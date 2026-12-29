@@ -283,7 +283,7 @@ namespace Hnh {
                         :Ui.Txt(cells[i],14,i==0?"Doux":"Texte",important);
                     t.Margin=new Thickness(0,3,i==2?0:12,3);
                     t.VerticalAlignment=VerticalAlignment.Center;
-                    if(i>0)AutomationProperties.SetName(t,(i==1?a:b).Version.Build+", "+label+", "+cells[i]);
+                    if(i>0)AutomationProperties.SetName(t,(i==1?a:b).Version.Build+", "+Langue.Voir(label)+", "+Langue.Voir(cells[i]));
                     Grid.SetColumn(t,i);Grid.SetRow(t,row);grid.Children.Add(t);
                 }
             };
@@ -343,8 +343,8 @@ namespace Hnh {
         // change neither the engine used for the next launch nor any settings.
         FrameworkElement Comparaison24() {
             var contenu=Ui.Pile(Ui.Note("Lecture des derniers bilans…"));
-            var card=Ui.Carte(Ui.Section("Comparer deux parties"),
-                Ui.Note("Choisis un moteur pour chaque colonne. « Précédente » affiche son dernier bilan archivé valide. Le choix du moteur pour jouer reste inchangé."),contenu);
+            var card=Ui.Carte(Ui.Section("Quelles parties ?"),
+                Ui.Note("Choisis une version du jeu pour chaque colonne. « Précédente » montre sa partie d’avant. Ça ne change pas la version pour jouer."),contenu);
             bool lu=false;
             card.Loaded+=async (sender,args)=>{
                 if(lu)return;

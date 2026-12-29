@@ -74,7 +74,8 @@ namespace Hnh
 
     sealed partial class VuePrincipale : Grid
     {
-        public static readonly string[] NomsPages = { "Accueil", "Mises à jour", "Performances", "Diagnostic", "Lancement", "Image et commandes", "Rapport", "Journal", "Profils et sauvegardes", "Options avancées", "Performance Hunter" };
+        // (Pour le journal, et pour le nombre de pages. Ce que la fenetre montre vient de NomPage.)
+        public static readonly string[] NomsPages = { "Jouer", "Mises à jour", "Mes parties", "Diagnostic", "Version du jeu", "Image", "Rapport", "Journal", "Sauvegardes", "Options avancées", "Performance Hunter", "Mods", "Commandes", "Paramètres", "Aide" };
         const int PageJournalNo = 7;                // (la page « Journal », la dernière)
 
         public readonly Etat E = new Etat();
@@ -100,11 +101,13 @@ namespace Hnh
         readonly DispatcherTimer minuteur;
         TaskCompletionSource<bool> question;
         Button questionOui, questionNon;
+        readonly Button fermerBandeau;
         bool journalARafraichir;
         bool apparition;                            // la page se dessine parce qu'on vient d'y arriver
 
         public VuePrincipale()
         {
+            Langue.Installer(); Langue.Lire();
             Resources = Ui.Theme;
             Background = Ui.B("Fond");
             TextElement.SetFontFamily(this, Ui.Police);
@@ -120,34 +123,9 @@ namespace Hnh
             Grid.SetColumnSpan(Decor, 2);
             Children.Add(Decor);
 
-            // La colonne des pages : un volet de verre sombre.
-            var nav = new DockPanel { LastChildFill = true };
-            FrameworkElement tete = GptLogo().Marge(22, 24, 16, 20);
-            DockPanel.SetDock(tete, Dock.Top);
-            nav.Children.Add(tete);
-            var animControl=AnimationsBouton();DockPanel.SetDock(animControl,Dock.Bottom);nav.Children.Add(animControl);
-            var keys=LabelGpt("ALT   +   1   2   3   4    /    Accès rapide",10.5,"Doux").Marge(20,5,10,1);
-            DockPanel.SetDock(keys,Dock.Bottom);nav.Children.Add(keys);
-            piedNav.Margin = new Thickness(22, 8, 12, 4);
-            DockPanel.SetDock(piedNav, Dock.Bottom);
-            nav.Children.Add(piedNav);
-            var liste = new StackPanel();
-            foreach(int i in new[]{0,5,2,10,8,9,4,3,6,7,1})
-            {
-                if(i==0||i==9||i==3)liste.Children.Add(LabelGpt(i==0?"JOUER":i==9?"PERSONNALISER":"SYSTÈME",10.5,"Accent").Marge(23,i==0?4:15,10,6));
-                int n = i;
-                var o = new RadioButton { Content = NomsPages[i], Tag = i==10?Ui.IconesPages[3]:i==9?System.Windows.Media.Geometry.Parse("M3,3H7V7H3Z M11,3H15V7H11Z M3,11H7V15H3Z M11,11H15V15H11Z"):Ui.IconesPages[i==2?3:i==3?2:i], Style = Ui.S("Onglet"), GroupName = "pages", IsChecked = i == 0 };
-                o.Checked += (s, e) => { if (Page != n) { Page = n; Montrer(); } };
-                onglets[i] = o;
-                int key=Array.IndexOf(new[]{0,5,2,8},i)+1;
-                if(key>0){
-                    o.ToolTip=NomsPages[i]+"    Alt + "+key;
-                    System.Windows.Automation.AutomationProperties.SetAcceleratorKey(o,"Alt+"+key);
-                }
-                SurvolGpt(o,4);liste.Children.Add(o);
-            }
-            nav.Children.Add(new ScrollViewer { Content = liste, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
-            Children.Add(new Border { Background = Ui.B("Volet"), BorderBrush = Ui.B("FiletDebout"), BorderThickness = new Thickness(0, 0, 1, 0), Child = nav });
+            // La colonne des pages : Navigation.cs.
+            LireAnimations();
+            Children.Add(volet = Colonne());
 
             // La colonne du contenu : bandeau de message, page, bandeau d'avancement.
             var droite = new DockPanel { LastChildFill = true };
@@ -165,11 +143,11 @@ namespace Hnh
             DockPanel.SetDock(activite, Dock.Bottom);
             droite.Children.Add(activite);
             var blocBandeau = new DockPanel { LastChildFill = true };
-            Button fermer = Ui.Bouton("Fermer", () => bandeau.Visibility = Visibility.Collapsed);
-            fermer.Margin = new Thickness(14, 0, 0, 0);
-            fermer.VerticalAlignment = VerticalAlignment.Top;
-            DockPanel.SetDock(fermer, Dock.Right);
-            blocBandeau.Children.Add(fermer);
+            fermerBandeau = Ui.Bouton(L("Fermer", "Close"), () => bandeau.Visibility = Visibility.Collapsed);
+            fermerBandeau.Margin = new Thickness(14, 0, 0, 0);
+            fermerBandeau.VerticalAlignment = VerticalAlignment.Top;
+            DockPanel.SetDock(fermerBandeau, Dock.Right);
+            blocBandeau.Children.Add(fermerBandeau);
             DockPanel.SetDock(iconeBandeau, Dock.Left);
             blocBandeau.Children.Add(iconeBandeau);
             texteBandeau.VerticalAlignment = VerticalAlignment.Center;
@@ -235,7 +213,7 @@ namespace Hnh
         public void Aller(int page)
         {
             Page = page;
-            onglets[page].IsChecked = true;
+            Cocher(page);
             Montrer();
         }
 
@@ -260,42 +238,52 @@ namespace Hnh
         // Redessine la page affichée d'après l'état. (Pas de liaisons : l'état change peu souvent.)
         public void Rafraichir()
         {
+            string choisi = AuClavier();
             contenu.Children.Clear();
             bool assistant = E.Assistant > 0;
-            for (int i = 0; i < onglets.Length; i++) onglets[i].IsEnabled = !demandeMaj && (!(assistant || unClic != null) || i == PageJournalNo);
-            piedNav.Text = E.InstallationPresente ? "HNH GPT "+(EnEssai?selection.Build:PaquetPublic.Moteur)+"    /    " + Gpt.ProfileName + "\nSauvegardes locales" : "Installation GPT introuvable";
+            foreach (int i in Haut.Concat(Bas)) onglets[i].IsEnabled = !demandeMaj && (!(assistant || unClic != null) || i == PageAideNo);
+            piedNav.Text = E.InstallationPresente ? L("Version du jeu : ", "Game version: ") + NomVersion : L("Le jeu n’est pas installé.", "The game is not installed.");
             FrameworkElement p;
             try
             {
                 if (unClic != null && Page != PageJournalNo) p = PageUnClic();
                 else if (assistant && Page != PageJournalNo) p = PageAssistant();
-                else if (Page == PageTelechargementNo) p = PageGptProfils();
+                else if (versionAttendue && Array.IndexOf(PagesVersion, Page) >= 0) p = PageVersionAttendue();
+                else if (Page == PageTelechargementNo) p = PageSauvegardes();
                 else
                     switch (Page)
                     {
                         // (Sous VODKA, Accueil, Lancement et Réglages du jeu ont leurs pages : PagesVodka.cs.)
-                        case 0: p = ModeVodka && E.InstallationPresente ? PageAccueilVodka() : PageGptProfils(); break;
+                        case 0: p = ModeVodka && E.InstallationPresente ? PageJouer() : PageGptProfils(); break;
                         case 1: p = PageGptUpdate(); break;
-                        case 2: p = PageGptPerf(); break;
+                        case 2: p = PageParties(); break;
                         case 10: p = PageHunter(); break;
+                        case 11: p = PageMods(); break;
                         case 3: p = PageDiagnostic(); break;
-                        case 4: p = ModeVodka && E.InstallationPresente ? PageLancementVodka() : PageGptProfils(); break;
-                        case 5: p = EnEssai ? Page191(false) : ModeVodka && E.InstallationPresente ? PageReglagesVodka() : PageGptProfils(); break;
+                        case 4: p = PageVersions(); break;
+                        case 5: p = EnEssai && selection == MoteurTest.V1943R4 ? PageImage() : EnEssai ? Page191(false) : ModeVodka && E.InstallationPresente ? PageReglagesVodka() : PageGptProfils(); break;
                         case 6: p = PageRapport(); break;
                         case 9: p = EnEssai ? Page191(false) : ModeVodka && E.InstallationPresente ? CataloguePage() : PageGptProfils(); break;
+                        case PageCommandesNo: p = PageCommandes(); break;
+                        case PageParametresNo: p = PageParametres(); break;
+                        case PageAideNo: p = PageAide(); break;
                         default: p = PageJournal(); break;
                     }
             }
             catch (Exception e)
             {
                 Journal.Erreur("Affichage de la page « " + NomsPages[Page] + " »", e);
-                p = Ui.Pile(Ui.Titre(NomsPages[Page]), Ui.Carte(Ui.Txt("Cette page n'a pas pu s'afficher : " + e.Message, 14.5, "Mauvais"), Ui.Note("Le détail est dans le journal.")));
+                p = Ui.Pile(Ui.Titre(NomPage(Page)), Ui.Carte(Ui.Txt(L("Cette page n’a pas pu s’afficher : ", "This page could not be shown: ") + e.Message, 14.5, "Mauvais"), Ui.Note(L("Le détail est dans le journal.", "The details are in the launcher log."))));
             }
+            if (Parents.ContainsKey(Page) && unClic == null && !assistant) { contenu.Children.Add(Retour(Page)); SansTrait(p); }
             contenu.Children.Add(p);
             if(apparition && p is StackPanel) {
                 var parts=((StackPanel)p).Children.OfType<FrameworkElement>().Take(6).ToList();
                 if(parts.Count>1)Ambiance.Cascade(parts,38,235);
             }
+            marque = Marque();
+            Reprendre(choisi);
+            Guetter();
         }
 
         // ---------- Message en haut de page ----------
@@ -502,7 +490,7 @@ namespace Hnh
 
             // L'ambiance ne tourne que si la fenêtre est au premier plan : ni derrière une autre,
             // ni réduite, ni cachée. Et elle suit le réglage « Afficher les animations » de Windows.
-            Activated += (s, e) => { DireOuElleEst(); if(Vue.E.Charge && !Vue.E.Occupe && Vue.Page == 0) Vue.Rafraichir(); };
+            Activated += (s, e) => { DireOuElleEst(); Vue.AuRetour(); };
             Deactivated += (s, e) => DireOuElleEst();
             StateChanged += (s, e) => DireOuElleEst();
             IsVisibleChanged += (s, e) => DireOuElleEst();

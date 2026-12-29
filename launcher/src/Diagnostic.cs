@@ -1,4 +1,4 @@
-﻿// HNH Launcher : l'analyse du PC et sa comparaison avec la configuration minimale et recommandée.
+// HNH Launcher : l'analyse du PC et sa comparaison avec la configuration minimale et recommandée.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -311,7 +311,7 @@ namespace Hnh
                     + (c.Pilote != c.PiloteWindows && c.PiloteWindows.Length > 0 ? " (" + c.PiloteWindows + " pour Windows)" : "") + (c.PiloteDate.HasValue ? " du " + c.PiloteDate.Value.ToString("dd/MM/yyyy", Texte.Fr) : ""));
             }
             if (Cartes.Count == 0) sb.AppendLine("  Carte graphique: aucune trouvée");
-            sb.AppendLine("  Carte (DXGI)   : " + (CarteDx != null ? CarteDx.Nom + ", " + Texte.Go(CarteDx.Memoire) + " de mémoire dédiée (ordre « " + CarteDx.Ordre + " », celle que prend VODKA)" : "non lue"));
+            sb.AppendLine("  Carte (DXGI)   : " + (CarteDx != null ? CarteDx.Nom + ", " + Texte.Go(CarteDx.Memoire) + " de mémoire dédiée (ordre « " + Langue.F(CarteDx.Ordre) + " », celle que prend VODKA)" : "non lue"));
             ConfigPc config = ConfigPc.De(this);
             sb.AppendLine("  Config du PC   : " + config.Phrase() + (config.NomsPrereglages().Count > 0 ? " Préréglages : " + string.Join(" et ", config.NomsPrereglages()) + "." : ""));
             sb.AppendLine("  DirectX 12     : " + (Outil.Disponible
@@ -729,6 +729,16 @@ namespace Hnh
             d.PrerequisTexte = d.DllManquantes.Count == 0
                 ? "rien à installer : les " + pe.Dll.Count + " DLL dont victory.exe a besoin sont toutes là (à côté de lui ou dans Windows)"
                 : "il manque " + string.Join(", ", d.DllManquantes) + " (ni à côté de victory.exe, ni dans Windows)";
+        }
+
+        // Les memes constats, reecrits dans la langue du moment : le materiel n'est pas relu.
+        internal static void Redire(Diagnostic d)
+        {
+            d.Constats.Clear(); d.DllImportees.Clear(); d.DllManquantes.Clear();
+            LirePrerequis(d);
+            Exigences seuils = Exigences.Charger(d.InstallationPresente ? d.Installation : null);
+            d.OrigineSeuils = seuils.Origine;
+            Comparer(d, seuils);
         }
 
         static void Comparer(Diagnostic d, Exigences s)

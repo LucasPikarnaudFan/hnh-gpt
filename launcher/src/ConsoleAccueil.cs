@@ -34,7 +34,7 @@ namespace Hnh {
             string root=small?Gpt.ProfileS:Gpt.Root;
             bool exists=Gpt.Exists(root), selected=exists && Gpt.ProfileRoot==root;
             string name=small?"Series S":"Series X";
-            string caption=selected?name+"  ✓":exists?name:"Associer "+name;
+            string caption=selected?name+"  ✓":exists?name:L("Associer ","Link ")+name;
             string help=selected?"Profil actif. Utilise le bouton Jouer.":
                 (exists?"Choisir "+name+". ":"Sélectionne ta copie locale "+name+". ")+
                 (small?"Profil indépendant, 1080p adaptatif par défaut, textures allégées.":"Retrouve tes versions et tes sauvegardes Series X.");

@@ -64,7 +64,7 @@ namespace Hnh {
     if(game&&!File.Exists(Path.Combine(dir,Plugin)))return "Le module de jeu Duo est absent. Le diagnostic reste disponible. Vérifie ton installation HNH GPT.";
     Verify(dir,game,version);
     string why=DuoWindow.Runtime(Node);if(why!=null)return why;
-    if(game&&!CoopGpt.Ready)return "Clique sur « Installer la coop » à l’accueil du launcher. Le diagnostic reste disponible.";
+    if(game&&!CoopGpt.Ready)return "Clique sur « Installer la coop » sur la page « Jouer ». Le diagnostic reste disponible.";
     if(serie!="X"&&serie!="S")return "Choisis une console pour ce poste.";
     if(game&&!DuoSetup.Linked(root,serie))return "Associe ta Series "+serie+" via « Dossier du jeu ».";
     return null;

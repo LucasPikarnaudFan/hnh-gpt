@@ -271,14 +271,16 @@ class TestPaquet {
                             Check((bool)Call(r4,"get_Essais"),"Activation des essais R4");
                             Call(r4,"ChoisirEssais",false);
                             Check((int)Call(r4,"Controler")==0,"Contrôle R4 DirectX 12");
-                            var preset=a.GetType("Hnh.PlusBeaux",true);
+                            var preset=a.GetType("Hnh.Styles",true);
                             string settings=Path.Combine(solo,"data",Path.GetFileName(ordinary),"settings.ini");
                             string initial=Hash(settings);
-                            Call(preset,"Choisir",profile4,true);
-                            Check((bool)Call(preset,"Allume",profile4) && Hash(settings)!=initial,"Graphismes R4");
-                            Call(preset,"Choisir",profile4,true);
-                            Call(preset,"Choisir",profile4,false);
-                            Check(!(bool)Call(preset,"Allume",profile4) && Hash(settings)==initial,"Retour aux réglages initiaux");
+                            foreach(string style in new[]{"beaux","net","fps"}){
+                                Call(preset,"Choisir",profile4,style);
+                                Check((string)Call(preset,"Actuel",profile4)==style && Hash(settings)!=initial,"Style R4 "+style);
+                                Call(preset,"Choisir",profile4,style);
+                                Call(preset,"Choisir",profile4,"mien");
+                                Check((string)Call(preset,"Actuel",profile4)=="mien" && Hash(settings)==initial,"Retour aux réglages initiaux");
+                            }
                             Console.WriteLine("PC43 R4, profil indépendant, précontrôle DX12, mode essais et restauration exacte des réglages OK.");
                         }
                         var vR3=model.GetField("V1943R3",Flags).GetValue(null);

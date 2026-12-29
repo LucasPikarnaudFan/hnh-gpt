@@ -18,22 +18,23 @@ namespace Hnh {
         string VersionOrdinaire {get{return PaquetActif!=null && Gpt.UseGpt(PaquetActif)?PaquetPublic.Moteur:"Origine";}}
         void ChoisirMoteur(MoteurTest test) {
             if(VerrouVersion || (test!=null && !test.Available))return;
+            versionAttendue=false;
             if(selection!=test){panel24=0;overwrite24=null;E.DernierePartie.Clear();profil191=C1927.Initial(test);}
             selection=test;
-            if(Page==0)Rafraichir();else Aller(0);
+            if(Page==0||Page==4||Page==11)Rafraichir();else Aller(0);
         }
         static Button ChoixVersion(string label,bool active,bool libre,Action click) {
             var b=Ui.Bouton(label,click,active?"Principal":null,libre);
             b.Margin=new Thickness(0,0,7,0);b.Padding=new Thickness(14,5,14,6);
             b.FontSize=14;b.MinHeight=32;
-            AutomationProperties.SetName(b,label+(active?", sélectionné":""));
+            AutomationProperties.SetName(b,Langue.Voir(label)+(active?L(", sélectionné",", selected"):""));
             if(!active){b.Background=Ink("#291D43");b.Foreground=Ink("#EFE7FF");b.BorderBrush=Ink("#77658D");}
             return b;
         }
         bool autresVersions;
         FrameworkElement ChoixMoteur(bool libre) {
-            var stable=ChoixVersion(VersionOrdinaire+"   ·   Habituel",!EnEssai,libre,()=>ChoisirMoteur(null));
-            stable.ToolTip="Ta progression et tes réglages habituels";
+            var stable=ChoixVersion(VersionOrdinaire+L("  ·  Ancienne","  ·  Legacy"),!EnEssai&&!versionAttendue,libre,()=>ChoisirMoteur(null));
+            stable.ToolTip="L’ancienne version du jeu, avec sa propre partie et ses propres réglages.";
             var row=Ui.Rangee(stable);
             var anciens=Ui.Rangee();
             if(MoteurTest.V1943.Available){
@@ -77,7 +78,7 @@ namespace Hnh {
                 AutomationProperties.SetAutomationId(r4,"solo-1943r4");
                 row.Children.Insert(0,r4);
             }else if(CommunR4.Offered){
-                var r4=ChoixVersion("Préparer PC43 R4",false,libre,()=>Agir(PreparerR4));
+                var r4=ChoixVersion(L("Préparer PC43 R4","Set up PC43 R4"),false,libre,()=>Agir(PreparerR4));
                 r4.ToolTip="Solo Series X en DirectX 12. Copie ta progression dans un profil séparé.";
                 AutomationProperties.SetAutomationId(r4,"preparer-1943r4");
                 row.Children.Insert(0,r4);
@@ -94,16 +95,19 @@ namespace Hnh {
                 if(test==MoteurTest.V1923)button.ToolTip="Vulkan hybride + par défaut. Génération au choix selon la carte. DLSS-G sur Vulkan est expérimental.";
                 anciens.Children.Add(button);
             }
-            row.Margin=new Thickness(0,0,0,13);
+            foreach(FrameworkElement b in row.Children)b.Margin=new Thickness(0,0,7,7);
+            foreach(FrameworkElement b in anciens.Children)b.Margin=new Thickness(0,0,7,7);
+            row.Margin=new Thickness(0,0,0,6);
             if(anciens.Children.Count==0)return row;
             bool actif=EnEssai && selection!=MoteurTest.V1943R3 && selection!=MoteurTest.V1943R4;
-            string titre=actif?"Version "+selection.Build:"Autres versions";
+            string titre=actif?"Version "+selection.Build:L("Autres versions","Other versions");
             var plus=ChoixVersion(titre+(autresVersions?"  −":"  +"),actif,libre,()=>{
                 autresVersions=!autresVersions;
                 Rafraichir();
             });
-            plus.ToolTip=autresVersions?"Masquer les anciens profils":"Afficher PC43, 1.9.42 et les anciens profils";
+            plus.ToolTip=autresVersions?L("Masquer les anciens profils","Hide older profiles"):L("Afficher PC43, 1.9.42 et les anciens profils","Show PC43, 1.9.42 and older profiles");
             AutomationProperties.SetAutomationId(plus,"solo-autres");
+            plus.Margin=new Thickness(0,0,7,7);
             row.Children.Add(plus);
             if(!autresVersions)return row;
             anciens.Margin=new Thickness(0,0,0,13);
@@ -148,14 +152,14 @@ namespace Hnh {
             return card;
         }
         FrameworkElement OptionsRetour191() {
-            return Ui.Carte(Ui.Section("Partie habituelle"),
-                Ui.Note(selection.Dual?"Cette version a ses propres sauvegardes, réglages et cache pour "+Gpt.ProfileName+".":"La "+selection.Build+" utilise une copie de ta progression. Les réglages, le cache et le bilan de la partie habituelle restent séparés."),
-                Ui.Rangee(Ui.Bouton("Revenir à la version "+VersionOrdinaire,()=>ChoisirMoteur(null),null,!VerrouVersion)));
+            return Ui.Carte(Ui.Section("L’ancienne version du jeu"),
+                Ui.Note(selection.Dual?"Elle a sa propre partie et ses propres réglages. Rien ne se mélange.":"La "+selection.Build+" utilise une copie de ta progression. Les réglages, le cache et le bilan de la partie habituelle restent séparés."),
+                Ui.Rangee(Ui.Bouton("Passer à la "+VersionOrdinaire,()=>ChoisirMoteur(null),null,!VerrouVersion)));
         }
         FrameworkElement Page191(bool jeu) {
             bool libre=E.Charge && !VerrouVersion;
             return Ui.Pile(jeu?null:Ui.Titre("Réglages   /   "+selection.Build),Profils191(libre),
-                jeu?Ui.BoutonJouer(LibellePartie(),()=>Agir(()=>ContinuerPartie()),libre,haloJouer):null,OptionsRetour191());
+                jeu?Ui.BoutonJouer(LibelleJeu(),()=>Agir(()=>ContinuerPartie()),libre,haloJouer):null,OptionsRetour191());
         }
         FrameworkElement ResultatEssai(bool compact) {
             string file=Path.Combine(selection.Logs,"resultat191.txt");
@@ -219,6 +223,7 @@ namespace Hnh {
             return card;
         }
         async Task Jouer191() {
+            if(ModsActifs){await JouerMods();return;}
             if(VerrouVersion || !EnEssai || !selection.Available){Dire("La version sélectionnée est indisponible ou occupée.","Alerte");return;}
             int mode=profil191;
             var requested=selection;

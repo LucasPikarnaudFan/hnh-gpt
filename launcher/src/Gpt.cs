@@ -36,7 +36,7 @@ namespace Hnh {
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
             if (File.Exists(dest) && File.ReadAllBytes(dest).SequenceEqual(content)) return;
             var tmp = dest+"."+Guid.NewGuid().ToString("N")+".tmp";
-            File.WriteAllBytes(tmp,content);
+            using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write)){f.Write(content,0,content.Length);f.Flush(true);}
             if(File.Exists(dest)) GptUpdate.Swap(tmp,dest); else File.Move(tmp,dest);
         }
         public static byte[] Resource(string name) {

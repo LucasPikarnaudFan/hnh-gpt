@@ -1,4 +1,4 @@
-﻿// HNH Launcher : les briques de base (chemins, textes, journal, appels à Windows).
+// HNH Launcher : les briques de base (chemins, textes, journal, appels à Windows).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -129,7 +129,7 @@ namespace Hnh
 
     static class Texte
     {
-        public static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
+        public static CultureInfo Fr { get { return Langue.Culture; } }
         public static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         // Une taille comme Windows l'affiche : 1 Go = 1024 Mo.

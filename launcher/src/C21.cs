@@ -378,7 +378,7 @@ namespace Hnh {
             if(file!=null&&File.Exists(file) && (!v23 || ((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0 && new FileInfo(file).Length<=1024))){
                 var previous=new IniVodka(file);
                 if(previous.Valeur("schema")=="1" && (previous.Valeur("frame_generator")!=g || previous.Valeur("frame_generation")!=m))
-                    modes.Children.Add(Ui.Bouton("Rappeler   "+(v23?(vk?"Vulkan   ":"DX12   ")+C1923.Requested(previous):Gpt.Fg(previous)),()=>set("memoire",""),null,libre));
+                    modes.Children.Add(ChoixVersion("Rappeler   "+(v23?(vk?"Vulkan   ":"DX12   ")+C1923.Requested(previous):Gpt.Fg(previous)),false,libre,()=>set("memoire","")));
             }
             var image=Ui.Rangee();
             bool fsrScale=v23 && ini.Valeur("upscaler")=="fsr";
@@ -392,17 +392,18 @@ namespace Hnh {
             int value=C21.ReadSharp(ini);
             var sharp=new Slider{Minimum=0,Maximum=100,Value=value,TickFrequency=5,IsSnapToTickEnabled=true,SmallChange=5,LargeChange=10,Width=220,IsEnabled=libre,VerticalAlignment=VerticalAlignment.Center};
             AutomationProperties.SetName(sharp,"Netteté de 0 à 100");
-            var readout=Ui.Txt("Netteté   "+value+" %",14,"Texte");
+            var readout=Ui.Txt("Netteté   "+Langue.Pourcent(value),14,"Texte");
             readout.MinWidth=115;readout.VerticalAlignment=VerticalAlignment.Center;
-            sharp.ValueChanged+=(s,e)=>readout.Text="Netteté   "+Math.Round(sharp.Value)+" %";
-            var apply=Ui.Bouton("Appliquer",()=>set("upscaler_sharpening",C21.Sharp((int)Math.Round(sharp.Value/5)*5)),null,libre);
-            var reset=Ui.Bouton("Réinitialiser",()=>set("upscaler_sharpening","off"),null,libre);
+            sharp.ValueChanged+=(s,e)=>readout.Text="Netteté   "+Langue.Pourcent((int)Math.Round(sharp.Value));
+            sharp.Margin=new Thickness(0,0,16,0);
+            var apply=ChoixVersion("Appliquer",false,libre,()=>set("upscaler_sharpening",C21.Sharp((int)Math.Round(sharp.Value/5)*5)));
+            var reset=ChoixVersion("Réinitialiser",false,libre,()=>set("upscaler_sharpening","off"));
             string scaler=ini.Valeur("upscaler")??"";
             var resolution=Ui.Note("Reconstruction   ·   "+(v23?scaler.ToUpperInvariant():scaler)+"   ·   "+selection.OutputSize(profil191)+" demandés");
             var fgLabel=Ui.Note("Génération d’images   ·   "+(v23?C1923.Requested(ini):Gpt.Fg(ini))+
                 (v23?(Gpt.Gen(ini)?"   ·   à la prochaine partie":""):"   ·   demande enregistrée"));
             if(v23){resolution.Margin=new Thickness(0,8,0,4);fgLabel.Margin=new Thickness(0,10,0,4);}
-            FrameworkElement settings=Ui.Pile(resolution,image,fgLabel,Ui.Rangee(providers,modes),Ui.Note(msg),Ui.Rangee(readout,sharp,apply,reset));
+            FrameworkElement settings=Ui.Pile(resolution,image,fgLabel,Ui.Rangee(providers,modes),Ui.Note(msg),Ui.Rangee(readout,sharp,apply,reset).Marge(0,4,0,6));
             if(v23)settings=Tabs24(settings,p,ini,libre,vk,set);
             if(chosen==MoteurTest.V1943R4)return Ui.Pile(NoteR4(libre),GraphismesR4(p,libre),Image42(p,libre),settings);
             if(chosen==MoteurTest.V1943R3)return Ui.Pile(ChoixPlanR3(libre),Image42(p,libre),settings);
