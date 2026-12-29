@@ -240,7 +240,7 @@ namespace Hnh
         {
             JouerAuDemarrage = false;
             if (!E.Charge || E.Occupe) return;      // (rien à lancer : la page d'accueil dit pourquoi)
-            Journal.Info("Raccourci « GTA 6 » : la partie se lance.");
+            Journal.Info("Lancement depuis le raccourci de jeu HNH GPT.");
             await Jouer();
         }
 

@@ -7,6 +7,33 @@ using System.Windows;
 
 namespace Hnh {
     static class Programme {
+        // Un deuxième double-clic sur le raccourci de jeu rejoint la fenêtre existante.
+        const string SignalJeu=@"Local\HNH-GPT-demande-jeu";
+        static void TransmettreJeu(){
+            try {
+                EventWaitHandle signal;
+                if(EventWaitHandle.TryOpenExisting(SignalJeu,out signal))using(signal)signal.Set();
+            } catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+        }
+        static void Afficher(Application app,Fenetre f){
+            EventWaitHandle signal=null;
+            RegisteredWaitHandle ecoute=null;
+            try {
+                if(GptUpdate.IsInstalled&&!Chemins.DonneesDetournees){
+                    try{
+                        bool nouveau;
+                        signal=new EventWaitHandle(false,EventResetMode.AutoReset,SignalJeu,out nouveau);
+                        if(nouveau)ecoute=ThreadPool.RegisterWaitForSingleObject(signal,(s,t)=>{
+                            if(!f.Dispatcher.HasShutdownStarted)f.Dispatcher.BeginInvoke(new Action(f.Vue.DemandeJeu));
+                        },null,Timeout.Infinite,false);
+                    }catch(Exception e){Journal.Erreur("Raccourci de jeu",e);}
+                }
+                app.Run(f);
+            }finally{
+                if(ecoute!=null)ecoute.Unregister(null);
+                if(signal!=null)signal.Dispose();
+            }
+        }
         [STAThread]
         static int Main(string[] args) {
             if (GptUpdate.RunHelper(args)) return 0;
@@ -16,7 +43,8 @@ namespace Hnh {
             bool commun = args.Length == 1 && args[0] == "--controle-commun";
             try {
                 if(args.Length==1 && args[0]=="--controle-paquet"){Gpt.CheckEmbedded();MoteurDuo.VerifierRessource(VersionDuo.R3);MoteurDuo.VerifierRessource(VersionDuo.Pc43);MoteurDuo.VerifierRessource(VersionDuo.Commune);MoteurDuo.VerifierRessource(VersionDuo.Precedente);MoteurDuo.VerifierRessource(VersionDuo.Compatible);return 0;}
-                if(!test && !GptUpdate.IsInstalled && args.Length==0)return GptUpdate.Setup();
+                bool jouer=args.Length==1 && args[0]==GptUpdate.Direct;
+                if(!test && !GptUpdate.IsInstalled && (args.Length==0||jouer))return GptUpdate.Setup(jouer);
                 if(args.Length==1 && args[0]=="--controle-r3")return C1927.Enter(C1927.Selected())?CommunR3.VerifierInstallation():65;
                 if(args.Length==1 && args[0]=="--controle-r4")return C1927.Enter(C1927.Selected())?CommunR4.Controler():65;
                 Gpt.Init();
@@ -33,6 +61,7 @@ namespace Hnh {
                 bool first;
                 using (var guard = new Mutex(true, "HNH-GPT-Launcher-fenetre", out first)) {
                     if (!first) {
+                        if(jouer && GptUpdate.IsInstalled && !Chemins.DonneesDetournees)TransmettreJeu();
                         foreach (var proc in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Chemins.Exe)))
                             if (proc.Id != Process.GetCurrentProcess().Id && proc.MainWindowHandle != IntPtr.Zero)
                                 { Natif.SetForegroundWindow(proc.MainWindowHandle); break; }
@@ -40,7 +69,11 @@ namespace Hnh {
                     }
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     var f = new Fenetre();
-                    if(args.Length==0)f.Vue.RestoreHome24();
+                    if(args.Length==0||jouer){
+                        if(GptUpdate.IsInstalled)GptUpdate.Raccourcis();
+                        f.Vue.JouerAuDemarrage=jouer;
+                        f.Vue.RestoreHome24();
+                    }
                     if(args.Length==1 && args[0]=="--essai-193103" && !C21.Private)f.Vue.ShowRC3_193103();
                     if(args.Length==1 && args[0]=="--essai-1926" && !LancementVodka.VodkaTourne() && MoteurTest.V1926.Available && !C1926.Retired)f.Vue.OpenPrivateC26();
                     Horizon.Contexte(f.Vue.E, new Arguments(new string[0]));
@@ -49,7 +82,7 @@ namespace Hnh {
                         e.Handled = true;
                         f.Vue.Dire("Erreur du launcher. " + e.Exception.Message, "Mauvais");
                     };
-                    app.Run(f);
+                    Afficher(app,f);
                     f.Vue.E.Reglages.Enregistrer();
                     Journal.Info("Arrêt de HNH GPT.");
                 }

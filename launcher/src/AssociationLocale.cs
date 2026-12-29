@@ -37,10 +37,10 @@ namespace Hnh {
             return jeu;
         }
 
-        static string Empreinte(string fichier,CancellationToken token){
+        internal static string Empreinte(string fichier,CancellationToken token){
             return Hachage.Fichier(fichier,null,token).ToUpperInvariant();
         }
-        static string Bibliotheques {get{return Path.Combine(CoopGpt.Root,"bin");}}
+        internal static string Bibliotheques {get{return Path.Combine(CoopGpt.Root,"bin");}}
         static bool Disponible(CancellationToken token){
             try{
                 foreach(var ligne in Inventaire){
@@ -84,7 +84,7 @@ namespace Hnh {
             File.WriteAllText(Path.Combine(stage,"BUILD.txt"),"HNH GPT "+PaquetPublic.Moteur+" / VODKA 0.7.1\r\ncommit 0a0f39b2\r\n",Encoding.ASCII);
             File.WriteAllText(Path.Combine(vers,"bindings.ini"),"# HNH GPT\r\nNativeAim = 1\r\nMenuMouse = 1\r\n",Encoding.ASCII);
         }
-        static string Bin(string dossier){
+        internal static string Bin(string dossier){
             string bin=Path.Combine(dossier,"VODKA");
             return File.Exists(Path.Combine(bin,"vodka.exe"))?bin:dossier;
         }
@@ -101,12 +101,12 @@ namespace Hnh {
             }
             return null;
         }
-        static readonly string[] Inventaire=Encoding.ASCII.GetString(Gpt.Resource("duo-43r3.sha256"))
+        internal static readonly string[] Inventaire=Encoding.ASCII.GetString(Gpt.Resource("duo-43r3.sha256"))
             .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries).Where(row=>{
                 string nom=row.Substring(66);
                 return nom.StartsWith("D3D12/")||nom.StartsWith("dlss/")||nom.StartsWith("fsr/")||nom.StartsWith("shader-replace/");
             }).ToArray();
-        static readonly Dictionary<string,string> Variantes=Encoding.ASCII.GetString(Gpt.Resource("duo-rc3-hnh.sha256"))
+        internal static readonly Dictionary<string,string> Variantes=Encoding.ASCII.GetString(Gpt.Resource("duo-rc3-hnh.sha256"))
             .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries)
             .ToDictionary(l=>l.Substring(66),l=>l.Substring(0,64),StringComparer.OrdinalIgnoreCase);
         static bool Compatible(string dossier,CancellationToken token){
@@ -127,78 +127,95 @@ namespace Hnh {
                 return true;
             }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
         }
-        static bool Ensemble(string jeu){
-            return Directory.Exists(Path.Combine(jeu,"data"))&&Directory.Exists(Path.Combine(jeu,"pack"));
+        static readonly StringComparer Ordre=StringComparer.OrdinalIgnoreCase;
+
+        string ChoisirJeu(string demande,string baseDemandee,IEnumerable<string> deja){
+            if(demande!=null)return Jeux.FirstOrDefault(c=>Chemins.Memes(c,demande));
+            var connus=new HashSet<string>(deja.Where(d=>d!=null),Ordre);
+            var lies=new HashSet<string>(Bases.Select(DetectionLocale.JeuLie).Where(d=>d!=null),Ordre);
+            string lie=baseDemandee==null?null:DetectionLocale.JeuLie(baseDemandee);
+            // Les résultats restent identiques quel que soit l'ordre du système de fichiers.
+            return Jeux.OrderByDescending(c=>connus.Contains(c))
+                .ThenByDescending(DetectionLocale.Ensemble)
+                .ThenByDescending(c=>Ordre.Equals(c,lie))
+                .ThenByDescending(c=>lies.Contains(c))
+                .ThenBy(c=>c,Ordre).FirstOrDefault();
         }
-        static string Choix(List<string> candidats,string demande){
-            if(String.IsNullOrWhiteSpace(demande))return candidats.Count==1?candidats[0]:null;
-            return candidats.FirstOrDefault(c=>Chemins.Memes(c,demande));
+
+        string ChoisirBase(string jeu,string demande){
+            if(demande!=null)return Bases.FirstOrDefault(b=>Chemins.Memes(b,demande));
+            return Bases.Select(b=>new{Dossier=b,Lie=DetectionLocale.JeuLie(b)})
+                .OrderByDescending(b=>jeu!=null && Ordre.Equals(b.Lie,jeu))
+                .ThenByDescending(b=>b.Lie==null)
+                .ThenByDescending(b=>Series.Any(k=>Chemins.Memes(b.Dossier,Gpt.Pack(Racine(k)))))
+                .ThenByDescending(b=>!Chemins.Memes(Bin(b.Dossier),b.Dossier))
+                .ThenBy(b=>b.Dossier,Ordre).Select(b=>b.Dossier).FirstOrDefault();
         }
-        // Un seul dossier du jeu en lecture, deux espaces d'écriture. Les repères explicites
-        // existants restent prioritaires, y compris si chaque console a sa propre installation.
+
+        // Les fichiers du moteur sont indépendants des sauvegardes. Une base non
+        // associée ne fournit jamais de partie quand plusieurs jeux sont possibles.
+        string Partie(string dossier,string jeu,string autre,string lienInitial){
+            if(Jeux.Count>1){
+                // Une réparation réalisée juste avant ne prouve pas l'origine d'une
+                // ancienne sauvegarde lorsque plusieurs jeux ont été détectés.
+                if(!Ordre.Equals(lienInitial,jeu)){
+                    if(Chemins.Memes(dossier,Gpt.Pack(autre)))dossier=null;
+                    autre=null;
+                }
+                if(dossier!=null && !Chemins.Memes(DetectionLocale.JeuLie(dossier),jeu))dossier=null;
+            }
+            return RepriseLocale.Source(dossier,jeu,autre!=null && Gpt.Exists(autre)?autre:null);
+        }
+
         internal static AssociationLocale Appliquer(string[] racines,string choixJeu,string choixBase,CancellationToken token){
             var r=new AssociationLocale();
             token.ThrowIfCancellationRequested();
-            if(Complet)return r;
             if(GptUpdate.GameActive){r.Occupe=true;return r;}
-            var lies=Series.ToDictionary(k=>k,k=>DejaLie(k));
-            if(racines==null){
+            if(String.IsNullOrWhiteSpace(choixJeu))choixJeu=null;
+            if(String.IsNullOrWhiteSpace(choixBase))choixBase=null;
+            var actuels=Series.ToDictionary(k=>k,k=>DetectionLocale.JeuLie(Gpt.Pack(Racine(k))));
+            bool associes=actuels.Values.All(jeu=>jeu!=null);
+            var lies=Series.ToDictionary(k=>k,k=>actuels[k]??DejaLie(k));
+            if(!associes && racines==null){
                 string ancien=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HNH-Duo","RC3-Duo-06");
                 foreach(var k in Series)if(lies[k]==null)lies[k]=DetectionLocale.JeuLie(Gpt.Pack(DuoSetup.Profile(ancien,k)));
             }
-            var deja=new List<string>();
-            foreach(string k in Series)Ajouter(deja,lies[k]);
-            foreach(string jeu in deja)Ajouter(r.Jeux,jeu);
-            var recherche=(racines??new string[0]).ToList();
-            foreach(string k in Series)Ajouter(recherche,Gpt.Pack(Racine(k)));
-            if(!String.IsNullOrWhiteSpace(choixBase))Ajouter(recherche,choixBase);
-            if(!String.IsNullOrWhiteSpace(choixJeu))Ajouter(recherche,choixJeu);
-            // Si le premier profil est complet, le second peut réutiliser sa base vérifiée.
-            if(choixBase==null && choixJeu==null && deja.Count==1){
-                foreach(string k in Series){
-                    string pack=Gpt.Pack(Racine(k));
-                    if(lies[k]!=null && Compatible(pack,token)){Ajouter(r.Bases,pack);break;}
+            foreach(string k in Series)Ajouter(r.Jeux,lies[k]);
+
+            // Deux repères encore valides dispensent de parcourir les disques,
+            // mais les fichiers de chaque profil sont toujours contrôlés sous verrou.
+            if(!associes){
+                if(choixBase==null && choixJeu==null && r.Jeux.Count==1){
+                    foreach(string k in Series){
+                        string pack=Gpt.Pack(Racine(k));
+                        if(actuels[k]!=null && Compatible(pack,token)){Ajouter(r.Bases,pack);break;}
+                    }
+                }
+                if(r.Bases.Count==0){
+                    var recherche=(racines??new string[0]).ToList();
+                    foreach(string k in Series)Ajouter(recherche,Gpt.Pack(Racine(k)));
+                    Ajouter(recherche,choixBase);
+                    Ajouter(recherche,choixJeu);
+                    if(racines==null)recherche.AddRange(DetectionLocale.Racines());
+                    foreach(var v in new[]{VersionDuo.R3,VersionDuo.Pc43,VersionDuo.Commune,VersionDuo.Precedente,VersionDuo.Compatible})
+                        Ajouter(recherche,v.CoopBin);
+                    DetectionLocale.Chercher(recherche,token,out var jeuxTrouves,out var basesTrouvees);
+                    foreach(var jeu in jeuxTrouves)Ajouter(r.Jeux,jeu);
+                    // Une copie isolée de l'exécutable (Téléchargements, par exemple)
+                    // ne doit pas masquer une installation complète dans un autre dossier.
+                    if(racines==null && choixJeu==null && !lies.Values.Any(j=>j!=null) && !r.Jeux.Any(DetectionLocale.Ensemble))
+                        foreach(var jeu in DetectionLocale.Approfondir(token))Ajouter(r.Jeux,jeu);
+                    foreach(var b in basesTrouvees)
+                        if((choixBase==null || Chemins.Memes(choixBase,b)) && Compatible(b,token))Ajouter(r.Bases,b);
                 }
             }
-            if(r.Bases.Count==0){
-                if(racines==null)recherche.AddRange(DetectionLocale.Racines());
-                foreach(var v in new[]{VersionDuo.R3,VersionDuo.Pc43,VersionDuo.Commune,VersionDuo.Precedente,VersionDuo.Compatible})
-                    Ajouter(recherche,v.CoopBin);
-                DetectionLocale.Chercher(recherche,token,out var jeuxTrouves,out var basesTrouvees);
-                foreach(var jeu in jeuxTrouves)Ajouter(r.Jeux,jeu);
-                if(racines==null && r.Jeux.Count==0 && choixJeu==null)
-                    foreach(var jeu in DetectionLocale.Approfondir(token))Ajouter(r.Jeux,jeu);
-                foreach(var b in basesTrouvees.Distinct(StringComparer.OrdinalIgnoreCase)){
-                    if(Compatible(b,token))Ajouter(r.Bases,b);
-                }
-                if(choixJeu==null && deja.Count==0 && r.Jeux.Count>1){
-                    var complets=r.Jeux.Where(Ensemble).ToList();
-                    if(complets.Count>0)r.Jeux.RemoveAll(d=>!complets.Contains(d));
-                    var indiques=r.Bases.Select(DetectionLocale.JeuLie).Where(d=>d!=null&&r.Jeux.Contains(d,StringComparer.OrdinalIgnoreCase))
-                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                    if(indiques.Count==1)choixJeu=indiques[0];
-                }
-            }
-            r.Jeu=choixJeu==null && deja.Count==1?deja[0]:Choix(r.Jeux,choixJeu);
-            if(choixJeu!=null&&r.Jeu==null)return r;
-            if(r.Jeu==null && deja.Count!=2)return r;
-            r.Base=Choix(r.Bases,choixBase);
-            if(r.Base==null && choixBase==null && r.Jeu!=null){
-                var associees=r.Bases.Where(b=>Chemins.Memes(DetectionLocale.JeuLie(b),r.Jeu)).ToList();
-                if(associees.Count==1)r.Base=associees[0];
-            }
-            if(choixBase!=null && r.Base==null)return r;
-            if(r.Base==null && r.Bases.Count>1){
-                // Éviter de demander au joueur de choisir entre des copies équivalentes du moteur Duo.
-                var outils=r.Bases.Where(b=>!Chemins.Memes(Bin(b),b)).ToArray();
-                if(outils.Length==1)r.Base=outils[0];
-                else if(outils.Length==0)r.Base=r.Bases[0];
-                else{
-                    var preferes=outils.Where(b=>Chemins.Memes(b,Gpt.Pack(Gpt.Root))||Chemins.Memes(b,Gpt.Pack(Gpt.ProfileS))).ToList();
-                    if(preferes.Count==1)r.Base=preferes[0];
-                }
-            }
+            r.Jeu=r.ChoisirJeu(associes?null:choixJeu,choixBase,lies.Values);
+            r.Base=r.ChoisirBase(r.Jeu,choixBase);
             token.ThrowIfCancellationRequested();
+            if(r.Jeu==null || (!associes && choixBase!=null && r.Base==null)){
+                r.Incomplet=Series.Any(k=>Directory.Exists(Gpt.Pack(Racine(k))));
+                return r;
+            }
             if(GptUpdate.GameActive){r.Occupe=true;return r;}
             bool libre;
             using(var gate=new Mutex(true,"HNH-GPT-session",out libre)){
@@ -207,31 +224,31 @@ namespace Hnh {
                     foreach(string serie in Series){
                         token.ThrowIfCancellationRequested();
                         if(LancementVodka.VodkaTourne()){r.Occupe=true;break;}
-                        var profil=Racine(serie);
-                        if(Pret(profil))continue;
-                        var jeu=choixJeu!=null?r.Jeu:lies[serie]??r.Jeu;
-                        if(jeu==null||!DuoSetup.Compatible(Path.Combine(jeu,DuoSetup.Bin)))continue;
-                        string pack=Gpt.Pack(profil);
-                        if(Directory.Exists(pack)||File.Exists(pack)){
-                            // Ne jamais remplacer une installation ni corriger à l'aveugle
-                            // un chemin qui pourrait désigner un disque débranché.
-                            if(!r.Relier(pack,jeu,choixJeu!=null,token))r.Incomplet=true;
+                        string profil=Racine(serie),pack=Gpt.Pack(profil);
+                        string actuel=DetectionLocale.JeuLie(pack);
+                        bool explicite=actuel==null && choixJeu!=null;
+                        string jeu=actuel??(explicite?r.Jeu:lies[serie]??r.Jeu);
+                        if(!DetectionLocale.JeuValide(jeu) || DetectionLocale.Chevauche(jeu,pack)){
+                            r.Incomplet=true;
                             continue;
                         }
-                        string baseChoisie=r.Base;
-                        if(baseChoisie==null && choixBase==null){
-                            var c=r.Bases.Where(b=>Chemins.Memes(DetectionLocale.JeuLie(b),jeu)).ToArray();
-                            if(c.Length==1)baseChoisie=c[0];
+                        string baseChoisie=Ordre.Equals(jeu,r.Jeu)?r.Base:r.ChoisirBase(jeu,choixBase);
+                        if(Directory.Exists(pack)||File.Exists(pack)){
+                            bool pret=actuel!=null && Gpt.Exists(profil);
+                            bool ok=baseChoisie==null?ReparationLocale.Reparer(profil,jeu,explicite,token)
+                                :ReparationLocale.ReparerAvecBase(profil,jeu,explicite,token,baseChoisie);
+                            if(!ok || !Pret(profil))r.Incomplet=true;
+                            else if(!pret)r.Crees++;
+                            continue;
                         }
-                        if(baseChoisie==null && (r.Bases.Count!=0 || !Disponible(token))){
+                        if(baseChoisie==null && !Disponible(token)){
                             // Le salon fonctionne aussi avec le seul jeu local et sa propre base.
                             var salon=new DuoSetup(VersionDuo.R3.Home);
-                            if(r.Bases.Count==0 && !File.Exists(DuoSetup.Marker(salon.Home,serie))
-                               && !DuoSetup.Linked(salon.Root(serie),serie))salon.Associate(jeu,serie);
+                            if(!File.Exists(DuoSetup.Marker(salon.Home,serie)) && !DuoSetup.Linked(salon.Root(serie),serie))
+                                salon.Associate(jeu,serie);
                             continue;
                         }
-                        string autre=Autre(profil);
-                        string partie=RepriseLocale.Source(baseChoisie,jeu,Gpt.Exists(autre)?autre:null);
+                        string partie=r.Partie(baseChoisie,jeu,Autre(profil),actuels[serie=="X"?"S":"X"]);
                         Gpt.CreerLie(baseChoisie,profil,jeu,partie,token);
                         r.Crees++;
                         if(partie!=null)r.Repris++;
@@ -241,22 +258,9 @@ namespace Hnh {
             return r;
         }
 
-        bool Relier(string pack,string jeu,bool explicite,CancellationToken token){
-            if(!Compatible(pack,token)||!DetectionLocale.Local(Path.Combine(pack,"data",Vodka.Titre,"settings.ini")))return false;
-            string marker=Path.Combine(pack,"game-dir.txt");
-            if(File.Exists(marker)){
-                if(!explicite||!DetectionLocale.Local(marker)||new FileInfo(marker).Length>4096)return false;
-                File.Copy(marker,marker+".avant-"+Guid.NewGuid().ToString("N"),false);
-            }
-            if(LancementVodka.VodkaTourne())return false;
-            Gpt.Atomic(marker,Encoding.UTF8.GetBytes(jeu));
-            Crees++;
-            return true;
-        }
-
         // La découverte ne doit pas introduire d'exécutables ou de scripts trouvés
         // à côté d'une base. Seules les pièces attendues entrent dans le nouveau profil.
-        static void Copie(string source,string cible,string hash,CancellationToken token){
+        internal static void Copie(string source,string cible,string hash,CancellationToken token){
             token.ThrowIfCancellationRequested();
             if(!DetectionLocale.Local(source)||!File.Exists(source))throw new IOException(Langue.L(
                 "Fichier HNH inaccessible. Vérifie ton installation.","HNH file unavailable. Check your installation."));

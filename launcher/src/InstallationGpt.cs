@@ -19,7 +19,15 @@ namespace Hnh {
             if(File.Exists(Self.Location+".sig")) {
                 Regular(Self.Location+".sig");
                 File.Copy(Self.Location+".sig",copy+".sig");
-            } else Download(dir,Tag(Current),true);
+            } else {
+                for(int tentative=0;;tentative++){
+                    try { Download(dir,Tag(Current),true); break; }
+                    catch(Exception ex) when(tentative<2 && !File.Exists(copy+".sig") &&
+                        (ex is IOException || ex is System.Net.WebException || ex is OperationCanceledException)){
+                        Thread.Sleep(tentative==0?1500:4500);
+                    }
+                }
+            }
             if(Verified(copy,copy+".sig")!=Current || !SameBytes(copy,Self.Location))throw new InvalidDataException("Signature invalide.");
             Gpt.CheckEmbedded();
             using(Gate()) {
@@ -50,28 +58,59 @@ namespace Hnh {
                 }
             }
         }
-        static void Shortcut() {
+        static void Raccourci(string nom,string arguments) {
             try {
-                string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Same(Root,Gpt.Root)?"HNH GPT Launcher.lnk":"HNH GPT Launcher (GitHub).lnk");
-                if(File.Exists(link))return;
+                string bureau=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if(String.IsNullOrEmpty(bureau)||!Directory.Exists(bureau))return;
+                string lien=Path.Combine(bureau,nom+".lnk");
+                if(File.Exists(lien))return;
                 object shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                object shortcut=shell.GetType().InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{link});
+                object shortcut=shell.GetType().InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{lien});
                 var type=shortcut.GetType();
                 type.InvokeMember("TargetPath",BindingFlags.SetProperty,null,shortcut,new object[]{Installed});
+                type.InvokeMember("Arguments",BindingFlags.SetProperty,null,shortcut,new object[]{arguments});
                 type.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,shortcut,new object[]{Root});
                 type.InvokeMember("Save",BindingFlags.InvokeMethod,null,shortcut,null);
-            } catch { /* L'installation reste accessible dans le dossier utilisateur. */ }
+            } catch(Exception e) {Journal.Erreur("Raccourci du launcher",e);}
         }
-        internal static int Setup() {
+        internal static void Raccourcis(){
+            if(Chemins.DonneesDetournees||!IsInstalled)return;
+            Raccourci(Same(Root,Gpt.Root)?"HNH GPT Launcher":"HNH GPT Launcher (GitHub)","");
+            Raccourci("Jouer à HNH GPT",Direct);
+        }
+        internal static int Setup(bool jouer) {
+            // Le double-clic installe la version signée dans le profil Windows, sans élévation.
+            // Le jeu ne part que par le raccourci de jeu dédié.
             if(File.Exists(Installed) && File.Exists(Installed+".sig") && Verified(Installed,Installed+".sig")>=Current) {
-                if(Gpt.RedirectInstalled()) return 0;
+                if(Gpt.RedirectInstalled(jouer))return 0;
             }
-            if(MessageBox.Show("Installer HNH GPT "+Current.ToString(3)+" et son moteur dans\n"+Root+
-                " ?\n\nFerme toute autre fenêtre HNH GPT avant de continuer. Tes sauvegardes et réglages restent en place.",
-                "HNH GPT",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return 0;
-            InstallBundle();
-            Shortcut();
-            if(!Gpt.RedirectInstalled()) throw new IOException("Installation terminée. Ouvre "+Installed+".");
+            Langue.Lire();
+            var pile=new System.Windows.Controls.StackPanel {Margin=new Thickness(25)};
+            var violet=System.Windows.Media.Color.FromRgb(32,26,54);
+            var barre=new System.Windows.Controls.ProgressBar {IsIndeterminate=true,Height=6,Margin=new Thickness(0,18,0,12),
+                Foreground=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(75,231,218))};
+            var texte=new System.Windows.Controls.TextBlock {FontSize=14,Foreground=System.Windows.Media.Brushes.White,
+                Text=Langue.L("Vérification et installation du launcher…","Verifying and installing the launcher…")};
+            pile.Children.Add(new System.Windows.Controls.TextBlock{FontSize=22,FontWeight=FontWeights.Bold,
+                Foreground=System.Windows.Media.Brushes.White,Text="HNH GPT    "+Current.ToString(3)});
+            pile.Children.Add(barre);
+            pile.Children.Add(texte);
+            var fenetre=new Window{Title="HNH GPT",Width=480,SizeToContent=SizeToContent.Height,Content=pile,
+                Background=new System.Windows.Media.SolidColorBrush(violet),ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen};
+            Exception erreur=null;
+            bool fini=false,commence=false;
+            fenetre.ContentRendered+=async (s,e)=>{
+                if(commence)return;
+                commence=true;
+                try{
+                    await System.Threading.Tasks.Task.Run((Action)InstallBundle);
+                    fini=true;
+                }catch(Exception ex){erreur=ex;}
+                if(fenetre.IsVisible)fenetre.Close();
+            };
+            fenetre.ShowDialog();
+            if(erreur!=null)throw erreur;
+            if(fini&&!Gpt.RedirectInstalled(jouer))throw new IOException("Installation terminée. Ouvre "+Installed+".");
             return 0;
         }
     }

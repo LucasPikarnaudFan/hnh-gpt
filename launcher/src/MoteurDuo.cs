@@ -80,7 +80,11 @@ namespace Hnh {
             Gpt.MakeFolder(version.Base);
             var list=Lire(version.Prefix+".sha256",179);
             var alt=Lire("duo-rc3-hnh.sha256",4);
-            if(Directory.Exists(target)){Verifier(target,list,alt);return;}
+            if(Directory.Exists(target)){
+                try{Verifier(target,list,alt);return;}
+                catch(IOException){Gpt.Plain(target);}
+                catch(InvalidDataException){Gpt.Plain(target);}
+            }
             var roots=serie=="S"?new[]{Gpt.ProfileS,Gpt.Root}:new[]{Gpt.Root,Gpt.ProfileS};
             var bin=roots.Select(r=>Path.Combine(Gpt.Pack(r),"VODKA")).FirstOrDefault(b=>Profil(b,list,alt));
             if(bin==null)throw new InvalidDataException("Associe une base HNH compatible sur la page « Sauvegardes ». Les fichiers graphiques de ta base sont nécessaires au Duo.");
@@ -99,6 +103,7 @@ namespace Hnh {
                     string from=name.StartsWith(Shaders,StringComparison.Ordinal)?bin:
                         name.StartsWith("runtime/",StringComparison.Ordinal)?CoopGpt.Root:Path.Combine(CoopGpt.Root,"bin");
                     string input=Path.Combine(from,name);
+                    if(name=="runtime/shvi/coop.ini" && DetectionLocale.Local(CoopGpt.IniDuo))input=CoopGpt.IniDuo;
                     Local(input);
                     if(name=="runtime/shvi/coop.ini"&&Hash(input)!=list[name])
                         throw new InvalidDataException("Duo nécessite le coop.ini d’origine de 4PlayersCoop 1.1.0. Tes réglages locaux restent intacts.");
@@ -106,7 +111,16 @@ namespace Hnh {
                 }
                 Verifier(stage,list,alt);
                 if(LancementVodka.VodkaTourne())throw new InvalidDataException("Une partie est en cours.");
-                Directory.Move(stage,target);
+                if(!Directory.Exists(target))Directory.Move(stage,target);
+                else{
+                    // Réparer uniquement les éléments de l’inventaire. Aucun dossier de session
+                    // et aucune sauvegarde ne figurent dans cet inventaire.
+                    foreach(var name in list.Keys){
+                        string from=Path.Combine(stage,name);
+                        Gpt.Composant(Path.Combine(target,name),Hash(from),()=>File.OpenRead(from));
+                    }
+                    Verifier(target,list,alt);
+                }
             }finally{
                 if(Directory.Exists(stage)){
                     try{Arbre(stage,f=>{});Directory.Delete(stage,true);}

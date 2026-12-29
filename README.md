@@ -1,16 +1,18 @@
-# HNH GPT 1.12.2 pour Windows
+# HNH GPT 1.12.3 pour Windows
 
-[**Télécharger HNH GPT 1.12.2 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.12.2) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.12.3 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.12.3) · [Compilation](duo/README.md)
 
-**Première installation sur un autre PC** — Télécharge le launcher, ouvre-le et laisse les téléchargements se terminer. La base HNH se prépare automatiquement avec les bibliothèques de la coop. Chaque PC doit avoir sa propre copie locale du jeu Xbox Series 1.0.2.1.
+**Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
-**Pour mettre à jour** — Ferme le jeu et le salon. Clique sur **Mettre à jour** depuis l’accueil ou passe par **Mises à jour** dans la colonne de gauche. En 1.12.0 et 1.12.1, le chemin reste **Paramètres → Mises à jour → Mettre à jour**. Attends le redémarrage et la fin des téléchargements.
+**Pour jouer**, utilise le raccourci **Jouer à HNH GPT** sur le Bureau. Le launcher vérifie les fichiers avant de lancer ta partie. Le raccourci **HNH GPT Launcher** ouvre le menu pour le Duo, les mods et les réglages.
 
-Le launcher installe le kit de mods hors ligne, PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
+**Pour passer à la 1.12.3**, ferme la partie et le salon. Depuis la 1.12.2, clique une dernière fois sur **Mettre à jour** à l’accueil. Depuis la 1.12.0 ou la 1.12.1, utilise **Paramètres → Mises à jour → Mettre à jour**. Tu peux aussi ouvrir le fichier téléchargé ci-dessus. À partir de la 1.12.3, le launcher vérifie les mises à jour dès l’ouverture et redémarre automatiquement après vérification de la nouvelle version. Le bouton manuel reste disponible.
+
+La préparation comprend le kit de mods hors ligne, PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Le launcher récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert de composants échoue, laisse la fenêtre ouverte pour une nouvelle tentative automatique.
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.12.2 |
+| Action | Dans la 1.12.3 |
 | --- | --- |
 | Jouer à plusieurs sur le même PC | **Jouer → Même écran** |
 | Ouvrir le salon Duo | **Jouer → À distance, à deux** |
@@ -21,9 +23,9 @@ Le launcher installe le kit de mods hors ligne, PC43 R4 pour le solo sur Series 
 
 ### Association des profils Series X et S
 
-Le launcher recherche le jeu Xbox Series 1.0.2.1 sur les disques locaux et réutilise une base HNH compatible si elle existe. Si la recherche automatique échoue, sélectionne **Choisir le jeu…** et indique le fichier de ton installation locale `game_scarlett_master.exe`. Une seule installation locale compatible suffit. Le launcher réutilise d’abord les associations existantes. S’il trouve plusieurs installations possibles, sélectionne la bonne dans **Paramètres → Version du jeu**. Tu peux aussi relancer la détection ou indiquer un dossier inhabituel.
+Les profils déjà associés restent prioritaires. Si plusieurs installations sont disponibles, le launcher privilégie les dossiers complets. Si le jeu manque, branche le disque et laisse la fenêtre ouverte. Le launcher reprend la recherche. Pour un emplacement inhabituel, tu peux aussi indiquer le fichier local `game_scarlett_master.exe` via **Choisir le jeu…** dans **Paramètres → Version du jeu**.
 
-Chaque profil garde ses sauvegardes, ses réglages et son cache. Lors de la création d’un profil, le launcher peut reprendre une copie vérifiée de la progression locale associée au même jeu. Un disque débranché ou un dossier incomplet reste à vérifier manuellement. Le launcher ne se connecte pas à une console physique ni à un compte Xbox.
+Chaque profil garde ses sauvegardes, ses réglages et son cache. Lors de la création d’un profil, le launcher peut reprendre une copie vérifiée de la progression locale associée au même jeu. Les vérifications rétablissent les composants HNH manquants à partir des ressources vérifiées. Les fichiers du jeu et les sauvegardes perdues ne peuvent pas être recréés. Aucune connexion à une console physique ni à un compte Xbox n’est nécessaire.
 
 ### Mods en solo hors ligne
 
@@ -59,7 +61,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.12.2 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.12.3 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -73,7 +75,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.12.2 sur les deux PC**. Dans **Jouer → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.12.3 sur les deux PC**. Dans **Jouer → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -133,7 +135,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.12.2 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.12.3 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -165,7 +167,7 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.12.2, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.12.3, un clic vérifie aussi les composants sans redémarrage.
 
 À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
 

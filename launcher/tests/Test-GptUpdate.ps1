@@ -46,12 +46,17 @@ class Simulation {
    public static void Main(string[] args) {
        if (Hnh.GptUpdate.RunHelper(args)) return;
        string root=AppDomain.CurrentDomain.BaseDirectory;
+       if(args.Length==1 && args[0]=="--jouer"){
+           File.AppendAllText(Path.Combine(root,"relaunch"),typeof(Simulation).Assembly.GetName().Version+" --jouer\n");
+           return;
+       }
        if(args.Length==0){
            File.AppendAllText(Path.Combine(root,"relaunch"),typeof(Simulation).Assembly.GetName().Version+"\n");
            return;
        }
        string result;
        switch(args[0]){
+       case "direct":
        case "manual":
        case "tamper":
        case "busy":
@@ -66,6 +71,7 @@ class Simulation {
            }
            string game=Path.Combine(root,"game");
            if(args[0]=="busy")File.WriteAllText(game,"test");
+           run.Jouer=args[0]=="direct";
            bool armed=Hnh.GptUpdate.RequestRestart(run);
            if(args[0]=="busy")File.Delete(game);
            if(armed!=(args[0]!="busy")){result="restart request failed";break;}
@@ -168,4 +174,11 @@ Test-Action version '1.7.2.0'
 Test-Action check 'après ton retour'
 Test-Action rollback 'False'
 if([IO.File]::ReadAllLines($restart).Count -ne 1){throw 'Relance en double'}
+[IO.File]::WriteAllText($ignore,'')
+Test-Action direct 'restart True'
+Wait-Change 3
+for($i=0;$i -lt 100 -and [IO.File]::ReadAllLines($restart).Count -lt 2;$i++){Start-Sleep -Milliseconds 100}
+$relances=[IO.File]::ReadAllLines($restart)
+if($relances.Count -ne 2 -or $relances[1] -ne '1.7.3.0 --jouer'){throw 'Reprise du raccourci de jeu absente'}
+Write-Output 'Reprise du raccourci de jeu apres mise a jour OK'
 "OK $script:n tests. Simulation dans $lab"

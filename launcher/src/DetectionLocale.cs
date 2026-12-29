@@ -149,6 +149,25 @@ namespace Hnh {
             return File.Exists(exe) && DuoSetup.Compatible(exe)?dossier:null;
         }
 
+        internal static bool JeuValide(string dossier){
+            return Local(dossier) && Directory.Exists(dossier) && DuoSetup.Compatible(Path.Combine(dossier,DuoSetup.Bin));
+        }
+
+        internal static bool Ensemble(string dossier){
+            if(String.IsNullOrEmpty(dossier))return false;
+            foreach(string part in new[]{"data","pack"}){
+                string chemin=Path.Combine(dossier,part);
+                if(!Local(chemin) || !Directory.Exists(chemin))return false;
+            }
+            return true;
+        }
+
+        internal static bool Chevauche(string jeu,string dossier){
+            string a=Chemins.Propre(jeu).TrimEnd('\\')+"\\";
+            string b=Chemins.Propre(dossier).TrimEnd('\\')+"\\";
+            return a.StartsWith(b,StringComparison.OrdinalIgnoreCase) || b.StartsWith(a,StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static string JeuLie(string pack){
             if(!Local(pack))return null;
             try{

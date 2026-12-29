@@ -58,7 +58,7 @@ namespace Hnh {
                 Plain(file);
                 if(Digest(file)==sha) return;
             }
-            string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+            string temp=Path.Combine(Path.GetDirectoryName(file),Guid.NewGuid().ToString("N")+".tmp");
             try {
                 using(var input=source())
                 using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){

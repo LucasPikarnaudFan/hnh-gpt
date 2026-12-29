@@ -21,6 +21,8 @@ namespace Hnh
         const string Before = "avant.exe";
         const string Marker = "attente.txt";
         const string Restart = "relance.txt";
+        internal const string Direct="--jouer";
+        const string RepriseJeu="jouer-apres-maj.txt";
         const string Last = "precedent.txt";
         const string Skip = "ignore.txt";
         static readonly Version Minimum = new Version(1, 7, 2, 0);
@@ -54,7 +56,7 @@ namespace Hnh
         {
             internal volatile string Stage = "Recherche sur GitHub…";
             internal long Received, Total = -1;
-            internal bool CurrentVersion;
+            internal bool CurrentVersion, Jouer, Reseau;
             internal string ReadyId;
             internal void Transferred(long bytes, long length)
             {
@@ -294,10 +296,10 @@ namespace Hnh
             catch (Exception ex) when (ex is InvalidDataException || ex is CryptographicException || ex is BadImageFormatException)
             { return "Signature ou version non valide. Installation inchangée."; }
             catch (FileNotFoundException) { return "Fichier de mise à jour absent. Installation inchangée."; }
-            catch { return "Mise à jour indisponible. Vérifie ta connexion à GitHub. Tu peux continuer hors ligne."; }
+            catch { attempt.Reseau=true;return "Mise à jour indisponible. Vérifie ta connexion à GitHub. Tu peux continuer hors ligne."; }
         }
 
-        // Seul le clic explicite peut demander la relance de cette mise à jour.
+        // La fenêtre demande la relance seulement après vérification, hors partie.
         internal static bool RequestRestart(Attempt attempt)
         {
             if (!ValidId(attempt.ReadyId) || rollbackRequested || Playing()) return false;
@@ -305,6 +307,7 @@ namespace Hnh
             {
                 if (scheduled != attempt.ReadyId || Read(Marker) != scheduled ||
                     scheduledHelper == null || scheduledHelper.HasExited || Playing()) return false;
+                Write(RepriseJeu,attempt.Jouer?scheduled:"");
                 Write(Restart, scheduled);
                 return true;
             }
@@ -409,11 +412,13 @@ namespace Hnh
                     Write(Marker, "");
                     if (!rollback && !deferred && Read(Restart) == id)
                     {
+                        bool jouer=Read(RepriseJeu)==id;
+                        Write(RepriseJeu,"");
                         Write(Restart, "");
                         using (File.OpenRead(Installed))
                         {
                             if (Verified(Installed, Installed + ".sig") == target && !Playing())
-                                using (Process.Start(new ProcessStartInfo(Installed)
+                                using (Process.Start(new ProcessStartInfo(Installed,jouer?Direct:"")
                                     { WorkingDirectory = Root, UseShellExecute = false })) { }
                         }
                     }

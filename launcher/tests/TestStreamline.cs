@@ -103,7 +103,6 @@ class TestStreamline {
             var runtime=(string)node.GetProperty("Chemin",S).GetValue(null);
             Check(runtime.StartsWith(root+"\\",StringComparison.Ordinal) && (bool)node.GetMethod("Valide",S).Invoke(null,new object[]{runtime}),"Node local");
             Console.WriteLine("Profil vierge, salon PC43 R3, Histoire, Node portable et coop vérifiés.");
-            byte[] pristine=File.ReadAllBytes(ini);
             File.AppendAllText(ini,"\r\n;profil-test\r\n");
             var texte=File.ReadAllText(ini);
             Set(g,"MaxCard",new Lazy<int>(()=>4));
@@ -123,24 +122,52 @@ class TestStreamline {
                 writer.Write(64);writer.Write(0x4550);writer.Write((ushort)0x8664);
                 writer.Write((ushort)0);writer.Write(1794606036U);
             }
-            File.WriteAllBytes(ini,pristine);
             view.GetMethod("Aller",I).Invoke(grid,new object[]{0});
             Check(Buttons(grid).Any(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="maj-directe"),"Mise à jour dès l’accueil");
-            manual();Console.WriteLine(info());
+            Action demarrer=()=>{
+                state.GetType().GetField("Charge",I).SetValue(state,false);
+                var depart=(Task)view.GetMethod("DemarrageAutomatique",I).Invoke(grid,new object[]{true});
+                Pump(()=>depart.IsCompleted);depart.GetAwaiter().GetResult();
+                Console.WriteLine(info());
+            };
+            demarrer();
             foreach(string home in new[]{root,Path.Combine(root,"Series-S")}){
                 var profil=Path.Combine(home,"outil","hnh-vodka");
                 Check(File.ReadAllText(Path.Combine(profil,"game-dir.txt")).Trim()==local,"Association automatique après mise à jour");
                 Check(File.Exists(Path.Combine(profil,"VODKA","D3D12","D3D12Core.dll")),"Bibliothèque Direct3D");
             }
             Check(File.Exists(Path.Combine(root,"PC43-R3","Duo-43","Moteur-HNH","vodka.exe")),"Préparation du moteur R3");
-            Console.WriteLine("Accueil sans HNH, clic direct, deux profils et moteur Duo prêts.");
-            File.WriteAllText(ini,texte);
-            view.GetMethod("Aller",I).Invoke(grid,new object[]{1});
+            string solo=Path.Combine(root,"PC43-R4","Solo-X");
+            Check(File.Exists(Path.Combine(solo,"VODKA","vodka.exe")),"Préparation automatique du solo R4");
+            Check((bool)state.GetType().GetField("Charge",I).GetValue(state),"Diagnostic terminé");
+            Check((bool)state.GetType().GetField("InstallationPresente",I).GetValue(state),"Profil actif");
+            Check(Convert.ToInt32(view.GetField("Page",I).GetValue(grid))==0,"Accueil prêt à jouer");
+            Check(File.ReadAllText(ini)==texte,"Réglage coop au démarrage");
+            Console.WriteLine("Démarrage sans HNH, deux profils et moteurs Solo et Duo prêts sans clic.");
+            var sauvegarde=Path.Combine(Directory.CreateDirectory(Path.Combine(solo,"data","7952987A","saves")).FullName,"temoin");
+            File.WriteAllText(sauvegarde,"partie");
+            string touches=Path.Combine(solo,"VODKA","bindings.ini");
+            File.AppendAllText(touches,"\r\n;clavier-test\r\n");
+            var clavier=File.ReadAllBytes(touches);
+            var temoins=new[]{
+                Directory.GetFiles(Path.Combine(solo,"VODKA","shader-replace")).First(),
+                Path.Combine(root,"outil","hnh-vodka","VODKA","D3D12","D3D12Core.dll"),
+                Path.Combine(root,"PC43-R3","Duo-43","Moteur-HNH","vodka.exe"),
+                Path.Combine(visit,"salon.cjs")
+            };
+            var empreintes=temoins.Select(File.ReadAllBytes).ToArray();
+            foreach(var temoin in temoins)File.Delete(temoin);
+            var avantCoop=File.ReadAllBytes(mod);
             File.WriteAllText(trainer,"incomplet");
-            File.Delete(mod);
+            File.WriteAllText(mod,"corrompu");
             Set(g,"MaxCard",new Lazy<int>(()=>2));
-            manual();
-            Console.WriteLine(info());
+            demarrer();
+            for(int i=0;i<temoins.Length;i++)
+                Check(File.Exists(temoins[i])&&File.ReadAllBytes(temoins[i]).SequenceEqual(empreintes[i]),"Restauration de "+temoins[i]);
+            Check(File.ReadAllText(sauvegarde)=="partie" && File.ReadAllBytes(touches).SequenceEqual(clavier),"Préservation du profil");
+            Check(avantCoop.SequenceEqual(File.ReadAllBytes(mod)),"Réparation de la coop");
+            Console.WriteLine("Réparation automatique au redémarrage, sauvegarde et commandes préservées.");
+            view.GetMethod("Aller",I).Invoke(grid,new object[]{1});
             Check(avantMods.SequenceEqual(File.ReadAllBytes(trainer)),"Réparation du kit de mods");
             Check(complete() && File.Exists(mod) && File.ReadAllText(ini)==texte,"Réparation de la coop sans perte de réglages");
             Check(modes().Contains("dlss-2x") && !modes().Contains("dlss-3x"),"Modes RTX 40");

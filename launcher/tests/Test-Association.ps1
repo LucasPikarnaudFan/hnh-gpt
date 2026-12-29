@@ -10,10 +10,9 @@ if(!$csc){throw 'Compilateur Roslyn introuvable'}
 if($LASTEXITCODE){throw "Compilation des tests d'association impossible"}
 $exe=(Resolve-Path -LiteralPath $Fichier).Path
 $base=(Resolve-Path -LiteralPath $BaseHnh).Path
-# Une fois les six DLL copiées, les deux processus qui simulent le PC neuf
-# ne reçoivent aucun chemin vers la base HNH.
-foreach($mode in 'copie-coop','neuf','reouverture','auto','choix','ancien'){
-    $source=if($mode -in 'neuf','reouverture'){'sans-base'}else{$base}
+# Les essais sans installation HNH reçoivent uniquement leurs copies locales des six DLL.
+foreach($mode in 'copie-coop','neuf','reouverture','copie-secours','secours','choix','complet','lie','explicite','auto','ancien'){
+    $source=if($mode -in 'neuf','reouverture','secours'){'sans-base'}else{$base}
     & "$lab\test.exe" $exe $source $mode
     if($LASTEXITCODE){throw "Échec de l’association pour le scénario $mode"}
 }

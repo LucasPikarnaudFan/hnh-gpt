@@ -154,12 +154,10 @@ namespace Hnh {
             etape("Moteur solo PC43 R4 et graphismes",()=>Gpt.InstallR4());
             etape(Langue.L("Kit de mods hors ligne","Offline mod kit"),KitMods.Installer);
             etape("Moteur PC43 R3 et HNH FG",()=>Gpt.InstallR3());
-            etape("Salon Duo et Histoire de l’hôte",()=>HistoireR3.Preparer(PaquetDuo.Preparer(VersionDuo.R3)));
+            etape("Salon Duo et Histoire de l’hôte",()=>HistoireR3.Preparer(PaquetDuo.Entretenir(VersionDuo.R3)));
             etape("LarpCity 1.2.4 et 4PlayersCoop 1.1.0",()=>CoopGpt.Completer(suivi,token));
             if(CoopGpt.Ready)etape("Bibliothèques du salon Duo",()=>Gpt.InstallerSupportDuo());
             etape("Node.js pour le Duo",()=>NodeDuo.Installer(suivi,token));
-            if(CoopGpt.Ready && (Directory.Exists(VersionDuo.R3.CoopBin)||Gpt.Exists(Gpt.Root)||Gpt.Exists(Gpt.ProfileS)))
-                etape("Préparation du moteur Duo",()=>MoteurDuo.Preparer(C1927.Platform,VersionDuo.R3));
             token.ThrowIfCancellationRequested();
             if(erreurs.Count!=0)return String.Join(Environment.NewLine,erreurs);
             Gpt.MakeFolder(Path.GetDirectoryName(Etat));

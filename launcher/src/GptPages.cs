@@ -65,10 +65,6 @@ namespace Hnh {
         }
 
         async Task<bool> CompleterMaj(){
-            if(!demandeMaj&&!ComposantsGpt.Necessaire){
-                composantsEtat="Composants installés. Clique sur « Mettre à jour » pour vérifier les fichiers.";
-                return true;
-            }
             if(VerrouVersion){
                 composantsEtat="Installation différée. Termine l’opération en cours et clique sur « Mettre à jour ».";
                 return false;
@@ -79,7 +75,8 @@ namespace Hnh {
                 var message=await Travailler("Installation des composants HNH GPT",true,
                     (s,a)=>ComposantsGpt.Installer(s,a),"Annuler");
                 if(message!=""){
-                    composantsEtat=(message??"Installation interrompue.")+" Clique sur « Mettre à jour » pour réessayer.";
+                    annulation=message==null&&E.Arret!=null&&E.Arret.IsCancellationRequested;
+                    composantsEtat=(message??"Installation interrompue.")+(annulation?"":L(" Nouvelle tentative automatique."," Retrying automatically."));
                     Dire(composantsEtat,"Alerte");return false;
                 }
                 composantsEtat="PC43 R4, PC43 R3, Mods, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
@@ -97,9 +94,17 @@ namespace Hnh {
             }
             if(recherche)return;
             recherche=true;
+            if(repriseAuto!=null)repriseAuto.Stop();
+            verifie=annulation=false;
             suiviMaj=new GptUpdate.Attempt();
             var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(100) };
-            timer.Tick+=(s,e)=>AfficherAvancementMaj();
+            bool visible=Page==1;
+            timer.Tick+=(s,e)=>{
+                if(!visible&&departAuto&&suiviMaj!=null&&Interlocked.Read(ref suiviMaj.Received)>0&& !QuestionOuverte){
+                    visible=true;Aller(1);
+                }
+                AfficherAvancementMaj();
+            };
             try {
                 if(Page==1)Rafraichir();
                 timer.Start();
@@ -109,20 +114,16 @@ namespace Hnh {
                     // L'ancien launcher relance la version signée sans argument. Ce même chemin
                     // couvre donc le premier démarrage après migration et la réparation manuelle.
                     bool current=suiviMaj.CurrentVersion;
+                    bool reseau=suiviMaj.Reseau;
                     bool composantsOk=await CompleterMaj();
-                    // Premier passage sur un PC qui ne possédait que le jeu. Les DLL de
-                    // la coop viennent d’arriver, on peut maintenant créer les deux profils.
-                    if(!ProfilsPrets && (demandeMaj || (detection!=null&&detection.Jeu!=null&&CoopGpt.Ready))){
-                        await AssocierLocalement();
-                        if(ProfilsPrets&&CoopGpt.Ready&&!Directory.Exists(VersionDuo.R3.CoopBin)){
-                            bool pret=await Travailler(L("Préparation du Duo","Setting up Duo"),false,(s,a)=>{
-                                MoteurDuo.Preparer(C1927.Platform,VersionDuo.R3);return true;
-                            });
-                            if(!pret){composantsOk=false;composantsEtat=L("Préparation du Duo à reprendre.","Retry Duo setup.");}
-                        }
-                    }
+                    if(annulation)return;
+                    bool profils=await ProfilsLocaux();
                     bool kitOk=await VerifierKit();
+                    verifie=composantsOk&&profils&&kitOk&&!reseau;
                     if(!composantsOk){Dire(composantsEtat,"Alerte");return;}
+                    if(!profils && !ProfilsPrets && !AssociationLocale.Pret(Gpt.ProfileRoot)){
+                        Dire(L("Jeu introuvable. La recherche reprendra automatiquement.","Game not found. The launcher will scan again."),"Alerte");
+                    }
                     if(!demandeMaj)return;
                     if(current && kitOk) {
                         suiviMaj.CurrentVersion=true;
@@ -134,8 +135,10 @@ namespace Hnh {
                     return;
                 }
                 kitEtat="Le launcher installera la coop, les modules Duo et les fichiers graphiques au redémarrage.";
-                if(!demandeMaj)return;
-                suiviMaj.Stage="Mise à jour vérifiée. Redémarrage…";
+                if(!demandeMaj&&!departAuto)return;
+                suiviMaj.Jouer=JouerAuDemarrage;
+                suiviMaj.Stage=L("Mise à jour vérifiée. Redémarrage…","Update verified. Restarting…");
+                if(Page!=1)Aller(1);
                 AfficherAvancementMaj();
                 await Task.Delay(800);
                 if(Fenetre==null || !Fenetre.IsVisible || !Fenetre.IsEnabled || VerrouVersion ||
@@ -145,6 +148,7 @@ namespace Hnh {
                     Dire(majEtat,"Alerte");
                     return;
                 }
+                relancePrete=true;
                 Fenetre.Close();
             } catch(Exception e) {
                 majEtat="Impossible de terminer la mise à jour. Réessaie hors partie.";
@@ -153,7 +157,10 @@ namespace Hnh {
             } finally {
                 timer.Stop();
                 recherche=demandeMaj=false;
-                if(Page==1)Rafraichir();
+                if(!relancePrete){
+                    if(!departAuto&&!verifie)ReprendrePlusTard();
+                    Rafraichir();
+                }
             }
         }
         // Tous les accès utilisent le même transfert et la même progression.
@@ -182,7 +189,7 @@ namespace Hnh {
                 recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
                 Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
                     "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
-                    L("Un clic installe le launcher, le moteur, la coop, les mods hors ligne et les composants compatibles. Après le redémarrage, attends la fin des téléchargements.","One click installs the launcher, engine, co-op, offline mods and compatible components. Wait for downloads to finish after the restart.")),
+                    L("Le launcher vérifie et répare les fichiers au démarrage. Il redémarre tout seul après une mise à jour. Le bouton permet de relancer la vérification.","The launcher checks and repairs files at startup and restarts after an update. Use the button to check again.")),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton(L("Dernière version sur GitHub","Latest release on GitHub"),()=>Ouvrir(Gpt.Repo+"/releases/latest")))),
                 Ui.Carte(Ui.Section(L("Installation complète","Complete installation")),Ui.Note(composantsEtat),

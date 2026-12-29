@@ -29,13 +29,7 @@ namespace Hnh
             Journal.LigneAjoutee += l => JournalChange();
             Rafraichir();
             if (MessageDemarrage != null) Dire(MessageDemarrage, MessageDemarrage.Contains("échoué") || MessageDemarrage.Contains("pas abouti") ? "Mauvais" : "Bon");
-            if(!E.JeuLance && !LancementVodka.VodkaTourne())await AssocierLocalement();
-            await TourDHorizon();
-            IconeDeLaFenetre();
-            // (Rien d'installé sur ce PC : l'onglet « Téléchargement », plan du 12 déc. Raccourci « GTA 6 » : la partie.)
-            if (!E.InstallationPresente) Aller(4);
-            else if (JouerAuDemarrage) await JouerParLeRaccourci();
-            if (!E.JeuLance && !LancementVodka.VodkaTourne()) await MajGpt();
+            await DemarrageAutomatique(true);
         }
 
         // (1.5.3, décision I : "partage_auto" est ignoré, même à true ; plus aucun port en écoute.)

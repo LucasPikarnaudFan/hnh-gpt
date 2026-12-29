@@ -37,6 +37,7 @@ namespace Hnh {
         }
         static void ApplyOverlay(string root) {
             if(!Exists(root) || LancementVodka.VodkaTourne()) return;
+            if(!DetectionLocale.Local(Path.Combine(Pack(root),"VODKA","vodka.exe")))return;
             string sha=OverlayHash(), baseDir=Pack(root);
             if(sha=="") return;
             string bin=Path.Combine(baseDir,"VODKA","vodka.exe");

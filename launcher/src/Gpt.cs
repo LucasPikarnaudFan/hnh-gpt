@@ -43,7 +43,7 @@ namespace Hnh {
             using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             using(var mem=new MemoryStream()) { src.CopyTo(mem); return mem.ToArray(); }
         }
-        public static bool RedirectInstalled() {
+        public static bool RedirectInstalled(bool jouer=false) {
             string exe = Path.Combine(GptUpdate.Repertoire,Appli.NomExe);
             if (!File.Exists(exe) || !File.Exists(exe+".sig")) return false;
             using(var rsa = new RSACryptoServiceProvider()) {
@@ -51,12 +51,15 @@ namespace Hnh {
                 rsa.FromXmlString(Encoding.UTF8.GetString(Resource("gpt-public.xml")));
                 if (!rsa.VerifyData(File.ReadAllBytes(exe),"SHA256",File.ReadAllBytes(exe+".sig"))) return false;
             }
-            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory=Root,UseShellExecute=false });
+            Process.Start(new ProcessStartInfo(exe,jouer?GptUpdate.Direct:"") { WorkingDirectory=GptUpdate.Repertoire,UseShellExecute=false });
             return true;
         }
         static void Prepare(string root) {
             if(!Exists(root)) return;
             string bin=Path.Combine(Pack(root),"VODKA");
+            if(!DetectionLocale.Local(bin)||!DetectionLocale.Local(Path.Combine(bin,"vodka.exe")))return;
+            foreach(string nom in new[]{Path.Combine(bin,"launch-banc.ps1"),Path.Combine(Pack(root),"analyser.py")})
+                if(File.Exists(nom))Plain(nom);
             string script=Encoding.UTF8.GetString(Resource("gpt-start.ps1")).TrimStart('\uFEFF');
             if(root==ProfileS) script=script.Replace("'series-x'","'series-s'");
             Atomic(Path.Combine(bin,"launch-banc.ps1"),Encoding.ASCII.GetBytes(script));

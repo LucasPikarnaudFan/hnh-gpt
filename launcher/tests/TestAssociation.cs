@@ -78,13 +78,21 @@ static class TestAssociation {
         File.Copy(Path.Combine(from,nested),Path.Combine(to,nested));
         Put(Path.Combine(pack,"BUILD.txt"),"HNH 0.7.6 - test local");
     }
-    static Action Witness(string game) {
-        string file=Path.Combine(game,GameFile);
-        var original=File.ReadAllBytes(file);
-        var date=File.GetLastWriteTimeUtc(file);
+    static Action Preserve(params string[] files) {
+        var originals=files.Select(file=>new {FileName=file,Bytes=File.ReadAllBytes(file),Date=File.GetLastWriteTimeUtc(file)}).ToArray();
         return ()=>{
-            Check(Directory.GetFileSystemEntries(game).Length==1,"Écriture dans le dossier du jeu");
-            Check(File.ReadAllBytes(file).SequenceEqual(original) && File.GetLastWriteTimeUtc(file)==date,"Jeu modifié");
+            foreach(var item in originals)
+                Check(File.ReadAllBytes(item.FileName).SequenceEqual(item.Bytes) && File.GetLastWriteTimeUtc(item.FileName)==item.Date,
+                    "Fichier modifié : "+item.FileName);
+        };
+    }
+    static Action Witness(string game) {
+        var original=Preserve(Path.Combine(game,GameFile));
+        Func<string[]> entries=()=>Directory.GetFileSystemEntries(game,"*",SearchOption.AllDirectories).OrderBy(f=>f).ToArray();
+        var before=entries();
+        return ()=>{
+            Check(entries().SequenceEqual(before),"Écriture dans le dossier du jeu");
+            original();
         };
     }
     static void Empty(string scenario) {
@@ -120,6 +128,17 @@ static class TestAssociation {
             File.Copy(from,to);
         }
     }
+    const string Shader="shader-replace/nvidia-od/191ecaed66eea3b1.compute.dxil";
+    static void CheckProfileFiles() {
+        foreach(string pack in new[]{Pack(root),Pack(small)}) {
+            Plain(Path.Combine(Data(pack),"settings.ini"));
+            foreach(string name in CoopDll.Concat(new[]{"vodka.exe","bindings.ini",Shader})) {
+                string path=Path.Combine(pack,"VODKA",name);
+                Plain(path);
+                Check(new FileInfo(path).Length>0,"Composant vide : "+path);
+            }
+        }
+    }
     // Processus distincts pour le premier démarrage et la réouverture. Aucune base HNH fournie.
     static void Fresh(string lab,bool reopen) {
         string library=Path.Combine(lab,"Mes titres"),game=Path.Combine(library,"Mon dossier personnalisé");
@@ -142,11 +161,7 @@ static class TestAssociation {
         if(reopen)verify();
         Apply(new[]{library});
         Linked(game);checkGame();
-        foreach(string pack in new[]{x,s}) {
-            Plain(Path.Combine(Data(pack),"settings.ini"));
-            foreach(string name in CoopDll)Plain(Path.Combine(pack,"VODKA",name));
-            Plain(Path.Combine(pack,"VODKA","shader-replace","nvidia-od","191ecaed66eea3b1.compute.dxil"));
-        }
+        CheckProfileFiles();
         Call(gpt,"Init");
         Check((bool)Call(gpt.Assembly.GetType("Hnh.C1927",true),"Enter","X"),"Profil X indisponible sur le PC neuf");
         if(!reopen) {
@@ -161,6 +176,68 @@ static class TestAssociation {
         Apply(new[]{library});
         verify();
         Console.WriteLine((reopen?"Réouverture":"PC neuf")+" sans base HNH, Duo X/S, jeu intact, R4 et sauvegardes distinctes OK.");
+    }
+    static void RemoveComponent(string pack,string component) {
+        string path=Path.Combine(pack,"VODKA",component);
+        Check((pack==Pack(root)||pack==Pack(small)) && Under(Path.Combine(pack,"VODKA"),path),"Composant hors test");
+        Plain(path);
+        File.Delete(path);
+    }
+    static void Repair(string lab) {
+        string library=Path.Combine(lab,"Mes titres"),game=Game(Path.Combine(library,"Installation personnelle"));
+        var checkGame=Witness(game);
+        string x=Pack(root),s=Pack(small);
+        Empty("Préparation des profils orphelins");
+        Put(Save(x),"ancienne partie X");Put(Storage(x),"ancien stockage X");
+        Put(Save(s),"ancienne partie S");Put(Storage(s),"ancien stockage S");
+        var saves=Preserve(Save(x),Storage(x),Save(s),Storage(s));
+        Action apply=()=>{
+            Apply(new[]{library});
+            Linked(game);checkGame();saves();
+            CheckProfileFiles();
+        };
+        // Il ne reste que les données de chaque joueur. Aucune installation HNH, aucun repère.
+        apply();
+        string sx=Path.Combine(Data(x),"settings.ini"),ss=Path.Combine(Data(s),"settings.ini");
+        string bindings=Path.Combine(x,"VODKA","bindings.ini"),cache=Path.Combine(s,"cache","temoin.bin");
+        string defaultsX=File.ReadAllText(sx),defaultsS=File.ReadAllText(ss);
+        Check(defaultsX.Contains("2560x1440")&&defaultsS.Contains("1920x1080"),"Réglages initiaux X/S inadaptés");
+        Put(sx,defaultsX.Replace("2560x1440","3840x2160")+"\r\n;préférences du joueur X\r\n");
+        Put(ss,defaultsS.Replace("1920x1080","2560x1440")+"\r\n;préférences du joueur S\r\n");
+        File.AppendAllText(bindings,"\r\n# touches personnalisées\r\n");
+        Put(cache,"cache S");
+        string selected=Path.Combine(root,"profil.txt");
+        Put(selected,"S");
+        Set(gpt,"ProfileRoot",small);
+        var preferences=Preserve(sx,ss,bindings,selected,cache);
+        // Les deux moteurs et repères existent. Une dépendance manquante doit quand même être réparée.
+        RemoveComponent(x,CoopDll[0]);
+        RemoveComponent(s,Shader);
+        apply();preferences();
+        RemoveComponent(x,"vodka.exe");
+        RemoveComponent(s,"bindings.ini");
+        apply();preferences();
+
+        string old=game,moved=Path.Combine(library,"Installation déplacée");
+        Check(Under(lab,library)&&Under(library,old)&&Under(library,moved),"Déplacement hors test");
+        Plain(old);
+        Directory.Move(old,moved);
+        game=moved;checkGame=Witness(game);
+        apply();preferences();
+        string mx=Path.Combine(x,"game-dir.txt"),ms=Path.Combine(s,"game-dir.txt");
+        var markers=Preserve(mx,ms);
+        Action previousPaths=()=>{
+            Check(!Directory.Exists(old),"Ancien chemin recréé");
+            foreach(string pack in new[]{x,s}) {
+                var previous=Directory.GetFiles(pack,"game-dir.txt.avant-*");
+                Check(previous.Length==1,"Ancien chemin non conservé ou dupliqué");
+                Check(File.ReadAllText(previous[0]).Trim()==old,"Ancien chemin altéré");
+            }
+        };
+        previousPaths();
+        apply();preferences();markers();previousPaths();
+        Check((string)gpt.GetField("ProfileRoot",Flags).GetValue(null)==small,"La réparation a changé le profil actif");
+        Console.WriteLine("Profils X/S orphelins, réparation des outils et jeu déplacé OK. Sauvegardes, préférences et cache préservés.");
     }
     // Vérifie la commande préparée sans démarrer le moteur ni charger le menu.
     static void CheckMods() {
@@ -215,25 +292,51 @@ static class TestAssociation {
         foreach(string home in new[]{root,small})Expect(Save(Pack(home)),"progression HNH");
         Console.WriteLine("Mods hors ligne, réparation, commande isolée, reprise et recopie explicite OK. Aucun jeu lancé.");
     }
+    static readonly string[] Choices={"choix","complet","lie","explicite"};
+    static void TwoGames(string mode,string lab,string pack) {
+        string a=Game(Path.Combine(lab,"Jeu A")),b=Game(Path.Combine(lab,"Jeu B"));
+        bool linked=mode=="lie"||mode=="explicite";
+        if(mode=="complet") {
+            Directory.CreateDirectory(Path.Combine(b,"data"));
+            Directory.CreateDirectory(Path.Combine(b,"pack"));
+        }
+        if(linked) {
+            Put(Path.Combine(pack,"game-dir.txt"),b);
+            Put(Save(pack),"partie liée à B");
+            Put(Storage(pack),"stockage lié à B");
+        }
+        var checkA=Witness(a);var checkB=Witness(b);
+        string expected=mode=="complet"||mode=="lie"?b:a;
+        // À égalité B est énuméré en premier. Un choix explicite prime sur le repère de la base.
+        string[] candidates=mode=="choix"?new[]{b,a,pack}:new[]{a,b,pack};
+        if(mode=="explicite")Apply(candidates,a,pack);
+        else Apply(candidates);
+        Linked(expected);checkA();checkB();
+        foreach(string target in new[]{Pack(root),Pack(small)}) {
+            if(mode=="lie") {
+                Expect(Save(target),"partie liée à B");Expect(Storage(target),"stockage lié à B");
+            } else if(mode=="explicite") {
+                Check(!File.Exists(Save(target))&&!File.Exists(Storage(target)),"La partie de B a été importée pour A");
+            }
+        }
+        Put(Save(Pack(root)),"ancienne X");Put(Save(Pack(small)),"ancienne S");
+        var unchanged=Preserve(Save(Pack(root)),Save(Pack(small)));
+        foreach(var order in new[]{candidates.Reverse().ToArray(),candidates}) {
+            Apply(order);
+            Linked(expected);checkA();checkB();unchanged();
+            if(linked) {
+                Expect(Path.Combine(pack,"game-dir.txt"),b);
+                Expect(Save(pack),"partie liée à B");Expect(Storage(pack),"stockage lié à B");
+            }
+        }
+        Console.WriteLine(mode+" OK, deux jeux, Duo X/S sur "+Path.GetFileName(expected)+", progression conservée.");
+    }
     static void Run(string mode,string lab,string source) {
         string install=Path.Combine(lab,"GTA6-PC"),pack=Pack(install),x=Pack(root),s=Pack(small);
         string[] roots={install};
         Tools(source,pack);
-        if(mode=="choix") {
-            string a=Game(Path.Combine(lab,"Jeu A")),b=Game(Path.Combine(lab,"Jeu B"));
-            var checkA=Witness(a);var checkB=Witness(b);
-            var choices=new[]{a,b,pack};
-            Apply(choices);
-            Empty("Recherche ambiguë");
-            Apply(choices,b,pack);
-            Linked(b);
-            Put(Save(x),"ancienne X");Put(Save(s),"ancienne S");
-            for(int i=0;i<2;i++){
-                Apply(choices);
-                Linked(b);checkA();checkB();
-                Expect(Save(x),"ancienne X");Expect(Save(s),"ancienne S");
-            }
-            Console.WriteLine("Deux jeux détectés, aucun choix arbitraire, sélection explicite B et Duo X/S OK.");
+        if(Choices.Contains(mode)) {
+            TwoGames(mode,lab,pack);
             return;
         }
         if(mode=="auto") {
@@ -310,13 +413,15 @@ static class TestAssociation {
     [STAThread] static int Main(string[] args) {
         try {
             string mode=args[2];
-            bool fresh=mode=="neuf"||mode=="reouverture";
-            Check(mode=="auto"||mode=="choix"||mode=="ancien"||mode=="copie-coop"||fresh,"Scénario inconnu");
-            string lab=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,fresh||mode=="copie-coop"?"neuf":mode);
-            if(fresh)Plain(lab);
+            bool prepare=mode=="copie-coop"||mode=="copie-secours";
+            bool staged=mode=="neuf"||mode=="reouverture"||mode=="secours";
+            Check(mode=="auto"||Choices.Contains(mode)||mode=="ancien"||prepare||staged,"Scénario inconnu");
+            string folder=mode=="reouverture"||mode=="copie-coop"?"neuf":mode=="copie-secours"?"secours":mode;
+            string lab=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,folder);
+            if(staged)Plain(lab);
             else Check(!Directory.Exists(lab),"Dossier d'essai occupé");
             root=Path.Combine(lab,"profil");small=Path.Combine(root,"Series-S");
-            if(fresh)Plain(root);
+            if(staged)Plain(root);
             else Directory.CreateDirectory(root);
             Environment.SetEnvironmentVariable("HNH_GPT_DONNEES",Path.Combine(lab,"preferences"));
             var a=Assembly.LoadFile(Path.GetFullPath(args[0]));
@@ -327,8 +432,9 @@ static class TestAssociation {
             Set(gpt,"HnhSaves",Path.Combine(lab,"ancienne-base","saves"));
             Set(u,"Root",root);Set(u,"Installed",Path.Combine(root,"HNH GPT Launcher.exe"));
             Set(u,"Area",Path.Combine(root,".hnh-gpt-update"));
-            if(mode=="copie-coop")CopyCoop(Path.GetFullPath(args[1]));
-            else if(fresh)Fresh(lab,mode=="reouverture");
+            if(prepare)CopyCoop(Path.GetFullPath(args[1]));
+            else if(mode=="secours")Repair(lab);
+            else if(staged)Fresh(lab,mode=="reouverture");
             else Run(mode,lab,Path.GetFullPath(args[1]));
             return 0;
         }catch(Exception e){Console.Error.WriteLine(e.GetBaseException());return 1;}

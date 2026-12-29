@@ -21,14 +21,13 @@ namespace Hnh {
             try{
                 string ancien=Gpt.ProfileRoot;
                 bool actif=AssociationLocale.Pret(ancien);
-                if(!manuel&&actif&&AssociationLocale.Complet)return;
                 string[] endroits=null;
                 // Une simulation du launcher doit rester strictement dans son propre dossier.
                 if(Chemins.DonneesDetournees)endroits=new[]{Gpt.Root};
                 var r=await Travailler(L("Recherche du jeu et association des profils Series X et S",
                     "Finding the game and linking Series X and S profiles"),false,(suivi,token)=>
                         AssociationLocale.Appliquer(endroits,choixJeuLocal,choixBaseLocale,token));
-                if(r==null||r.Occupe)return;
+                if(r==null||r.Occupe){detection=null;return;}
                 rechercheConsole=false;
                 detection=r;
                 string aChoisir=console??(actif?ancien:AssociationLocale.Pret(Gpt.Root)?Gpt.Root:Gpt.ProfileS);

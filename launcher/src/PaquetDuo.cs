@@ -10,6 +10,11 @@ using System.Threading.Tasks;
 
 namespace Hnh {
     static class PaquetDuo {
+        internal static string Entretenir(VersionDuo version){
+            string cible=Path.Combine(version.Base,"online",DuoFiles.Package);
+            Gpt.RessourcesSalon(cible,DuoFiles.Inventory(version),nom=>version.Prefix+"."+nom);
+            return Preparer(version);
+        }
         internal static string Preparer(VersionDuo version) {
             if(version==VersionDuo.R3)CommunR3.Scanner();else if(version==VersionDuo.Pc43)Commun43.Scanner();else if(version==VersionDuo.Commune)Commun42.Scanner();
             string parent=Path.Combine(version.Base,"online"),target=Path.Combine(parent,DuoFiles.Package);
@@ -60,7 +65,8 @@ namespace Hnh {
             FileStream zip=null;
             try {
                 arret.ThrowIfCancellationRequested();
-                if(File.Exists(local)){
+                if(File.Exists(local) && new FileInfo(local).Length==taille &&
+                   DetectionLocale.Local(local) && String.Equals(Hachage.Fichier(local,null,arret),larp?BaseSha:ZipSha,StringComparison.OrdinalIgnoreCase)){
                     CheckLocal(local);
                     zip=new FileStream(local,FileMode.Open,FileAccess.Read,FileShare.Read);
                 }else{
@@ -116,8 +122,13 @@ namespace Hnh {
             if(lignes.Length!=261)throw new InvalidDataException("Inventaire coop incomplet.");
             return lignes;
         }
-        // Restaurer uniquement les fichiers manquants de l'inventaire signé.
-        // Les réglages, profils et sauvegardes ne sont jamais remplacés.
+        // Les réglages de coop restent personnels. Duo a besoin de la version d’origine,
+        // gardée séparément pour ne jamais écraser le fichier du joueur.
+        internal static string IniDuo {get{return Path.Combine(Gpt.Root,"modules","duo-124","coop.ini");}}
+        static void GarderIni(string source){
+            string hash=Inventaire().Single(l=>l.Substring(66)=="runtime/shvi/coop.ini").Substring(0,64);
+            Gpt.Composant(IniDuo,hash,()=>File.OpenRead(source));
+        }
         internal static void Completer(Suivi suivi,CancellationToken arret){
             if(!Directory.Exists(Root)){Installer(null,suivi,arret);return;}
             Libre(true);
@@ -125,10 +136,24 @@ namespace Hnh {
             foreach(string nom in new[]{"bin","runtime"}){
                 string d=Path.Combine(Root,nom);if(Directory.Exists(d))Tree(d);
             }
-            if(lignes.All(l=>File.Exists(Path.Combine(Root,l.Substring(66))))){
-                VerifyFiles(Root,arret);return;
+            foreach(string ligne in lignes){
+                arret.ThrowIfCancellationRequested();
+                string nom=ligne.Substring(66),path=Path.Combine(Root,nom);
+                if(File.Exists(path) && (nom=="runtime/shvi/coop.ini"||
+                   String.Equals(Hachage.Fichier(path,null,arret),ligne.Substring(0,64),StringComparison.OrdinalIgnoreCase)))continue;
+                ExtrairePaquet(null,suivi,arret,true);
+                return;
             }
-            ExtrairePaquet(null,suivi,arret,true);
+            VerifyFiles(Root,arret);
+            var original=Path.Combine(Root,"runtime","shvi","coop.ini");
+            string voulu=lignes.Single(l=>l.Substring(66)=="runtime/shvi/coop.ini").Substring(0,64);
+            if(String.Equals(Hachage.Fichier(original,null,arret),voulu,StringComparison.OrdinalIgnoreCase))
+                GarderIni(original);
+            else if(!DetectionLocale.Local(IniDuo)||!String.Equals(Hachage.Fichier(IniDuo,null,arret),voulu,StringComparison.OrdinalIgnoreCase)){
+                using(var flux=Archive(false,suivi,arret))
+                using(var zip=new ZipArchive(flux,ZipArchiveMode.Read))
+                    Gpt.Composant(IniDuo,voulu,()=>zip.GetEntry("runtime/shvi/coop.ini").Open());
+            }
         }
         internal static void Installer(string bin,Suivi suivi,CancellationToken arret) {
             ExtrairePaquet(bin,suivi,arret,false);
@@ -187,6 +212,7 @@ namespace Hnh {
                         Extraire(larp.GetEntry("Larp/"+nom),Path.Combine(stage,"licenses","larp124-"+nom),arret);
                     }
                     VerifyFiles(stage,arret);
+                    GarderIni(Path.Combine(stage,"runtime","shvi","coop.ini"));
                     bool own;
                     using(var gate=new Mutex(true,"HNH-GPT-session",out own)){
                         if(!own)throw new IOException("Une session est en cours.");
@@ -198,10 +224,9 @@ namespace Hnh {
                                 foreach(var row in lines){
                                     string key=row.Substring(66);
                                     string dest=Path.Combine(Root,key);
-                                    if(File.Exists(dest))continue;
+                                    if(File.Exists(dest)&&key=="runtime/shvi/coop.ini")continue;
                                     arret.ThrowIfCancellationRequested();
-                                    Gpt.MakeFolder(Path.GetDirectoryName(dest));
-                                    File.Move(Path.Combine(stage,key),dest);
+                                    Gpt.Composant(dest,row.Substring(0,64),()=>File.OpenRead(Path.Combine(stage,key)));
                                 }
                                 VerifyFiles(Root,arret);
                             }
@@ -260,6 +285,7 @@ namespace Hnh {
             }
             var parent=Path.GetDirectoryName(standard);
             var target=Path.Combine(parent,Dossier);
+            Gpt.RessourcesSalon(target,expected,nom=>(replacements.ContainsKey(nom)?"histoire":v.Prefix)+"."+nom);
             if(!Directory.Exists(target)){
                 if(LancementVodka.VodkaTourne())throw new IOException();
                 var tmp=Path.Combine(parent,"r3-"+Guid.NewGuid().ToString("N"));
