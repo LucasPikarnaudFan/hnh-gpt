@@ -109,6 +109,7 @@ namespace Hnh {
                     // L'ancien launcher relance la version signée sans argument. Ce même chemin
                     // couvre donc le premier démarrage après migration et la réparation manuelle.
                     bool current=suiviMaj.CurrentVersion;
+                    if(demandeMaj&&!ProfilsPrets)await AssocierLocalement();
                     bool composantsOk=await CompleterMaj();
                     bool kitOk=await VerifierKit();
                     if(!composantsOk){Dire(composantsEtat,"Alerte");return;}
@@ -157,11 +158,11 @@ namespace Hnh {
                 recherche?Ui.Pile(detailMaj,barreMaj):Ui.Puce("Doux",majEtat),
                 Ui.Note(!libre?"Attends la fin de la partie ou de l’opération en cours.":demandeMaj?
                     "Laisse cette fenêtre ouverte. Le launcher redémarrera si une nouvelle version est prête.":
-                    L("Un clic installe le launcher, le moteur, la coop et les composants compatibles. Après le redémarrage, attends la fin des téléchargements.","One click installs the launcher, engine, co-op and compatible components. Wait for downloads to finish after the restart.")),
+                    L("Un clic installe le launcher, le moteur, la coop, les mods hors ligne et les composants compatibles. Après le redémarrage, attends la fin des téléchargements.","One click installs the launcher, engine, co-op, offline mods and compatible components. Wait for downloads to finish after the restart.")),
                 Ui.Rangee(Ui.Bouton(demandeMaj?"Mise à jour en cours…":"Mettre à jour",()=>Agir(()=>MajGpt(true)),"Principal",libre&&!demandeMaj),
                 Ui.Bouton("Voir les versions",()=>Ouvrir(Gpt.Repo+"/releases")))),
                 Ui.Carte(Ui.Section(L("Installation complète","Complete installation")),Ui.Note(composantsEtat),
-                Ui.Note(L("Le jeu et les fichiers graphiques de ta base HNH restent à associer sur ce PC. Aucune sauvegarde n’est partagée pendant la mise à jour.","Link your local game and HNH graphics files on this PC. Updating never shares your saves."))),
+                Ui.Note(L("Le launcher recherche le jeu et la base HNH sur ton PC et crée les profils manquants. Les anciennes sauvegardes sont conservées.","The launcher finds the game and HNH on your PC and creates missing profiles. Existing saves are kept."))),
                 Ui.Carte(Ui.Section("HNH FG ×3 et ×4   /   RTX 40"),
                 Ui.Note(L("Le moteur PC43 R3 est inclus dans la mise à jour. Sélectionne PC43 R3 en solo ou en coop, puis DirectX 12. Active la reconstruction DLSS ou FSR et coupe Frame Warp.","The update includes PC43 R3. Select PC43 R3 for solo or co-op, then DirectX 12. Turn on DLSS or FSR upscaling and turn off Frame Warp.")),
                 Ui.Note(L("Désactive la génération d’images avant de choisir HNH FG · essai, puis ×3 ou ×4. Ce mode expérimental peut ajouter de la latence et des défauts visuels.","Turn off frame generation, then select experimental HNH FG and ×3 or ×4. This may add latency and visual artifacts."))),
@@ -333,24 +334,6 @@ namespace Hnh {
             Horizon.ChoisirJournal(E); Horizon.LireVodka(E);
             Aller(0);
         }
-        async Task ImporterProfil(string root) {
-            if (VerrouVersion) return;
-            var dlg=new Microsoft.Win32.OpenFileDialog { Title="Choisis l’exécutable de ta copie locale "+(root==Gpt.Root?"Series X":"Series S"),Filter="Jeu installé|game_scarlett_master.exe", CheckFileExists=true };
-            if (dlg.ShowDialog()!=true)return;
-            string dossier=Path.GetDirectoryName(dlg.FileName);
-            string source=root==Gpt.Root || !Gpt.Exists(Gpt.Root) ? @"C:\GTA6-PC\outil\hnh-vodka" : Gpt.Pack(Gpt.Root);
-            if(!File.Exists(Path.Combine(source,"VODKA","vodka.exe"))) {
-                var choose=new Microsoft.Win32.OpenFileDialog {Title="Choisis VODKA\\vodka.exe dans ton installation HNH",Filter="Moteur HNH|vodka.exe",CheckFileExists=true};
-                if(choose.ShowDialog()!=true)return;
-                source=Path.GetDirectoryName(Path.GetDirectoryName(choose.FileName));
-            }
-            var autre=root==Gpt.Root?Gpt.ProfileS:Gpt.Root;
-            if(Gpt.Exists(autre) && Chemins.Memes(File.ReadAllText(Path.Combine(Gpt.Pack(autre),"game-dir.txt")).Trim(),dossier)){
-                Dire("Cet emplacement est déjà associé à l’autre profil. Choisis une installation distincte.","Alerte");return;
-            }
-            bool ok=await Travailler("Création du profil indépendant",false,(s,a)=>{ Gpt.CreateProfile(source,root,dossier);return true;});
-            if(ok) Basculer(root);
-        }
         async Task ReprendreHnh() {
             if(E.Occupe || LancementVodka.VodkaTourne() || Gpt.ProfileRoot!=Gpt.Root || PaquetCommun==null) return;
             var p=PaquetCommun;
@@ -372,10 +355,11 @@ namespace Hnh {
             bool x=Gpt.Exists(Gpt.Root),s=Gpt.Exists(Gpt.ProfileS);
             var p=Ui.Pile(Ui.Titre("Sauvegardes"),
                 Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
-                x||s?null:Ui.Note("Associe ta copie locale du jeu. HNH 0.7.1 lot 2 ou HNH 0.7.6 doit déjà être installé sur ce PC."),
+
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),
                 Ui.Rangee(ChoixConsole(false,idle),ChoixConsole(true,idle)),
-                Ui.Note("Chaque profil utilise ses propres réglages, sauvegardes, relevés et cache. Tu peux associer Series S seule. Pour utiliser les deux profils, choisis deux installations locales distinctes.")));
+                Ui.Note(L("Chaque console conserve ses propres sauvegardes, réglages et cache.","Each console keeps its own saves, settings and cache."))));
+            if(!ProfilsPrets)p.Children.Add(CarteAssociation(idle));
             if(!ModeVodka) {
                 p.Children.Add(Ui.Carte(Ui.Section("Coopération"),
                     Ui.Note(CoopGpt.Ready?"Coop installée. Dans Online, vérifie tes fichiers ou teste la connexion à deux.":"Teste la connexion dans Online sans jeu. Installer la coop télécharge LarpCity 1.2.4 et 4PlayersCoop 1.1.0 (143 Mo)."),

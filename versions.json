@@ -1,5 +1,5 @@
 {
-  "launcher": "1.12.0",
+  "launcher": "1.12.1",
   "moteur": "1.9.31 RC3",
   "buildId": "hnh-gpt-lot2-0a0f39b2-c21-1931-rc3",
   "sha256": "1EA7A79B9907FB18CA60BC0D6195FB65735ED6009E2A8D94B695844391A2DA62",
@@ -129,5 +129,31 @@
         "sha256": "F17CB8E57C176CCE1BEA2EC88F95BD281ED8EF18A5480F1C4DB6FB2C86E98B3D"
       }
     ]
-  }
+  },
+  "mods": [
+    {
+      "nom": "VODKA/vodka.exe",
+      "sha256": "A3A8FB8BA670B10339AE9837E92296EB3B17EA50FB4C56DCE89B02726E4D182C"
+    },
+    {
+      "nom": "menu/shvi/shvi_core.dll",
+      "sha256": "DFFAED1314134B58E2AD79BB129E9A3C76B8B861F63495E2438355816EEC97AB"
+    },
+    {
+      "nom": "menu/shvi/plugins/trainer.asi",
+      "sha256": "BBD0699F637E7E2CD2773537AB176FE05571A03219468A491884E150AA6AE3C0"
+    },
+    {
+      "nom": "menu/shvi/trainer_models.txt",
+      "sha256": "89264B1CC5DB3644EE464F482C300235B5AB48FCF065168EC112BE86B760E148"
+    },
+    {
+      "nom": "menu/shvi/natives/1794606036.json",
+      "sha256": "4CF36D398780C4BC669EB61CEBBCDF2D92EB7C75423119FA1D4561264198F4F7"
+    },
+    {
+      "nom": "menu/shvi/LICENCE-GPL-3.0.txt",
+      "sha256": "A75B3B7DA327D48EBCE2086C5206D07F2E829BFF7A79D6640597249173BB1E91"
+    }
+  ]
 }

@@ -1,0 +1,28 @@
+Menu HNH pour Windows x64, mode histoire hors ligne
+
+ScriptHook VI. Copyright (C) 2026 the ScriptHook VI contributors.
+https://github.com/modpapi/scripthook-vi
+Code sous GNU GPL version 3 ou ultérieure, sans garantie.
+Le menu HNH reprend la variante avec le trainer, les options de courses et
+les fonctions HNH du 28 décembre 2026. La distribution du 29 décembre 2026
+limite la compilation au module principal, au trainer et à leurs tests.
+Elle inclut les bibliothèques nécessaires à la compilation hors ligne.
+
+GTA VI NativeDB from ScriptHook VI, https://github.com/modpapi/scripthook-vi,
+licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.
+Voir https://github.com/modpapi/scripthook-vi/tree/main/nativedb
+La table nativedb/db/1794606036/native_table_full.json est fournie sans
+modification de contenu sous le nom natives/1794606036.json. Elle concerne
+la version Xbox 1.0.2.1, horodatage 1794606036. Elle conserve les niveaux
+de confiance du projet. Les noms proposés peuvent être inexacts.
+Empreinte SHA-256 de la table
+4cf36d398780c4bc669eb61cebbcdf2d92eb7c75423119fa1d4561264198f4f7
+La licence de la base porte sur les droits des contributeurs à cette
+base. Les noms de modèles et marques restent à leurs propriétaires.
+Aucune licence sur le jeu ou ses fichiers n'est accordée.
+
+MinHook v1.3.4, https://github.com/TsudaKageyu/minhook
+Dear ImGui v1.93.0, https://github.com/ocornut/imgui
+Ces bibliothèques conservent leurs licences respectives.
+Dans la distribution compilée, les textes suivants figurent dans
+l'ordre GNU GPL v3, MinHook, Dear ImGui, puis CC BY 4.0.

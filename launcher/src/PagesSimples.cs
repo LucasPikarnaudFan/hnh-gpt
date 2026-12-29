@@ -81,6 +81,7 @@ namespace Hnh {
             var page=Ui.Pile(Ui.Titre(L("Version du jeu","Game version"),Ui.Pastille(L("Chaque version garde sa partie et ses réglages : tu peux en changer sans rien perdre.","Each version keeps its own save and settings: you can switch without losing anything."))));
             if(!ModeVodka||!E.InstallationPresente){page.Children.Add(PageGptProfils());return page;}
             bool libre=E.Charge&&!VerrouVersion;
+            if(!ProfilsPrets)page.Children.Add(CarteAssociation(libre));
             var r4=MoteurTest.V1943R4;
             if(r4.Available){
                 bool ici=selection==r4;
@@ -93,7 +94,7 @@ namespace Hnh {
                 Ui.Note(L("Les anciennes restent là pour comparer, ou si la plus récente pose problème.","The older ones stay here to compare, or in case the newest one causes trouble.")),
                 ChoixMoteur(libre).Marge(0,2,0,6)));
             page.Children.Add(Ui.Carte(Ui.Section(L("Console imitée","Console to imitate")),
-                Ui.Note(L("Series X : la plus belle image. Series S : plus légère, pour les petites cartes graphiques. Chacune demande sa propre copie du jeu.","Series X: the best picture. Series S: lighter, for smaller graphics cards. Each one needs its own copy of the game.")),
+                Ui.Note(L("Series X : la plus belle image. Series S : plus légère, pour les petites cartes graphiques. Une seule installation suffit. Les sauvegardes sont indépendantes.","Series X: the best picture. Series S: lighter, for smaller graphics cards. One installation works for both. Saves are separate.")),
                 Ui.Rangee(Console(false,libre),Console(true,libre)).Marge(0,2,0,6)));
             if(!EnEssai)page.Children.Add(Repli("lancement",L("Réglages de lancement","Launch settings"),L("Pour la version habituelle.","For the usual version."),PageLancementVodka));
             return page;

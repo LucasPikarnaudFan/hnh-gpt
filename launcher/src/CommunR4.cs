@@ -118,6 +118,9 @@ namespace Hnh {
         }
         static readonly string[] Familles={"LARP_","HNH_","C22_","VICTORY_","VODKA_"};
         internal static void Configurer(ProcessStartInfo cmd,PaquetVodka p,int mode){
+            ConfigurerSolo(cmd,p,mode,true);
+        }
+        internal static void ConfigurerSolo(ProcessStartInfo cmd,PaquetVodka p,int mode,bool essais){
             Exiger(mode==0,"Cette version joue en DirectX 12 et en 1440p. Choisis DirectX 12.");
             var env=cmd.EnvironmentVariables;
             var gardes=new Dictionary<string,string>();
@@ -137,7 +140,7 @@ namespace Hnh {
             if(!String.IsNullOrEmpty(kit)){env["LARP_STREAMLINE_DIR"]=kit;env["LARP_HNH_KIT_PARESSEUX"]="1";env["LARP_HNH_FG_MAX"]=Gpt.MaxGeneration(p,"dlss").ToString(System.Globalization.CultureInfo.InvariantCulture);}
             string warm=CommunR3.Historique43(Path.Combine(Workspace,"cache"))?"1":"0";
             env["LARP_LAZY_PIPELINES"]=warm;env["LARP_LAZY_DRAWN_REPLAY"]=warm;
-            if(Essais)Mesurer(env,p);
+            if(essais&&Essais)Mesurer(env,p);
             Exiger(Chemins.Memes(p.Dossier,Workspace) && Chemins.Memes(cmd.FileName,p.Exe)
                 && Chemins.Memes(env["LARP_DATA_DIR"],Path.Combine(Workspace,"data"))
                 && Chemins.Memes(env["LARP_CACHE_DIR"],Path.Combine(Workspace,"cache")),"Isolation solo impossible.");

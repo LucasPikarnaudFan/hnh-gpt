@@ -14,6 +14,9 @@ namespace Hnh {
    if(active||string.IsNullOrEmpty(folder))return;
    try{
     setup.Associate(folder,serie);
+    var autre=serie=="X"?"S":"X";
+    if(!DuoSetup.Linked(setup.Root(autre),autre) && !File.Exists(DuoSetup.Marker(setup.Home,autre)))
+     setup.Associate(folder,autre);
     Home(tab);
     if(String.IsNullOrEmpty(notice.Text))Status("Dossier Series "+serie+" mémorisé sur ce PC.");
    }catch(InvalidDataException e){Status(e.Message,alert);}

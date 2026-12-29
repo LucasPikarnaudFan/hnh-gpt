@@ -11,16 +11,15 @@ using System.Windows.Controls;
 
 namespace Hnh {
     // La partie avec mods : mode histoire, hors ligne, dans son propre profil et sur une copie de la progression. Les cases de la
-    // page « Mods » vont dans choix.txt ; jouer-mods.ps1 les lit, prépare ce profil et lance le jeu. L’interrupteur de la page
+    // page « Mods » vont dans choix.txt ; KitMods les lit, prépare ce profil et lance le jeu. L’interrupteur de la page
     // « Jouer » va dans mode.txt : éteint, ou sans rien de coché, le grand bouton lance la partie normale.
     static class ModsGpt {
         internal static string Dossier {get{return Path.Combine(Gpt.Root,"Mods");}}
-        internal static string Script {get{return Path.Combine(Dossier,"jouer-mods.ps1");}}
         static string Fichier {get{return Path.Combine(Dossier,"choix.txt");}}
         static string Repere {get{return Path.Combine(Dossier,"mode.txt");}}
         internal static string Moteur {get{return Path.Combine(Dossier,"VODKA","vodka.exe");}}
         internal static bool Present {get{
-            return !C1927.Small && File.Exists(Script) && File.Exists(Moteur) && File.Exists(Path.Combine(Dossier,"menu","shvi","shvi_core.dll"));
+            return !C1927.Small && KitMods.Pret;
         }}
         // Ce que le menu posé sait faire : ses identifiants sont écrits dans trainer.asi (1 Mo). Lu une fois, puis seulement s’il change.
         internal static string Menu {get{return Path.Combine(Dossier,"menu","shvi","plugins","trainer.asi");}}
@@ -139,10 +138,8 @@ namespace Hnh {
         internal static PaquetVodka Paquet {get{return new PaquetVodka{Dossier=Dossier,Cle="mods",Nom=L("Partie avec mods","Game with mods")};}}
         internal static LancementVodka.Commande Commande(){
             if(!Present || !Actifs(Lire()))throw new IOException(L("Aucun mod n’est coché.","No mod is ticked."));
-            Gpt.Plain(Script);
             return new LancementVodka.Commande{
-                Programme=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe"),
-                Arguments="-NoProfile -File \""+Script+"\" -Choix \""+Fichier+"\"",
+                Programme=Chemins.Exe,Arguments=GptSession.Flag+" X "+KitMods.Mode,
                 Dossier=Dossier
             };
         }
@@ -171,7 +168,7 @@ namespace Hnh {
             var page=Ui.Pile(Ui.Titre("Mods",Ui.Pastille(L("En solo et hors ligne, sur une copie de ta partie. Ta vraie partie ne bouge pas.","Solo and offline, on a copy of your save. Your real game never changes."))));
             if(!ModsGpt.Present){
                 page.Children.Add(Ui.Carte(Ui.Puce("Alerte",C1927.Small?L("Les mods se jouent avec le profil Series X. Il se choisit dans « Paramètres », « Version du jeu ».","Mods run with the Series X profile. Pick it in “Settings”, “Game version”."):
-                    L("Le kit de mods hors ligne est facultatif. Il n’est pas inclus dans la mise à jour publique.","The offline mod kit is optional. It is not included in the public update."))));
+                    L("Pour installer le kit de mods, clique sur « Mettre à jour » dans les paramètres.","To install the mod kit, click “Update” in Settings."))));
                 return page;
             }
             var d=ModsGpt.Lire();
@@ -182,7 +179,8 @@ namespace Hnh {
             if(E.JeuLance||LancementVodka.VodkaTourne())corps.Children.Add(Ui.Puce("Alerte",L("Tu joues : les cases se rallument quand tu quittes le jeu.","You are playing: the boxes come back when you quit the game.")));
             if(actifs && !bonne){
                 corps.Children.Add(Ui.Puce("Alerte",L("Les mods se jouent avec la version PC43 R4, une autre est choisie.","Mods run with the PC43 R4 version; another one is selected.")));
-                corps.Children.Add(Ui.Rangee(Ui.Bouton(L("Prendre PC43 R4","Use PC43 R4"),()=>{ChoisirMoteur(MoteurTest.V1943R4);Rafraichir();},null,libre&&MoteurTest.V1943R4.Available)));
+                if(CommunR4.Offered)corps.Children.Add(Ui.Rangee(Ui.Bouton(L("Préparer PC43 R4","Prepare PC43 R4"),()=>Agir(PreparerR4),null,libre)));
+                else corps.Children.Add(Ui.Rangee(Ui.Bouton(L("Prendre PC43 R4","Use PC43 R4"),()=>{ChoisirMoteur(MoteurTest.V1943R4);Rafraichir();},null,libre&&MoteurTest.V1943R4.Available)));
             }
             var tout=Ui.Bouton(L("Tout décocher","Untick everything"),()=>ChangerMods(ModsGpt.ToutDecocher),null,libre&&d.Values.Any(v=>v));
             AutomationProperties.SetAutomationId(tout,"mods-rien");

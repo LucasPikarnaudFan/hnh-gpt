@@ -1,18 +1,18 @@
 # HNH GPT pour Windows
 
-## HNH GPT 1.12.0 · Nouvelle interface en français et en anglais
+## HNH GPT 1.12.1 · Association automatique Series X et S et kit de mods
 
 **Depuis la 1.11.12**, ferme le jeu et le salon, puis clique sur **Mises à jour → Mettre à jour**. Laisse le launcher vérifier la signature et redémarrer. Attends ensuite la fin des téléchargements. Tu gardes ton raccourci et tes profils.
 
-**À partir de la 1.12.0**, tu trouveras le bouton dans **Paramètres → Mises à jour**. Pour passer de Français à English, utilise le sélecteur en bas à gauche. Ce choix concerne le launcher uniquement.
+**Depuis la 1.12.0**, tu trouveras le bouton dans **Paramètres → Mises à jour**. Pour passer de Français à English, utilise le sélecteur en bas à gauche. Le menu de mods suit la langue du launcher.
 
-Le launcher installe PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
+Le launcher installe le kit de mods hors ligne, PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Il récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert échoue, clique de nouveau sur **Mettre à jour** pour compléter les fichiers manquants.
 
-[**Télécharger le launcher Windows x64**](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/tag/v1.12.0) · [Compilation](duo/README.md)
+[**Télécharger le launcher Windows x64**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.12.1) · [Compilation](duo/README.md)
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.12.0 |
+| Action | Dans la 1.12.1 |
 | --- | --- |
 | Jouer à plusieurs sur le même PC | **Jouer → Même écran** |
 | Ouvrir le salon Duo | **Jouer → À distance, à deux** |
@@ -21,7 +21,19 @@ Le launcher installe PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le 
 | Consulter une session ou une sauvegarde | **Mes parties** et **Sauvegardes** |
 | Accéder au diagnostic ou au journal | **Aide** |
 
-Le kit de mods hors ligne est facultatif. La page **Mods** indique si ce kit est absent. Aucun mod personnel, script de lancement de mods ou fichier du jeu n’est distribué.
+### Association des profils Series X et S
+
+Le launcher recherche le jeu Xbox Series 1.0.2.1 et HNH sur le PC. Une seule installation locale compatible suffit. Le launcher réutilise d’abord les associations existantes. S’il trouve plusieurs installations possibles, sélectionne la bonne dans **Paramètres → Version du jeu**. Tu peux aussi relancer la détection ou indiquer un dossier inhabituel.
+
+Chaque profil garde ses sauvegardes, ses réglages et son cache. Lors de la création d’un profil, le launcher peut reprendre une copie vérifiée de la progression locale associée au même jeu. Un disque débranché ou un dossier incomplet reste à vérifier manuellement. Le launcher ne se connecte pas à une console physique ni à un compte Xbox.
+
+### Mods en solo hors ligne
+
+1. Choisis **Series X**, puis ouvre **Mods**. Prépare ou sélectionne **PC43 R4** si nécessaire.
+2. Coche le menu ou les options voulues et active **Jouer avec les mods**. Lance la partie. Une fois dans le monde, **F4** ouvre le menu.
+3. Les données de la partie modifiée sont dans un profil distinct, sous `Mods`. La première partie utilise une copie de la progression R4. Pour refaire cette copie, coche **Repartir de ma vraie partie**. Le launcher conserve la précédente dans un dossier daté.
+
+Le kit comprend le moteur solo adapté, le menu ScriptHook VI, le trainer et la table NativeDB. Les mods restent désactivés tant que tu ne les choisis pas. La coop et le profil Series S n’utilisent pas ce menu. [Sources et crédits du menu](mods/menu/README.md) · [Mentions et licences](mods/menu/MENTIONS.txt).
 
 ### Essayer PC43 R4
 
@@ -37,7 +49,7 @@ Sur les deux PC, ferme le jeu et le salon, puis mets le launcher à jour. Rouvre
 
 Le correctif de la 1.11.8 reste actif. Il désactive le repère natif sur la carte du jeu. Ce repère est suspecté de provoquer un blocage à l’arrivée du partenaire. Le radar à l’écran, le pseudo et la distance restent disponibles. Les essais ont été faits avec deux clients simulés. Le résultat en partie par Internet reste à confirmer.
 
-**Pour le kit Duo autonome R3 1.11.7 uniquement**, [télécharge le correctif invité](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/download/v1.11.8/HNH-Duo-1.11.8-Correctif-X-S.zip). Une fois Duo fermé, extrais `HNH-Duo-118.exe` à côté de `HNH-Duo-43.exe` et ouvre le nouveau fichier. Le launcher complet intègre déjà la correction.
+**Pour le kit Duo autonome R3 1.11.7 uniquement**, [télécharge le correctif invité](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/download/v1.11.8/HNH-Duo-1.11.8-Correctif-X-S.zip). Une fois Duo fermé, extrais `HNH-Duo-118.exe` à côté de `HNH-Duo-43.exe` et ouvre le nouveau fichier. Le launcher complet intègre déjà la correction.
 
 ### Génération d’images
 
@@ -49,21 +61,21 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.12.0 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.12.1 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
 Il faut Windows 10 ou 11 x64 avec .NET Framework 4.8, un processeur x86-64-v3 avec AVX2, une installation HNH compatible et ta propre copie locale du jeu. Les bases prises en charge sont HNH 0.7.1 lot 2 et HNH 0.7.6, build 5168dd67. Garde les composants Direct3D de ta base HNH. Certaines options demandent des modules graphiques supplémentaires déjà installés sur ton PC.
 
-1. Ferme le jeu et les autres fenêtres HNH GPT. Télécharge [HNH-GPT-Launcher.exe](https://github.com/LucasPikarnaudFan/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) depuis ce dépôt. Si tu utilisais le launcher privé, fais cette étape une fois pour passer au canal public.
+1. Ferme le jeu et les autres fenêtres HNH GPT. Télécharge [HNH-GPT-Launcher.exe](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) depuis ce dépôt. Si tu utilisais le launcher privé, fais cette étape une fois pour passer au canal public.
 2. Ouvre le fichier, confirme l’installation puis laisse le launcher terminer ses téléchargements. Le programme récupère sa signature sur GitHub si elle ne se trouve pas à côté du fichier. Il crée un raccourci **HNH GPT Launcher** sur le Bureau.
-3. Si ton profil GPT existe déjà, tu le retrouves au démarrage. Sinon, ouvre **Sauvegardes** et choisis **Associer Series X** ou **Associer Series S**. Choisis l’exécutable de ta copie locale puis, si demandé, le fichier `VODKA\vodka.exe` de ton installation HNH.
+3. Laisse la recherche des profils se terminer. Les associations existantes sont conservées. Si plusieurs installations sont compatibles, choisis celle à utiliser dans **Paramètres → Version du jeu**.
 
 Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur GPT s’installe dans un sous-dossier distinct. Le launcher vérifie le moteur et utilise le composant Direct3D de l’installation locale. Le profil de jeu, les réglages et les sauvegardes restent sur le PC.
 
 ## Coop et salon Online
 
-Utilisez la **1.12.0 sur les deux PC**. Dans **Jouer → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.12.1 sur les deux PC**. Dans **Jouer → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -123,7 +135,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.12.0 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.12.1 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -155,7 +167,7 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.12.0, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.12.1, un clic vérifie aussi les composants sans redémarrage.
 
 À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
 
@@ -165,13 +177,15 @@ Le fichier `version.txt` identifie une version stable au format `vX.Y.Z`. Le lau
 
 ## Sources et compilation
 
-Les sources sont disponibles au tag de chaque version. [versions.json](versions.json) donne la version du launcher, la version du moteur et l’empreinte du moteur officiel. Les [sources de Duo et les instructions de compilation](duo/README.md) sont incluses. La reconstruction des modules demande également Python 3 et Node.js 24.
+Les sources sont disponibles au tag de chaque version. [versions.json](versions.json) donne la version du launcher, la version du moteur et l’empreinte du moteur officiel. Les [sources de Duo et les instructions de compilation](duo/README.md) sont incluses. La reconstruction des modules demande également Python 3, Node.js 24 et CMake 3.24 ou plus récent. Les [instructions du menu](mods/menu/README.md) précisent les outils C++ nécessaires.
 
 Avec PowerShell 7, Visual Studio 2022 et ses outils C++ et .NET Framework 4.8, le SDK Windows et Rust MSVC indiqué dans [rust-toolchain.toml](moteur/rust-toolchain.toml), exécute depuis la racine du dépôt les commandes suivantes.
 
 ```powershell
 .\Compiler-Moteur.ps1
 .\Compiler-R4.ps1
+.\mods\moteur\Compiler-Mods.ps1
+.\mods\menu\Compiler-Menu.ps1
 .\duo\Compiler-Duo.ps1
 .\launcher\compiler.ps1 -DuoLocal
 .\launcher\tests\Test-GptUpdate.ps1

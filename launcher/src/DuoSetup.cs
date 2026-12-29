@@ -35,7 +35,7 @@ namespace Hnh {
   internal readonly string Home;
   internal DuoSetup(string home){Home=home;}
   internal string Root(string serie){
-   if(File.Exists(Marker(Home,serie)))return Home;
+   if(Linked(Home,serie))return Home;
    // La 42 peut relire l’association du jeu. Les préférences PC et les sessions
    // restent dans son propre répertoire, sans écriture sur les profils précédents.
    if(String.Equals(Home,VersionDuo.R3.Home,StringComparison.OrdinalIgnoreCase))return new DuoSetup(VersionDuo.Pc43.Home).Root(serie);

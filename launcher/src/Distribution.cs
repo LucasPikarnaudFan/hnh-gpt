@@ -27,6 +27,7 @@ namespace Hnh {
         }
         internal static void CheckEmbedded() {
             CheckR2();
+            KitMods.Verifier();
             var app=Assembly.GetExecutingAssembly();
             using(var src=app.GetManifestResourceStream("solo-r4.gz"))
             using(var gz=new GZipStream(src,CompressionMode.Decompress))
@@ -89,7 +90,7 @@ namespace Hnh {
                 .GetManifestResourceStream("moteur.gz"),CompressionMode.Decompress));
             InstallR3();
             InstallR4();
-            if(!Exists(profile)) {EngineStatus="Moteur installé. Associe ta copie locale sur la page « Sauvegardes ».";return;}
+            if(!Exists(profile)) {EngineStatus="Moteur installé. Détection du jeu dans « Paramètres » → « Version du jeu ».";return;}
             // Seul le composant Direct3D déjà présent chez le joueur est recopié à côté du moteur.
             string local=Path.Combine(Pack(profile),"VODKA","D3D12","D3D12Core.dll");
             InstallVerified(CoreFile,CoreHash,()=>{Plain(local);return File.OpenRead(local);});

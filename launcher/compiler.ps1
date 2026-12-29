@@ -33,6 +33,29 @@ $target4=Join-Path $PSScriptRoot '..\r4\sortie\moteur\target'
 $exe4=Join-Path $target4 'x86_64-pc-windows-msvc\release\vodka.exe'
 $hash4=(Get-FileHash -LiteralPath $exe4).Hash
 if(!$DuoLocal -and $hash4 -ne $manifest.soloR4.sha256){throw 'Empreinte PC43 R4 invalide'}
+# Le kit solo est incorporé au launcher. Les chemins de sortie ne proviennent jamais du PC du joueur.
+$resourcesMods=@()
+$hashesMods=@()
+$nomsMods=@('VODKA/vodka.exe','menu/shvi/shvi_core.dll','menu/shvi/plugins/trainer.asi','menu/shvi/trainer_models.txt','menu/shvi/natives/1794606036.json','menu/shvi/LICENCE-GPL-3.0.txt')
+if($manifest.mods.Count -ne $nomsMods.Count){throw 'Inventaire du kit de mods incomplet'}
+for($i=0;$i -lt $nomsMods.Count;$i++){
+    $nom=$nomsMods[$i]
+    if($nom -cne $manifest.mods[$i].nom){throw 'Chemin du kit de mods incorrect'}
+    $file=if($i -eq 0){"$PSScriptRoot\..\mods\moteur\sortie\vodka.exe"}else{Join-Path "$PSScriptRoot\..\mods\menu\sortie" $nom.Substring(5)}
+    $sum=(Get-FileHash -LiteralPath $file).Hash
+    if(!$DuoLocal -and $sum -cne $manifest.mods[$i].sha256){throw "Empreinte invalide $nom"}
+    $gzMods=Join-Path $Sortie "mods-$i.gz"
+    $stream=[IO.File]::Create($gzMods)
+    try{
+        $z=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal)
+        try{
+            $f=[IO.File]::OpenRead($file)
+            try{$f.CopyTo($z)}finally{$f.Dispose()}
+        }finally{$z.Dispose()}
+    }finally{$stream.Dispose()}
+    $resourcesMods+="/resource:$gzMods,mods.$i"
+    $hashesMods+='"'+$sum+'  '+$nom+'"'
+}
 $resources4=@()
 $shaders4=@()
 foreach($item in $manifest.soloR4.programmes){
@@ -111,7 +134,7 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$Version.0")]
 [assembly: AssemblyInformationalVersion("$Version")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal const string R4="$hash4"; internal static readonly string[] ProgrammesR4={$($shaders4 -join ',')}; internal const string R3="$(Get-EditionHash '43r3')"; } }
+namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal static readonly string[] Mods={$($hashesMods -join ',')}; internal const string R4="$hash4"; internal static readonly string[] ProgrammesR4={$($shaders4 -join ',')}; internal const string R3="$(Get-EditionHash '43r3')"; } }
 namespace Hnh { internal static class C23Embarque {public const string Hash="$diagHash"; public const string Collector="$((Get-FileHash -LiteralPath $hunter).Hash)";} }
 "@ | Set-Content -LiteralPath $assembly -Encoding UTF8
 $opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$r\hnh-launcher-neutre.ico","/win32manifest:$r\app.manifest")
@@ -119,6 +142,7 @@ $opts+=@('/parallel-','/define:HNH_C23_VALIDATE_PROBES',"/resource:$hunter,hunte
 $opts+="/resource:$archive,moteur.gz"
 $opts+="/resource:$archive4,solo-r4.gz"
 $opts+=$resources4
+$opts+=$resourcesMods
 $opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }

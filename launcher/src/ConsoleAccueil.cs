@@ -51,7 +51,7 @@ namespace Hnh {
                 active.Dispose(); Dire("Attends la fin de la partie pour changer de console.","Alerte");return;
             }
             if(Gpt.Exists(root))Basculer(root);
-            else await ImporterProfil(root);
+            else await AssocierLocalement(root,true);
             if(Gpt.ProfileRoot!=root || !Gpt.Exists(root) || VerrouVersion)return;
 
         }

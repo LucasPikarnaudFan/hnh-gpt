@@ -94,6 +94,10 @@ class TestStreamline {
             Console.WriteLine(info());
             Check(!Directory.Exists(dir),"Installation sur GPU non concerné");
             Check(complete() && File.Exists(mod) && File.Exists(Path.Combine(visit,"salon.cjs")),"Installation auto "+info());
+            var kitMods=a.GetType("Hnh.KitMods",true);
+            string trainer=Path.Combine(root,"Mods","menu","shvi","plugins","trainer.asi");
+            Check((bool)kitMods.GetProperty("Pret",S).GetValue(null)&&File.Exists(trainer),"Installation du kit de mods");
+            var avantMods=File.ReadAllBytes(trainer);
             var support=(string)g.GetProperty("SupportDuo",S).GetValue(null);
             Check(Directory.GetFiles(support).Length==3,"Bibliothèques du relais");
             var runtime=(string)node.GetProperty("Chemin",S).GetValue(null);
@@ -126,10 +130,12 @@ class TestStreamline {
                 Check(File.Exists(Path.Combine(root,"PC43-R3","Duo-43","Moteur-HNH","vodka.exe")),"Préparation du moteur R3");
                 File.WriteAllText(ini,texte);
             }
+            File.WriteAllText(trainer,"incomplet");
             File.Delete(mod);
             Set(g,"MaxCard",new Lazy<int>(()=>2));
             manual();
             Console.WriteLine(info());
+            Check(avantMods.SequenceEqual(File.ReadAllBytes(trainer)),"Réparation du kit de mods");
             Check(complete() && File.Exists(mod) && File.ReadAllText(ini)==texte,"Réparation de la coop sans perte de réglages");
             Check(modes().Contains("dlss-2x") && !modes().Contains("dlss-3x"),"Modes RTX 40");
             foreach(var speed in new[]{"3x","4x"}){

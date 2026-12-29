@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Security.Cryptography;
+
+namespace Hnh {
+    static partial class Gpt {
+        internal static void PoserMod(string chemin,string hash,Func<Stream> contenu){
+            InstallVerified(chemin,hash,contenu);
+        }
+    }
+
+    // Le kit signé s'installe sans profil. Seule la demande explicite du joueur
+    // crée les données de partie et active le menu, dans la session solo X.
+    static class KitMods {
+        internal const string Mode="kit-mods";
+        static string Racine {get{return ModsGpt.Dossier;}}
+        static string Chemin(string ligne){return Path.Combine(Racine,ligne.Substring(66).Replace('/','\\'));}
+        static Stream Ouvrir(int i){
+            var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("mods."+i);
+            if(s==null)throw new InvalidDataException("Le kit de mods est incomplet.");
+            return new GZipStream(s,CompressionMode.Decompress);
+        }
+        internal static bool Pret {get{return PaquetPublic.Mods.All(l=>File.Exists(Chemin(l)));}}
+        internal static void Verifier(){
+            using(var h=SHA256.Create())for(int i=0;i<PaquetPublic.Mods.Length;i++){
+                using(var s=Ouvrir(i))
+                    if(BitConverter.ToString(h.ComputeHash(s)).Replace("-","")!=PaquetPublic.Mods[i].Substring(0,64))
+                        throw new InvalidDataException("Composant du kit de mods invalide.");
+            }
+        }
+        internal static void Installer(){
+            for(int i=0;i<PaquetPublic.Mods.Length;i++){
+                string l=PaquetPublic.Mods[i];
+                Gpt.PoserMod(Chemin(l),l.Substring(0,64),()=>Ouvrir(i));
+            }
+        }
+        static void Ecrire(string fichier,byte[] contenu){
+            Gpt.MakeFolder(Path.GetDirectoryName(fichier));
+            if(File.Exists(fichier))Gpt.Plain(fichier);
+            Gpt.Atomic(fichier,contenu);
+        }
+        static void VerifierArbre(string dir){
+            Gpt.Plain(dir);
+            foreach(string f in Directory.EnumerateFiles(dir))Gpt.Plain(f);
+            foreach(string d in Directory.EnumerateDirectories(dir))VerifierArbre(d);
+        }
+        static void Progression(PaquetVodka p,string data,bool reprendre){
+            string titre=Path.Combine(data,Vodka.Titre);
+            bool existant=Directory.Exists(data);
+            if(existant)VerifierArbre(data);
+            if(!existant||reprendre){
+                string source=Path.Combine(p.Dossier,"data",Vodka.Titre);
+                Gpt.Plain(source);
+                string id=DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N");
+                string prep=Path.Combine(Racine,"preparation-"+id),avant=Path.Combine(Racine,"data-avant-"+id);
+                string cible=Path.Combine(prep,Vodka.Titre);
+                Gpt.MakeFolder(cible);
+                foreach(string nom in new[]{"saves","storage"})
+                    CommunR3.Copier(Path.Combine(source,nom),Path.Combine(cible,nom));
+                Gpt.Plain(p.Reglages);
+                File.Copy(p.Reglages,Path.Combine(cible,"settings.ini"));
+                if(existant)Directory.Move(data,avant);
+                try{Directory.Move(prep,data);}
+                catch{if(existant&&!Directory.Exists(data))Directory.Move(avant,data);throw;}
+                if(reprendre)ModsGpt.Choisir("recopier",false);
+            }
+            // Les réglages propres au mode Mods restent en place entre les parties.
+            string ini=Path.Combine(titre,"settings.ini");
+            if(!File.Exists(ini))Ecrire(ini,File.ReadAllBytes(p.Reglages));
+        }
+        internal static ProcessStartInfo Preparer(){
+            if(!CommunR4.Ready||C1927.Small||LancementVodka.VodkaTourne())
+                throw new IOException("Le profil solo PC43 R4 doit être disponible.");
+            Installer();
+            var d=ModsGpt.Lire();
+            if(!ModsGpt.Actifs(d)||!ModsGpt.MenuCharge(d))throw new IOException("Menu désactivé.");
+            var moteur=MoteurTest.V1943R4;
+            var p=moteur.Inspect(0);
+            var cmd=moteur.Command(p,0);
+            CommunR4.ConfigurerSolo(cmd,p,0,false);
+            string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=Path.Combine(Racine,"menu"), shvi=Path.Combine(menu,"shvi");
+            string data=Path.Combine(Racine,"data"),cache=Path.Combine(Racine,"cache");
+            Gpt.MakeFolder(cache);
+            VerifierArbre(shvi);
+            foreach(string f in Directory.GetFiles(Path.Combine(shvi,"plugins"),"*.asi",SearchOption.AllDirectories))
+                if(!Chemins.Memes(f,ModsGpt.Menu))throw new IOException("Extension additionnelle dans le dossier du kit solo.");
+            Gpt.PoserMod(Path.Combine(bin,"D3D12","D3D12Core.dll"),Gpt.CoreHash,
+                ()=>File.OpenRead(Path.Combine(p.Bin,"D3D12","D3D12Core.dll")));
+            var env=cmd.EnvironmentVariables;
+            foreach(string k in env.Keys.Cast<string>().Where(k=>k.StartsWith("SHVI_",StringComparison.OrdinalIgnoreCase)).ToArray())env.Remove(k);
+            string touches=Path.Combine(bin,"bindings.ini");
+            Ecrire(touches,File.ReadAllBytes(Path.Combine(p.Bin,"bindings.ini")));
+            cmd.FileName=ModsGpt.Moteur;
+            cmd.WorkingDirectory=bin;
+            env["LARP_MNK_BINDINGS"]=touches;
+            env["LARP_DATA_DIR"]=data;
+            env["LARP_CACHE_DIR"]=cache;
+            env["LARP_HNH_MENU_MODS"]=menu;
+            env["SHVI_EXPERIMENTAL_VEHICLE"]="1";
+            string warm=CommunR3.Historique43(cache)?"1":"0";
+            env["LARP_LAZY_PIPELINES"]=warm;
+            env["LARP_LAZY_DRAWN_REPLAY"]=warm;
+            var options=ModsGpt.Debut.Where(o=>d[o[1]]).ToList();
+            var lignes=new StringBuilder();
+            if(options.Any(o=>o[4]=="essai"))lignes.AppendLine("4 settings.experimental on");
+            foreach(var o in options)lignes.AppendLine("5 "+o[1]+" on");
+            if(d["james"])lignes.AppendLine("5 look.james on");
+            Langue.Lire();
+            Ecrire(Path.Combine(shvi,"hnh_langue.txt"),Encoding.ASCII.GetBytes(Langue.Anglais?"en":"fr"));
+            Ecrire(Path.Combine(shvi,"trainer_autorun.txt"),Encoding.ASCII.GetBytes(lignes.ToString()));
+            Progression(p,data,d["recopier"]);
+            return cmd;
+        }
+        internal static int Jouer(){
+            var cmd=Preparer();
+            CommunR4.ControlerSolo(cmd);
+            string partie=Path.Combine(Racine,"parties",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-mods");
+            if(Directory.Exists(partie))return 41;
+            Gpt.MakeFolder(partie);
+            CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));
+            if(LancementVodka.VodkaTourne())return 41;
+            string log=Path.Combine(partie,"play.log");
+            using(var o=new FileStream(log,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+            using(var e=new FileStream(log+".err",FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+            using(var proc=Process.Start(cmd)){
+                Task a=proc.StandardOutput.BaseStream.CopyToAsync(o),b=proc.StandardError.BaseStream.CopyToAsync(e);
+                proc.WaitForExit();Task.WaitAll(a,b);
+                return proc.ExitCode;
+            }
+        }
+    }
+}

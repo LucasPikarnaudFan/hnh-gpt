@@ -18,7 +18,7 @@ namespace Hnh {
         public static readonly string ProfileS = Path.Combine(Root,"Series-S");
         public static string ProfileRoot = Root;
         public static string ProfileName { get { return ProfileRoot == ProfileS ? "Series S" : "Series X"; } }
-        public const string Repo = "https://github.com/LucasPikarnaudFan/hnh-gpt";
+        public const string Repo = "https://github.com/PikarnaudTheGoat/hnh-gpt";
         public const string Hash = "D842AC49AC3C66FBADB65E31C7A78F615A7154797A9CA26C4168C760D69E8AE8";
         public static string Pack(string root) { return Path.Combine(root,"outil","hnh-vodka"); }
         public static string Data(string root) { return Path.Combine(Pack(root),"data",Vodka.Titre); }
@@ -64,7 +64,7 @@ namespace Hnh {
         }
         public static void Init() {
             var pref=Path.Combine(Root,"profil.txt");
-            ProfileRoot=(File.Exists(pref) && File.ReadAllText(pref).Trim()=="S" && Exists(ProfileS)) ? ProfileS : Root;
+            ProfileRoot=(Exists(ProfileS) && (!Exists(Root) || (File.Exists(pref) && File.ReadAllText(pref).Trim()=="S"))) ? ProfileS : Root;
             if(!LancementVodka.VodkaTourne()) {
                 Prepare(ProfileRoot); SyncOverlay(ProfileRoot);
                 try { PaquetDuo.Preparer(VersionDuo.Actuelle); }
@@ -131,6 +131,28 @@ namespace Hnh {
             if(Directory.Exists(Pack(root))) throw new IOException("Le profil existe déjà.");
             CloneTools(Path.Combine(from,"VODKA"),Path.Combine(temp,"VODKA"));
             File.Copy(Path.Combine(from,"BUILD.txt"),Path.Combine(temp,"BUILD.txt"));
+            TerminerProfil(root,game,temp,null,CancellationToken.None);
+        }
+        internal static void CreerLie(string from,string root,string game,string partie,CancellationToken token){
+            if((root!=Root && root!=ProfileS)||Directory.Exists(Pack(root))||File.Exists(Pack(root)))
+                throw new IOException(Langue.L("Profil déjà présent.","Profile already present."));
+            string parent=Path.Combine(root,"outil");
+            MakeFolder(parent);
+            string temp=Path.Combine(parent,"preparation-"+Guid.NewGuid().ToString("N"));
+            MakeFolder(temp);
+            try{
+                AssociationLocale.Outils(from,temp,token);
+                TerminerProfil(root,game,temp,partie,token);
+            }finally{
+                // Seule la préparation inachevée de cet appel peut être supprimée.
+                // Après le renommage, elle n'existe plus à cet emplacement.
+                try{
+                    if(Directory.Exists(temp) && DetectionLocale.Local(temp) && !Directory.EnumerateFileSystemEntries(temp).Any(p=>(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0))
+                        Directory.Delete(temp,true);
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+        static void TerminerProfil(string root,string game,string temp,string partie,CancellationToken token){
             File.WriteAllText(Path.Combine(temp,"game-dir.txt"),game,new UTF8Encoding(true));
             string ini=Path.Combine(temp,"data",Vodka.Titre,"settings.ini");
             if(root==ProfileS) C1927.InitPicture(ini,Path.Combine(temp,"VODKA"),true);
@@ -141,6 +163,10 @@ namespace Hnh {
             }
             Directory.CreateDirectory(Path.Combine(temp,"logs"));
             Directory.CreateDirectory(Path.Combine(temp,"cache"));
+            RepriseLocale.Copier(partie,Path.GetDirectoryName(ini),token);
+            token.ThrowIfCancellationRequested();
+            if(LancementVodka.VodkaTourne()||!File.Exists(Path.Combine(game,DuoSetup.Bin)))
+                throw new IOException(Langue.L("Association interrompue. Réessaie hors partie.","Linking interrupted. Try again outside a game."));
             Directory.Move(temp,Pack(root));
             Prepare(root);
         }
