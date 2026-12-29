@@ -182,7 +182,7 @@ namespace Hnh {
             barreMaj=new ProgressBar { Minimum=0, Maximum=100, Height=12, Margin=new Thickness(0,6,0,9),
                 Foreground=Ui.B("Neon"), Background=Ui.B("Creux") };
             System.Windows.Automation.AutomationProperties.SetName(barreMaj,"Progression de la mise à jour");
-            detailMaj=Ui.Txt("",14.5,"Cyan",true);
+            detailMaj=Ui.Txt("",14.5,"Texte",true);
             if(recherche)AfficherAvancementMaj();
             return Ui.Pile(Ui.Titre("Mises à jour"),
                 Ui.Carte(Ui.Section("HNH GPT Launcher   /   "+Appli.VersionTexte),
@@ -385,7 +385,6 @@ namespace Hnh {
             bool idle=!E.Occupe&&!LancementVodka.VodkaTourne();
             bool x=Gpt.Exists(Gpt.Root),s=Gpt.Exists(Gpt.ProfileS);
             var p=Ui.Pile(Ui.Titre("Sauvegardes"),
-                Ui.Rangee(BoutonMajDirecte(),Ui.Note("HNH GPT  "+Appli.VersionTexte)),
                 Ui.Carte(Ui.Section("Profils de console"),Ui.Champ("Profil actif",ModeVodka ? Gpt.ProfileName : "Aucun"),
 
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),

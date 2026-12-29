@@ -448,14 +448,16 @@ namespace Hnh
         // Une rangée de choix (boutons ronds du thème) ; « choisir » reçoit la valeur cliquée.
         FrameworkElement Choix(string titre, string groupe, string actuel, int colonnes, bool actif, Func<string, Task> choisir, params string[][] choix)
         {
-            var grille = new UniformGrid { Columns = colonnes };
+            var grille = new UniformGrid { Columns = colonnes, Margin = new Thickness(0, 0, -10, 0) };
             foreach (string[] c in choix)
             {
                 string v = c[0];
                 UIElement contenu = c.Length > 2 && c[2].Length > 0
-                    ? (UIElement)Ui.Pile(Ui.Txt(c[1], 14.5, v == actuel ? "Accent" : "Texte", true), Ui.Txt(c[2], 13, "Doux"))
-                    : Ui.Txt(c[1], 14.5, v == actuel ? "Accent" : "Texte", true);
+                    ? (UIElement)Ui.Pile(Ui.Txt(c[1], 14.5, "Texte", true), Ui.Txt(c[2], 13, v == actuel ? "Texte" : "Doux"))
+                    : Ui.Txt(c[1], 14.5, "Texte", true);
                 var r = new RadioButton { Style = Ui.S("Choix"), GroupName = groupe, IsChecked = v == actuel, IsEnabled = actif, Content = contenu };
+                System.Windows.Automation.AutomationProperties.SetName(r, Langue.Voir(c[1]));
+                System.Windows.Automation.AutomationProperties.SetHelpText(r, Langue.Voir(titre) + (c.Length > 2 && c[2].Length > 0 ? ". " + Langue.Voir(c[2]) : ""));
                 r.Click += (s, e) => { if (v != actuel) Agir(() => choisir(v)); };
                 grille.Children.Add(r);
             }
@@ -596,7 +598,7 @@ namespace Hnh
                 ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
                 ligne.ColumnDefinitions.Add(new ColumnDefinition());
                 ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var nom = Ui.Pile(Ui.Txt(cmd.Libelle, 14.5, "Texte", true), Ui.Txt(cmd.Role, 12.5, "Doux"));
+                var nom = Ui.Pile(Ui.Txt(cmd.Libelle, 14.5, "Texte", true), Ui.Txt(cmd.Role, 13, "Doux"));
                 nom.Margin = new Thickness(0, 0, 12, 0);
                 ligne.Children.Add(nom);
                 TextBlock touches = Ui.Txt(attend ? (captureEnPlus ? "Appuie sur la touche à ajouter…  (Échap : annuler)" : "Appuie sur la nouvelle touche…  (Échap : annuler)") : f.Touches(cmd), 14.5, attend ? "Accent" : cmd.Jetons.Count == 0 ? "Alerte" : "Texte", attend);
@@ -609,6 +611,7 @@ namespace Hnh
                     ? Ui.Rangee(Ui.Bouton("Annuler", () => { captureCommande = null; Rafraichir(); }))
                     : Ui.Rangee(Ui.Bouton("Changer", () => { captureCommande = ici.Nom; captureEnPlus = false; messageTouches = ""; Rafraichir(); }, null, !E.Occupe),
                                 Ui.Bouton("+ Ajouter", () => { captureCommande = ici.Nom; captureEnPlus = true; messageTouches = ""; Rafraichir(); }, null, !E.Occupe && libres < 2).Marge(8, 0, 0, 0));
+                Pour(boutons, Langue.Voir(cmd.Libelle));
                 boutons.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(boutons, 2);
                 ligne.Children.Add(boutons);

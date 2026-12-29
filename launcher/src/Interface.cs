@@ -75,19 +75,19 @@ namespace Hnh
     sealed partial class VuePrincipale : Grid
     {
         // (Pour le journal, et pour le nombre de pages. Ce que la fenetre montre vient de NomPage.)
-        public static readonly string[] NomsPages = { "Jouer", "Mises à jour", "Mes parties", "Diagnostic", "Version du jeu", "Image", "Rapport", "Journal", "Sauvegardes", "Options avancées", "Performance Hunter", "Mods", "Commandes", "Paramètres", "Aide" };
+        public static readonly string[] NomsPages = { "Jouer", "Mises à jour", "Mes parties", "Diagnostic", "Version du jeu", "Image", "Rapport", "Journal", "Sauvegardes", "Options avancées", "Performance Hunter", "Mods", "Commandes", "Paramètres", "Aide", "Plus de choix", "À savoir" };
         const int PageJournalNo = 7;                // (la page « Journal », la dernière)
 
         public readonly Etat E = new Etat();
         public Window Fenetre;                      // null : aperçu sans fenêtre
         public int Page;
         public readonly Ambiance Ambiance = new Ambiance();      // tout ce qui bouge
-        public readonly Decor Decor = new Decor(Ui.LargeurNav);   // le coucher de soleil, derrière tout
+        public readonly Decor Decor = new Decor();   // la nuit et ses étoiles, derrière tout
         readonly RadioButton[] onglets = new RadioButton[NomsPages.Length];
         readonly ScrollViewer defilement = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         readonly StackPanel contenu = new StackPanel { Margin = new Thickness(30, 0, 30, 24) };
         readonly Border bandeau = new Border { Visibility = Visibility.Collapsed, Padding = new Thickness(16, 10, 10, 10), Margin = new Thickness(30, 16, 30, 0), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
-        readonly Border iconeBandeau = new Border { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top };
+        readonly Border iconeBandeau = new Border { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
         readonly TextBlock texteBandeau = Ui.Txt("", 14.5);
         readonly Border activite = new Border { Visibility = Visibility.Collapsed, Padding = new Thickness(30, 12, 30, 12), BorderThickness = new Thickness(0, 1, 0, 0) };
         readonly TextBlock activiteTitre = Ui.Txt("", 14.5, "Texte", true);
@@ -105,114 +105,14 @@ namespace Hnh
         bool journalARafraichir;
         bool apparition;                            // la page se dessine parce qu'on vient d'y arriver
 
-        public VuePrincipale()
-        {
-            Langue.Installer(); Langue.Lire();
-            Resources = Ui.Theme;
-            Background = Ui.B("Fond");
-            TextElement.SetFontFamily(this, Ui.Police);
-            TextElement.SetFontSize(this, 14);
-            TextElement.SetForeground(this, Ui.B("Texte"));
-            UseLayoutRounding = true;
-            SnapsToDevicePixels = true;
-            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Ui.LargeurNav) });
-            ColumnDefinitions.Add(new ColumnDefinition());
-
-            // Le décor, derrière tout.
-            Grid.SetColumnSpan(Decor, 2);
-            Children.Add(Decor);
-
-            // La colonne des pages : Navigation.cs.
-            LireAnimations();
-            Children.Add(volet = Colonne());
-
-            // La colonne du contenu : bandeau de message, page, bandeau d'avancement.
-            var droite = new DockPanel { LastChildFill = true };
-            Grid.SetColumn(droite, 1);
-            activite.Background = Ui.B("Bande");
-            activite.BorderBrush = Ui.B("Filet");
-            activiteArret = Ui.Bouton("Arrêter", () => Agir(() => DemanderArret()));
-            activiteArret.Margin = new Thickness(18, 0, 0, 0);
-            activiteArret.VerticalAlignment = VerticalAlignment.Center;
-            var blocActivite = new DockPanel { LastChildFill = true };
-            DockPanel.SetDock(activiteArret, Dock.Right);
-            blocActivite.Children.Add(activiteArret);
-            blocActivite.Children.Add(Ui.Pile(activiteTitre, activiteBarre, activiteDetail));
-            activite.Child = blocActivite;
-            DockPanel.SetDock(activite, Dock.Bottom);
-            droite.Children.Add(activite);
-            var blocBandeau = new DockPanel { LastChildFill = true };
-            fermerBandeau = Ui.Bouton(L("Fermer", "Close"), () => bandeau.Visibility = Visibility.Collapsed);
-            fermerBandeau.Margin = new Thickness(14, 0, 0, 0);
-            fermerBandeau.VerticalAlignment = VerticalAlignment.Top;
-            DockPanel.SetDock(fermerBandeau, Dock.Right);
-            blocBandeau.Children.Add(fermerBandeau);
-            DockPanel.SetDock(iconeBandeau, Dock.Left);
-            blocBandeau.Children.Add(iconeBandeau);
-            texteBandeau.VerticalAlignment = VerticalAlignment.Center;
-            blocBandeau.Children.Add(texteBandeau);
-            bandeau.Child = blocBandeau;
-            DockPanel.SetDock(bandeau, Dock.Top);
-            droite.Children.Add(bandeau);
-            defilement.Content = contenu;
-            droite.Children.Add(defilement);
-            Children.Add(droite);
-
-            // Le voile des questions, par-dessus tout.
-            Grid.SetColumnSpan(voile, 2);
-            voile.Background = Ui.B("Voile");
-            Children.Add(voile);
-
-            // Le reflet qui passe sur la barre d'avancement.
-            var reflet = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0), RelativeTransform = glisseReflet };
-            reflet.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.35));
-            reflet.GradientStops.Add(new GradientStop(Color.FromArgb(165, 255, 255, 255), 0.5));
-            reflet.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.65));
-            activiteBarre.Style = (Style)Ui.Theme[typeof(ProgressBar)];
-            activiteBarre.ApplyTemplate();
-            var placeReflet = activiteBarre.Template == null ? null : activiteBarre.Template.FindName("reflet", activiteBarre) as Border;
-            if (placeReflet != null) { placeReflet.Background = reflet; placeReflet.Opacity = 0; }
-
-            // L'ambiance : ce qui bouge dans le décor, la lueur du bouton JOUER, le reflet de la
-            // barre d'avancement. Rien ne tourne tant que la fenêtre n'a pas dit qu'elle est au
-            // premier plan (voir Fenetre), ni pendant que le jeu tourne.
-            foreach (Decor.Mouvement m in Decor.Mouvements)
-            {
-                if (m.Quoi == "opacite") Ambiance.AllerRetour(m.Cible, UIElement.OpacityProperty, m.De, m.A, m.Secondes);
-                else if(m.Quoi=="traversee")Ambiance.Passage(m.Cible.RenderTransform,TranslateTransform.XProperty,m.De,m.A,m.Secondes,4.0);
-                else if (m.Quoi == "angle") Ambiance.AllerRetour(m.Cible.RenderTransform, RotateTransform.AngleProperty, m.De, m.A, m.Secondes);
-                else Ambiance.AllerRetour(m.Cible.RenderTransform, TranslateTransform.XProperty, m.De, m.A, m.Secondes);
-            }
-            Ambiance.AllerRetour(haloJouer, UIElement.OpacityProperty, 0.5, 0.95, 1.25);
-            Ambiance.Passage(glisseReflet, TranslateTransform.XProperty, -0.65, 0.65, 1.5, 1.1);
-            Ambiance.JeuLanceDIci = () => E.JeuLance;
-            // (À l'arrêt : le décor rend ses images à la carte graphique, et le reflet de la barre
-            // d'avancement, qui ne passe plus, est effacé plutôt que laissé en travers.)
-            Ambiance.Change += () =>
-            {
-                Decor.EnImages(Ambiance.EnMarche);
-                if (placeReflet != null) placeReflet.Opacity = Ambiance.EnMarche ? 1 : 0;
-            };
-
-            minuteur = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
-            minuteur.Tick += (s, e) => { MajActivite(); if (journalARafraichir && Page == PageJournalNo) { journalARafraichir = false; Rafraichir(); } };
-            PreviewKeyDown += (s, e) =>
-            {
-                // (Page « Réglages du jeu » : une commande attend sa nouvelle touche.)
-                if (captureCommande != null) { CaptureClavier(e); if (e.Handled) return; }
-                Keys43(e);if(e.Handled)return;
-                if (voile.Visibility != Visibility.Visible || question == null) return;
-                if (e.Key == Key.Escape) { e.Handled = true; Repondre(false); }
-            };
-            PreviewMouseDown += (s, e) => { if (captureCommande != null) CaptureSouris(e); };
-        }
+        // (Le constructeur est dans Cadre.cs.)
 
         // ---------- Pages ----------
 
         public void Aller(int page)
         {
             Page = page;
+            FermerMenu();
             Cocher(page);
             Montrer();
         }
@@ -223,7 +123,7 @@ namespace Hnh
         {
             Reparaitre();
             defilement.ScrollToTop();
-            Ambiance.Entree(contenu, 0, 10, 210);
+            if (pageAccueil == null) Ambiance.Entree(contenu, 0, 10, 210);
         }
 
         // Redessine la page comme si on venait d'y arriver : ses animations d'un instant sont
@@ -241,7 +141,10 @@ namespace Hnh
             string choisi = AuClavier();
             contenu.Children.Clear();
             bool assistant = E.Assistant > 0;
-            foreach (int i in Haut.Concat(Bas)) onglets[i].IsEnabled = !demandeMaj && (!(assistant || unClic != null) || i == PageAideNo);
+            ActiverNavigation();
+            jeuVu = LancementVodka.VodkaTourne();
+            ActualiserBoutonMaj();
+            pageAccueil = null;
             piedNav.Text = E.InstallationPresente ? L("Version du jeu : ", "Game version: ") + NomVersion : L("Le jeu n’est pas installé.", "The game is not installed.");
             FrameworkElement p;
             try
@@ -261,12 +164,14 @@ namespace Hnh
                         case 11: p = PageMods(); break;
                         case 3: p = PageDiagnostic(); break;
                         case 4: p = PageVersions(); break;
-                        case 5: p = EnEssai && selection == MoteurTest.V1943R4 ? PageImage() : EnEssai ? Page191(false) : ModeVodka && E.InstallationPresente ? PageReglagesVodka() : PageGptProfils(); break;
+                        case 5: p = EnEssai && selection == MoteurTest.V1943R4 ? PageImage() : EnEssai ? PageImageAutre(Page191(false)) : ModeVodka && E.InstallationPresente ? PageImageAutre(PageReglagesVodka()) : PageGptProfils(); break;
                         case 6: p = PageRapport(); break;
                         case 9: p = EnEssai ? Page191(false) : ModeVodka && E.InstallationPresente ? CataloguePage() : PageGptProfils(); break;
                         case PageCommandesNo: p = PageCommandes(); break;
                         case PageParametresNo: p = PageParametres(); break;
                         case PageAideNo: p = PageAide(); break;
+                        case PagePlusieursNo: p = PagePlusieurs(); break;
+                        case PageAvisNo: p = PageAvis(); break;
                         default: p = PageJournal(); break;
                     }
             }
@@ -275,13 +180,14 @@ namespace Hnh
                 Journal.Erreur("Affichage de la page « " + NomsPages[Page] + " »", e);
                 p = Ui.Pile(Ui.Titre(NomPage(Page)), Ui.Carte(Ui.Txt(L("Cette page n’a pas pu s’afficher : ", "This page could not be shown: ") + e.Message, 14.5, "Mauvais"), Ui.Note(L("Le détail est dans le journal.", "The details are in the launcher log."))));
             }
-            if (Parents.ContainsKey(Page) && unClic == null && !assistant) { contenu.Children.Add(Retour(Page)); SansTrait(p); }
-            contenu.Children.Add(p);
-            if(apparition && p is StackPanel) {
+            if (Parents.ContainsKey(Page) && unClic == null && !assistant) contenu.Children.Add(Retour(Page));
+            if (p != pageAccueil) contenu.Children.Add(p);
+            Poser(p);
+            if(apparition && p is StackPanel && p != pageAccueil) {
                 var parts=((StackPanel)p).Children.OfType<FrameworkElement>().Take(6).ToList();
                 if(parts.Count>1)Ambiance.Cascade(parts,38,235);
             }
-            marque = Marque();
+            marque = Marque(jeuVu);
             Reprendre(choisi);
             Guetter();
         }
@@ -307,6 +213,7 @@ namespace Hnh
 
         public Task<bool> Demander(string titre, string texte, string oui, string non = "Annuler", bool danger = false)
         {
+            FermerMenu();
             if (question != null) Repondre(false);
             question = new TaskCompletionSource<bool>();
             questionOui = Ui.Bouton(oui, () => Repondre(true), danger ? "Danger" : "Principal");
@@ -317,9 +224,9 @@ namespace Hnh
             t.Margin = new Thickness(0, 8, 0, 20);
             var carte = new Border
             {
-                Background = Ui.B("CarteDense"), BorderBrush = Ui.B(danger ? "Mauvais" : "BordCarte"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(28, 24, 28, 14), MaxWidth = 640, Margin = new Thickness(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                Child = Ui.Pile(Ui.Etroit(titre, 25), t, Ui.Rangee(questionOui, questionNon))
+                Background = Ui.B("CarteDense"), BorderBrush = Ui.B(danger ? "Mauvais" : "BordCarte"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(34),
+                Padding = new Thickness(36, 30, 36, 24), MaxWidth = 620, Margin = new Thickness(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Child = Ui.Pile(Ui.Grand(titre, 25), t, Ui.Rangee(questionOui, questionNon))
             };
             voile.Children.Clear();
             voile.Children.Add(carte);
@@ -338,6 +245,7 @@ namespace Hnh
             voile.Children.Clear();
             Journal.Info("Réponse : " + (oui ? "oui" : "non"));
             if (q != null) q.TrySetResult(oui);
+            if (aRefaire) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Refaire));
         }
 
         public bool QuestionOuverte { get { return question != null; } }
@@ -458,99 +366,5 @@ namespace Hnh
         }
     }
 
-    // La vraie fenêtre : elle ne fait que porter la vue, et lui dire quand elle est au premier plan.
-    sealed class Fenetre : Window
-    {
-        public readonly VuePrincipale Vue = new VuePrincipale();
-        bool fermetureAcceptee;
-
-        [DllImport("dwmapi.dll")]
-        static extern int DwmSetWindowAttribute(IntPtr fenetre, int attribut, ref int valeur, int taille);
-
-        public Fenetre()
-        {
-            Title = Appli.Nom;
-            Background = Ui.B("Fond");
-            Content = Vue;
-            Vue.Fenetre = this;
-            MinWidth = 900;
-            MinHeight = 560;
-            Rect zone = SystemParameters.WorkArea;
-            Width = Math.Max(MinWidth, Math.Min(1280, zone.Width - 40));
-            Height = Math.Max(MinHeight, Math.Min(800, zone.Height - 40));
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(Chemins.Exe)); } catch { }
-            try
-            {
-                using (var i = System.Drawing.Icon.ExtractAssociatedIcon(Chemins.Exe))
-                    Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(i.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
-            }
-            catch { }
-            Loaded += (s, e) => Vue.Agir(() => Vue.Demarrer());
-
-            // L'ambiance ne tourne que si la fenêtre est au premier plan : ni derrière une autre,
-            // ni réduite, ni cachée. Et elle suit le réglage « Afficher les animations » de Windows.
-            Activated += (s, e) => { DireOuElleEst(); Vue.AuRetour(); };
-            Deactivated += (s, e) => DireOuElleEst();
-            StateChanged += (s, e) => DireOuElleEst();
-            IsVisibleChanged += (s, e) => DireOuElleEst();
-            SystemParameters.StaticPropertyChanged += (s, e) => { if (e.PropertyName == "ClientAreaAnimation") Vue.Ambiance.Evaluer(); };
-        }
-
-        void DireOuElleEst()
-        {
-            bool front=IsActive && IsVisible && WindowState != WindowState.Minimized;
-            Vue.Focus43(front); Vue.Ambiance.Fenetre(front);
-        }
-
-        // La barre de titre de Windows prend les couleurs du décor (Windows 11 ; ailleurs, rien ne change).
-        protected override void OnSourceInitialized(EventArgs e)
-        {
-            base.OnSourceInitialized(e);
-            try { Vue.Decor.Echelle(VisualTreeHelper.GetDpi(this).DpiScaleX); } catch { }
-            try
-            {
-                IntPtr h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                int oui = 1, fond = 0x00260A11, texte = 0x00FBEEF3;      // 0x00BBGGRR : #110A26 et #F3EEFB
-                DwmSetWindowAttribute(h, 20, ref oui, 4);                 // barre de titre sombre
-                DwmSetWindowAttribute(h, 35, ref fond, 4);                // sa couleur
-                DwmSetWindowAttribute(h, 36, ref texte, 4);               // celle de son texte
-                DwmSetWindowAttribute(h, 34, ref fond, 4);                // le bord de la fenêtre
-            }
-            catch { }
-        }
-
-        protected override void OnDpiChanged(DpiScale ancien, DpiScale nouveau)
-        {
-            base.OnDpiChanged(ancien, nouveau);
-            Vue.Decor.Echelle(nouveau.DpiScaleX);
-        }
-
-        // Fermer pendant une copie : on demande, et les fichiers en cours restent reprenables.
-        protected override void OnClosing(CancelEventArgs e)
-        {
-            base.OnClosing(e);
-            // (Un autre PC qui copie depuis celui-ci par le partage : on demande aussi.)
-            bool envoi = Vue.E.Partage != null && Vue.E.Partage.EnvoieQuelqueChose;
-            if (fermetureAcceptee || (!Vue.E.Occupe && !envoi)) return;
-            e.Cancel = true;
-            if (Vue.QuestionOuverte) return;
-            Vue.Agir(async () =>
-            {
-                string texte = Vue.E.JeuLance
-                    ? "Le jeu a été lancé par le launcher. Fermer le launcher ne ferme pas le jeu, mais le résumé de la partie ne sera pas affiché."
-                    : Vue.E.CopieEnCours
-                        ? "Une copie est en cours (" + Vue.E.NomOperation + "). Si tu fermes, elle s'arrête proprement : les fichiers déjà copiés sont gardés, et celui en cours reprendra où il en était la prochaine fois."
-                        : Vue.E.Occupe
-                            ? "Une opération est en cours (" + Vue.E.NomOperation + "). Si tu fermes, elle s'arrête."
-                            : "Un autre PC est en train de copier des fichiers depuis celui-ci (partage des mises à jour). Si tu fermes, sa copie s'arrête ; elle reprendra où elle en était la prochaine fois que ce PC partagera.";
-                if (!await Vue.Demander("Fermer le launcher ?", texte, "Fermer quand même", "Continuer", true)) return;
-                if (Vue.E.Arret != null) Vue.E.Arret.Cancel();
-                // (Le temps que la copie rende la main et vide son fichier partiel sur le disque.)
-                for (int i = 0; i < 50 && Vue.E.Occupe && !Vue.E.JeuLance; i++) await Task.Delay(100);
-                fermetureAcceptee = true;
-                Close();
-            });
-        }
-    }
+    // (La fenêtre est dans Fenetre130.cs.)
 }

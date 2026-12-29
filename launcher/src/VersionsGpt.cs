@@ -28,7 +28,7 @@ namespace Hnh {
             b.Margin=new Thickness(0,0,7,0);b.Padding=new Thickness(14,5,14,6);
             b.FontSize=14;b.MinHeight=32;
             AutomationProperties.SetName(b,Langue.Voir(label)+(active?L(", sélectionné",", selected"):""));
-            if(!active){b.Background=Ink("#291D43");b.Foreground=Ink("#EFE7FF");b.BorderBrush=Ink("#77658D");}
+
             return b;
         }
         bool autresVersions;
@@ -146,9 +146,9 @@ namespace Hnh {
             }
             group.Margin=new Thickness(0,9,0,7);
             string resolution=selection.OutputSize(profil191)=="1920x1080"?"1080p":"1440p";
-            var card=Ui.Carte(LabelGpt(Gpt.ProfileName+"    /    "+selection.Build+"     /     SAUVEGARDE SÉPARÉE"+(selection==MoteurTest.V1916?"      •      F10   ›   PICTURE   ›   NETTETÉ":""),13,"Cyan"),
+            var card=Ui.Carte(Ui.Note(Gpt.ProfileName+L("   ·   sauvegarde à part","   ·   its own separate save")+(selection==MoteurTest.V1916?L("   ·   F10, puis « Picture » : la netteté","   ·   F10, then “Picture”: the sharpness"):"")),
                 group,MoteurTest.IsModern(selection)?ReglagesC21(libre):Ui.Txt(selection.Details[profil191]+"   ·   DLSS Qualité "+resolution+"   ·   Reflex   ·   Génération désactivée",14,"Doux"));
-            card.Padding=new Thickness(22,14,22,14);
+            card.Padding=new Thickness(26,20,26,20);
             return card;
         }
         FrameworkElement OptionsRetour191() {
@@ -158,7 +158,7 @@ namespace Hnh {
         }
         FrameworkElement Page191(bool jeu) {
             bool libre=E.Charge && !VerrouVersion;
-            return Ui.Pile(jeu?null:Ui.Titre("Réglages   /   "+selection.Build),Profils191(libre),
+            return Ui.Pile(jeu?null:Ui.Titre(Page==9?L("Options avancées","Advanced options"):L("Image","Graphics"),Ui.Pastille(L("Tous les réglages techniques de la version ","Every technical setting of version ")+selection.Build+".")),Profils191(libre),
                 jeu?Ui.BoutonJouer(LibelleJeu(),()=>Agir(()=>ContinuerPartie()),libre,haloJouer):null,OptionsRetour191());
         }
         FrameworkElement ResultatEssai(bool compact) {

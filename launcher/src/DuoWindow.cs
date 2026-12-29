@@ -45,9 +45,9 @@ namespace Hnh {
   readonly Border noticeSlot=new Border();
   readonly TextBlock notice=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=14,LineHeight=21};
   readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=8192,RecursionLimit=6};
-  static readonly SolidColorBrush pink=B("#FF89B9"),cyan=B("#58E9E1"),white=B("#F6F5FF"),muted=B("#C3C7DA"),card=B("#202237"),alert=B("#FFD190");
+  static readonly SolidColorBrush pink=B("#F4F8FF"),cyan=B("#8FC4FF"),white=B("#F3F7FF"),muted=B("#B3C5E1"),card=B("#172C54"),alert=B("#FFD48E");
   readonly ControlTemplate style=(ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-   <Border x:Name='edge' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}' CornerRadius='10' BorderThickness='2' BorderBrush='Transparent'>
+   <Border x:Name='edge' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}' CornerRadius='23' BorderThickness='2' BorderBrush='Transparent'>
    <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
    <ControlTemplate.Triggers>
     <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='edge' Property='BorderBrush' Value='#99FFFFFF'/></Trigger>
@@ -57,7 +57,7 @@ namespace Hnh {
   static SolidColorBrush B(string s){var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(s));b.Freeze();return b;}
   static TextBlock T(string s,double size,Brush ink,bool bold=false){return new TextBlock{Text=s,FontSize=size,Foreground=ink,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};}
   Button Btn(string name,Action f,Brush color=null){
-   var b=new Button{Content=name,FontSize=15,FontWeight=FontWeights.SemiBold,Background=color==pink?Sunset():color??card,Foreground=color==null?white:B("#111324"),Template=style,
+   var b=new Button{Content=name,FontSize=15,FontWeight=FontWeights.SemiBold,Background=color==null?card:Sunset(),Foreground=color==null?white:B("#1B2A44"),Template=style,
     MinHeight=46,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,4,0,5),Cursor=System.Windows.Input.Cursors.Hand};
    var trans=new TranslateTransform();b.RenderTransform=trans;
    Action<double> over=y=>{
@@ -100,13 +100,16 @@ namespace Hnh {
    serie=small?"S":"X";
    Width=Math.Min(768,SystemParameters.WorkArea.Width);Height=Math.Min(894,SystemParameters.WorkArea.Height);
    MinWidth=Math.Min(565,Width);MinHeight=Math.Min(420,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;UseLayoutRounding=true;
-   FontFamily=new FontFamily("Segoe UI");Background=new LinearGradientBrush(B("#100E23").Color,B("#251639").Color,45);
+   FontFamily=Ui.Police;Background=new LinearGradientBrush(B("#0D1F42").Color,B("#050B19").Color,75);
+   var formes=new ResourceDictionary();
+   foreach(var sorte in new[]{typeof(TextBox),typeof(CheckBox),typeof(System.Windows.Controls.Primitives.ScrollBar)})if(Ui.Theme.Contains(sorte))formes[sorte]=Ui.Theme[sorte];
+   Resources=formes;
    var panel=new StackPanel{Margin=new Thickness(26,18,26,18)};
    var badge=Skyline42();
-   var bar=new Border{Height=3,Background=new LinearGradientBrush(pink.Color,cyan.Color,0),Margin=new Thickness(0,2,0,16)};
+   var bar=new Border{Height=1,Background=B("#6687B4F0"),Margin=new Thickness(0,8,0,16)};
    panel.Children.Add(badge);panel.Children.Add(choice);panel.Children.Add(bar);
    panel.Children.Add(body);notice.Margin=new Thickness(0,9,0,8);noticeSlot.Child=notice;panel.Children.Add(noticeSlot);
-   panel.Children.Add(new Border{Height=1,Background=B("#46425C"),Margin=new Thickness(0,14,0,12)});
+   panel.Children.Add(new Border{Height=1,Background=B("#6687B4F0"),Margin=new Thickness(0,14,0,12)});
    panel.Children.Add(T("Version expérimentale. Les contrats et duels Duo nécessitent deux clients de la même version. Histoire de l’hôte partage le point de départ. La circulation et les scripts de mission restent propres à chaque PC.",13,muted));
    Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
    Closed+=(s,e)=>{closed=true;ForgetInvitations();};
@@ -212,7 +215,8 @@ namespace Hnh {
      if(routes.Count==0)Status("Aucun réseau privé détecté. Vérifie ta connexion locale ou ton VPN privé.",alert);
     }
    }else if(n==1){
-    var input=new PasswordBox{FontSize=17,MaxLength=1810,Padding=new Thickness(12,10,12,10),Background=card,Foreground=white,CaretBrush=cyan,BorderBrush=B("#666787"),Margin=new Thickness(1,3,1,10)};
+    var input=new PasswordBox{FontSize=17,MaxLength=1810,Padding=new Thickness(12,10,12,10),Background=card,Foreground=white,CaretBrush=cyan,BorderBrush=B("#6687B4F0"),Margin=new Thickness(1,3,1,10)};
+    input.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='PasswordBox'><Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1.2' CornerRadius='14'><ScrollViewer x:Name='PART_ContentHost' Margin='{TemplateBinding Padding}'/></Border></ControlTemplate>");
     System.Windows.Automation.AutomationProperties.SetName(input,"Invitation privée");
     Action read=()=>{
      string code=Invitation43.Expand(input.Password.Trim());

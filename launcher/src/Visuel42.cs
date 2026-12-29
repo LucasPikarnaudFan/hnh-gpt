@@ -96,18 +96,18 @@ namespace Hnh {
             return new TextBlock{Text=text,Foreground=Tone(tone),FontSize=size,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,8,4)};
         }
         static Button Click(string title,Action cmd,bool bright=false){
-            var button=new Button{Content=title,MinHeight=35,FontSize=14,FontWeight=FontWeights.SemiBold,Padding=new Thickness(12,5,12,5),Margin=new Thickness(0,4,8,4),
-                Background=Tone(bright?"#FF8EA8":"#2A2446"),Foreground=Tone(bright?"#1B1229":"#FFF5FC"),BorderThickness=new Thickness(0)};
+            var button=new Button{Content=title,Margin=new Thickness(0,4,8,4)};
+            if(bright)button.Style=Ui.S("Principal");
             button.Click+=(s,e)=>cmd();return button;
         }
         static bool Edit(Window owner,string serie,Dictionary<string,string> values,bool online){
             var win=new Window{Resources=Ui.Theme,Title="HNH   /   Graphismes",Width=Math.Min(870,SystemParameters.WorkArea.Width),Height=Math.Min(735,SystemParameters.WorkArea.Height),
-                MinWidth=560,MinHeight=440,Background=Tone("#100E21"),FontFamily=new FontFamily("Segoe UI"),WindowStartupLocation=WindowStartupLocation.CenterOwner};
+                MinWidth=560,MinHeight=440,Background=new System.Windows.Media.LinearGradientBrush(System.Windows.Media.Color.FromRgb(13,31,66),System.Windows.Media.Color.FromRgb(5,11,25),75),FontFamily=Ui.Police,WindowStartupLocation=WindowStartupLocation.CenterOwner};
             if(owner!=null&&owner.IsVisible)win.Owner=owner;
             var shell=new DockPanel{Margin=new Thickness(24,16,24,16)};
             var head=new StackPanel();
             var row=new WrapPanel();
-            var detail=Text("","#FFC87F",13);
+            var detail=Text("","#FFD48E",13);
             var menu=new WrapPanel{Margin=new Thickness(0,8,0,3)};
             var list=new StackPanel();
             var scroller=new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -116,7 +116,7 @@ namespace Hnh {
             var tabs=new Dictionary<string,Button>();
             Action render=()=>{
                 list.Children.Clear();scroller.ScrollToHome();
-                foreach(var kv in tabs)kv.Value.Background=Tone(kv.Key==category?"#664066":"#25203F");
+                foreach(var kv in tabs){bool ici=kv.Key==category;kv.Value.Style=ici?Ui.S("Principal"):(Style)Ui.Theme[typeof(Button)];AutomationProperties.SetName(kv.Value,Langue.Voir(kv.Key)+(ici?Langue.L(", sélectionné",", selected"):""));}
                 foreach(var o in Items.Where(x=>x.Group==category)){
                     var line=new DockPanel{Margin=new Thickness(0,4,5,4)};
                     var combo=new ComboBox{Style=Ui.S("Liste"),Width=215};
@@ -129,7 +129,7 @@ namespace Hnh {
                         if(combo.SelectedIndex<1)values.Remove(o.Key);else values[o.Key]=o.Values[combo.SelectedIndex-1];
                     };
                     DockPanel.SetDock(combo,Dock.Right);line.Children.Add(combo);
-                    line.Children.Add(Text(o.Title+(o.Experimental?"   •   expérimental":""),o.Experimental?"#FFCE9C":"#FAF8FF"));
+                    line.Children.Add(Text(o.Title+(o.Experimental?"   •   expérimental":""),o.Experimental?"#FFD48E":"#F3F7FF"));
                     list.Children.Add(line);
                 }
             };
@@ -147,14 +147,14 @@ namespace Hnh {
             row.Children.Add(Click("PS5 Pro · Ombres RT",()=>preset(true)));
             row.Children.Add(Click("Réinitialiser",()=>{values.Clear();render();detail.Text=online?"Retour au profil PC.":"Valeurs du jeu au prochain enregistrement.";}));
             row.Children.Add(Click("Annuler les essais",()=>{values.Clear();foreach(var kv in initial)values.Add(kv.Key,kv.Value);render();detail.Text="Réglages initiaux rétablis."; }));
-            head.Children.Add(Text((online?"ONLINE":"SOLO")+"    /    SERIES "+serie+"    ·    "+Items.Length+" RÉGLAGES","#64E8DF",14));
-            head.Children.Add(Text("Graphismes","#FFF7FB",28));head.Children.Add(row);
+            head.Children.Add(Ui.Grand(Langue.L("Tous les effets de l’image","Every graphics effect"),28));
+            head.Children.Add(Text((online?Langue.L("À deux","Online"):Langue.L("En solo","Solo"))+"   ·   Series "+serie+"   ·   "+Items.Length+Langue.L(" réglages"," settings"),"#B3C5E1",14));head.Children.Add(row.Marge(0,6,0,0));
             detail.Text="Styles HNH inspirés de la PS5 Pro. L’effet des options expérimentales dépend du jeu et du GPU.";
             head.Children.Add(detail);head.Children.Add(menu);
             var footer=new WrapPanel{Margin=new Thickness(0,9,0,0)};
             footer.Children.Add(Click(online?"Garder ces choix":"Enregistrer en solo",()=>win.DialogResult=true,true));
             var cancel=Click("Annuler",()=>win.DialogResult=false);cancel.IsCancel=true;footer.Children.Add(cancel);
-            if(online)footer.Children.Add(Text("Puis clique sur Enregistrer dans Réglages PC.","#BCC1DF",13));
+            if(online)footer.Children.Add(Text("Puis clique sur Enregistrer dans Réglages PC.","#B3C5E1",13));
             DockPanel.SetDock(head,Dock.Top);DockPanel.SetDock(footer,Dock.Bottom);
             shell.Children.Add(head);shell.Children.Add(footer);shell.Children.Add(scroller);win.Content=shell;
             render();return win.ShowDialog()==true;

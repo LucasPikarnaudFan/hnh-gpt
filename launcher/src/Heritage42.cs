@@ -63,7 +63,7 @@ namespace Hnh {
                 var initial=Read(dir,duo);
                 var state=Decode(initial,duo);
                 var frame=new Window{Resources=Ui.Theme,Title="HNH   /   Tous les modes",Width=Math.Min(840,SystemParameters.WorkArea.Width),Height=Math.Min(780,SystemParameters.WorkArea.Height),
-                    MinWidth=540,MinHeight=400,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=ColorOf("#100E21"),FontFamily=new FontFamily("Segoe UI")};
+                    MinWidth=540,MinHeight=400,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new System.Windows.Media.LinearGradientBrush(System.Windows.Media.Color.FromRgb(13,31,66),System.Windows.Media.Color.FromRgb(5,11,25),75),FontFamily=Ui.Police};
                 var owner=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.IsActive&&w!=frame);
                 if(owner!=null)frame.Owner=owner;
                 var shell=new DockPanel{Margin=new Thickness(24,18,24,18)};
@@ -71,10 +71,10 @@ namespace Hnh {
                 var footer=new StackPanel();
                 var list=new StackPanel();
                 var controls=new ComboBox[groups.Length];
-                title.Children.Add(Note((duo?"ONLINE":"SOLO")+"   /   SERIES "+serie+"   ·   1.9.42","#5CE5DA",14));
-                title.Children.Add(Note("Tous les modes","#FFF6FE",27));
-                title.Children.Add(Note("Réglages avancés des versions précédentes. « Selon le profil » conserve les choix principaux. Seules les lignes modifiées prennent la priorité.","#CECAE9",14));
-                title.Children.Add(Note("Pour la génération, choisis DX12 ou Vulkan hybride + dans les réglages principaux. Le tampon de la 1.9.18 est réservé à Vulkan sans génération. Les essais DX12 sont suspendus sous Vulkan et avec génération.","#FFD090",13));
+                title.Children.Add(Ui.Grand(Langue.F("Tous les modes"),28));
+                title.Children.Add(Note((duo?Langue.L("À deux","Online"):Langue.L("En solo","Solo"))+"   ·   Series "+serie+"   ·   1.9.42","#B3C5E1",14));
+                title.Children.Add(Note("Réglages avancés des versions précédentes. « Selon le profil » conserve les choix principaux. Seules les lignes modifiées prennent la priorité.","#B3C5E1",14));
+                title.Children.Add(Note("Pour la génération, choisis DX12 ou Vulkan hybride + dans les réglages principaux. Le tampon de la 1.9.18 est réservé à Vulkan sans génération. Les essais DX12 sont suspendus sous Vulkan et avec génération.","#FFD48E",13));
                 foreach(int i in new[]{18}.Concat(Enumerable.Range(0,18))){
                     if(duo?i>10&&i<17:i==10||i==17)continue;
                     string label=(string)((object[])groups[i])[0];
@@ -83,9 +83,9 @@ namespace Hnh {
                     b.ItemsSource=Choices(i).Cast<object[]>().Select(r=>Langue.Voir((string)r[0])).ToArray();
                     b.SelectedIndex=state[i];
                     AutomationProperties.SetName(b,label);
-                    DockPanel.SetDock(b,Dock.Right);line.Children.Add(b);line.Children.Add(Note(label,"#F8F3FF",14));list.Children.Add(line);
+                    DockPanel.SetDock(b,Dock.Right);line.Children.Add(b);line.Children.Add(Note(label,"#F3F7FF",14));list.Children.Add(line);
                 }
-                var hint=Note("Les essais CPU et GPU peuvent dégrader les performances. Les profils de comparaison ne relancent pas les anciens moteurs.","#D3CCEA",13);
+                var hint=Note("Les essais CPU et GPU peuvent dégrader les performances. Les profils de comparaison ne relancent pas les anciens moteurs.","#B3C5E1",13);
                 footer.Children.Add(hint);
                 var buttons=new WrapPanel();
                 buttons.Children.Add(Click("Enregistrer",()=>{
@@ -113,7 +113,8 @@ namespace Hnh {
         static Brush ColorOf(string s){return (Brush)new BrushConverter().ConvertFromString(s);}
         static TextBlock Note(string s,string color,int size){return new TextBlock{Text=s,Foreground=ColorOf(color),TextWrapping=TextWrapping.Wrap,FontSize=size,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,8,6)};}
         static Button Click(string text,Action handler,bool pink=false){
-            var b=new Button{Content=text,Padding=new Thickness(16,6,16,6),Margin=new Thickness(0,4,9,0),FontSize=14,FontWeight=FontWeights.SemiBold,Background=ColorOf(pink?"#FF8EA8":"#2A2446"),Foreground=ColorOf(pink?"#151026":"#FEF6FF"),BorderThickness=new Thickness(0)};
+            var b=new Button{Content=text,Margin=new Thickness(0,4,9,0)};
+            if(pink)b.Style=Ui.S("Principal");
             b.Click+=(s,e)=>handler();return b;
         }
     }

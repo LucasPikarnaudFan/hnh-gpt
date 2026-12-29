@@ -386,7 +386,7 @@ namespace Hnh {
                         int ici=i,autre=1-i;
                         bool choixA=i==0;
                         string nom=choixA?"A":"B";
-                        var badge=Ui.Etroit(nom,19,"Neon",true);
+                        var badge=Ui.Etroit(nom,19,"Accent",true);
                         badge.Margin=new Thickness(0,0,14,4);
                         badge.VerticalAlignment=VerticalAlignment.Center;
                         var liste=Ui.Rangee(badge);

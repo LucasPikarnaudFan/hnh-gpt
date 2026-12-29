@@ -597,12 +597,13 @@ namespace Hnh
             var p = Ui.Pile(Ui.Titre("Rapport"));
             if (E.DossierRapport.Length == 0) E.DossierRapport = Rapport.DossierParDefaut(E.Racine);
             champRapport = new TextBox { Text = E.DossierRapport };
+            System.Windows.Automation.AutomationProperties.SetName(champRapport, L("Dossier du rapport", "Report folder"));
             champRapport.TextChanged += (s, e) => E.DossierRapport = champRapport.Text;
             p.Children.Add(Ui.Carte(
                 Ui.Txt(EnEssai ? RapportPartie.Contenu : "Un rapport est un fichier zip à donner à la personne qui t'aide : diagnostic du PC, journal du launcher, trois derniers journaux du jeu, dernier relevé de plantage, réglages, résultat de la dernière vérification."),
                 Ui.Puce(EnEssai ? "Accent" : "Alerte", EnEssai ? RapportPartie.Avertissement : Rapport.Avertissement).Marge(0, 12, 0, 10),
                 Ui.Champ("Dossier du rapport", ""),
-                Ui.Saisie(champRapport, Ui.Bouton("Parcourir…", () => { string d = ChoixDossier.Demander(Fenetre, "Choisir le dossier où ranger le rapport", champRapport.Text); if (d != null) champRapport.Text = d; }, null, !E.Occupe)),
+                ChampDAbord(champRapport, Ui.Saisie(champRapport, Ui.Bouton("Parcourir…", () => { string d = ChoixDossier.Demander(Fenetre, "Choisir le dossier où ranger le rapport", champRapport.Text); if (d != null) champRapport.Text = d; }, null, !E.Occupe))),
                 Ui.Bouton("Créer un rapport", () => Agir(() => CreerRapport()), "Principal", !E.Occupe)));
             ResultatRapport r = E.DernierRapport;
             if (r != null)
@@ -639,6 +640,7 @@ namespace Hnh
                 Text = string.Join("\r\n", lignes), IsReadOnly = true, FontFamily = Ui.Mono, FontSize = 13, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Background = Ui.B("Carte"), BorderBrush = Ui.B("BordCarte"), Padding = new Thickness(14, 12, 14, 12)
             };
+            System.Windows.Automation.AutomationProperties.SetName(t, L("Journal du launcher", "Launcher log"));
             p.Children.Add(t);
             return p;
         }

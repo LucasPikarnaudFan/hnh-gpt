@@ -72,7 +72,7 @@ class TestStreamline {
                 Console.WriteLine(view.GetField("kitEtat",I).GetValue(grid));
             };
             Action manual=()=>{
-                var button=Buttons(grid).Single(b=>Convert.ToString(b.Content)=="Mettre à jour");
+                var button=Buttons(grid).Single(b=>b.Visibility==Visibility.Visible && Convert.ToString(b.Content)=="Mettre à jour");
                 Check(button.IsEnabled,"Bouton indisponible");
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Pump(()=>!(bool)view.GetField("recherche",I).GetValue(grid));
@@ -123,7 +123,9 @@ class TestStreamline {
                 writer.Write((ushort)0);writer.Write(1794606036U);
             }
             view.GetMethod("Aller",I).Invoke(grid,new object[]{0});
-            Check(Buttons(grid).Any(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="maj-directe"),"Mise à jour dès l’accueil");
+            var direct=Buttons(grid).Single(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="maj-directe");
+            Check(direct.Visibility==Visibility.Visible && direct.IsEnabled && Convert.ToString(direct.Content)=="Mettre à jour","Mise à jour dès l’accueil");
+            Check(System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(direct),"Clic dans la barre du haut");
             Action demarrer=()=>{
                 state.GetType().GetField("Charge",I).SetValue(state,false);
                 var depart=(Task)view.GetMethod("DemarrageAutomatique",I).Invoke(grid,new object[]{true});

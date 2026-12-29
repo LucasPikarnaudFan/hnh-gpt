@@ -1,21 +1,25 @@
-# HNH GPT 1.12.3 pour Windows
+# HNH GPT 1.13.0 pour Windows
 
-[**Télécharger HNH GPT 1.12.3 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.12.3) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.13.0 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.13.0) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
 **Pour jouer**, utilise le raccourci **Jouer à HNH GPT** sur le Bureau. Le launcher vérifie les fichiers avant de lancer ta partie. Le raccourci **HNH GPT Launcher** ouvre le menu pour le Duo, les mods et les réglages.
 
-**Pour passer à la 1.12.3**, ferme la partie et le salon. Depuis la 1.12.2, clique une dernière fois sur **Mettre à jour** à l’accueil. Depuis la 1.12.0 ou la 1.12.1, utilise **Paramètres → Mises à jour → Mettre à jour**. Tu peux aussi ouvrir le fichier téléchargé ci-dessus. À partir de la 1.12.3, le launcher vérifie les mises à jour dès l’ouverture et redémarre automatiquement après vérification de la nouvelle version. Le bouton manuel reste disponible.
+**Depuis la 1.12.3**, ferme le jeu et le salon, puis ouvre ton launcher public. Laisse la fenêtre ouverte. Le launcher télécharge la dernière version, vérifie sa signature et redémarre tout seul. Le raccourci de jeu reprend ensuite le lancement demandé.
+
+**Avec la 1.12.2**, clique sur **Mettre à jour** à l’accueil. **Avec la 1.12.0 ou la 1.12.1**, passe par **Paramètres → Mises à jour → Mettre à jour**. Tu peux aussi ouvrir le fichier téléchargé ci-dessus.
 
 La préparation comprend le kit de mods hors ligne, PC43 R4 pour le solo sur Series X, PC43 R3 avec HNH FG, le salon Duo et le mode **Histoire de l’hôte**. Le launcher récupère aussi LarpCity 1.2.4, 4PlayersCoop 1.1.0, les bibliothèques nécessaires au salon et, selon ton PC, Node.js x64 et les fichiers NVIDIA. La carte **Installation complète** indique le résultat. Si un transfert de composants échoue, laisse la fenêtre ouverte pour une nouvelle tentative automatique.
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.12.3 |
+| Action | Dans la 1.13.0 |
 | --- | --- |
-| Jouer à plusieurs sur le même PC | **Jouer → Même écran** |
-| Ouvrir le salon Duo | **Jouer → À distance, à deux** |
+| Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
+| Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
+| Jouer à plusieurs sur le même PC | **Plus de choix → Même écran** |
+| Ouvrir le salon Duo | **Plus de choix → À distance, à deux** |
 | Choisir R3, R4 ou un ancien profil | **Paramètres → Version du jeu** |
 | Modifier le rendu et les touches | **Image** et **Commandes** |
 | Consulter une session ou une sauvegarde | **Mes parties** et **Sauvegardes** |
@@ -30,7 +34,7 @@ Chaque profil garde ses sauvegardes, ses réglages et son cache. Lors de la cré
 ### Mods en solo hors ligne
 
 1. Choisis **Series X**, puis ouvre **Mods**. Prépare ou sélectionne **PC43 R4** si nécessaire.
-2. Coche le menu ou les options voulues et active **Jouer avec les mods**. Lance la partie. Une fois dans le monde, **F4** ouvre le menu.
+2. Coche le menu ou les options voulues et sélectionne **Avec les mods** à l’accueil. Lance la partie. Une fois dans le monde, **F4** ouvre le menu.
 3. Les données de la partie modifiée sont dans un profil distinct, sous `Mods`. La première partie utilise une copie de la progression R4. Pour refaire cette copie, coche **Repartir de ma vraie partie**. Le launcher conserve la précédente dans un dossier daté.
 
 Le kit comprend le moteur solo adapté, le menu ScriptHook VI, le trainer et la table NativeDB. Les mods restent désactivés tant que tu ne les choisis pas. La coop et le profil Series S n’utilisent pas ce menu. [Sources et crédits du menu](mods/menu/README.md) · [Mentions et licences](mods/menu/MENTIONS.txt).
@@ -45,7 +49,7 @@ Avec un profil **Series X**, ouvre **Paramètres → Version du jeu** et sélect
 
 ### Rejoindre une partie après la mise à jour
 
-Sur les deux PC, ferme le jeu et le salon, puis mets le launcher à jour. Rouvre **Jouer → À distance, à deux**, choisis **PC43 R3** et crée une nouvelle invitation. Le correctif s’applique automatiquement à l’hôte et à l’invité, y compris avec **Histoire de l’hôte**.
+Sur les deux PC, ferme le jeu et le salon, puis mets le launcher à jour. Rouvre **Plus de choix → À distance, à deux**, choisis **PC43 R3** et crée une nouvelle invitation. Le correctif s’applique automatiquement à l’hôte et à l’invité, y compris avec **Histoire de l’hôte**.
 
 Le correctif de la 1.11.8 reste actif. Il désactive le repère natif sur la carte du jeu. Ce repère est suspecté de provoquer un blocage à l’arrivée du partenaire. Le radar à l’écran, le pseudo et la distance restent disponibles. Les essais ont été faits avec deux clients simulés. Le résultat en partie par Internet reste à confirmer.
 
@@ -61,7 +65,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.12.3 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.13.0 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -75,7 +79,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.12.3 sur les deux PC**. Dans **Jouer → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.13.0 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -91,7 +95,7 @@ PC43 R3, PC43, la 1.9.42 et la 1.9.40 utilisent le même format de code. Vérifi
 
 Ce mode facultatif partage un point de départ. Le launcher ne partage aucune sauvegarde pendant une mise à jour. Pour jouer ensemble, chaque PC doit déjà avoir un point automatique Duo compatible (`SARC0015`).
 
-1. Ouvrez **Jouer → À distance, à deux → PC43 R3**. Dans **Héberger**, l’hôte coche **Histoire de l’hôte · Partager mon point Duo**. Dans **Rejoindre**, l’invité coche **Histoire de l’hôte · Suivre mon ami**.
+1. Ouvrez **Plus de choix → À distance, à deux → PC43 R3**. Dans **Héberger**, l’hôte coche **Histoire de l’hôte · Partager mon point Duo**. Dans **Rejoindre**, l’invité coche **Histoire de l’hôte · Suivre mon ami**.
 2. Transmettez l’invitation en privé, comparez les six chiffres et confirmez tous les deux. Choisissez ce mode uniquement avec une personne de confiance. L’invité reçoit une copie du point de scénario que son PC peut conserver.
 3. La visite s’ouvre dans un dossier séparé chez l’invité. Les missions ne se synchronisent pas en continu. Laissez la case décochée sur les deux PC pour jouer avec vos progressions locales.
 
@@ -107,7 +111,7 @@ PC43 R3 conserve un bilan distinct pour le Solo et pour le Duo. Une session inte
 
 Le diagnostic fonctionne avant d’associer le jeu. Le launcher prépare les bibliothèques du salon et utilise Node.js x64 version 24 ou ultérieure. Au besoin, il récupère [Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt) en version portable avec sa licence, soit environ 38 Mo. Il vérifie l’archive avant extraction. Cette copie reste dans le dossier du launcher. Si Duo demande un dossier de jeu, choisis **Accéder au salon sans configurer le jeu**.
 
-1. L’hôte clique sur **Jouer → À distance, à deux → Héberger**, choisit **Internet** ou **Réseau local ou VPN**, puis lance **Tester la connexion à deux sans le jeu**.
+1. L’hôte clique sur **Plus de choix → À distance, à deux → Héberger**, choisit **Internet** ou **Réseau local ou VPN**, puis lance **Tester la connexion à deux sans le jeu**.
 2. L’hôte transmet l’invitation en privé. Elle expire après deux minutes. L’invité ouvre **Online → Rejoindre → Coller l’invitation**, puis **Rejoindre le test**.
 3. Comparez les six chiffres de vive voix avant d’accepter. Vérifiez le résultat des deux côtés.
 
@@ -129,13 +133,13 @@ Le mode Histoire a été testé avec deux clients simulés sur un seul PC. La co
 
 Pour HNH FG ×3 et ×4, sélectionne **PC43 R3** et suis le [guide des réglages](ESSAI-RTX40.md).
 
-Dans la 1.9.42, ouvre **Jouer → À distance, à deux → Réglages PC → Génération d’images**. Chaque joueur peut mémoriser son propre choix. La génération est désactivée par défaut. Choisis FSR ×2 ou l’un des multiplicateurs DLSS-G proposés par ton PC, jusqu’à ×4 selon le matériel et le pilote.
+Dans la 1.9.42, ouvre **Plus de choix → À distance, à deux → Réglages PC → Génération d’images**. Chaque joueur peut mémoriser son propre choix. La génération est désactivée par défaut. Choisis FSR ×2 ou l’un des multiplicateurs DLSS-G proposés par ton PC, jusqu’à ×4 selon le matériel et le pilote.
 
 Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant de changer de fournisseur. Choisis **Frame generator** puis **Frame generation**. Laisse la reconstruction active et **Frame Warp** désactivé. Active **Reflex** pour DLSS-G.
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.12.3 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.13.0 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -167,9 +171,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.12.3, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.13.0, un clic vérifie aussi les composants sans redémarrage.
 
-À l’ouverture hors partie, le launcher recherche et prépare aussi la dernière version stable en arrière-plan. Tu peux cliquer sur le même bouton pendant le téléchargement pour demander le redémarrage. Sans clic, la mise à jour attend la fermeture normale du launcher et ne le rouvre pas. Le moteur intégré est vérifié à l’ouverture. La version installée reste disponible hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.13.0 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

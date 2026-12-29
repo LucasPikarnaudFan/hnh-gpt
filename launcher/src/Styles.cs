@@ -47,6 +47,29 @@ namespace Hnh {
             }
             return false;
         }
+        // Un moteur plus récent compte les changements de temps en pour cent, et la pluie a son propre réglage : « hnh_rain » est écrit dans son
+        // vodka.exe. Les autres ne comprennent que les trois mots de Meteo.
+        internal static readonly string[] Rythme={"100%","150%","200%","300%","450%","600%","1000%"}, Pluie={"50%","100%","200%","300%","500%"};
+        static readonly Dictionary<string,KeyValuePair<string,bool>> lusPluie=new Dictionary<string,KeyValuePair<string,bool>>(StringComparer.OrdinalIgnoreCase);
+        static bool ConnaitPluie(string moteur){
+            try{
+                var f=new FileInfo(moteur);
+                if(!f.Exists)return false;
+                string marque=f.Length+"|"+f.LastWriteTimeUtc.Ticks;
+                KeyValuePair<string,bool> deja;
+                if(lusPluie.TryGetValue(moteur,out deja)&&deja.Key==marque)return deja.Value;
+                bool oui=Dedans(moteur,"hnh_rain");
+                lusPluie[moteur]=new KeyValuePair<string,bool>(marque,oui);
+                return oui;
+            }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+        }
+        // Le moteur de la prochaine partie, avec ou sans les mods.
+        internal static bool EnPourCent(bool mods){return mods?ConnuMods&&ConnaitPluie(ModsGpt.Moteur):Connu&&ConnaitPluie(Path.Combine(CommunR4.Workspace,"VODKA","vodka.exe"));}
+        // Les anciens mots valent 100, 300 et 600 %. F10 et F4 posent aussi des valeurs qui n’ont pas de bouton ici.
+        internal static string PourCent(IniVodka ini,string cle){
+            string v=ini.Valeur(cle)??"";
+            return v=="often"?"300%":v=="very often"?"600%":System.Text.RegularExpressions.Regex.IsMatch(v,@"\A[1-9][0-9]{1,3}%\z")?v:"100%";
+        }
         // Sans ligne, ou avec un mot inconnu : comme le jeu d’origine.
         internal static string Valeur(IniVodka ini,string cle,string[] valeurs){
             string v=ini.Valeur(cle);

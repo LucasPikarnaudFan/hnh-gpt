@@ -135,6 +135,7 @@ namespace Hnh {
             foreach(string k in Zero)env[k]="0";
             foreach(string v in Valeurs){int i=v.IndexOf('=');env[v.Substring(0,i)]=v.Substring(i+1);}
             foreach(var kv in gardes)env[kv.Key]=kv.Value;
+            ChoixCommandes.Poser(env,p);
             env["HNH_GPT_PROFILE_"+MoteurTest.V1943R4.Id]=MoteurTest.V1943R4.Modes[mode];
             // Le module NVIDIA reste sur le disque tant que DLSS-G n’est pas demandé au départ.
             if(!String.IsNullOrEmpty(kit)){env["LARP_STREAMLINE_DIR"]=kit;env["LARP_HNH_KIT_PARESSEUX"]="1";env["LARP_HNH_FG_MAX"]=Gpt.MaxGeneration(p,"dlss").ToString(System.Globalization.CultureInfo.InvariantCulture);}

@@ -24,20 +24,23 @@ namespace Hnh {
         string hunterSeries;
         static ComboBox Pick23(string[] items,int selected,double width){
             var combo = new ComboBox{ItemsSource=Langue.Liste(items),SelectedIndex=selected,Width=width,MinHeight=33,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,12,10)};
-            combo.Style=Ui.S("Liste");return combo;
+            combo.Style=Ui.S("Liste");
+            Action dire=()=>combo.ToolTip=combo.SelectedItem==null?null:Convert.ToString(combo.SelectedItem);
+            combo.SelectionChanged+=(s,e)=>dire();dire();
+            return combo;
         }
-        static StackPanel Choice23(string label,ComboBox box){return Ui.Pile(Ui.Txt(label,12.5,"Doux",true),box);}
+        static StackPanel Choice23(string label,ComboBox box){System.Windows.Automation.AutomationProperties.SetName(box,Langue.Voir(label));return Ui.Pile(Ui.Txt(label,13.5,"Doux"),box);}
         void Show23(bool use,string value){
             uint id,pid;
             if(hunterDir==null||!uint.TryParse(Hunter23.Read(Path.Combine(hunterDir,"pid")),out pid))use=false;
             else{Hunter23.GetWindowThreadProcessId(Hunter23.GetForegroundWindow(),out id);use=use&&id==pid;}
             if(!use){if(hunterHud!=null)hunterHud.Hide();return;}
             if(hunterHud==null){
-                hudLine=new TextBlock{Foreground=Brushes.White,FontSize=12,FontWeight=FontWeights.SemiBold,Margin=new Thickness(13,6,13,6)};
+                hudLine=new TextBlock{Foreground=Brushes.White,FontSize=13,FontWeight=FontWeights.SemiBold,Margin=new Thickness(13,6,13,6)};
                 var w=hunterHud=new Window{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Topmost=true,ShowInTaskbar=false,ShowActivated=false,
                     AllowsTransparency=true,Background=Brushes.Transparent,IsHitTestVisible=false,Focusable=false,SizeToContent=SizeToContent.WidthAndHeight,
-                    Content=new Border{Child=hudLine,CornerRadius=new CornerRadius(10),Background=new SolidColorBrush(Color.FromArgb(179,24,17,46)),
-                        BorderBrush=new SolidColorBrush(Color.FromArgb(165,252,131,166)),BorderThickness=new Thickness(1)}};
+                    Content=new Border{Child=hudLine,CornerRadius=new CornerRadius(16),Background=new SolidColorBrush(Color.FromArgb(204,11,24,54)),
+                        BorderBrush=new SolidColorBrush(Color.FromArgb(150,143,196,255)),BorderThickness=new Thickness(1)}};
                 w.SourceInitialized+=(s,e)=>{var h=new WindowInteropHelper(w).Handle;
                     Hunter23.SetWindowLong(h,-20,Hunter23.GetWindowLong(h,-20)|0x20|0x8000000|0x80);
                     HwndSource.FromHwnd(h).CompositionTarget.RenderMode=RenderMode.SoftwareOnly;};
@@ -140,10 +143,11 @@ namespace Hnh {
             if(warning!=""){eta.Text=warning;repair.Content="Confirmer le témoin A";repair.Visibility=Visibility.Visible;}
 
             var a=Pick23(new string[0],-1,290);var b=Pick23(new string[0],-1,290);
+            System.Windows.Automation.AutomationProperties.SetName(a,L("Le premier audit","First audit"));System.Windows.Automation.AutomationProperties.SetName(b,L("L’audit à comparer","Audit to compare with"));
             var report=Ui.Bouton("Rapport complet",null);var graphs=Ui.Bouton("Graphiques",null);
             var archive=Ui.Bouton("ZIP pour ChatGPT",null);var folder=Ui.Bouton("Dossier d’audit",null);
             string[] sessions={};
-            Action<string> open=path=>{try{Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}catch{info.Text="Fichier introuvable. Ouvre le dossier de l’audit.";}}; 
+            Action<string> open=path=>{try{Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}catch{info.Text="Fichier introuvable. Ouvre le dossier de l’audit.";}};
             Func<string,string> get=rel=>Path.Combine(sessions[a.SelectedIndex],rel);
             Action select=()=>{
                 bool ok=a.SelectedIndex>=0 && a.SelectedIndex<sessions.Length;
@@ -287,13 +291,13 @@ namespace Hnh {
                 comparison.Text="A  /  "+string.Join("    ·    ",left)+"\nB  /  "+string.Join("    ·    ",right)+"\nVérifie la charge, le cache et le profil. Le coût des sondes est distinct du gain moteur.";
             });
             hunterView=Ui.Pile(Ui.Titre("HNH Performance Hunter",Ui.Pastille("1. Règle la mesure.  2. Joue.  3. Lis le rapport.")),
-              Ui.Carte(Ui.Txt("Diagnostic PC43 R2    •    SERIES "+series+"    /    SOLO    •    SANS GÉNÉRATION",15,"Accent",true),
+              Ui.Carte(Ui.Section(L("Une mesure","A measurement")),Ui.Note(L("Diagnostic PC43 R2, Series ","PC43 R2 check, Series ")+series+L(", en solo, sans images ajoutées.",", solo, without extra frames.")),
                 Ui.Note("Le chronomètre avance en jeu au premier plan. La partie continue après l’analyse. Progression sur une copie privée, sans retour automatique vers ta sauvegarde."),
                 Ui.Rangee(guide,quickA,quickB,restore),intent,
-                Ui.Rangee(Choice23("CAPTURE",level),Choice23("JEU EFFECTIF",duration),Choice23("PRÉSENTATION",api),Choice23("REPÈRE",keys)),
+                Ui.Rangee(Choice23(L("Mesure","Capture"),level),Choice23(L("Durée de jeu","Play time"),duration),Choice23(L("Affichage","Display"),api),Choice23(L("Touche repère","Marker key"),keys)),
                 note,Ui.Rangee(hud),Ui.Rangee(begin,stop,verify,repair),eta,state,
                 Ui.Note("Touche seule   Saccade    /    Ctrl   Flou    /    Maj   Point noir    /    Alt   Texture manquante\nCtrl + Maj   Scintillement    /    Ctrl + Alt   Caméra    /    Maj + Alt   Commande    /    Les trois   Autre")),
-              Ui.Carte(Ui.Txt("MES AUDITS    /    LOCAL",15,"Accent",true),Ui.RangeeCentree(a,b,compare),comparison,info,Ui.Rangee(report,graphs,archive,folder)));
+              Ui.Carte(Ui.Section(L("Mes audits, gardés sur ce PC","My audits, kept on this PC")),Ui.RangeeCentree(a,b,compare),comparison,info,Ui.Rangee(report,graphs,archive,folder)));
             return hunterView;
         }
         static bool R2Pair23(string x,string y,string a,string b){

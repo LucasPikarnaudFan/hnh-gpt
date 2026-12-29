@@ -25,21 +25,27 @@ namespace Hnh {
         internal static string Menu {get{return Path.Combine(Dossier,"menu","shvi","plugins","trainer.asi");}}
         static readonly object verrouMenu=new object();
         static string luMenu;
-        static bool menuJames,menuOutils;
+        static bool menuJames,menuOutils,menuVisage,menuGilet;
+        static HashSet<string> menuNeuves=new HashSet<string>(StringComparer.Ordinal);
         static bool Connait(Func<bool> quoi){
             lock(verrouMenu)try{
                 var f=new FileInfo(Menu);
                 string marque=f.Exists?f.Length+"|"+f.LastWriteTimeUtc.Ticks:"";
                 if(marque!=luMenu){
                     string t=f.Exists?Encoding.ASCII.GetString(File.ReadAllBytes(f.FullName)):"";
-                    menuJames=t.Contains("look.james");menuOutils=t.Contains("tool.cloner");luMenu=marque;
+                    menuJames=t.Contains("look.james");menuOutils=t.Contains("tool.cloner");menuVisage=t.Contains("james.keepface");menuGilet=t.Contains("Gilet toujours plein");
+                    menuNeuves=new HashSet<string>(Neuves.Where(t.Contains),StringComparer.Ordinal);luMenu=marque;
                 }
                 return quoi();
             }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
         }
+        static readonly string[] Neuves={"money.nolimit","arme.gta"};
+        static bool Allumable(string id){return !Neuves.Contains(id)||Connait(()=>menuNeuves.Contains(id));}
         // La tenue de James Lee vient de la garde-robe du jeu : c’est le menu qui la met. Avec un menu plus ancien, il reste la liste des
         // textures de Jason à recolorer, si elle est écrite.
         internal static bool JamesParMenu {get{return Connait(()=>menuJames);}}
+        // Les menus plus récents lui donnent aussi un autre visage.
+        internal static bool JamesVisage {get{return Connait(()=>menuJames&&menuVisage);}}
         internal static bool JamesPret {get{return JamesParMenu||File.Exists(Path.Combine(Dossier,"apparence.txt"));}}
         // Le menu en fenêtre, avec la souris et la page « Argent et objets ».
         internal static bool MenuEnFenetre {get{return Connait(()=>menuOutils);}}
@@ -48,13 +54,18 @@ namespace Hnh {
             return Directory.Exists(parties) && Directory.EnumerateDirectories(parties).Any();
         }}
         // Le dossier des journaux de la dernière partie avec mods, « 20261228-213741-mods ». Rien s’il n’y en a pas.
-        internal static string Derniere {get{
+        internal static string Derniere {get{return Parties(1).FirstOrDefault();}}
+        // Les plus récentes d’abord.
+        internal static List<string> Parties(int combien){
             string parties=Path.Combine(Dossier,"parties");
             try{
-                return !Present||!Directory.Exists(parties)?null:Directory.EnumerateDirectories(parties)
-                    .Where(d=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(d),@"\A[0-9]{8}-[0-9]{6}-(mods|sans-menu)\z")).OrderByDescending(d=>Path.GetFileName(d),StringComparer.Ordinal).FirstOrDefault();
-            }catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
-        }}
+                if(Present&&Directory.Exists(parties))return Directory.EnumerateDirectories(parties)
+                    .Where(d=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(d),@"\A[0-9]{8}-[0-9]{6}-(mods|sans-menu)\z")).OrderByDescending(d=>Path.GetFileName(d),StringComparer.Ordinal).Where(FinMods.Jouee).Take(combien).ToList();
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            return new List<string>();
+        }
+        // La progression de la partie avec mods : la copie où le jeu sauvegarde. Lue seulement, pour en dire l’heure.
+        internal static string Progression {get{return Path.Combine(Dossier,"data",Vodka.Titre,"saves");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
         internal static string Outils {get{return L("Le cloneur de clés et les autres outils sont dans « Argent et objets ».","The key cloner and the other tools are under “Money and items”.");}}
         // Groupe, identifiant du menu, nom, explication, « essai » si l’auteur du menu ne l’a pas vérifié. Les noms sont ceux du menu F4.
@@ -62,22 +73,26 @@ namespace Hnh {
             string perso=L("Joueur","Player"), police=L("Police et passants","Police and people"), armes=L("Armes et véhicules","Weapons and vehicles");
             return new[]{
                 new[]{perso,"player.god",L("God mode (invincible)","God mode (invincible)"),L("Rien ne te blesse.","Nothing hurts you."),""},
-                new[]{perso,"player.keepvitals",L("Toutes les jauges pleines","All meters full"),L("Santé, gilet et le reste.","Health, body armor and the rest."),""},
+                // Cette ligne a changé de sens avec les menus plus récents : elle ne garde plus que le gilet, et le dit.
+                !Connait(()=>menuGilet)?new[]{perso,"player.keepvitals",L("Toutes les jauges pleines","All meters full"),L("Santé, gilet et le reste.","Health, body armor and the rest."),""}:
+                    new[]{perso,"player.keepvitals",L("Gilet toujours plein","Body armour always full"),L("Il faut en porter un.","You need to be wearing one."),""},
                 new[]{perso,"player.noragdoll",L("Ne jamais tomber","Never fall over"),L("Les chocs ne te mettent plus à terre.","Hits no longer knock you down."),""},
                 new[]{perso,"player.stamina",L("Endurance infinie","Infinite stamina"),L("Courir et nager sans se fatiguer.","Run and swim nonstop."),"essai"},
                 new[]{perso,"player.breath",L("Respirer sous l’eau","Breathe underwater"),L("Plus de noyade.","No more drowning."),"essai"},
                 new[]{perso,"player.abilityfull",L("Capacité toujours prête","Ability always ready"),L("Ta capacité spéciale reste chargée.","Your special ability stays charged."),"essai"},
+                new[]{perso,"money.nolimit",L("Portefeuille sans limite","No wallet limit"),L("Un million entre d’un coup. Garde-le : sans lui, ton argent revient à 20\u202f000\u00a0$.","A million goes in at once. Keep it on: without it, your money goes back to $20,000."),""},
                 new[]{police,"player.neverwanted",L("Jamais recherché","Never wanted"),L("Les étoiles disparaissent.","The stars go away."),""},
                 new[]{police,"player.policeignore",L("La police m’ignore","Police ignore me"),L("Elle ne réagit plus à ce que tu fais.","They no longer react to what you do."),""},
                 new[]{police,"player.ignored",L("Tout le monde m’ignore","Everyone ignores me"),L("Personne ne t’attaque.","Nobody attacks you."),""},
                 new[]{police,"world.nocops",L("Pas de patrouilles","No patrols"),L("Moins de police dans les rues.","Fewer police in the streets."),""},
+                new[]{armes,"arme.gta",L("Inventaire à la GTA","GTA-style inventory"),L("Toutes tes armes, rangées par case. Une seule se voit sur toi. Pour le couper : le menu F4.","All your weapons, sorted by slot. Only one shows on you. To turn it off: the F4 menu."),""},
                 new[]{armes,"weapon.autorefill",L("Munitions infinies","Infinite ammo"),L("L’arme que tu tiens reste pleine.","The weapon you hold stays full."),"essai"},
                 new[]{armes,"weapon.infclip",L("Sans recharger","No reload"),L("Ton chargeur ne se vide jamais.","Your clip never runs out."),""},
                 new[]{armes,"weapon.keepdrop",L("Garder mes armes en mourant","Keep my weapons when I die"),L("Elles ne tombent plus par terre.","They no longer drop."),"essai"},
                 new[]{armes,"veh.god",L("Véhicule indestructible","Indestructible vehicle"),L("Celui que tu conduis.","The one you are driving."),""},
                 new[]{armes,"veh.autorepair",L("Réparation automatique","Automatic repair"),L("Dès que ton véhicule est abîmé.","As soon as your vehicle is damaged."),""},
                 new[]{armes,"veh.seatbelt",L("Ceinture (jamais éjecté)","Seat belt (never thrown out)"),L("Tu ne tombes plus de moto non plus.","You no longer fall off bikes either."),""},
-            };
+            }.Where(o=>Allumable(o[1])).ToArray();
         }}
         static IEnumerable<string> Cles {get{return new[]{"menu","james","recopier"}.Concat(Debut.Select(o=>o[1]));}}
         // Sans fichier : rien de coché, sauf « repartir de ma vraie partie » pour la toute première partie avec mods.
@@ -132,7 +147,7 @@ namespace Hnh {
             var l=new List<string>();
             if(d["menu"])l.Add(L("menu F4","F4 menu"));
             if(d["james"]&&JamesPret)l.Add("James Lee");
-            if(MenuCharge(d))l.AddRange(Debut.Where(o=>d[o[1]]).Select(o=>o[2].Substring(0,1).ToLower(Texte.Fr)+o[2].Substring(1)));
+            if(MenuCharge(d))l.AddRange(Debut.Where(o=>d[o[1]]).Select(o=>Char.IsUpper(o[2][1])?o[2]:o[2].Substring(0,1).ToLower(Texte.Fr)+o[2].Substring(1)));
             return String.Join(", ",l.Take(montres))+(l.Count>montres?L(" et "," and ")+(l.Count-montres)+L(" de plus"," more"):"");
         }
         internal static PaquetVodka Paquet {get{return new PaquetVodka{Dossier=Dossier,Cle="mods",Nom=L("Partie avec mods","Game with mods")};}}
@@ -152,8 +167,8 @@ namespace Hnh {
         }}
         string LibelleJeu(){return ModsActifs?L("JOUER AVEC LES MODS","PLAY WITH MODS"):LibellePartie();}
         CheckBox CaseMod(string cle,string titre,string aide,bool coche,bool libre){
-            var texte=Ui.Txt(titre,14.5);
-            var c=new CheckBox{IsChecked=coche,IsEnabled=libre,Content=aide.Length>0?Ui.Pile(texte,Ui.Txt(aide,13,"Doux")):(UIElement)texte};
+            var texte=Ui.Txt(titre,15,"Texte",true);
+            var c=new CheckBox{IsChecked=coche,IsEnabled=libre,Content=aide.Length>0?Ui.Pile(texte,Ui.Txt(aide,13.5,"Doux")):(UIElement)texte};
             AutomationProperties.SetAutomationId(c,"mods-"+cle);
             AutomationProperties.SetName(c,titre);
             c.Click+=(s,e)=>ChangerMods(()=>ModsGpt.Choisir(cle,c.IsChecked==true));
@@ -168,7 +183,7 @@ namespace Hnh {
             var page=Ui.Pile(Ui.Titre("Mods",Ui.Pastille(L("En solo et hors ligne, sur une copie de ta partie. Ta vraie partie ne bouge pas.","Solo and offline, on a copy of your save. Your real game never changes."))));
             if(!ModsGpt.Present){
                 page.Children.Add(Ui.Carte(Ui.Puce("Alerte",C1927.Small?L("Les mods se jouent avec le profil Series X. Il se choisit dans « Paramètres », « Version du jeu ».","Mods run with the Series X profile. Pick it in “Settings”, “Game version”."):
-                    L("Pour installer le kit de mods, clique sur « Mettre à jour » dans les paramètres.","To install the mod kit, click “Update” in Settings."))));
+                    L("Les mods ne sont pas sur ce PC.","The mods are not on this PC."))));
                 return page;
             }
             var d=ModsGpt.Lire();
@@ -179,35 +194,40 @@ namespace Hnh {
             if(E.JeuLance||LancementVodka.VodkaTourne())corps.Children.Add(Ui.Puce("Alerte",L("Tu joues : les cases se rallument quand tu quittes le jeu.","You are playing: the boxes come back when you quit the game.")));
             if(actifs && !bonne){
                 corps.Children.Add(Ui.Puce("Alerte",L("Les mods se jouent avec la version PC43 R4, une autre est choisie.","Mods run with the PC43 R4 version; another one is selected.")));
-                if(CommunR4.Offered)corps.Children.Add(Ui.Rangee(Ui.Bouton(L("Préparer PC43 R4","Prepare PC43 R4"),()=>Agir(PreparerR4),null,libre)));
-                else corps.Children.Add(Ui.Rangee(Ui.Bouton(L("Prendre PC43 R4","Use PC43 R4"),()=>{ChoisirMoteur(MoteurTest.V1943R4);Rafraichir();},null,libre&&MoteurTest.V1943R4.Available)));
+                corps.Children.Add(Ui.Rangee(Ui.Bouton(L("Prendre PC43 R4","Use PC43 R4"),()=>{ChoisirMoteur(MoteurTest.V1943R4);Rafraichir();},null,libre&&MoteurTest.V1943R4.Available)).Marge(Ui.Retrait,2,0,4));
             }
             var tout=Ui.Bouton(L("Tout décocher","Untick everything"),()=>ChangerMods(ModsGpt.ToutDecocher),null,libre&&d.Values.Any(v=>v));
-            AutomationProperties.SetAutomationId(tout,"mods-rien");
+            AutomationProperties.SetAutomationId(tout,"mods-rien");tout.Margin=new Thickness(0);
             // Avec les mods allumés et une autre version choisie, c’est la partie normale de cette version qui partirait : le bouton reste éteint.
-            corps.Children.Add(Ui.RangeeCentree(Ui.BoutonJouer(actifs?L("JOUER AVEC LES MODS","PLAY WITH MODS"):L("JOUER","PLAY"),()=>Agir(()=>ContinuerPartie()),libre&&EnEssai&&(bonne||!actifs),null),tout).Marge(0,10,0,0));
+            var jouer=Ui.Bouton(actifs?L("Jouer avec les mods","Play with mods"):L("Jouer","Play"),()=>Agir(()=>ContinuerPartie()),"Jouer",libre&&EnEssai&&(bonne||!actifs));
+            jouer.FontSize=19;jouer.MinHeight=54;jouer.Margin=new Thickness(0,0,14,0);
+            AutomationProperties.SetAutomationId(jouer,"mods-jouer");
+            corps.Children.Add(Briques.Trait(14,16));
+            corps.Children.Add(Ui.RangeeCentree(jouer,tout).Marge(0,0,0,8));
             page.Children.Add(etat);
 
             var groupes=new List<UIElement>();
             foreach(var g in ModsGpt.Debut.GroupBy(o=>o[0])){
-                var pile=Ui.Pile(Ui.Txt(g.Key,14.5,"Accent",true).Marge(0,0,0,9));
-                foreach(var o in g)pile.Children.Add(CaseMod(o[1],o[2],(o[3]+(o[4]=="essai"?L(" À l’essai."," Experimental."):"")).Trim(),d[o[1]],libre&&charge));
-                groupes.Add(pile);
+                var pile=Ui.Pile(Briques.Etiquette(g.Key).Marge(0,0,0,13));
+                foreach(var o in g)pile.Children.Add(CaseMod(o[1],o[2],(o[3]+(o[4]=="essai"?L(" À\u00a0l’essai."," Experimental."):"")).Trim(),d[o[1]],libre&&charge));
+                groupes.Add(new Border{Background=Ui.B("Creux"),CornerRadius=new CornerRadius(18),Padding=new Thickness(18,16,16,7),Child=pile});
             }
             page.Children.Add(Ui.Carte(Ui.Section(L("Menu de mods","Mod menu")),
                 CaseMod("menu",L("Menu de mods, touche F4","Mod menu, F4 key"),L("Argent, armes, corps, vêtements, voitures, météo, téléportation : tout se choisit pendant la partie. Une fois dans la ville, appuie sur F4.",
                     "Money, weapons, body, clothes, cars, weather, teleport: everything is picked while you play. Once in the city, press F4.")+(ModsGpt.MenuEnFenetre?" "+ModsGpt.Outils:""),menu,libre),
                 Ui.Note(menu?L("Allumé dès le début de la partie. Tu peux tout changer en jeu avec F4.","On from the start of the game. You can change everything in game with F4."):
                     charge?L("Décoché, mais chargé quand même pour James Lee : ce qui est coché ici s’allume aussi.","Unticked, but loaded anyway for James Lee: what is ticked here turns on too."):
-                    L("Coche le menu pour choisir ce qui s’allume dès le début de la partie.","Tick the menu to choose what is on from the start of the game.")).Marge(0,8,0,12),
-                Briques.Grille(230,3,groupes.ToArray())));
+                    L("Coche le menu pour choisir ce qui s’allume dès le début de la partie.","Tick the menu to choose what is on from the start of the game.")).Marge(0,6,0,14),
+                Briques.Grille(290,3,groupes.ToArray()).Marge(0,0,0,8)));
             page.Children.Add(Ui.Carte(Ui.Section(L("Apparence","Looks")),
                 CaseMod("james",L("James Lee à la place de Jason","James Lee instead of Jason"),
+                    ModsGpt.JamesVisage?L("Cheveux roses, visage jeune, sans barbe, sweat clair, pantalon rose. Pour changer de visage : menu F4, page « Apparence ».","Pink hair, a young face, no beard, light sweatshirt, pink trousers. To pick another face: F4 menu, “Looks” page."):
                     ModsGpt.JamesParMenu?L("Cheveux roses, sans barbe, sweat clair, pantalon rose. Le visage reste celui de Jason.","Pink hair, no beard, light sweatshirt, pink trousers. Jason keeps his own face."):
                     james?L("Les couleurs de ses habits et de ses cheveux. Le visage et la carrure restent ceux de Jason pour l’instant.","The colors of his clothes and hair. The face and build stay Jason’s for now."):
                     L("Arrive avec le prochain menu de mods.","Comes with the next mod menu."),d["james"]&&james,libre&&james)));
             page.Children.Add(Ui.Carte(Ui.Section(L("Ta partie avec mods","Your game with mods")),
                 CaseMod("recopier",L("Repartir de ma vraie partie","Start again from my real game"),L("Au prochain lancement avec les mods, ta vraie partie est recopiée ici, une seule fois. L’ancienne copie est gardée.","At the next launch with mods, your real game is copied here, once. The old copy is kept."),d["recopier"],libre),
+                Briques.Trait(2,12),
                 Ui.Note(ImageMods()),
                 Ui.Note(L("Ces mods sont tout neufs : si le jeu se ferme tout seul, décoche la dernière chose que tu as cochée et rejoue.","These mods are brand new: if the game closes on its own, untick the last thing you ticked and play again."))));
             return page;
@@ -233,9 +253,11 @@ namespace Hnh {
             finally{E.Occupe=false;Rafraichir();}
             if(VerrouVersion || !ModsActifs)return;
             var resume=new List<string>{L("Partie avec mods","Game with mods")+"   ·   "+ModsGpt.Resume(ModsGpt.Lire())+"   ·   "+L("Copie de ta partie","Copy of your save")};
+            string avant=ModsGpt.Derniere;
             var result=await Jeu("Partie avec mods",commande,ModsGpt.Paquet,"partie");
             if(result!=null)Finir(result,resume);
             Rafraichir();
+            if(result!=null&&!result.Detache)ApresMods(avant);
         }
     }
 }

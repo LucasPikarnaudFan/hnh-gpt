@@ -120,25 +120,25 @@ namespace Hnh {
       <ToggleButton Focusable='False' ClickMode='Press' IsChecked='{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}'>
        <ToggleButton.Template>
         <ControlTemplate TargetType='ToggleButton'>
-         <Border x:Name='surface' Background='#202237' CornerRadius='8' BorderBrush='#444763' BorderThickness='1'>
-          <TextBlock Text='⌄' FontSize='17' Foreground='#58E9E1' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,10,5'/>
+         <Border x:Name='surface' Background='#172C54' CornerRadius='17' BorderBrush='#6687B4F0' BorderThickness='1'>
+          <TextBlock Text='⌄' FontSize='17' Foreground='#8FC4FF' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,10,5'/>
          </Border>
          <ControlTemplate.Triggers>
-          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#58E9E1'/></Trigger>
+          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#8FC4FF'/></Trigger>
          </ControlTemplate.Triggers>
         </ControlTemplate>
        </ToggleButton.Template>
       </ToggleButton>
       <ContentPresenter Margin='11,4,30,4' Content='{TemplateBinding SelectionBoxItem}' IsHitTestVisible='False' VerticalAlignment='Center'/>
       <Popup Name='PART_Popup' Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False'>
-       <Border Background='#202237' BorderThickness='1' BorderBrush='#5C607B' CornerRadius='8' Padding='4' MinWidth='{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}'>
+       <Border Background='#0F2246' BorderThickness='1' BorderBrush='#6687B4F0' CornerRadius='14' Padding='4' MinWidth='{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}'>
         <ScrollViewer MaxHeight='270' CanContentScroll='True'><ItemsPresenter/></ScrollViewer>
        </Border>
       </Popup>
      </Grid>
      <ControlTemplate.Triggers>
        <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.5'/></Trigger>
-       <Trigger Property='IsKeyboardFocusWithin' Value='True'><Setter Property='Foreground' Value='#58E9E1'/></Trigger>
+       <Trigger Property='IsKeyboardFocusWithin' Value='True'><Setter Property='Foreground' Value='#8FC4FF'/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>");
     var style=new Style(typeof(ComboBoxItem));
@@ -149,8 +149,8 @@ namespace Hnh {
       <ContentPresenter/>
      </Border>
      <ControlTemplate.Triggers>
-      <Trigger Property='IsSelected' Value='True'><Setter TargetName='edge' Property='Background' Value='#155256'/></Trigger>
-      <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='edge' Property='Background' Value='#494065'/></Trigger>
+      <Trigger Property='IsSelected' Value='True'><Setter TargetName='edge' Property='Background' Value='#2E5C9E'/></Trigger>
+      <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='edge' Property='Background' Value='#33548A'/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>")));
     box.ItemContainerStyle=style;
@@ -221,7 +221,7 @@ namespace Hnh {
      var p=item.code.Split('-');
      var row=Part(item.pc,keys[view]) as Dictionary<string,object>;
      var container=new StackPanel();
-     var edge=new Border{Child=container,CornerRadius=new CornerRadius(10),Padding=new Thickness(14,12,14,4),Margin=new Thickness(0,0,0,12),Background=card};
+     var edge=new Border{Child=container,CornerRadius=new CornerRadius(16),Padding=new Thickness(16,14,16,6),Margin=new Thickness(0,0,0,12),Background=card};
      container.Children.Add(T(item.when+"    ·    "+item.role+"    ·    "+Name36(p[1],Part(item.pc,"mode_pc") as string)+"    ·    "+p[6]+" max",14,white,true));
      var asked=(Part(item.pc,"video") as string??"").Split('-');
      if(asked.Length==3&&new[]{"dxgi","vkplus"}.Contains(asked[0])&&new[]{"fsr","dlss","off"}.Contains(asked[1])&&new[]{"off","2x","3x","4x"}.Contains(asked[2]))
@@ -283,7 +283,7 @@ namespace Hnh {
     title.Text=Name36(mask,Profiles[selected])+"    ·    "+state.Count(v=>v)+" sur 6";
     for(int j=0;j<3;j++){
      bool on=mask=="111111"&&j==selected;
-     modes[j].Background=on?cyan:card;modes[j].Foreground=on?B("#111324"):white;
+     modes[j].Background=on?Sunset():card;modes[j].Foreground=on?B("#1B2A44"):white;
     }
     info.Text=mask!="111111"?"Répartition fixe. Choisir un profil ci-dessus réactive les six optimisations.":
       selected==0?"Ajuste les tâches de fond aux cœurs disponibles et à la mémoire libre.":
@@ -292,11 +292,11 @@ namespace Hnh {
     for(int i=0;i<6;i++){
      buttons[i].Content=(state[i]?"✓  ":"+  ")+Langue.F(PcModules[i]);
      buttons[i].Foreground=state[i]?cyan:muted;
-     buttons[i].Background=state[i]?B("#12383D"):card;
+     buttons[i].Background=state[i]?B("#24487F"):card;
      System.Windows.Automation.AutomationProperties.SetName(buttons[i],Langue.F(PcModules[i])+(state[i]?" activé":" désactivé"));
     }
-    defaults.Background=mask=="111111"?cyan:card;defaults.Foreground=mask=="111111"?B("#111324"):white;
-    reference.Background=mask=="000000"?pink:card;reference.Foreground=mask=="000000"?B("#111324"):white;
+    defaults.Background=mask=="111111"?Sunset():card;defaults.Foreground=mask=="111111"?B("#1B2A44"):white;
+    reference.Background=mask=="000000"?Sunset():card;reference.Foreground=mask=="000000"?B("#1B2A44"):white;
    };
    for(int i=0;i<3;i++){
     int j=i;

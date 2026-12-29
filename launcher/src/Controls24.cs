@@ -138,7 +138,7 @@ namespace Hnh {
                 row.Children.Add(b);
             }
             var perf=Button24("performance","Comparer les parties   ›",false,!E.Occupe,()=>Aller(2));
-            perf.Foreground=Ink("#74F6E2");
+            perf.Foreground=Ui.B("Accent");
             row.Children.Add(perf);
             row.Margin=new Thickness(0,12,0,3);
             FrameworkElement content=image;
@@ -205,13 +205,13 @@ namespace Hnh {
                     if(confirm){overwrite24=null;Rafraichir();return;}
                     run(()=>Presets24.Restore(p,vk,id),"Profil "+id+" appliqué. Tu peux annuler le rappel.");
                 });
-                var badge=Ui.Txt(id,18,"Cyan",true);badge.Width=32;
+                var badge=Ui.Txt(id,18,"Accent",true);badge.Width=32;
                 var summary=Ui.Txt(confirm?"Remplacer le profil "+id+" par les réglages actuels ?":error??desc??"Emplacement libre",13.5,"Doux");
                 var grid=new Grid{Margin=new Thickness(0,7,0,4)};
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-                var buttons=Ui.Rangee(a,b);
+                var buttons=Ui.Rangee(a,b);Pour(buttons,L("Case ","Slot ")+id);
                 badge.VerticalAlignment=summary.VerticalAlignment=VerticalAlignment.Center;
                 summary.Margin=new Thickness(0,0,12,0);
                 Grid.SetColumn(summary,1);Grid.SetColumn(buttons,2);

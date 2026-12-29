@@ -41,13 +41,9 @@ namespace Hnh {
         }
         static FrameworkElement GptLogo() {
             var block=new StackPanel {Orientation=Orientation.Horizontal};
-            var icon=new Canvas{Width=45,Height=44,Margin=new Thickness(0,0,11,0)};
-            icon.Children.Add(new Ellipse{Width=42,Height=42,Fill=new LinearGradientBrush(Color.FromRgb(255,209,111),Color.FromRgb(255,57,156),90)});
-            foreach(double y in new[]{24,29,34,39}){var stripe=new Rectangle{Width=44,Height=(y-19)*.14,Fill=Ink("#100D24")};Canvas.SetTop(stripe,y);icon.Children.Add(stripe);}
-            icon.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse("M7,40 Q16,24 26,15 Q21,17 15,21 Q16,14 25,14 Q19,10 12,13 Q18,6 27,13 Q25,5 19,4 Q26,2 29,12 Q32,5 39,6 Q33,8 31,13 Q39,10 44,18 Q38,14 31,15 Q38,17 35,25 Q32,17 29,16 Q16,28 13,42Z"),Fill=Ink("#100D24")});
-            block.Children.Add(icon);
-            var mark=Ui.Etroit("HNH GPT",30,"Texte",true); mark.FontStyle=FontStyles.Italic;
-            block.Children.Add(Ui.Pile(mark,LabelGpt("LAUNCHER    /    "+Appli.VersionTexte,10.5,"Accent").Marge(2,-3,0,0)));
+            var icon=PetitH(40);icon.Margin=new Thickness(0,0,11,0);block.Children.Add(icon);
+            var mark=Ui.Etroit("HNH GPT",30,"Texte",true);
+            block.Children.Add(Ui.Pile(mark,LabelGpt("Launcher "+Appli.VersionTexte,13,"Doux").Marge(2,-3,0,0)));
             return block;
         }
         void SurvolGpt(FrameworkElement e,double amplitude,bool vertical=false) {
@@ -135,14 +131,14 @@ namespace Hnh {
             }
             area.Freeze();line.Freeze();
             var plot=new Canvas{Width=800,Height=63};
-            for(int i=0;i<3;i++){var guide=new Rectangle{Width=800,Height=.8,Fill=Ink("#27AFA6CE")};Canvas.SetTop(guide,3+24*i);plot.Children.Add(guide);}
-            var fill=new LinearGradientBrush(Color.FromArgb(85,250,101,171),Color.FromArgb(0,223,85,157),90);
+            for(int i=0;i<3;i++){var guide=new Rectangle{Width=800,Height=.8,Fill=Ink("#2E87B4F0")};Canvas.SetTop(guide,3+24*i);plot.Children.Add(guide);}
+            var fill=new LinearGradientBrush(Color.FromArgb(96,95,176,255),Color.FromArgb(0,95,176,255),90);
             plot.Children.Add(new System.Windows.Shapes.Path{Data=area,Fill=fill});
             plot.Children.Add(new System.Windows.Shapes.Path{Data=line,Stroke=Ui.B("Neon"),StrokeThickness=2,StrokeLineJoin=PenLineJoin.Round});
             panel.Children.Add(new Viewbox{Child=plot,Stretch=Stretch.Fill});
             System.Windows.Automation.AutomationProperties.SetName(panel,"Cadence de la partie, entre "+rows.Min().ToString("F1",Texte.Fr)+" et "+rows.Max().ToString("F1",Texte.Fr)+" FPS par intervalle.");
             var cursor=new Border{Width=1,Background=Ui.B("Cyan"),HorizontalAlignment=HorizontalAlignment.Left,Visibility=Visibility.Hidden,IsHitTestVisible=false};
-            var tip=new Border{Background=Ink("#FF100D24"),CornerRadius=new CornerRadius(5),Padding=new Thickness(8,3,8,4),Visibility=Visibility.Hidden,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
+            var tip=new Border{Background=Ink("#FF0F2246"),CornerRadius=new CornerRadius(8),Padding=new Thickness(8,3,8,4),Visibility=Visibility.Hidden,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
             var readout=LabelGpt("",12,"Texte");tip.Child=readout;panel.Children.Add(cursor);panel.Children.Add(tip);
             panel.Background=Brushes.Transparent;panel.ToolTip=null;
             panel.MouseMove+=(sender,args)=>{

@@ -88,7 +88,7 @@ namespace Hnh {
             var roots=serie=="S"?new[]{Gpt.ProfileS,Gpt.Root}:new[]{Gpt.Root,Gpt.ProfileS};
             var bin=roots.Select(r=>Path.Combine(Gpt.Pack(r),"VODKA")).FirstOrDefault(b=>Profil(b,list,alt));
             if(bin==null)throw new InvalidDataException("Associe une base HNH compatible sur la page « Sauvegardes ». Les fichiers graphiques de ta base sont nécessaires au Duo.");
-            if(!CoopGpt.Ready)throw new InvalidDataException("Clique sur « Installer la coop » sur la page « Jouer ».");
+            if(!CoopGpt.Ready)throw new InvalidDataException(Langue.L("Clique sur « Installer la coop » sur la page « Plus de choix ».","Click “Install co-op” on the “More options” page."));
             string stage=Path.Combine(version.Base,"moteur-"+Guid.NewGuid().ToString("N"));
             Gpt.MakeFolder(stage);
             try{

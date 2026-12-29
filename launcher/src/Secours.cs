@@ -24,10 +24,10 @@ namespace Hnh {
         // Une copie est rangée comme la partie : la même adresse sert aux deux.
         internal static string Progression(string racine){return Voisin(racine,"saves");}
         // La dernière fois que le jeu a sauvegardé là ; rien sans aucune sauvegarde.
-        internal static DateTime? Sauvegarde(string racine){
+        internal static DateTime? Sauvegarde(string racine){return DerniereDans(Progression(racine));}
+        internal static DateTime? DerniereDans(string saves){
             DateTime? derniere=null;
             try{
-                string saves=Progression(racine);
                 if(Directory.Exists(saves))foreach(string f in Directory.EnumerateFiles(saves,"*",SearchOption.AllDirectories).Take(5000)){
                     var t=File.GetLastWriteTime(f);
                     if(derniere==null||t>derniere)derniere=t;
@@ -213,6 +213,7 @@ namespace Hnh {
                 return t+Bloc(f,fin);
             }
         }
+        static string PhraseMods(string mods){var m=FinMods.Lire(mods);return m==null||m.Phrase.Length==0?"":" "+m.Phrase;}
         static string Bloc(Stream f,int combien){
             var o=new byte[combien];
             int n=0,k;
@@ -249,7 +250,7 @@ namespace Hnh {
                     string dit=fin==null?L("Pas encore de partie avec cette version.","No session with this version yet."):String.Join("\r\n",new[]{fin.Phrase}.Concat(fin.Partie.Normale?new List<string>():fin.Details));
                     // Les mods se jouent à part, avec PC43 R4 : les journaux de leur dernière partie, et les cases cochées.
                     string mods=String.Equals(racine,CommunR4.Workspace,StringComparison.OrdinalIgnoreCase)?ModsGpt.Derniere:null;
-                    if(mods!=null)dit+="\r\n"+L("Dernière partie avec les mods : ","Last session with mods: ")+new Partie{Date=Copies.Date(mods)}.Quand+".";
+                    if(mods!=null)dit+="\r\n"+L("Dernière partie avec les mods : ","Last session with mods: ")+new Partie{Date=Copies.Date(mods)}.Quand+"."+PhraseMods(mods);
                     mettre("derniere-partie.txt",dit+"\r\n");
                     if(d!=null)mettre("diagnostic.txt",d.VersTexte());
                     foreach(string f in new[]{"session.ini","bilan.ini","cadence.txt","resultat191.txt","erreur.txt","play.log","play.log.err"})fichier("jeu/"+f,Path.Combine(logs,f));
@@ -290,11 +291,11 @@ namespace Hnh {
         FrameworkElement LigneCopie(string copie,bool libre){
             var date=Copies.Sauvegarde(copie);
             var bouton=Ui.Bouton(L("Revenir à cette copie","Go back to this copy"),()=>Agir(()=>RevenirACopie(copie)),null,libre);
-            bouton.Margin=new Thickness(14,0,0,0);
-            AutomationProperties.SetAutomationId(bouton,"copie-"+Path.GetFileName(copie));
-            var texte=Ui.Pile(Ui.Txt(L("Copie ","Copy ")+new Partie{Date=Copies.Date(copie)}.De,15,"Texte",true),
-                date==null?null:Ui.Txt(L("Le jeu avait sauvegardé ","The game had last saved ")+new Partie{Date=date.Value}.Le+".",13.5,"Doux"));
-            return Split(texte,bouton).Marge(0,7,0,7);
+            bouton.Margin=new Thickness(0);
+            string nom=L("Copie ","Copy ")+new Partie{Date=Copies.Date(copie)}.De;
+            AutomationProperties.SetAutomationId(bouton,"copie-"+Path.GetFileName(copie));AutomationProperties.SetHelpText(bouton,nom);
+            return Briques.LigneReglage(nom,
+                date==null?null:L("Le jeu avait sauvegardé ","The game had last saved ")+new Partie{Date=date.Value}.Le+".",bouton);
         }
         FrameworkElement CarteCopies(List<string> copies,bool libre){
             const int courte=4;
@@ -306,12 +307,12 @@ namespace Hnh {
             var pile=(StackPanel)c.Child;
             var vues=toutes?copies:copies.Take(courte).ToList();
             for(int i=0;i<vues.Count;i++){
-                if(i>0)pile.Children.Add(LineGpt(.10));
-                pile.Children.Add(LigneCopie(vues[i],libre));
+                if(i>0)pile.Children.Add(Briques.Trait(9,9));
+                pile.Children.Add(LigneCopie(vues[i],libre).Marge(0,i>0?0:4,0,i+1<vues.Count?0:4));
             }
             if(copies.Count>courte){
                 var b=Ui.Bouton(toutes?L("Montrer moins","Show fewer"):L("Montrer toutes les copies","Show all copies")+" ("+copies.Count+")",()=>{if(!deplies.Remove("copies"))deplies.Add("copies");Rafraichir();});
-                b.Margin=new Thickness(0,8,0,6);
+                b.Margin=new Thickness(0,10,0,6);
                 AutomationProperties.SetAutomationId(b,"copies-toutes");
                 pile.Children.Add(b);
             }
@@ -335,14 +336,6 @@ namespace Hnh {
 
         // ---------- Diagnostic et rapport de la version choisie ----------
 
-        // Les mods se jouent à part, et rien n’y note comment la partie s’est finie. Une phrase le dit quand la dernière partie avec eux est
-        // plus récente que celle-ci ; sinon, rien.
-        FrameworkElement AussiAvecMods(Partie ici,string suite){
-            string mods=EnEssai&&selection==MoteurTest.V1943R4?ModsGpt.Derniere:null;
-            if(mods==null||ici!=null&&Copies.Date(mods)<=ici.Date)return null;
-            return Ui.Note(L("Tu as aussi joué avec les mods, ","You also played with mods, ")+new Partie{Date=Copies.Date(mods)}.Le+suite);
-        }
-
         // Comment s’est finie la dernière partie, et quoi faire. Au-dessus du reste de la page « Diagnostic ».
         void MontrerFin(Panel page){
             var f=FinPartie.Lire(selection.Root);
@@ -351,13 +344,18 @@ namespace Hnh {
             page.Children.Add(c);
             if(f==null)pile.Children.Add(Ui.Note(L("Pas encore de partie avec cette version.","No session with this version yet.")));
             else pile.Children.Add(Ui.Puce(f.Partie.Normale?"Bon":"Alerte",f.Phrase));
-            var aussi=AussiAvecMods(f==null?null:f.Partie,L(" : cette partie-là n’est pas jugée ici, mais ses journaux vont dans le rapport.",": that session is not judged here, but its logs go into the report."));
-            if(aussi!=null)pile.Children.Add(aussi);
+            // Les mods se jouent à part : leur dernière partie est dite quand elle est plus récente que celle-ci.
+            string mods=DerniereAvecMods(f==null?null:f.Partie);
+            var m=FinMods.Lire(mods);
+            if(mods!=null){
+                string dit=L("Tu as aussi joué avec les mods, ","You also played with mods, ")+new Partie{Date=Copies.Date(mods)}.Le+L(" : ses journaux vont dans le rapport.",": its logs go into the report.");
+                pile.Children.Add(m!=null&&m.Quoi!=FinMods.Sorte.Normale?Ui.Puce("Alerte",dit+" "+m.Phrase+" "+m.Conseil):(UIElement)Ui.Note(dit));
+            }
             if(f==null||f.Partie.Normale)return;
             bool loin=selection==MoteurTest.V1943R4&&Styles.Distance(PaquetChoisi)>100;
             pile.Children.Add(Ui.Note((loin?L("À faire d’abord : remets la distance d’affichage à 100\u00a0%, juste en dessous. ","First: put the draw distance back to 100%, just below. "):f.Conseil+" ")+
                 L("Si ça recommence, crée un rapport pour la personne qui t’aide. Une copie de ta partie a été faite juste avant : elle est dans « Sauvegardes ».","If it happens again, create a report for the person helping you. A copy of your save was made right before: it is in “Saves”.")));
-            pile.Children.Add(Ui.Rangee(Ui.Bouton(L("Voir les sauvegardes","See the saves"),()=>Aller(8))).Marge(0,2,0,0));
+            pile.Children.Add(Ui.Rangee(Ui.Bouton(L("Voir les sauvegardes","See the saves"),()=>Aller(8))).Marge(0,4,0,0));
             if(loin)page.Children.Add(AlerteDistance(PaquetChoisi,E.Charge&&!VerrouVersion));
         }
         // Le pilote trop ancien est le seul conseil des anciennes pages qui vaille aussi ici. Les autres remèdes touchent l’ancien jeu.

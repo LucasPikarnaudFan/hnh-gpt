@@ -612,7 +612,7 @@ namespace Hnh
                     ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5, GridUnitType.Star) });
                     ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
                     ligne.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    var nom = Ui.Pile(Ui.Txt(a.Libelle, 14.5, "Texte", true), Ui.Txt(a.Role, 12.5, "Doux"));
+                    var nom = Ui.Pile(Ui.Txt(a.Libelle, 14.5, "Texte", true), Ui.Txt(a.Role, 13, "Doux"));
                     nom.Margin = new Thickness(0, 0, 12, 0);
                     ligne.Children.Add(nom);
                     string touches = a.Jetons.Count == 0 ? "aucune touche" : string.Join("  ·  ", a.Jetons.Select(j => ClavierWindows.Nom(j, active, installees)));
@@ -628,6 +628,7 @@ namespace Hnh
                                     Ui.Bouton("+ Ajouter", () => { captureCommande = ici.Cle; captureEnPlus = true; messageTouches = ""; Rafraichir(); }, null, !E.Occupe && !ici.Unique && ici.Jetons.Count < 4).Marge(0, 0, 0, 2));
                     // (Une seule touche possible : la place du second bouton reste vide, les « Changer » sont alignes.)
                     if (!attend && ici.Unique) boutons.Children[1].Visibility = Visibility.Hidden;
+                    Pour(boutons, Langue.Voir(a.Libelle));
                     boutons.VerticalAlignment = VerticalAlignment.Center;
                     Grid.SetColumn(boutons, 2);
                     ligne.Children.Add(boutons);
@@ -711,7 +712,7 @@ namespace Hnh
                 Ui.Section("Menu en jeu"),
                 Ui.Puce("Bon", "F10 ouvre le menu par-dessus le jeu : image, réglages et touches (« Commandes »), changés sans quitter la partie. Il lit et écrit les mêmes fichiers que cette page."),
                 Ui.Puce("Doux", "En coop locale, F8 ou les deux sticks ouvrent le menu des joueurs. Une seule caméra pour deux à quatre personnes."),
-                Ui.Rangee(Ui.Bouton("Coop locale",()=>{coopDetails=true;Aller(0);})));
+                Ui.Rangee(Ui.Bouton("Coop locale",()=>{coopDetails=true;Aller(PagePlusieursNo);})));
         }
 
         // ---------- Jouer ----------

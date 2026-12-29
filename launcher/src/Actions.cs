@@ -49,6 +49,7 @@ namespace Hnh
         public async Task TourDHorizon()
         {
             await Travailler("Tour d'horizon : fichiers, source, matériel", false, (s, a) => { Horizon.ToutLire(E, s, a, Redessiner, ExeMateriel); return true; });
+            E.Charge = true;
             Rafraichir();
         }
 
@@ -749,7 +750,7 @@ namespace Hnh
             E.AssistantResultat = "";
             if (E.AssistantDossier.Length == 0) E.AssistantDossier = E.Racine.Length > 0 ? E.Racine : Installation.DossierParDefaut(E.M.TailleTotale);
             Page = 1;
-            onglets[1].IsChecked = true;
+            Cocher(1);
             Montrer();
             return Task.FromResult(0);
         }
