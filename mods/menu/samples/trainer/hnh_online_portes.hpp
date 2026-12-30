@@ -69,6 +69,20 @@ inline const char* Manque() {
 }
 inline bool La(const Ref& r) { return vehicules::Vivant(r); }
 inline float Cap(const Ref& r) { return Jeu<float>("GET_ENTITY_HEADING", r.lo, r.hi); }
+inline bool LieuSur(const V3& x) {
+    return vehicules::Fini(x) && std::fabs(x.x)<100000.f && std::fabs(x.y)<100000.f && std::fabs(x.z)<100000.f;
+}
+// Une porte enfoncee peut etre detruite, deplacee ou remplacee pendant le mouvement.
+// Revalider la poignee, le modele et le gond avant chaque ecriture, sans rappeler un objet disparu.
+inline bool MemePorte(const CleDePorte& cle,const Ref& objet) {
+    if (!La(objet)) return false;
+    const auto modele=vehicules::Modele(objet);
+    if (!modele || Plie(modele)!=cle.modele) return false;
+    const V3 ici=Ou(objet);
+    if (!LieuSur(ici)) return false;
+    const auto p=CleDePorte::De(cle.modele,ici.x,ici.y,ici.z);
+    return cle.x==p.x && cle.y==p.y && cle.z==p.z;
+}
 inline void Tourner(const Tenue& t) { Jeu("SET_ENTITY_HEADING", t.objet.lo, t.objet.hi, std::remainder(t.repos + t.ouverture * kQuart, 4 * kQuart)); }
 inline void Tenir(const Ref& r, bool oui) { Jeu("FREEZE_ENTITY_POSITION", r.lo, r.hi, oui); }
 
@@ -84,16 +98,21 @@ inline bool Trouver(const Ref& moi, CleDePorte& cle) {
     if (Manque() || !La(moi)) return false;
     const V3 ici = Ou(moi);
     const float cap = Cap(moi);
+    if (!LieuSur(ici) || !std::isfinite(cap)) return false;
     float mieux = kDevantM * 2;
     for (const Ref& r : Decor()) {
+        if (!La(r)) continue;
         const V3 ou = Ou(r);
-        if (!vehicules::Fini(ou) || std::hypot(ou.x - ici.x, ou.y - ici.y) > 4.0f || std::fabs(ou.z - ici.z) > 4.0f) continue;
+        if (!LieuSur(ou) || std::hypot(ou.x - ici.x, ou.y - ici.y) > 4.0f || std::fabs(ou.z - ici.z) > 4.0f) continue;
         const std::uint64_t modele = vehicules::Modele(r);
+        if (!modele) continue;
         alignas(16) float mini[8] = {}, maxi[8] = {};  // plus que ce que le jeu y ecrit
         Jeu("GET_MODEL_DIMENSIONS", modele, shvi_p2u(mini), shvi_p2u(maxi));
         const V3 a = vehicules::De(mini), b = vehicules::De(maxi);
-        if (!modele || !RessembleAUnePorte(a, b)) continue;
-        const float d = Devant(ici, cap, Milieu(ou, Cap(r), a, b));
+        if (!RessembleAUnePorte(a,b)) continue;
+        const float face=Cap(r);
+        if (!std::isfinite(face)) continue;
+        const float d = Devant(ici, cap, Milieu(ou, face, a, b));
         if (d < 0 || d >= mieux) continue;
         mieux = d;
         cle = CleDePorte::De(Plie(modele), ou.x, ou.y, ou.z);
@@ -105,10 +124,10 @@ inline bool Trouver(const Ref& moi, CleDePorte& cle) {
 inline void Retirer() {
     Memoire& m = M();
     for (auto& [cle, t] : m.tenues) {
-        if (!La(t.objet)) continue;
+        if (!MemePorte(cle,t.objet)) continue;
         t.ouverture = 0;
         Tourner(t);
-        Tenir(t.objet, false);
+        if (MemePorte(cle,t.objet)) Tenir(t.objet, false);
     }
     m.tenues.clear();
     m.cherche = m.revision = 0;
@@ -121,17 +140,21 @@ inline EtatDePorte Voulu(const Salon& s, const CleDePorte& c) {
 // Les portes que la partie dit ouvertes ou verrouillees, pres de moi et pas encore en main : un seul passage dans le decor pour toutes.
 inline void Chercher(const Salon& s, const V3& ici, std::uint32_t t) {
     Memoire& m = M();
+    if (!LieuSur(ici)) return;
     std::vector<CleDePorte> manquent;
     for (const auto& [c, etat] : s.Portes())
         if (etat != EtatDePorte::Fermee && !m.tenues.count(c) && std::hypot(static_cast<float>(c.x) / 4 - ici.x, static_cast<float>(c.y) / 4 - ici.y) < kPresM) manquent.push_back(c);
     if (manquent.empty()) return;
     for (const Ref& r : Decor()) {
+        if (!La(r)) continue;
         const V3 ou = Ou(r);
-        if (!vehicules::Fini(ou) || std::hypot(ou.x - ici.x, ou.y - ici.y) > kPresM + 1) continue;
+        if (!LieuSur(ou) || std::hypot(ou.x - ici.x, ou.y - ici.y) > kPresM + 1) continue;
         const CleDePorte place = CleDePorte::De(0, ou.x, ou.y, ou.z);
         for (const CleDePorte& c : manquent) {
             if (c.x != place.x || c.y != place.y || c.z != place.z || Plie(vehicules::Modele(r)) != c.modele || m.tenues.count(c)) continue;
-            m.tenues[c] = {r, Cap(r), 0, t};
+            const float cap=Cap(r);
+            if (!std::isfinite(cap) || !MemePorte(c,r)) continue;
+            m.tenues[c] = {r, cap, 0, t};
             Tenir(r, true);
         }
     }
@@ -151,12 +174,13 @@ inline void Tour(const Contexte& c, const Salon& s) {
     }
     for (auto it = m.tenues.begin(); it != m.tenues.end();) {
         Tenue& p = it->second;
+        if (!MemePorte(it->first,p.objet)) { it=m.tenues.erase(it); continue; }
         const EtatDePorte etat = Voulu(s, it->first);
         const float but = etat == EtatDePorte::Ouverte ? 1.0f : 0.0f, pas = static_cast<float>(passe) / kTourneMs, avant = p.ouverture;
         p.ouverture = but > avant ? std::min(but, avant + pas) : std::max(but, avant - pas);
         if (p.ouverture != avant) Tourner(p);
         if (etat == EtatDePorte::Fermee && p.ouverture == 0) {  // refermee : elle est de nouveau au jeu
-            Tenir(p.objet, false);
+            if (MemePorte(it->first,p.objet)) Tenir(p.objet, false);
             it = m.tenues.erase(it);
         } else ++it;
     }

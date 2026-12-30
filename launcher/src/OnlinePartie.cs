@@ -15,7 +15,7 @@ namespace Hnh {
     static class OnlinePartie {
         const string Mot="HNH_ONLINE_ORDRE";
         internal const string Mode="kit-online";
-        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne");}}
+        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1150");}}
         static string MenuEnLigne {get{return Path.Combine(DossierMenu,"shvi");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
 
@@ -43,7 +43,7 @@ namespace Hnh {
             foreach(var ligne in PaquetPublic.Mods){
                 string chemin=ligne.Substring(66);
                 if(!chemin.StartsWith("menu/shvi/",StringComparison.Ordinal))continue;
-                string src=Path.Combine(ModsGpt.Dossier,chemin);
+                string src=Path.Combine(KitMods.Racine,chemin);
                 string dest=Path.Combine(DossierMenu,chemin.Substring(5));
                 Gpt.Composant(dest,ligne.Substring(0,64),()=>File.OpenRead(src));
             }
@@ -82,13 +82,17 @@ namespace Hnh {
             return non==null;
         }
         // L'ordre ecrit par hnh-online : le jeu le recoit le temps de ce lancement, et rien qu'un fichier de notre dossier.
-        async Task LancerEnLigne(string ordre){
-            if(!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu){
+        async Task LancerEnLigne(string ordre,bool hote){
+            if(!O.Allume||!DisponibleAuto||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu){
                 Dire(L("Profil modifié. Recommence la demande.","Profile changed. Start again."),"Alerte");return;
             }
-            try{await JouerXS(OnlinePartie.OrdreValide(ordre));}
-            catch(IOException e){Dire(e.Message,"Alerte");}
-            finally{Oublier();}
+            if(onlineOccupe||VerrouVersion)return;
+            try{
+                string plein=OnlinePartie.OrdreValide(ordre);
+                try{CodeSession.Debut(hote);await JouerXS(plein);}
+                finally{CodeSession.Fin();}
+            }catch(Exception e){Dire(e.Message,"Alerte");}
+            finally{Oublier();Rafraichir();}
         }
         // Une partie en ligne qui s'est mal finie. On y revient par ses pages : rien du solo ne s'allume.
         FrameworkElement CarteFinEnLigne(FinMods f,string vue){

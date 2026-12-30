@@ -133,8 +133,12 @@ namespace Hnh {
                     bool kitOk=await VerifierKit();
                     verifie=composantsOk&&profils&&kitOk&&!reseau;
                     if(!composantsOk){Dire(composantsEtat,"Alerte");return;}
-                    if(!profils && !ProfilsPrets && !AssociationLocale.Pret(Gpt.ProfileRoot)){
-                        Dire(L("Jeu introuvable. La recherche reprendra automatiquement.","Game not found. The launcher will scan again."),"Alerte");
+                    if(!profils){
+                        string attente=detection!=null&&detection.Jeu==null
+                            ?L("Jeu introuvable. Branche le disque du jeu, la recherche reprendra automatiquement.","Game not found. Connect the game drive and the launcher will scan again.")
+                            :L("Préparation des profils incomplète. Nouvelle tentative automatique.","Profile setup is incomplete. The launcher will retry automatically.");
+                        Dire(attente,"Alerte");
+                        return;
                     }
                     if(!demandeMaj)return;
                     if(current && kitOk) {
@@ -402,6 +406,12 @@ namespace Hnh {
                 Ui.Champ("Series X",x?"Installation locale associée":"Non configuré"),Ui.Champ("Series S",s?"Installation locale associée":"Aucune copie associée"),
                 Ui.Rangee(ChoixConsole(false,idle),ChoixConsole(true,idle)),
                 Ui.Note(L("Chaque console conserve ses propres sauvegardes, réglages et cache.","Each console keeps its own saves, settings and cache."))));
+            if(Page==0) {
+                if(Online.Allume)p.Children.Add(Ui.Carte(Ui.Section("HNH Online"),
+                    Ui.Note(L("Choisis X ou S. Crée une partie ou rejoins tes amis avec leur code.","Choose X or S, host a game or enter a friend’s code.")),
+                    Ui.Rangee(B("accueil-online",L("Ouvrir HNH Online","Open HNH Online"),()=>Aller(PageOnlineNo),"Principal",idle))));
+                p.Children.Add(MenusEnJeu(false));
+            }
             if(!ProfilsPrets)p.Children.Add(CarteAssociation(idle));
             if(!ModeVodka) {
                 p.Children.Add(Ui.Carte(Ui.Section("Coopération"),

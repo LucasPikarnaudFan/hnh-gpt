@@ -7,8 +7,10 @@
 #pragma once
 #include "hnh_langue.hpp"
 #include "hnh_online.hpp"
+#include "hnh_code_local.hpp"
 #include "hnh_online_portes.hpp"
 #include "hnh_online_reperes.hpp"
+#include "hnh_online_carte.hpp"
 #include "hnh_online_salon.hpp"
 #include "hnh_online_suivi.hpp"
 
@@ -99,6 +101,7 @@ public:
     std::uint32_t attenteDroits = 3000;  // ms : si la bibliotheque ne dit pas ce que la partie permet, c'est non
 
     void Dossier(const std::string& dossier) {
+        codeLocal_.Ouvrir();
         montree_ = false;
         if (std::FILE* f = std::fopen((dossier + "hnh_en_ligne.txt").c_str(), "rb")) {
             montree_ = std::fgetc(f) == '1';
@@ -109,11 +112,11 @@ public:
         const unsigned long n = GetEnvironmentVariableA("LARP_HNH_EN_LIGNE", v, sizeof(v));
         if (n && n < sizeof(v)) montree_ = v[0] == '1';
         // Le launcher a prepare une partie, d'un clic du joueur : elle s'ouvrira une fois dans le monde. La bibliotheque lit l'ordre, puis l'efface.
-        char o[1024] = {};
-        const unsigned long m = GetEnvironmentVariableA("HNH_ONLINE_ORDRE", o, sizeof(o));
+        std::wstring o(32767, L'\0');
+        const unsigned long m = GetEnvironmentVariableW(L"HNH_ONLINE_ORDRE", o.data(), static_cast<unsigned long>(o.size()));
         ordre_ = false;
-        if (m && m < sizeof(o))
-            if (std::FILE* f = std::fopen(o, "rb")) {
+        if (m && m < o.size())
+            if (std::FILE* f = _wfopen(o.c_str(), L"rb")) {
                 std::fclose(f);
                 montree_ = ordre_ = true;
             }
@@ -129,11 +132,15 @@ public:
             partie_.Tour(f_.t_.Context().ped, now);
             if (partie_.Parle()) Seance(now);
             if (partie_.Active()) LesDroits(now);
+            const auto& c=partie_.Ici();
+            if (guide_ == Guide::Joueur && (guideJoueur_ >= HNH_JOUEURS || guideJoueur_ == c.ma_place ||
+                    !(c.presents >> guideJoueur_ & 1u))) guide_=Guide::Rien;
         } else {
             if (droitsVus_) FinDesDroits();
             if (partie_.AFinir()) partie_.Finir(now);
             if (ordre_ && Valid(f_.t_.Context().ped)) SuivreLOrdre();
         }
+        codeLocal_.Suivre(partie_.Phase()==HNH_HOTE, now, [this]{return partie_.Code();});
     }
     // Ce que l'ecran dit, fenetre fermee : ce qui vient d'arriver, un court instant, sinon le chemin vers un point. Sans partie : rien.
     std::string AEcran(std::uint32_t now) {
@@ -144,6 +151,11 @@ public:
             avisA_ = 0;
         }
         if (!partie_.Active() || guide_ == Guide::Rien) return {};
+        if (guide_==Guide::Joueur) {
+            const auto& c=partie_.Ici();
+            if (guideJoueur_>=HNH_JOUEURS || !Valid(c.moi) || !c.frais[guideJoueur_] || !hnh_online::Sain(c.etat[guideJoueur_])) return {};
+            return Joueur(guideJoueur_)+"  "+Vers(c.etat[guideJoueur_].pos);
+        }
         const hnh_online::Salon::Mission& m = salon_.LaMission();
         float ici[3];
         if (guide_ == Guide::Objectif && OuAller(ici)) return hnh_online::lignes::Montrable(m.objectif, 60) + " " + Vers(ici);
@@ -163,6 +175,14 @@ public:
         else if (id == "online.rejoindre") Rejoindre();
         else if (id == "online.quitter") Quitter();
         else if (id.rfind("online.aller.", 0) == 0 && id.size() == 14 && id[13] >= '0' && id[13] < '0' + static_cast<int>(HNH_JOUEURS)) Aller(static_cast<std::uint32_t>(id[13] - '0'));
+        else if (id.rfind("online.suivre.",0)==0 && id.size()==15 && id[14]>='0' && id[14]<'0'+static_cast<int>(HNH_JOUEURS)) {
+            const auto p=static_cast<std::uint32_t>(id[14]-'0');
+            const auto& c=partie_.Ici();
+            if (!partie_.Dedans() || p==c.ma_place || !(c.presents >> p & 1u)) return false;
+            guide_=guide_==Guide::Joueur && guideJoueur_==p ? Guide::Rien : Guide::Joueur;
+            guideJoueur_=p;
+            f_.Dire(F::Info,guide_==Guide::Joueur ? Dit("Ferme F4 pour voir la direction de ton ami.","Close F4 to see the direction to your friend.") : Dit("Suivi arrêté.","Tracking off."),false);
+        }
         else if (id == "online.blessures") Blessures(!partie_.Blessures());
         else if (partie_.Parle() && AgirEnSeance(id)) return true;
         else if (id != "online.etat" && id.rfind("online.joueur.", 0) != 0) return false;
@@ -184,7 +204,7 @@ public:
     std::string Page() {
         if (!montree_) return {};
         const std::uint32_t phase = partie_.Phase();
-        std::string s = F::Ligne({"C", "online", "joueur", Dit("En ligne", "Online"), Dit("Jouer l'histoire à quatre, chacun chez soi. À l'essai : la sortie sur internet n'est pas encore ouverte.", "Play the story with up to four players, each at home. Being tested: the way out to the internet is not open yet.")});
+        std::string s = F::Ligne({"C", "online", "joueur", Dit("En ligne", "Online"), Dit("Invite des amis, suis leur position et gère la partie depuis ce menu.", "Invite friends, track their location and manage your session here.")});
         s += Frappent();
         s += F::Ligne({"S", Dit("Ta partie", "Your game"), "0"});
         s += Rangee("online.etat", "i", Court(phase), Dit("En ce moment", "Right now"), Phrase(phase), "");
@@ -258,7 +278,7 @@ private:
     static constexpr std::size_t kParoleMax = 130;    // lettres : ce qui tient sur une rangee
     static constexpr std::size_t kEcranMax = 104;     // lettres : deux lignes a l'ecran, fenetre fermee
     static constexpr std::uint32_t kSurMs = 8000;     // le temps de confirmer
-    enum class Guide { Rien, Objectif, Point, Defi };
+    enum class Guide { Rien, Objectif, Point, Defi, Joueur };
 
     static std::string Rangee(const std::string& id, const char* genre, const std::string& valeur, const std::string& nom, const std::string& aide, const std::string& boutons) {
         return F::Ligne({"O", id, genre, genre[0] == 'i' ? "u" : "ue", valeur, "0", "0", "0", "0", "", boutons, nom, aide});
@@ -433,6 +453,7 @@ private:
         avis_.clear();
         brouillon_.clear();
         codeDonne_.clear();
+        codeLocal_.Effacer();
         accueillis_.clear();
         sur_.clear();
         guide_ = Guide::Rien;
@@ -441,6 +462,7 @@ private:
         portes_ = false;
         suivi_.Vider();
         hnh_online::reperes::Retirer();
+        hnh_online::carte::Retirer();
         hnh_online::portes::Retirer();
     }
     void Seance(std::uint32_t now) {
@@ -463,10 +485,10 @@ private:
     }
     // L'objectif, le prochain point de chaque defi, et les points des autres, les plus neufs d'abord : le mien, la carte du jeu le montre deja.
     void SurLaCarte(std::uint32_t now) {
-        if (!Valid(partie_.Ici().moi)) return;
+        if (!partie_.Dedans() || !Valid(partie_.Ici().moi) || !Valid(f_.t_.Context().ped)) return;
         std::array<hnh_online::reperes::Lieu, hnh_online::reperes::kMax> l;
         std::size_t n = 0;
-        const auto poser = [&](const float (&p)[3]) { if (n < l.size()) l[n++] = {p[0], p[1], p[2]}; };
+        const auto poser = [&](const float (&p)[3]) { if (n < l.size() && hnh_online::Fini(p,3,100000.0f)) l[n++] = {p[0], p[1], p[2]}; };
         float ou[3];
         if (OuAller(ou)) poser(ou);
         for (const auto& [nom, d] : salon_.Defis())
@@ -474,6 +496,7 @@ private:
         for (auto it = salon_.Points().rbegin(); it != salon_.Points().rend(); ++it)
             if ((it->second.de.empty() || it->second.de != MonIdentite()) && salon_.PourMoi(it->second, MaPlace())) poser(it->second.pos);
         hnh_online::reperes::Tenir(l.data(), n, now);
+        hnh_online::carte::Tenir(partie_.Ici(), now);  // les autres joueurs
     }
     // Dans la fenetre, et a l'ecran si elle est fermee. Le nom d'un joueur et ce qu'il dit ne vont pas au journal.
     template <class Ton>  // F n'est pas encore entiere ici
@@ -568,12 +591,13 @@ private:
     std::string BoutonsDe(std::uint32_t p) const {
         const std::string n = std::to_string(p);
         std::string b;
-        if (!modsFermes_) b = "online.aller." + n + "=" + Dit("Aller vers lui", "Go to them");  // d'un clic, c'est se teleporter
+        if (!modsFermes_) b = "online.aller." + n + "=" + Dit("Se téléporter", "Teleport");  // d'un clic, c'est se teleporter
         if (!partie_.Parle()) return b;
         const std::uint32_t mien = salon_.GroupeDe(MonIdentite());
         const S::Joueur* const j = salon_.Qui(p);
         if (mien && j && !j->id.empty() && !salon_.GroupeDe(j->id) && !salon_.Invitee(mien, j->id)) b += "|online.inviter." + n + "=" + Dit("Dans mon groupe", "To my group");
         if (partie_.Phase() == HNH_HOTE) b += "|online.sortir." + n + "=" + (Sur("sortir" + n + Joueur(p)) ? Dit("Oui, dehors", "Yes, out") : Dit("Faire sortir", "Remove"));
+        b += "|online.suivre."+n+"="+(guide_==Guide::Joueur && guideJoueur_==p ? Dit("Arrêter le suivi","Stop tracking") : Dit("Suivre","Track"));
         return b.rfind('|', 0) == 0 ? b.substr(1) : b;
     }
     // Il est la, et son role lui permet de tenir la partie.
@@ -1052,6 +1076,8 @@ private:
     hnh_online::Partie partie_;
     S salon_;
     hnh_online::Suivi suivi_;
+    hnh_online::CodeLocal codeLocal_;
+    std::uint32_t guideJoueur_ = HNH_JOUEURS;
     bool montree_ = false, ordre_ = false, portes_ = false;
     bool attend_ = false;  // l'hote a disparu, et le joueur a choisi de l'attendre
     std::uint32_t maintenant_ = 0;

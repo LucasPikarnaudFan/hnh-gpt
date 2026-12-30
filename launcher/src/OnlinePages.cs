@@ -13,7 +13,7 @@ using Dico = System.Collections.Generic.Dictionary<string, object>;
 
 namespace Hnh {
     // HNH Online : l'entree, « Creer », « Rejoindre », « Reprendre une campagne ». (Personnage, amis, mods : OnlineMods.cs.)
-    // Rien ne part sur le reseau sans un clic : « Voir la partie », « Ouvrir la partie », « Entrer ». (Le lancement du jeu : OnlinePartie.cs.)
+    // Les deux actions rapides (OnlineRapide.cs) et les pages avancées partagent les mêmes contrôles de lancement.
     sealed partial class VuePrincipale {
         internal const int PageOnlineNo=17, PageCreerNo=18, PageRejoindreNo=19, PageReprendreNo=20, PagePersoNo=21, PageAmisNo=22, PageProfilsNo=23;
         static bool EnLigne(int page){return page>=PageOnlineNo&&page<=PageProfilsNo;}
@@ -98,12 +98,11 @@ namespace Hnh {
         // Le haut d'une page : son titre, et ce qui l'empeche de marcher.
         StackPanel PageEnLigne(string titre,string phrase){
             var p=Ui.Pile(Ui.Titre(titre,Ui.Pastille(phrase)));
-            if(Page==PageOnlineNo||Page==PageCreerNo||Page==PageRejoindreNo) {
+            if(Page==PageCreerNo||Page==PageRejoindreNo) {
+                if(CodeSession.Hote)p.Children.Add(CarteCodeSession());
+                if(E.JeuLance)p.Children.Add(CartePartageOnline());
                 p.Children.Add(ProfilAuto());
-                if(Page==PageOnlineNo||Page==PageCreerNo)p.Children.Add(CartePartageOnline());
-                p.Children.Add(Ui.Carte(Ui.Section("HNH Online 2    /    Series "+OnlineXS.Serie+"    ·    R8 PC"),
-                    Ui.Note(L("Relais est présélectionné pour jouer à distance. Confirmez chacun votre accord. En jeu, l’hôte utilise F4 → En ligne pour copier le code puis accepter son ami.",
-                    "Different networks? Both choose Relay and the same address. Start here. In the game the host uses F4 → Online to copy the code and accept a friend."))));
+                p.Children.Add(AvisModsOnline());
             }
             if(!O.Outil.Present)p.Children.Add(Ui.Carte(Ui.Puce("Alerte",O.Absent),
                 Ui.Note(L("Ces pages marcheront quand il sera là. Le jeu solo ne change pas.","These pages will work once it is there. The solo game does not change."))));
@@ -140,7 +139,7 @@ namespace Hnh {
 
         // ---------- Le chemin de la liaison ----------
 
-        string chemin="relais", relais="https://euc1-1.relay.n0.iroh.link/";
+        string chemin="relais", relais=OnlineRapide.Relais;
         bool accord;
         static string PhraseChemin(string c){
             switch(c){
@@ -184,18 +183,17 @@ namespace Hnh {
                 case PageAmisNo:return PageAmis();
                 case PageProfilsNo:return PageProfils();
             }
-            var p=PageEnLigne("HNH Online",L("Essai. À plusieurs, chacun sur son PC. Ta partie solo ne change jamais.","Trial. Together, each on their own PC. Your solo game never changes."));
-            p.Children.Add(Ui.Rangee(B("retour-solo",L("Revenir au solo","Back to solo"),()=>Aller(0),"Principal"),
-                B("online-actualiser",L("Actualiser","Refresh"),()=>{Oublier();Rafraichir();})).Marge(0,0,0,16));
+            return AccueilRapide();
+        }
+        void OptionsEnLigne(Panel p){
             p.Children.Add(Briques.Grille(280,3,
-                TuileOnline(PageCreerNo,L("Ouvrir une partie et inviter.","Open a session and invite.")),
-                TuileOnline(PageRejoindreNo,L("Coller le code reçu d’un ami.","Paste the code a friend gave you.")),
+                TuileOnline(PageCreerNo,L("Régler les places, les combats et la campagne.","Choose seats, combat and campaign.")),
+                TuileOnline(PageRejoindreNo,L("Vérifier le salon ou choisir un autre réseau.","Preview the session or choose another network.")),
                 TuileOnline(PageReprendreNo,L("Tes campagnes, leurs points et leurs copies.","Your campaigns, their checkpoints and copies.")),
                 TuileOnline(PagePersoNo,L("Ton nom et ton apparence.","Your name and look.")),
                 TuileOnline(PageAmisNo,L("Ajouter, retirer, bloquer.","Add, remove, block.")),
                 TuileOnline(PageProfilsNo,L("Choisir, vérifier et partager tes mods.","Choose, check and share your mods.")),
                 TuileOnline(PageParametresNo,L("Les réglages du launcher.","The launcher settings."))).Marge(0,0,0,16));
-            return p;
         }
         Button TuileOnline(int n,string aide){
             var b=Briques.Tuile("aller-"+n,IconeDe(n),NomPage(n),aide,()=>Aller(n));
@@ -205,8 +203,8 @@ namespace Hnh {
 
         // ---------- Creer ----------
 
-        string nomPartie="Session privée", genre="invitation", combat="cooperation", campagneChoisie="", profilPartie="";
-        int places=2;
+        string nomPartie="Session privée", genre="code", combat="cooperation", campagneChoisie="", profilPartie="";
+        int places=4;
         bool passif=true;
 
         FrameworkElement PageCreer(){
@@ -250,7 +248,7 @@ namespace Hnh {
                 var args=AvecChemin(new Dico{{"nom",nomPartie.Trim()},{"genre",genre},{"places",places},{"regles",new Dico{{"combat",combat},{"passif_permis",passif}}},{"profil",profilPartie}});
                 if(campagneChoisie.Length>0)args["campagne"]=campagneChoisie;
                 var reponse=await Faire("ordre-creer",args);
-                if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"));
+                if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"),true);
             },"Principal",pret());
             p.Children.Add(Ui.Rangee(creer).Marge(0,0,0,6));
             p.Children.Add(Ui.Note(ProgressionEnLigne).Marge(4,0,4,8));
@@ -279,7 +277,6 @@ namespace Hnh {
                 default:return L("À vérifier","To check");
             }
         }
-        static bool LignePrete(object l){return !O.Oui(l,"bloque");}       // c'est HNH Online qui dit si une ligne empeche d'entrer
         static FrameworkElement Ligne(object l){
             string nom=OnlineRefus.Phrase(O.Mot(l,"nom")), ici=OnlineRefus.Phrase(O.Mot(l,"ici")), la=OnlineRefus.Phrase(O.Mot(l,"la")), faire=OnlineRefus.Phrase(O.Mot(l,"quoi_faire"));
             var bas=new List<string>();
@@ -334,7 +331,7 @@ namespace Hnh {
             var exigences=O.Valeur(fiche,"exigences");
             var comparaison=profilEntree.Length==0?null:Lu("exigences-comparer",new Dico{{"exigences",exigences},{"profil",profilEntree}});
             var lignes=comparaison!=null&&comparaison.Ok?O.Liste(comparaison.R):new List<object>();
-            bool modsPrets=comparaison!=null&&comparaison.Ok&&lignes.All(LignePrete), place=presents<max;
+            bool modsPrets=comparaison!=null&&comparaison.Ok&&OnlineRapide.Compatible(comparaison.R), place=presents>=1&&max>=2&&max<=4&&presents<max;
             var mods=Ui.Carte(Ui.Section(L("Tes mods et ceux de la partie","Your mods and the session’s")),ChoixProfil("profil-entree",profilEntree,n=>{profilEntree=n;aFaire.Clear();Rafraichir();}));
             var pile=(Panel)mods.Child;
             if(Arrivee(pile,comparaison)){
@@ -359,7 +356,7 @@ namespace Hnh {
             p.Children.Add(Ui.Rangee(B("rejoindre",L("Entrer","Join"),async()=>{
                 if(fiche==null||!CheminPret||!await JeuEnLignePret()||fiche==null||!CheminPret)return;
                 var reponse=await Faire("ordre-rejoindre",AvecChemin(new Dico{{"code",code.Trim()},{"profil",profilEntree},{"exigences",exigences}}));
-                if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"));
+                if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"),false);
             },"Principal",DisponibleAuto&&modsPrets&&place&&CheminPret&&!onlineOccupe)).Marge(0,0,0,6));
             p.Children.Add(Ui.Note(ProgressionEnLigne).Marge(4,0,4,8));
             return p;

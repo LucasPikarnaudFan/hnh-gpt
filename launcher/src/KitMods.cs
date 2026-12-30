@@ -21,7 +21,8 @@ namespace Hnh {
     // crée les données de partie et active le menu, dans la session solo X.
     static class KitMods {
         internal const string Mode="kit-mods";
-        static string Racine {get{return ModsGpt.Dossier;}}
+        // Ne jamais déployer le kit du paquet dans le dossier du joueur.
+        internal static string Racine {get{return Path.Combine(Gpt.Root,"Mods");}}
         static string Chemin(string ligne){return Path.Combine(Racine,ligne.Substring(66).Replace('/','\\'));}
         static Stream Ouvrir(int i){
             var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("mods."+i);
@@ -60,7 +61,8 @@ namespace Hnh {
                 string source=Path.Combine(p.Dossier,"data",Vodka.Titre);
                 Gpt.Plain(source);
                 string id=DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N");
-                string prep=Path.Combine(Racine,"preparation-"+id),avant=Path.Combine(Racine,"data-avant-"+id);
+                string parent=Path.GetDirectoryName(data);
+                string prep=Path.Combine(parent,"preparation-"+id),avant=data+"-avant-"+id;
                 string cible=Path.Combine(prep,Vodka.Titre);
                 Gpt.MakeFolder(cible);
                 foreach(string nom in new[]{"saves","storage"})
@@ -93,8 +95,9 @@ namespace Hnh {
             var p=moteur.Inspect(0);
             var cmd=moteur.Command(p,0);
             CommunR4.ConfigurerSolo(cmd,p,0,false);
-            string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=enLigne?OnlinePartie.DossierMenu:Path.Combine(Racine,"menu"), shvi=Path.Combine(menu,"shvi");
-            string data=Path.Combine(Racine,enLigne?"data-en-ligne":"data"),cache=Path.Combine(Racine,enLigne?"cache-en-ligne":"cache");
+            string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=enLigne?OnlinePartie.DossierMenu:Path.Combine(ModsGpt.Dossier,"menu"), shvi=Path.Combine(menu,"shvi");
+            string data=enLigne?Path.Combine(Racine,"data-en-ligne"):Path.Combine(Racine,"data");
+            string cache=enLigne?Path.Combine(Racine,"cache-en-ligne"):Profils115.CacheMods;
             Gpt.MakeFolder(cache);
             VerifierArbre(shvi);
             var plugins=Path.Combine(shvi,"plugins");
@@ -126,6 +129,7 @@ namespace Hnh {
             if(enLigne){
                 env["HNH_ONLINE_ORDRE"]=ordre;
                 env["LARP_HNH_EN_LIGNE"]="1";
+                Profils115.Code(env);
             }else{
                 var options=ModsGpt.Debut.Where(o=>d[o[1]]).ToList();
                 if(options.Any(o=>o[4]=="essai"))lignes.AppendLine("4 settings.experimental on");
@@ -136,12 +140,13 @@ namespace Hnh {
             Ecrire(Path.Combine(shvi,"hnh_langue.txt"),Encoding.ASCII.GetBytes(Langue.Anglais?"en":"fr"));
             Ecrire(Path.Combine(shvi,"trainer_autorun.txt"),Encoding.ASCII.GetBytes(lignes.ToString()));
             Progression(p,data,!enLigne&&d["recopier"]);
+            if(enLigne)RuntimesXS.GenerationOnline(env);
             return cmd;
         }
         internal static int Jouer(bool enLigne){
             var cmd=PreparerPartie(enLigne);
             CommunR4.ControlerSolo(cmd);
-            string partie=Path.Combine(Racine,"parties",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-mods");
+            string partie=Path.Combine(ModsGpt.Dossier,"parties",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-mods");
             if(Directory.Exists(partie))return 41;
             Gpt.MakeFolder(partie);
             CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));

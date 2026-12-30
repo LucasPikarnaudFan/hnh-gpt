@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -158,6 +159,45 @@ namespace Hnh {
                 Paquet(bin, fichiers, options, dire);
             }
             dire(options ? "Direct3D 12, DLSS et FSR prêts" : "Direct3D 12 prêt");
+        }
+
+        // Le kit de reconstruction DLSS ne contient pas Streamline. Utiliser
+        // le même module que le solo, vérifié hors du dossier de chaque série.
+        internal static string PreparerGeneration(Action<string> progression) {
+            int max=Gpt.MaxCard.Value;
+            if(max<2)return "DLSS-G non proposé sur cette carte.";
+            try {
+                var suivi=new GptUpdate.Attempt {Stage="Vérification de NVIDIA DLSS-G…"};
+                if(progression!=null)progression(suivi.Stage);
+                KitStreamline.Install(suivi);
+                if(!KitStreamline.CheckForLaunch())throw new InvalidDataException("Streamline incomplet.");
+                return max==4?"DLSS-G vérifié. Jusqu’à ×4 selon le pilote.":"DLSS-G vérifié. Jusqu’à ×2 selon le pilote.";
+            } catch(KitStreamline.InUse) {
+                return "Préparation de DLSS-G différée. Réessaie hors partie.";
+            } catch(Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException
+                || e is InvalidOperationException || e is System.Runtime.InteropServices.COMException
+                || e is System.Security.SecurityException || e is System.Security.Cryptography.CryptographicException
+                || e is DllNotFoundException || e is EntryPointNotFoundException || e is System.Net.WebException
+                || e is OperationCanceledException || e is TimeoutException) {
+                return "DLSS-G indisponible. Réessaie la préparation du module NVIDIA.";
+            }
+        }
+
+        internal static void GenerationOnline(StringDictionary env) {
+            int max=Gpt.MaxCard.Value;
+            ConfigurerGeneration(env,max,max>=2&&KitStreamline.CheckForLaunch());
+        }
+        internal static void ConfigurerGeneration(StringDictionary env,int max,bool verifie) {
+            // Une variable imposée verrouille sa ligne dans F10. Ne pas imposer
+            // de fournisseur, de multiplicateur ni d'activation de Reflex.
+            foreach(string k in new[]{"LARP_FRAME_GENERATOR","LARP_FRAME_GENERATION","LARP_REFLEX",
+                "LARP_STREAMLINE_DIR","LARP_HNH_KIT_PARESSEUX","LARP_HNH_FG_MAX"})env.Remove(k);
+            if(!verifie||(max!=2&&max!=4))return;
+            // Le chargement différé exige de quitter la partie pour activer
+            // DLSS-G. Charger le kit dès le démarrage, la génération reste au
+            // choix du joueur et la capacité effective est demandée au pilote.
+            env["LARP_STREAMLINE_DIR"]=Gpt.StreamlinePath;
+            env["LARP_HNH_FG_MAX"]=max.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // Même préférence que le réglage de la première partie (C1927.InitPicture).

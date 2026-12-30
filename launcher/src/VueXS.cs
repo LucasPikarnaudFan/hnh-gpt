@@ -13,7 +13,7 @@ namespace Hnh {
         void ChangerXS(string serie) {
             if(VerrouVersion||onlineOccupe||serie==OnlineXS.Serie)return;
             try {
-                OnlineXS.Changer(serie);faitPour="";pretAuto=false;
+                OnlineXS.Changer(serie);choixGenerationOnline="profil";faitPour="";pretAuto=false;
                 reprendreXS=true;fiche=null;accord=false;Oublier();Rafraichir();
             }catch(Exception e){Dire(e.Message,"Alerte");}
         }
@@ -25,8 +25,10 @@ namespace Hnh {
                 string serie=serieAttendue,jeu=jeuAttendu;
                 Dire("R8 PC    ·    Series "+serie+"    ·    Démarrage de la partie en ligne…","Bon");
                 Rafraichir();
-                var result=await Task.Run(()=>OnlineXS.Jouer(ordre,copie,serie,jeu));
-                if(result!=0)Dire("Fin du jeu avec le code "+result+". Journaux dans "+OnlineXS.Foyer,"Alerte");
+                string gen=choixGenerationOnline;bool reperes=carteOnline115;
+                var result=await Task.Run(()=>OnlineXS.Jouer(ordre,copie,serie,jeu,gen,reperes));
+                choixGenerationOnline="profil";
+                if(result!=0)Dire("Fin du jeu avec le code "+result+". Journaux dans "+Path.Combine(OnlineXS.Foyer,"parties"),"Alerte");
                 else Dire("Partie terminée. Ta progression Online reste sur ce PC.","Bon");
             } catch(Exception e){Dire(e.Message,"Alerte");}
             finally {onlineOccupe=false;E.JeuLance=false;Ambiance.RegarderLeJeu();Oublier();Rafraichir();}

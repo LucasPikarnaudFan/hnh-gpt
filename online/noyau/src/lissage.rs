@@ -8,13 +8,16 @@ use crate::{HnhEtat, HnhVehicule, VISE};
 const GARDES: usize = 32;
 const PROLONGE_MS: f64 = 250.0;
 const FRAIS_MS: f64 = 1000.0;
-const RETARD_MIN: f64 = 100.0;
+// Deux intervalles de mouvement sur une liaison rapide. Le budget augmente en cas de gigue.
+const RETARD_MIN: f64 = 72.0;
+const CORRECTION_MS: f64 = 145.0;
 const RETARD_MAX: f64 = 300.0;
 
 pub trait Echantillon: Copy {
     fn temps(&self) -> u32;
     fn dater(&mut self, temps: u32);
     fn pos(&self) -> [f32; 3];
+    fn placer(&mut self, pos: [f32; 3]);
     fn melange(a: &Self, b: &Self, part: f32) -> Self;
     fn prolonge(&self, secondes: f32, fige: bool) -> Self;
 }
@@ -37,6 +40,7 @@ impl Echantillon for HnhEtat {
     fn pos(&self) -> [f32; 3] {
         self.pos
     }
+    fn placer(&mut self, pos: [f32; 3]) { self.pos = pos; }
     fn melange(a: &Self, b: &Self, part: f32) -> Self {
         let tour = (b.cap - a.cap + 540.0).rem_euclid(360.0) - 180.0;
         let vise = if a.drapeaux & b.drapeaux & VISE != 0 { entre(a.vise, b.vise, part) } else { a.vise };
@@ -64,6 +68,7 @@ impl Echantillon for HnhVehicule {
     fn pos(&self) -> [f32; 3] {
         self.pos
     }
+    fn placer(&mut self, pos: [f32; 3]) { self.pos = pos; }
     fn melange(a: &Self, b: &Self, part: f32) -> Self {
         let cote = a.orientation.iter().zip(&b.orientation).map(|(x, y)| x * y).sum::<f32>();
         let vers = if cote < 0.0 { b.orientation.map(|x| -x) } else { b.orientation };
@@ -92,11 +97,13 @@ pub struct Tampon<T> {
     file: VecDeque<(u32, T)>,
     vu: f64,
     retard: f64,
+    correction: [f32; 3],
+    corrige_a: f64,
 }
 
 impl<T: Echantillon> Tampon<T> {
     pub fn new() -> Self {
-        Self { file: VecDeque::new(), vu: 0.0, retard: RETARD_MIN }
+        Self { file: VecDeque::new(), vu: 0.0, retard: 100.0, correction: [0.0; 3], corrige_a: 0.0 }
     }
 
     /// Range un etat. Faux : deja la, trop vieux, ou son heure contredit ses voisins. Le plus neuf n'est jamais remplace par un vieux.
@@ -118,19 +125,50 @@ impl<T: Echantillon> Tampon<T> {
         if trop_vieux || avant || apres {
             return false;
         }
+        // Un paquet en retard peut invalider une prédiction déjà affichée. Comparer à heure
+        // constante pour ne jamais amortir le mouvement normal entre deux images.
+        let dernier = self.file.back().map(|x| x.1);
+        let avant = if dernier.is_some_and(|d| commun - self.retard >= f64::from(d.temps()) && i == self.file.len()) {
+            self.afficher(commun)
+        } else { None };
         if i == self.file.len() {
-            self.vu = self.vu.max(commun - f64::from(e.temps()));
+            self.vu = self.vu.max((commun - f64::from(e.temps())).min(RETARD_MAX));
         }
         self.file.insert(i, (ordre, e));
         if self.file.len() > GARDES {
             self.file.pop_front();
         }
+        if let (Some(a), Some(d)) = (avant, dernier) {
+            self.correction = [0.0; 3];
+            if !saute(&d, &e, f64::from(e.temps() - d.temps())) {
+                if let Some(b) = self.lire(commun) {
+                    let delta: [f32; 3] = std::array::from_fn(|k| a.pos()[k] - b.pos()[k]);
+                    let carre = delta.iter().map(|x| x * x).sum::<f32>();
+                    // Les changements de zone ne doivent pas faire traverser les murs.
+                    if (0.0004..=36.0).contains(&carre) {
+                        self.correction = delta;
+                        self.corrige_a = commun;
+                    }
+                }
+            }
+        }
         true
     }
 
-    /// Le retard d'affichage suit la liaison : 100 ms si elle est bonne, jusqu'a 300 ms sinon, sans a-coup.
+    /// Correction uniquement sur la représentation distante, jamais sur les tests de combat.
+    pub fn afficher(&self, commun: f64) -> Option<T> {
+        let mut e = self.lire(commun)?;
+        let part = (1.0 - (commun - self.corrige_a) / CORRECTION_MS).clamp(0.0, 1.0) as f32;
+        if part > 0.0 {
+            let p = e.pos();
+            e.placer(std::array::from_fn(|k| p[k] + self.correction[k] * part * part));
+        }
+        Some(e)
+    }
+
+    /// Le retard d'affichage suit la liaison : 72 ms si elle est bonne, jusqu'a 300 ms sinon, sans a-coup.
     pub fn glisser(&mut self, ecoule: f64) {
-        self.vu = (self.vu - ecoule * 0.01).max(0.0);
+        self.vu = (self.vu - ecoule * 0.045).max(0.0);
         let cible = (self.vu + 40.0).clamp(RETARD_MIN, RETARD_MAX);
         self.retard += (cible - self.retard).clamp(-0.1 * ecoule, 0.1 * ecoule);
     }
@@ -175,4 +213,38 @@ fn saute<T: Echantillon>(a: &T, b: &T, duree_ms: f64) -> bool {
     let (p, q) = (a.pos(), b.pos());
     let carre = (0..3).map(|i| f64::from(q[i] - p[i]).powi(2)).sum::<f64>();
     carre.sqrt() > 10.0 + 0.2 * duree_ms
+}
+
+#[cfg(test)]
+mod tests_pc {
+    use super::*;
+    fn marche(t: u32, x: f32, vitesse: f32) -> HnhEtat {
+        HnhEtat { temps_ms: t, pos: [x, 0., 0.], vitesse: [vitesse, 0., 0.], ..Default::default() }
+    }
+    #[test]
+    fn pas_de_saut_apres_perte_et_arret() {
+        let mut t = Tampon::new();
+        assert!(t.ajouter(1, marche(1000, 0., 7.), 1020.));
+        let avant = t.afficher(1300.).unwrap().pos[0];
+        assert!(t.ajouter(4, marche(1280, 0.2, 0.), 1300.));
+        assert!((t.afficher(1300.).unwrap().pos[0] - avant).abs() < 0.001);
+        assert!(t.lire(1300.).unwrap().pos[0] < 0.21);
+        assert!((t.afficher(1450.).unwrap().pos[0] - 0.2).abs() < 0.001);
+        assert!(t.afficher(2500.).is_none());
+    }
+    #[test]
+    fn retard_se_retire_apres_un_pic() {
+        let mut t = Tampon::new();
+        assert!(t.ajouter(1, marche(800, 0., 0.), 1800.));
+        for _ in 0..800 { t.glisser(10.); }
+        assert!((t.retard - RETARD_MIN).abs() < 0.01);
+    }
+    #[test]
+    fn trajet_impossible_et_doublons() {
+        let mut t = Tampon::new();
+        assert!(t.ajouter(1, marche(1000, 0., 0.), 1030.));
+        assert!(t.ajouter(2, marche(1100, 150., 0.), 1200.));
+        assert!(!t.ajouter(2, marche(1100, 1., 0.), 1200.));
+        assert_eq!(t.afficher(1200.).unwrap().pos[0], 150.);
+    }
 }

@@ -426,6 +426,11 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             m.reperes.insert(++m.repere);
             r[0] = m.repere;
         });
+#if defined(HNH_ESSAI_CARTE)
+        n("SET_BLIP_COORDS", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            if (!m.reperes.count(static_cast<std::uint32_t>(a[0]))) m.Faute("repere de joueur perime");
+        });
+#endif
         n("DOES_BLIP_EXIST", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { r[0] = m.reperes.count(static_cast<std::uint32_t>(a[0])); });
         n("REMOVE_BLIP", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             if (!m.reperes.erase(static_cast<std::uint32_t>(A<std::uint64_t>(a)))) m.Faute("un repere retire deux fois");

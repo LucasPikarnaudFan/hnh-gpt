@@ -66,6 +66,7 @@ namespace Hnh {
                 var avancement=new Progress<string>(m=>{if(autoOccupe)Dire(m);});
                 Action<string> etape=((IProgress<string>)avancement).Report;
                 var result=await Task.Run(()=>{
+                    KitMods.Installer();
                     OnlineFichiers.Installer();
                     OnlineXS.ControlerPaquet(false);
                     var vc=InstallUnClic.ManqueVc(bin);
@@ -73,6 +74,7 @@ namespace Hnh {
                     string m;
                     if(toutes){RuntimesXS.Preparer(bin,etape,true);m="DirectX 12, DLSS et FSR prêts.";}
                     else m=RuntimesXS.Automatique(bin,etape);
+                    m+=" "+RuntimesXS.PreparerGeneration(etape);
                     etape("Vérification du rendu…");
                     string manque=OnlineXS.Manque();
                     if(manque!=null)throw new IOException(manque);
@@ -97,12 +99,13 @@ namespace Hnh {
             var boutons=Ui.Rangee(B("xs-jeu",jeu==""?"Choisir mon dossier de jeu":"Changer de dossier",DossierJeuAuto,jeu==""?"Principal":null,libre));
             if(jeu!=""&&ici&&!ok&&!autoOccupe)
                 boutons.Children.Add(B("xs-reessayer","Réessayer",()=>PreparationAuto(false),"Principal",libre));
-            if(ok)boutons.Children.Add(B("xs-options","Ajouter DLSS et FSR",()=>PreparationAuto(true),null,libre));
+            if(ok)boutons.Children.Add(B("xs-options",L("Vérifier DLSS, DLSS-G et FSR","Check DLSS, DLSS-G and FSR"),()=>PreparationAuto(true),null,libre));
             pile.Children.Add(boutons.Marge(0,8,0,0));
             if(InstallUnClic.ManqueVc(OnlineXS.Bin)!=null){
                 pile.Children.Add(Ui.Puce("Alerte","Microsoft Visual C++ x64 est requis. Installe-le puis rouvre le launcher."));
                 pile.Children.Add(B("xs-vc","Télécharger chez Microsoft",()=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(InstallUnClic.LienVcRedist){UseShellExecute=true});}catch(Exception e){Dire(e.Message,"Alerte");}}));
             }
+            if(ok)pile.Children.Add(ReglageGenerationOnline(libre));
             if(OnlineXS.PeutReprendre) {
                 var copie=new CheckBox{Content=Ui.Txt(OnlineXS.RepriseOnline?L("Reprendre ma progression Online précédente sur une copie","Copy my previous Online progress"):L("Reprendre ma progression solo Series "+OnlineXS.Serie+" sur une copie Online","Copy Series "+OnlineXS.Serie+" solo progress for Online")),IsChecked=reprendreXS,IsEnabled=libre};
                 copie.Click+=(s,e)=>reprendreXS=copie.IsChecked==true;

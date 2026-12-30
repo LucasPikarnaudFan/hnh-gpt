@@ -707,7 +707,7 @@ impl Noyau {
         if Some(place) == self.place || !self.present(place) || !self.horloge().connue() {
             return None;
         }
-        self.joueurs[place as usize].lire(self.horloge().commun(maintenant_ms))
+        self.joueurs[place as usize].afficher(self.horloge().commun(maintenant_ms))
     }
 
     /// Ou est ce joueur, moi compris : pour juger, pas pour montrer.
@@ -728,7 +728,7 @@ impl Noyau {
             let mien = self.miens.get(numero).filter(|m| fait_foi == moi && m.vu + 1000 > maintenant_ms);
             let v = match mien {
                 Some(m) => HnhVehicule { temps_ms: self.commun(m.vu), ..m.valeur },
-                None => f.tampon.lire(commun).or_else(|| f.tampon.arret(commun).filter(|_| self.table.occupe(*numero)))?,
+                None => f.tampon.afficher(commun).or_else(|| f.tampon.arret(commun).filter(|_| self.table.occupe(*numero)))?,
             };
             Some(HnhVehicule { fait_foi, ..v })
         };

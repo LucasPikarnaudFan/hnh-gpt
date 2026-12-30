@@ -193,6 +193,8 @@ public:
     std::string Modele() {
         std::string s = Ligne({"V", "2", Dit("fr", "en"), std::to_string(taille_), std::to_string(opacite_), std::to_string(fait_),
                                Valid(t_.Context().ped) ? "1" : "0"});
+        // F4 : la page commune passe avant les reglages et les fonctions solo.
+        s += enLigne_.Page();
         for (const Volet& v : LesVolets()) {
             if (aides_.EstLaPage(v)) {
                 if (!t_.Ferme()) s += aides_.Page(v);
@@ -207,7 +209,7 @@ public:
             if (!page.empty()) s += Ligne({"C", v.id, v.icone, Dit(v.fr, v.en), Dit(v.resume, v.summary)}) + page;
             if (!t_.Ferme() && std::string_view(v.id) == "vehicules") s += LeGarage();
         }
-        s += enLigne_.Page();
+
         if (message_) s += Ligne({"M", std::to_string(message_), ton_ == Bien ? "ok" : ton_ == Non ? "non" : "info", texte_});
         if (etat_ && !t_.Place().empty()) {
             std::string ici = t_.Place().substr(0, t_.Place().find("  [vehicle]"));

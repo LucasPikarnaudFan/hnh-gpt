@@ -83,9 +83,15 @@ void RemettreEnPlace() {
     P::Memoire m;
     CHECK(!P::Decider(Etat(0, 104.9f, 0, 4), Ici(0, 100), m, 0).replacer);
     P::Ordre o = P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, 16);
+    CHECK(!o.replacer); // un seul ecart de plus de cinq metres ne fait plus sauter le personnage
+    CHECK(!P::Decider(Etat(0, 104.9f, 0, 4), Ici(0, 100), m, 30).replacer);
+    CHECK(!P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, 50).replacer);
+    CHECK(!P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, 49 + P::kConfirmer).replacer);
+    const auto correction = 50 + P::kConfirmer;
+    o = P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, correction);
     CHECK(o.replacer && o.nouveau && o.geste == Geste::kAller);  // pose, puis il repart aussitot : pas de glissade
-    CHECK(!P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, 32).replacer);  // le jeu n'a pas encore bouge : pas deux fois de suite
-    CHECK(P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, 16 + P::kRemettre).replacer);
+    CHECK(!P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, correction + 16).replacer);  // le jeu n'a pas encore bouge : pas deux fois de suite
+    CHECK(P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, correction + P::kRemettre).replacer);
     HnhEtat haut = Etat(0, 100);
     haut.pos[2] = 40;  // un etage : la hauteur compte
     P::Memoire n;

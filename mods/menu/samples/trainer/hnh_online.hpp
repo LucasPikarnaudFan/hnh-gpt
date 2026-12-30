@@ -96,11 +96,30 @@ inline bool Sain(const HnhEtat& e) {
 }
 inline bool Sain(const HnhEvenement& e) { return e.de < HNH_JOUEURS && (e.vers < HNH_JOUEURS || e.vers == 0xFFFFFFFFu) && Fini(e.pos, 3, 1000000.0f) && Fini(&e.force, 1, 1000000.0f); }
 
+// En milliemes de periode. Garder la fraction entre les images empeche de descendre a 20 Hz a 40 i/s.
+// Une seule lecture du joueur par image. Au retour d'une pause, on abandonne tout le retard accumule.
+struct CadenceEtat {
+    std::uint32_t derniere = 0, fraction = 0;
+    bool commencee = false;
+    bool Echeance(std::uint32_t maintenant) {
+        const auto dt = maintenant - derniere;  // horloge de jeu 32 bits, retour a zero compris
+        derniere = maintenant;
+        if (!commencee || dt >= 67) {
+            commencee = true;
+            fraction = 29;  // quantification a la milliseconde : 33,33,34 ms donnent trois envois
+            return true;
+        }
+        fraction += dt * 30u;
+        if (fraction < 1000u) return false;
+        fraction = fraction >= 2000u ? 29u : fraction - 1000u;
+        return true;
+    }
+};
+
 class Partie {
 public:
     enum class Panne { Rien, Absente, Refusee, Version, Fonction, Ancienne };
     enum class Nouvelle { Arrive, Part, Perdue, Finie };
-    static constexpr std::uint32_t kEntreEnvois = 33;    // 30 fois par seconde au plus
     static constexpr std::uint32_t kDemarrage = 5000;    // le reseau n'a pas bouge apres ce temps : il n'a pas demarre
     static constexpr std::uint32_t kAutreMonde = 5000;   // plus de personnage pendant ce temps : une autre partie s'est chargee
     static constexpr int kParImage = 64;                 // evenements par image, au plus
@@ -236,8 +255,7 @@ public:
         c_.ma_place = std::min<std::uint32_t>(api_.place(), HNH_JOUEURS - 1);
         c_.presents = api_.presents() & ((1u << HNH_JOUEURS) - 1);
 
-        if (!envoye_ || t - envoye_ >= kEntreEnvois) {
-            envoye_ = t ? t : 1;
+        if (cadence_.Echeance(t)) {
             HnhEtat e = LireMoi(ped);
             if (mission && (!missionA_ || t - missionA_ >= 1000)) {
                 missionA_ = t ? t : 1;
@@ -332,7 +350,8 @@ private:
         seance_ = seance;
         moi_ = HnhEtat{};
         ouverte_ = appele_ = t;
-        envoye_ = sansMoi_ = missionA_ = 0;
+        cadence_ = {};
+        sansMoi_ = missionA_ = 0;
         enMission_ = dedans_ = false;
         phase_ = api_.phase();
         return true;
@@ -435,7 +454,8 @@ private:
     bool prete_ = false, seance_ = false, refuse_ = false, aFinir_ = false, enMission_ = false, dedans_ = false;
     Panne panne_ = Panne::Rien;
     std::string manque_, fin_[2];
-    std::uint32_t phase_ = HNH_COUPE, ouverte_ = 0, appele_ = 0, envoye_ = 0, sansMoi_ = 0, missionA_ = 0;
+    CadenceEtat cadence_;
+    std::uint32_t phase_ = HNH_COUPE, ouverte_ = 0, appele_ = 0, sansMoi_ = 0, missionA_ = 0;
     std::deque<HnhEvenement> gardes_;
 };
 

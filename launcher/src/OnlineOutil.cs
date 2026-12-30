@@ -79,10 +79,10 @@ namespace Hnh {
         internal const string AbsentFr="HNH Online n’est pas encore installé sur ce PC.", AbsentEn="HNH Online is not installed on this PC yet.";
         internal static string Absent {get{return Langue.L(AbsentFr,AbsentEn);}}
 
-        // « Essai » : eteint tant que le joueur ne l'allume pas.
+        // Onglet visible par défaut. Le réglage explicite 0 reste prioritaire.
         internal static bool Allume {
             get{
-                try{return File.Exists(Reglage)&&File.ReadAllText(Reglage).Trim()=="1";}
+                try{return !File.Exists(Reglage)||File.ReadAllText(Reglage).Trim()=="1";}
                 catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
             }
             set{Gpt.Atomic(Reglage,Encoding.ASCII.GetBytes(value?"1":"0"));}

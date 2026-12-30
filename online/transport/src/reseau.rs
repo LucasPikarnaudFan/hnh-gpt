@@ -6,6 +6,7 @@
 //! Avec une seance (`salon`), un troisieme fil tient les regles, et chaque joueur est prouve par sa cle.
 //! Ordre des verrous : `liens` puis `noyau`. Une place change de main sous les deux : rien ne se glisse entre elles.
 
+mod cadence;
 pub mod salon;
 
 use crate::api::*;
@@ -169,6 +170,7 @@ pub struct Partie {
     arbitre: Arbitre,
     liens: Mutex<[Lien; JOUEURS]>,
     heure: Mutex<HeureDuJeu>,
+    cadence: cadence::Cadence,
     debut: Instant,
     /// Dernier appel du jeu, en ms depuis `debut`.
     parle: AtomicU64,
@@ -224,6 +226,7 @@ impl Partie {
             arbitre,
             liens: Mutex::new(std::array::from_fn(|_| Lien::libre(0))),
             heure: Mutex::default(),
+            cadence: cadence::Cadence::nouvelle(PAS),
             debut: Instant::now(),
             parle: AtomicU64::new(0),
             fin: AtomicBool::new(false),
@@ -342,7 +345,11 @@ impl Partie {
     }
     pub fn poser_etat(&self, e: &HnhEtat) -> Result<(), Refus> {
         let vu = verrou(&self.heure).etat(e.temps_ms, self.ms_justes());
-        self.avec(|n, _| n.poser_etat(e, vu.round() as u64)).unwrap_or(Err(Refus::PAS_EN_LIGNE))
+        self.avec(|n, _| n.poser_etat(e, vu.round() as u64)).unwrap_or(Err(Refus::PAS_EN_LIGNE))?;
+        // Hors des verrous du jeu. Le noyau garde ses limites de débit et
+        // décide de l'envoi. Le pas régulier couvre aussi les pertes de signal.
+        self.cadence.signaler();
+        Ok(())
     }
     pub fn poser_vehicule(&self, v: &HnhVehicule) -> Result<(), Refus> {
         let vu = verrou(&self.heure).instant(v.temps_ms, self.ms_justes());
@@ -393,7 +400,7 @@ impl Partie {
             if !self.fige.load(SeqCst) {
                 self.un_pas();
             }
-            std::thread::sleep(PAS);
+            self.cadence.attendre();
         }
         Ok(())
     }

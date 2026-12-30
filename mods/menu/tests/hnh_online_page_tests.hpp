@@ -348,6 +348,100 @@ void Heberger() {
 }
 
 // Le code change quand quelqu'un est mis dehors : l'hote l'apprend, sinon ses amis essaient l'ancien. Jamais un code dans le journal.
+void CodeEtSuivi() {
+#if defined(_WIN32)
+    namespace fs = std::filesystem;
+    fen::Dossier d;
+    const auto variable = [](const wchar_t* nom) {
+        std::wstring w(32767, L'\0');
+        w.resize(GetEnvironmentVariableW(nom,w.data(),32767));
+        return w;
+    };
+    const auto local=variable(L"LOCALAPPDATA"), cible=variable(L"HNH_CODE_FICHIER");
+    const char* nom="HNH Online codes\\0123456789abcdef0123456789abcdef.txt";
+    const auto chemin=d.ou/nom;
+    _wputenv_s(L"LOCALAPPDATA", d.ou.c_str());
+    _wputenv_s(L"HNH_CODE_FICHIER", chemin.c_str());
+    fs::create_directories(chemin.parent_path());
+    {
+        Banc b;
+        b.Parler(true);
+        CHECK(d.Texte(nom)==g_f.code && !AuJournal(g_f.code.c_str()));
+        if (fs::exists(chemin)) {
+            const auto quand=fs::last_write_time(chemin);
+            b.Attendre(6,300);
+            CHECK(fs::last_write_time(chemin)==quand);
+        }
+        g_f.code.back()='B';
+        b.Image(300);
+        CHECK(d.Texte(nom)==g_f.code && !AuJournal(g_f.code.c_str()));
+        CHECK(!fs::exists(chemin.wstring()+L".tmp"));
+        g_f.phase=HNH_DEDANS;
+        b.Image(30);
+        CHECK(!fs::exists(chemin));
+        g_f.phase=HNH_HOTE;
+        b.Image(300);
+        CHECK(d.Texte(nom)==g_f.code);
+        b.Dire("agir\tonline.quitter");
+        CHECK(!fs::exists(chemin));
+    }
+    {
+        Banc b;
+        b.Parler(false,"droits\tmoi\tmods=false");
+        CHECK(!fs::exists(chemin));
+        g_f.frais[0]=true;
+        g_f.autres[0].pos[0]=50;
+        b.Image(300);
+        CHECK(b.La("online.quitter") && b.Boutons("online.joueur.0").find("online.suivre.0=")!=std::string::npos);
+        CHECK(b.Boutons("online.joueur.0").find("online.aller.0")==std::string::npos);
+        b.Dire("agir\tonline.suivre.0");
+        b.Dire("ferme");
+        for (int k=0;k<16;++k) { b.Image(1100); (void)b.AEcran(); }
+        CHECK(b.AEcran().find("Ana")!=std::string::npos);
+        g_f.presents=2;
+        b.Image(300);
+        CHECK(b.AEcran().empty());
+    }
+    {
+        d.Ecrire(nom,"deja present");
+        Banc b;
+        b.Parler(true);
+        b.Dire("agir\tonline.quitter");
+        CHECK(d.Texte(nom)=="deja present");
+    }
+    {
+        const auto autre=d.ou/"0123456789abcdef0123456789abcdef.txt";
+        _wputenv_s(L"HNH_CODE_FICHIER", autre.c_str());
+        Banc b;
+        b.Parler(true);
+        CHECK(!fs::exists(autre));
+    }
+    _wputenv_s(L"HNH_CODE_FICHIER",cible.c_str());
+    _wputenv_s(L"LOCALAPPDATA",local.c_str());
+#endif
+}
+void Cadence() {
+    for (unsigned ips : {20u,30u,33u,40u,60u,90u,120u,144u,240u}) {
+        hnh_online::CadenceEtat c;
+        unsigned n=0;
+        for (unsigned image=0;image<5*ips;++image) {
+            const auto t=0xffffff00u+(image*1000u)/ips;  // passage du compteur par zero
+            n+=c.Echeance(t);
+            CHECK(!c.Echeance(t)); // meme instant
+        }
+        CHECK(n==5*std::min(30u,ips));
+        CHECK(c.Echeance(100000) && !c.Echeance(100001) && !c.Echeance(100032) && c.Echeance(100034));
+    }
+    for (unsigned ips : {33u,40u}) {
+        Banc b;
+        b.Parler(true);
+        b.Image(500);
+        g_f.envois=0;
+        for (unsigned image=1;image<=ips;++image)
+            b.Image((image*1000u)/ips-((image-1)*1000u)/ips);
+        CHECK(g_f.envois==30);
+    }
+}
 void Recoder() {
     Banc b;
     b.Parler(true);
@@ -1323,6 +1417,7 @@ void Partager() {
 // Sur la carte du jeu : l'objectif, le prochain point d'un defi, les points des autres ; retires des qu'ils ne comptent plus, et tous a la fin.
 void Reperer() {
     Banc b;
+    hnh_online::carte::M().sait = -1;  // ici, seulement les lieux
     std::uint64_t dernier = 100;
     std::map<std::uint64_t, std::vector<std::uint64_t>> poses;
     g_faux[H("BLIP_ADD_FOR_COORDS")] = [&](const std::vector<std::uint64_t>& a) { poses[++dernier] = a; return dernier; };
@@ -1352,6 +1447,60 @@ void Reperer() {
     const int fini = Count("DOES_BLIP_EXIST");
     b.Attendre(30, 300);
     CHECK(Count("DOES_BLIP_EXIST") == fini);
+}
+
+// Les autres joueurs sur la carte : un repere chacun, jamais le mien ; il suit sans etre refait ; parti, muet ou partie quittee : il s'en va.
+void JoueursSurLaCarte() {
+    Banc b;
+    b.Parler(false);
+    bool perime = false;
+    std::uint64_t dernier = 200;
+    std::map<std::uint64_t, std::vector<std::uint64_t>> poses;
+    g_faux[H("BLIP_ADD_FOR_COORDS")] = [&](const std::vector<std::uint64_t>& a) { poses[++dernier] = a; return dernier; };
+    g_faux[H("SET_BLIP_COORDS")] = [&](const std::vector<std::uint64_t>& a) -> std::uint64_t { return poses.count(a[0]) ? (poses[a[0]][1] = a[1], 1) : (perime=true,0); };
+    g_faux[H("DOES_BLIP_EXIST")] = [&](const std::vector<std::uint64_t>& a) -> std::uint64_t { return poses.count(a[0]); };
+    g_faux[H("REMOVE_BLIP")] = [&](const std::vector<std::uint64_t>& a) -> std::uint64_t {
+        auto& ou = *reinterpret_cast<std::uint64_t*>(static_cast<std::uintptr_t>(a[0]));
+        CHECK(poses.erase(ou) == 1);
+        ou = 0;
+        return 0;
+    };
+    hnh_online::carte::M() = {};
+    hnh_online::Contexte c;
+    c.presents = 7;
+    for (int p = 0; p < 3; ++p) c.frais[p] = p != 0, c.etat[p].pos[0] = 100.f * p, c.etat[p].pos[1] = 20;
+    std::uint32_t t = 1000;
+    const auto tour = [&](int n) { while (n--) hnh_online::carte::Tenir(c, t += 50); };
+    tour(1);
+    CHECK(poses.size() == 2 && poses.begin()->second[1] == PackXY(100, 20) && poses.rbegin()->second[1] == PackXY(200, 20));
+    c.etat[1].pos[0] = 140;
+    tour(10);
+    CHECK(poses.size() == 2 && dernier == 202 && poses.begin()->second[1] == PackXY(140, 20));
+    poses.clear();  // un chargement a vide la carte : ils reviennent
+    tour(60);
+    CHECK(poses.size() == 2 && dernier == 204);
+    c.presents = 3;
+    tour(10);
+    CHECK(poses.size() == 1);
+    c.frais[1] = false;
+    tour(150);
+    CHECK(poses.empty());
+    c.frais[1] = true;
+    tour(60);
+    CHECK(poses.size() == 1);
+    poses.clear();
+    c.etat[1].pos[0]+=10;
+    tour(6);
+    CHECK(!perime);
+    c.etat[1].pos[0]=std::numeric_limits<float>::quiet_NaN();
+    tour(110);
+    CHECK(poses.empty());
+    c.etat[1].pos[0]=150;
+    tour(10);
+    CHECK(poses.size()==1);
+    hnh_online::carte::Retirer();
+    CHECK(poses.empty());
+    hnh_online::carte::M().sait = -1;  // les autres essais comptent leurs propres reperes
 }
 
 // La bibliotheque sait parler, mais la partie a ete ouverte par un code copie : pas de seance. La page le dit, et rien n'est demande.
@@ -1481,6 +1630,16 @@ void Portes() {
         b.Entendre({fait + "\"ouverte\"", "monde\tporte\tmodele=1 x=4 y=4 z=0 etat=\"ouverte\""});  // la seconde n'existe pas ici
         b.Attendre(10, 100);
         CHECK(std::fabs(decor[0x51].cap - po::kQuart) < 0.001f && po::M().tenues.size() == 1);
+        if (!hote) {  // ancienne porte detruite, identifiant repris par un element de decor
+            decor[0x51].modele^=1;
+            decor[0x51].cap=0.25f;
+            decor[0x51].gele=false;
+            b.Image(100);
+            CHECK(po::M().tenues.empty() && decor[0x51].cap==0.25f && !decor[0x51].gele);
+            b.Dire("agir\tonline.quitter");
+            CHECK(decor[0x51].cap==0.25f && !decor[0x51].gele);
+            continue;
+        }
         b.Dire("agir\tonline.quitter");
         CHECK(std::fabs(decor[0x51].cap) < 0.001f && !decor[0x51].gele && po::M().tenues.empty());
     }
@@ -1549,6 +1708,8 @@ void Tout() {
     Heberger();
     Rejoindre();
     Charger();
+    Cadence();
+    CodeEtSuivi();
     Recoder();
     Manquante();
     Blesser();
@@ -1574,6 +1735,7 @@ void Tout() {
     Reglementer();
     Partager();
     Reperer();
+    JoueursSurLaCarte();
     SansSeance();
     Bornes();
     Portes();

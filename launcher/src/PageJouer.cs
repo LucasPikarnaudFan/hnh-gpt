@@ -167,6 +167,8 @@ namespace Hnh {
                 pile.Children.Add(LigneCarteVideo(t));
                 if(CommandesAuChoix)pile.Children.Add(LigneCommandes(t,libre).Marge(0,2,0,0));
             }
+            if(joue&&CodeSession.Hote)pile.Children.Add(CarteCodeSession());
+            else if(!occupee)pile.Children.Add(MenusEnJeu(niveau>=2));
             pile.Children.Add(GrandBouton(t,etat,pret,joue).Marge(-18,t.AvantJouer,-18,0));
             pile.Children.Add(LigneDerniere(derniere,joue).Marge(0,t.AvantFin,-13,0));
             var g=new Grid();

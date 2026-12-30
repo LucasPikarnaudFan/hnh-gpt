@@ -1,6 +1,6 @@
-# HNH GPT 1.14.2 pour Windows
+# HNH GPT 1.15.0 pour Windows
 
-[**Télécharger HNH GPT 1.14.2 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.14.2) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.15.0 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.15.0) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
@@ -14,26 +14,27 @@ La préparation comprend le kit de mods hors ligne, PC43 R4 pour le solo sur Ser
 
 Pour gagner du temps au premier démarrage, le launcher peut télécharger LarpCity, 4PlayersCoop et Node.js en parallèle. Il contrôle les empreintes des fichiers reçus. Si seul un fichier du mod coop manque, il réutilise la base LarpCity vérifiée sur le PC.
 
-### HNH Online 2 sur Series X et S
+### HNH Online sur Series X et S
 
-La 1.14.2 inclut le moteur R8 PC, les 211 fichiers de rendu qu’il compile et le menu Online. Le solo et le salon Duo gardent leurs propres moteurs. Le mode en ligne reste désactivé jusqu’à ce que tu l’actives.
+1. Ouvrez la 1.15.0 sur chaque PC. Sur l’accueil, cliquez sur **Ouvrir HNH Online**. Si vous aviez désactivé ce mode, réactivez-le dans **Paramètres**. Chaque joueur peut choisir son propre profil X ou S. Le launcher prépare le moteur R8 PC, les 211 fichiers de rendu et le menu. Windows peut demander l’installation de Visual C++ x64.
+2. Choisissez **Sans mods** pour le jeu en ligne. L’édition publique ne contient aucune autorisation personnelle de mods. Le kit solo reste disponible hors ligne.
+3. L’hôte clique sur **Créer une partie**. Une fois la partie ouverte, il clique sur **Copier** et envoie le code en privé aux autres joueurs. **Ce code donne accès à la partie.** Les invités le collent dans **Code de ton ami** et cliquent sur **Rejoindre**. Le launcher vérifie le profil avant la connexion.
+4. Ces deux boutons utilisent un relais Internet qui voit ton adresse IP. La partie accueille jusqu’à quatre joueurs, hôte compris. Pour changer le mode de connexion ou consulter le dernier diagnostic, ouvre **Plus d’options**.
 
-1. Sur les deux PC, active **Paramètres → HNH Online (essai)** et clique sur le globe. Choisis **Series X** ou **Series S** sur la page Online. Le choix reste indépendant du solo. Attends que la préparation du moteur et de DirectX 12 soit terminée. Windows peut te demander d’installer Visual C++ x64.
-2. Sur le PC hôte, choisis **Créer**, **Invitation**, **Sans campagne** et **Sans mods** pour un premier essai à deux. Pour jouer depuis deux réseaux, sélectionnez le même relais. Chacun doit accepter que le relais voie son adresse IP. Le choix **Ce PC** sert aux essais locaux.
-3. Ouvre la partie depuis le launcher. Dans le jeu, utilise **F4 → En ligne** pour copier le code. Envoie-le en privé à ton ami. Dans **Rejoindre**, il colle le code, clique sur **Voir la partie** puis sur **Entrer**. Vérifie son nom et accepte sa demande dans le menu F4.
-4. Si ton ami n’a pas encore le launcher, tu peux copier le fichier signé ou son lien depuis la page Online. Chacun doit avoir sa propre installation compatible du jeu.
+Si ton ami n’a pas le launcher, tu peux lui envoyer le lien avec **Copier le lien**. Chacun doit avoir sa propre copie locale compatible du jeu.
 
-La progression Online est séparée par profil. Si le profil Online X de la 1.14.1 existe, le launcher propose de le copier en priorité. Une progression R8 existante est conservée. Une invitation ne transfère aucune sauvegarde. R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible DirectX 12 avec barrières améliorées, Shader Model 6.6, Resource Binding Tier 3 et Wave32.
+La progression Online reste séparée par profil. Si un ancien profil Online X de la 1.14.1 existe, le launcher propose de le copier en priorité. Une progression R8 existante est conservée. Les invitations ne transfèrent aucune sauvegarde. Dans les réglages de génération d’images, **Profil** garde ton choix actuel. Les autres modes dépendent du matériel, des composants installés et du pilote.
 
-Les tests locaux utilisent des joueurs simulés. La connexion entre deux PC par Internet et la synchronisation en partie réelle restent à confirmer.
+R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible DirectX 12 avec barrières améliorées, Shader Model 6.6, Resource Binding Tier 3 et Wave32. Les essais locaux utilisent des joueurs simulés. La connexion entre deux PC par Internet et la synchronisation en partie réelle restent à confirmer.
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.14.2 |
+| Action | Dans la 1.15.0 |
 | --- | --- |
 | Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
 | Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
 | Jouer à plusieurs sur le même PC | **Plus de choix → Même écran** |
+| Créer ou rejoindre une partie par code | **Accueil → Ouvrir HNH Online** |
 | Ouvrir le salon Duo | **Plus de choix → À distance, à deux** |
 | Choisir R3, R4 ou un ancien profil | **Paramètres → Version du jeu** |
 | Modifier le rendu et les touches | **Image** et **Commandes** |
@@ -42,7 +43,7 @@ Les tests locaux utilisent des joueurs simulés. La connexion entre deux PC par 
 
 ### Association des profils Series X et S
 
-Les profils déjà associés restent prioritaires. Si plusieurs installations sont disponibles, le launcher privilégie les dossiers complets. Le launcher ne télécharge pas le jeu. La [fiche Xbox](https://www.xbox.com/fr-FR/games/store/grand-theft-auto-vi/9nl3wwnzlzzn) concerne les consoles. Si le jeu manque, branche le disque contenant ta copie locale compatible et laisse la fenêtre ouverte. Le launcher reprend la recherche. Pour un emplacement inhabituel, tu peux aussi indiquer le fichier local `game_scarlett_master.exe` via **Choisir le jeu…** dans **Paramètres → Version du jeu**.
+Les profils déjà associés restent prioritaires. Si plusieurs installations sont disponibles, le launcher privilégie les dossiers complets. Le launcher ne télécharge pas le jeu. La [fiche Xbox](https://www.xbox.com/fr-FR/games/store/grand-theft-auto-vi/9nl3wwnzlzzn) concerne les consoles. Si le jeu manque, branche le disque contenant ta copie locale compatible et laisse la fenêtre ouverte. Le launcher relance la détection environ deux secondes après que Windows signale le branchement du disque. Pour un emplacement inhabituel, tu peux aussi indiquer le fichier local `game_scarlett_master.exe` via **Choisir le jeu…** dans **Paramètres → Version du jeu**.
 
 Chaque profil garde ses sauvegardes, ses réglages et son cache. Lors de la création d’un profil, le launcher peut reprendre une copie vérifiée de la progression locale associée au même jeu. Les vérifications rétablissent les composants HNH manquants à partir des ressources vérifiées. Les fichiers du jeu et les sauvegardes perdues ne peuvent pas être recréés. Aucune connexion à une console physique ni à un compte Xbox n’est nécessaire.
 
@@ -80,7 +81,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.14.2 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.15.0 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -94,7 +95,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.14.2 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.15.0 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -154,7 +155,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.14.2 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.15.0 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -186,9 +187,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.14.2, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.15.0, un clic vérifie aussi les composants sans redémarrage.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.14.2 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.15.0 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

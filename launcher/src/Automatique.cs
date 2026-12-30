@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace Hnh {
@@ -22,6 +24,19 @@ namespace Hnh {
             JouerAuDemarrage=true;
             await DemarrageAutomatique(false);
         }
+        // Windows peut signaler plusieurs fois le même branchement. Le minuteur
+        // existant regroupe ces messages et conserve les contrôles hors partie.
+        IntPtr ArriveeDisque(IntPtr fenetre,int message,IntPtr evenement,IntPtr donnees,ref bool traite){
+            const int WM_DEVICECHANGE=0x0219, DBT_DEVICEARRIVAL=0x8000;
+            if(message==WM_DEVICECHANGE && evenement.ToInt64()==DBT_DEVICEARRIVAL &&
+               repriseAuto!=null && repriseAuto.IsEnabled && !annulation && !relancePrete &&
+               detection!=null && detection.Jeu==null){
+                repriseAuto.Stop();
+                repriseAuto.Interval=TimeSpan.FromSeconds(2);
+                repriseAuto.Start();
+            }
+            return IntPtr.Zero;
+        }
         void ReprendrePlusTard(){
             if(Fenetre==null || !Fenetre.IsVisible || relancePrete || annulation)return;
             if(repriseAuto==null){
@@ -32,7 +47,12 @@ namespace Hnh {
                     repriseAuto.Stop();
                     await DemarrageAutomatique(false);
                 };
-                Fenetre.Closed+=(s,e)=>repriseAuto.Stop();
+                var source=PresentationSource.FromVisual(Fenetre) as HwndSource;
+                if(source!=null)source.AddHook(ArriveeDisque);
+                Fenetre.Closed+=(s,e)=>{
+                    repriseAuto.Stop();
+                    if(source!=null&&!source.IsDisposed)source.RemoveHook(ArriveeDisque);
+                };
             }
             repriseAuto.Interval=TimeSpan.FromSeconds(tentatives==0?25:tentatives==1?75:240);
             tentatives++;

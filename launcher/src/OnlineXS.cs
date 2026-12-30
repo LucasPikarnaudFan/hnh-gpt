@@ -24,34 +24,43 @@ namespace Hnh {
         internal static string Exe {get{return Path.Combine(Bin,"vodka.exe");}}
         internal static string Donnees {get{return Path.Combine(Foyer,"data-en-ligne");}}
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1150");}}
         internal static string Ancien {get{return Gpt.Root;}}
-        static string Anterieure {get{return Path.Combine(ModsGpt.Dossier,"data-en-ligne",Vodka.Titre);}}
-        internal static bool RepriseOnline {get{return Serie=="X"&&Directory.Exists(Path.Combine(Anterieure,"saves"));}}
+        static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
+        static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
+        internal static bool RepriseOnline {get{return Serie=="X"&&Sauvegarde(Anterieure);}}
         internal static string SourceSolo {get{
             if(RepriseOnline)return Anterieure;
-            string r4=Path.Combine(CommunR4.Workspace,"data",Vodka.Titre);
-            return Serie=="X"&&Directory.Exists(Path.Combine(r4,"saves"))?r4:Gpt.Data(DuoSetup.Profile(Ancien,Serie));
+            string s=Serie;
+            return Profils115.Solos(s).Select(d=>Path.Combine(d,Vodka.Titre)).FirstOrDefault(Sauvegarde)
+                ??Gpt.Data(DuoSetup.Profile(Ancien,s));
         }}
         internal static string Jeu {
             get {
-                var marqueurs=new[]{DuoSetup.Marker(Local,Serie),DuoSetup.Marker(Ancien,Serie)}.Concat(
-                    new[]{"Duo-43","Duo-42","Duo-07","Duo-06","Duo-05"}.Select(n=>DuoSetup.Marker(Path.Combine(Ancien,n,"profils"),Serie)));
+                string s=Serie;
+                string explicite=DuoSetup.Marker(Local,s);
+                var marqueurs=new[]{explicite,DuoSetup.Marker(Ancien,s)}.Concat(
+                    new[]{"Duo-43","Duo-42","Duo-07","Duo-06","Duo-05"}.Select(n=>DuoSetup.Marker(Path.Combine(Ancien,n,"profils"),s)));
                 foreach(string file in marqueurs) {
-                    if(!DetectionLocale.Local(file)||!File.Exists(file))continue;
+                    if(!File.Exists(file))continue;
+                    if(!DetectionLocale.Local(file)){if(file==explicite)return "";continue;}
                     try{
-                        if(new FileInfo(file).Length>4096)continue;
+                        if(new FileInfo(file).Length>4096){if(file==explicite)return "";continue;}
                         var path=File.ReadAllText(file).Trim();
                         if(DetectionLocale.JeuValide(path))
                             return Path.GetFullPath(path);
                     }catch(Exception e) when (e is IOException||e is ArgumentException||e is UnauthorizedAccessException||e is NotSupportedException){}
+                    if(file==explicite)return "";
                 }
                 return "";
             }
         }
         internal static void Changer(string serie) {
             Exiger(serie=="S"||serie=="X","Profil inconnu.");
-            Poser(Path.Combine(Local,"choix.txt"),Encoding.ASCII.GetBytes(serie));
+            Dossier(Local);
+            string f=Path.Combine(Local,"jouer.verrou");Simple(f);
+            using(File.Open(f,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+                Poser(Path.Combine(Local,"choix.txt"),Encoding.ASCII.GetBytes(serie));
         }
         [DllImport("kernel32.dll")] static extern bool IsProcessorFeaturePresent(uint n);
         static void Exiger(bool ok,string msg){if(!ok)throw new IOException(msg);}
@@ -75,7 +84,7 @@ namespace Hnh {
             foreach(string ligne in PaquetPublic.Mods){
                 string chemin=ligne.Substring(66);
                 if(!chemin.StartsWith("menu/shvi/",StringComparison.Ordinal))continue;
-                Verifier(Path.Combine(ModsGpt.Dossier,chemin),ligne.Substring(0,64),copie?Path.Combine(Menu,chemin.Substring(5)):null);
+                Verifier(Path.Combine(KitMods.Racine,chemin),ligne.Substring(0,64),copie?Path.Combine(Menu,chemin.Substring(5)):null);
             }
             Verifier(OnlineFichiers.Bibliotheque,OnlineEmpreintes.Bibliotheque,copie?Path.Combine(shvi,"plugins","hnh_online.dll"):null);
             if(!copie)return;
@@ -168,18 +177,33 @@ namespace Hnh {
             env["LARP_HNH_MENU_MODS"]=Menu;
             env["SHVI_EXPERIMENTAL_VEHICLE"]="1";
             env["HNH_ONLINE_ORDRE"]=ordre;
+            Profils115.Code(env);
             env["LARP_HNH_EN_LIGNE"]="1";
             env["LARP_MNK_BINDINGS"]=Path.Combine(Foyer,"bindings.ini");
+            RuntimesXS.GenerationOnline(env);
             foreach(string k in new[]{"dlss","fsr"})if(RuntimesXS.OptionPrete(Bin,k))env["LARP_"+k.ToUpperInvariant()+"_PATH"]=Path.Combine(Bin,k);
             Dossier(Rendu);env["LARP_SHADER_REPLACE"]=Rendu;
             int n=Math.Max(2,Math.Min(8,Environment.ProcessorCount/2));
             env["LARP_SUBRENDER_WORKERS"]=env["LARP_THIN_THREADS"]=n.ToString();
             env["LARP_IN_WORLD_PIPELINE_WORKERS"]=Math.Min(4,n).ToString();
-            var historique=new[]{"created-shaders.bin","created-pipelines.bin","drawn-pipelines.txt"}.All(f=>{
-                var x=new FileInfo(Path.Combine(Cache,"pipelines",f));return x.Exists&&x.Length>=1024;
-            });
-            env["LARP_LAZY_PIPELINES"]=env["LARP_LAZY_DRAWN_REPLAY"]=historique?"1":"0";
+            Profils115.Historiques(env,Serie,Cache);
             return psi;
+        }
+        internal static string SauverAvantPartie(string serie) {
+            Exiger(serie==Serie,"Le profil Online a changé.");
+            string source=Donnees;
+            string racine=Path.Combine(Foyer,"parties");
+            Dossier(racine);
+            string id=DateTime.Now.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture);
+            string dossier=Path.Combine(racine,id+"-mods");
+            if(Directory.Exists(dossier))dossier=Path.Combine(racine,id+"-"+Guid.NewGuid().ToString("N"));
+            string provisoire=Path.Combine(racine,"copie-"+Guid.NewGuid().ToString("N"));
+            long quota=1024L*1024*1024;
+            CopierArbre(source,Path.Combine(provisoire,"avant"),0,ref quota);
+            Exiger(serie==Serie&&source==Donnees,"La progression Online a changé.");
+            Poser(Path.Combine(provisoire,"env-depart.txt"),Encoding.UTF8.GetBytes("LARP_DATA_DIR="+source+"\r\nHNH_GPT_SERIE="+serie+"\r\n"));
+            Directory.Move(provisoire,dossier);
+            return dossier;
         }
         static void Essai(ProcessStartInfo psi,string cmd,string attendu) {
             string ancien=psi.Arguments;
@@ -196,7 +220,7 @@ namespace Hnh {
             Essai(psi,"--hnh-pc43-check","HNH PC43 policy 0");
             Essai(psi,"--hnh-solo-check","HNH 1.9.42 SOLO "+Serie+" ready");
         }
-        internal static int Jouer(string ordre,bool reprendre,string serie,string jeu) {
+        internal static int Jouer(string ordre,bool reprendre,string serie,string jeu,string generation="profil",bool reperes=true) {
             Exiger(serie==Serie&&jeu==Jeu&&jeu!="","Le profil a changé. Redemande la partie.");
             OnlinePartie.OrdreValide(ordre);
             Simple(ordre);
@@ -208,20 +232,28 @@ namespace Hnh {
                 Exiger(pris,"Une autre session est en cours.");
                 try{
                     using(var verrou=File.Open(Path.Combine(Local,"jouer.verrou"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+                        Exiger(serie==Serie&&jeu==Jeu,"Le profil Online a changé. Redemande la partie.");
                         Exiger(!LancementVodka.VodkaTourne(),"Une partie est déjà ouverte.");
                         ControlerPaquet(true);
                         Exiger(RuntimesXS.Pret(Bin),"DirectX 12 manque ou a changé.");
                         PreparerProfil(reprendre);
                         InstallerRendu();
                         var psi=Plan(ordre,jeu);
+                        psi.EnvironmentVariables["HNH_JOUEURS_CARTE"]=reperes?"1":"0";
                         using(var garde=OnlineFichiers.Tenir(Exe,EmpreinteXS.Moteur)){
                             Exiger(garde!=null,"Le moteur a changé.");
                             Essais(psi);
-                            using(var log=new FileStream(Path.Combine(Foyer,"derniere-partie.log"),FileMode.Create,FileAccess.Write,FileShare.Read))
-                            using(var err=new FileStream(Path.Combine(Foyer,"derniere-partie.err"),FileMode.Create,FileAccess.Write,FileShare.Read))
+                            Exiger(serie==Serie&&jeu==Jeu,"Le profil Online a changé.");
+                            string partie=SauverAvantPartie(serie);
+                            GenerationOnline.Appliquer(generation,serie,psi.EnvironmentVariables);
+                            Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus démarrer.");
+                            using(var log=new FileStream(Path.Combine(partie,"play.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+                            using(var err=new FileStream(Path.Combine(partie,"play.log.err"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
                             using(var p=Process.Start(psi)) {
                                 var a=p.StandardOutput.BaseStream.CopyToAsync(log);var b=p.StandardError.BaseStream.CopyToAsync(err);
-                                p.WaitForExit();Task.WaitAll(a,b);return p.ExitCode;
+                                p.WaitForExit();Task.WaitAll(a,b);
+                                Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(p.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                                return p.ExitCode;
                             }
                         }
                     }

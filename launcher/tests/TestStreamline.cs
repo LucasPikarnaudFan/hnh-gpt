@@ -228,7 +228,9 @@ class TestStreamline {
             }
             Check(profilSolo==(string)g.GetField("ProfileRoot",S).GetValue(null)&&File.ReadAllText(Path.Combine(precedent,"temoin"))=="en ligne X"&&File.ReadAllText(Path.Combine(soloS,"temoin"))=="solo S","Originaux inchangés");
             Console.WriteLine("R8 X et S, ancien profil Online, rendu, réparation et précontrôles sans jeu OK.");
-            a.GetType("Hnh.Online",true).GetProperty("Allume",S).SetValue(null,true);
+            var reglageOnline=a.GetType("Hnh.Online",true).GetProperty("Allume",S);
+            Check((bool)reglageOnline.GetValue(null),"HNH Online proposé par défaut");
+            reglageOnline.SetValue(null,true);
             Action<int> go=page=>view.GetMethod("Aller",I).Invoke(grid,new object[]{page});
             Func<string,bool> active=n=>(bool)view.GetField(n,I).GetValue(grid);
             Func<string,Button> buttonXS=id=>Buttons(grid).Single(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)==id);
@@ -237,12 +239,15 @@ class TestStreamline {
             Pump(()=>DateTime.UtcNow>debut.AddSeconds(90)||(!active("autoOccupe")&&((string)view.GetField("faitPour",I).GetValue(grid))=="X"));
             Console.WriteLine(view.GetField("bilanAuto",I).GetValue(grid));
             Check(active("pretAuto"),"Préparation auto WPF");
+            Check(buttonXS("rapide-creer").IsEnabled&&!buttonXS("rapide-rejoindre").IsEnabled,"Création rapide et attente du code");
+            Check(buttonXS("online-options").IsEnabled&&!active("optionsRapides"),"Options accessibles sur demande");
             Check(buttonXS("ami-launcher").IsEnabled && buttonXS("ami-lien").IsEnabled,"Partage du launcher");
             go(18);
             Check((string)view.GetField("chemin",I).GetValue(grid)=="relais" && !active("accord")&&!buttonXS("creer").IsEnabled,"Relais avec accord requis");
             go(19);
             Check(!active("accord"),"Aucun accord automatique");
-            a.GetType("Hnh.Online",true).GetProperty("Allume",S).SetValue(null,false);
+            reglageOnline.SetValue(null,false);
+            Check(!(bool)reglageOnline.GetValue(null),"Désactivation Online conservée");
             go(1);
             Console.WriteLine("Interface R8 PC, partage et consentement au relais OK.");
             Check(avantMods.SequenceEqual(File.ReadAllBytes(trainer)),"Réparation du kit de mods");
