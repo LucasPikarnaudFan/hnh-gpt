@@ -156,8 +156,22 @@ namespace Hnh {
         }
         internal static int Jouer(bool enLigne){
             var cmd=PreparerPartie(enLigne);
+            DemarrageJeu.Verifier(cmd);
             CommunR4.ControlerSolo(cmd);
-            string partie=Path.Combine(ModsGpt.Dossier,"parties",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-mods");
+            string site="";
+            var delai=Stopwatch.StartNew();
+            int resultat=DemarrageJeu.AvecReprise(relance=>{
+                if(LancementVodka.VodkaTourne())return 41;
+                var depart=DateTime.UtcNow;
+                return LancerAvecMods(cmd,enLigne,relance,(dossier,pid)=>{
+                    site=DemarrageJeu.Dernier(dossier,cmd.EnvironmentVariables["LARP_DATA_DIR"],pid,depart);
+                });
+            },()=>!enLigne&&DemarrageJeu.Reprise(cmd,site,delai.Elapsed));
+            if(resultat==DemarrageJeu.Point)Console.WriteLine(DemarrageJeu.Prefixe+DemarrageJeu.Message(site));
+            return resultat;
+        }
+        static int LancerAvecMods(ProcessStartInfo cmd,bool enLigne,bool relance,Action<string,int> arret){
+            string partie=Path.Combine(ModsGpt.Dossier,"parties",DateTime.Now.ToString("yyyyMMdd-HHmmss")+(relance?"-"+Guid.NewGuid().ToString("N"):"")+"-mods");
             if(Directory.Exists(partie))return 41;
             Gpt.MakeFolder(partie);
             CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));
@@ -171,6 +185,7 @@ namespace Hnh {
                 proc.WaitForExit();Task.WaitAll(a,b);
                 try{Ecrire(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(proc.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));}
                 catch(IOException){}catch(UnauthorizedAccessException){}
+                if(proc.ExitCode==DemarrageJeu.Point)arret(partie,proc.Id);
                 return proc.ExitCode;
             }
         }

@@ -28,7 +28,8 @@ namespace Hnh {
                 string gen=choixGenerationOnline;bool reperes=carteOnline115;
                 var result=await Task.Run(()=>OnlineXS.Jouer(ordre,copie,serie,jeu,gen,reperes));
                 choixGenerationOnline="profil";
-                if(result!=0)Dire("Fin du jeu avec le code "+result+". Journaux dans "+Path.Combine(OnlineXS.Foyer,"parties"),"Alerte");
+                if(result==DemarrageJeu.Point)Dire(OnlineXS.DernierArret,"Alerte");
+                else if(result!=0)Dire("Fin du jeu avec le code "+result+". Journaux dans "+Path.Combine(OnlineXS.Foyer,"parties"),"Alerte");
                 else Dire("Partie terminée. Ta progression Online reste sur ce PC.","Bon");
             } catch(Exception e){Dire(e.Message,"Alerte");}
             finally {onlineOccupe=false;E.JeuLance=false;Ambiance.RegarderLeJeu();Oublier();Rafraichir();}

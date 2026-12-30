@@ -248,6 +248,7 @@ namespace Hnh {
             Essai(psi,"--hnh-pc43-check","HNH PC43 policy 0");
             Essai(psi,"--hnh-solo-check","HNH 1.9.42 SOLO "+Serie+" ready");
         }
+        internal static string DernierArret="";
         internal static int Jouer(string ordre,bool reprendre,string serie,string jeu,string generation="profil",bool reperes=true) {
             Exiger(serie==Serie&&jeu==Jeu&&jeu!="","Le profil a changé. Redemande la partie.");
             OnlinePartie.OrdreValide(ordre);
@@ -262,11 +263,13 @@ namespace Hnh {
                     using(var verrou=File.Open(Path.Combine(Local,"jouer.verrou"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
                         Exiger(serie==Serie&&jeu==Jeu,"Le profil Online a changé. Redemande la partie.");
                         Exiger(!LancementVodka.VodkaTourne(),"Une partie est déjà ouverte.");
+                        DernierArret="";
+                        string complet=DemarrageJeu.Verifier(jeu);
                         ControlerPaquet(true);
                         Exiger(RuntimesXS.Pret(Bin),"DirectX 12 manque ou a changé.");
                         PreparerProfil(reprendre);
                         InstallerRendu();
-                        var psi=Plan(ordre,jeu);
+                        var psi=Plan(ordre,complet);
                         psi.EnvironmentVariables["HNH_JOUEURS_CARTE"]=reperes?"1":"0";
                         using(var garde=OnlineFichiers.Tenir(Exe,EmpreinteXS.Moteur)){
                             Exiger(garde!=null,"Le moteur a changé.");
@@ -280,7 +283,23 @@ namespace Hnh {
                             var suivi=Path.Combine(Menu,"shvi","shvi.log");
                             var foyer=Foyer;
                             Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus démarrer.");
-                            return Observer(psi,partie,foyer,serie,suivi);
+                            OnlinePartie.OrdreValide(ordre);
+                            Exiger(new FileInfo(ordre).Length<=262144,"Invitation trop volumineuse.");
+                            string empreinte=Hachage.Fichier(ordre,null,System.Threading.CancellationToken.None);
+                            var delai=Stopwatch.StartNew();
+                            return DemarrageJeu.AvecReprise(relance=>{
+                                if(relance){
+                                    // Un ordre est à usage unique. Ne jamais le restaurer, le dupliquer
+                                    // ou en générer un autre en arrière-plan.
+                                    Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus redémarrer.");
+                                    Exiger(DemarrageJeu.MemeOrdre(ordre,empreinte),"Invitation consommée. Demande une nouvelle invitation.");
+                                    partie=SauverAvantPartie(serie);
+                                    psi.EnvironmentVariables["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
+                                    Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus redémarrer.");
+                                    Exiger(DemarrageJeu.MemeOrdre(ordre,empreinte),"Invitation consommée. Demande une nouvelle invitation.");
+                                }
+                                return Observer(psi,partie,foyer,serie,suivi);
+                            },()=>DemarrageJeu.MemeOrdre(ordre,empreinte)&&DemarrageJeu.Reprise(psi,SiteArret,delai.Elapsed));
                         }
                     }
                 }finally{session.ReleaseMutex();}
@@ -289,6 +308,7 @@ namespace Hnh {
 
         // Fermer les deux flux avant de rouvrir les traces. File.ReadLines ne
         // partage pas les accès en écriture, même après un Flush sous Windows.
+        static string SiteArret="";
         internal static int Observer(ProcessStartInfo psi,string partie,string foyer,string serie,string suivi){
             var depart=DateTime.UtcNow;
             int code;
@@ -300,6 +320,8 @@ namespace Hnh {
                 p.WaitForExit();
                 Task.WaitAll(a,b);
                 code=p.ExitCode;
+                SiteArret=code==DemarrageJeu.Point?DemarrageJeu.Dernier(partie,psi.EnvironmentVariables["LARP_DATA_DIR"],p.Id,depart):"";
+                DernierArret=code==DemarrageJeu.Point?DemarrageJeu.Message(SiteArret):"";
             }
             try{
                 Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(code.ToString(System.Globalization.CultureInfo.InvariantCulture)));

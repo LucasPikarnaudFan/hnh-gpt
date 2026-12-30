@@ -387,6 +387,13 @@ namespace Hnh
                     : "Partie terminée (code de sortie " + r.Code + ")" + (m.Length > 0 ? " : " + m + (m.EndsWith(".", StringComparison.Ordinal) ? "" : ".") : ".") + " Le résumé est dans « Mes parties ».";
                 b.Couleur = r.Code == 0 && joue ? "Bon" : "Alerte";
             }
+            if(r.Code==49303||r.Code==DemarrageJeu.Point){
+                string info=sortie.LastOrDefault(l=>l!=null&&l.StartsWith(DemarrageJeu.Prefixe,StringComparison.Ordinal)&&l.Length<420);
+                b.Message=info!=null?info.Substring(DemarrageJeu.Prefixe.Length):
+                    r.Code==49303?Langue.L("Jeu incomplet. Vérifie le dossier du jeu.","Incomplete game. Check your game folder."):DemarrageJeu.Message("");
+                b.Couleur="Alerte";
+                b.Lignes.Add(b.Message);
+            }
             if (r.Sortie.Length > 0) b.Lignes.Add("tout ce qu'a écrit le lancement : " + r.Sortie);
             return b;
         }

@@ -107,8 +107,8 @@ namespace Hnh {
                 var bilan=Regex.Match(File.ReadAllText(veh),@"\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18})\z");
                 if(bilan.Success)autos="\nVoitures · "+bilan.Groups[1].Value+" conflits, "+bilan.Groups[2].Value+" doublons évités, "+bilan.Groups[3].Value+" corrections";
             }
-            return (OnlinePartie.Est(partie)?"HNH Online":"HNH Mods")+" · rapport 1.15.2 · Series "+(serie=="S"?"S":"X")+
-                   "\nFin de partie · "+statut+"\nDLSS-G · "+fg+"\nCache · "+hits+" retrouvés, "+misses+" manquants"+Cadence(partie)+autos;
+            return (OnlinePartie.Est(partie)?"HNH Online":"HNH Mods")+ " · rapport "+Appli.VersionTexte+" · Series "+(serie=="S"?"S":"X")+
+                   "\nFin de partie · "+statut+(statut=="0x80000003"?"\n"+DemarrageJeu.Message(DemarrageJeu.Lire(partie)):"")+"\nDLSS-G · "+fg+"\nCache · "+hits+" retrouvés, "+misses+" manquants"+Cadence(partie)+autos;
         }
     }
 

@@ -67,6 +67,9 @@ namespace Hnh {
                     Gpt.PrepareTrial(cmd,p,id);
                     return Execute(p,cmd,id);
                 }
+            } catch(DemarrageJeu.Incomplet e) {
+                Console.WriteLine(DemarrageJeu.Prefixe+e.Message);
+                return 49303;
             } catch(Exception e) {
                 try { Journal.Erreur("Démarrage de la partie GPT",e); } catch {}
                 return 46;
@@ -155,6 +158,23 @@ namespace Hnh {
             }
         }
         internal static int Execute(PaquetVodka p,ProcessStartInfo cmd,string id="off") {
+            DemarrageJeu.Verifier(cmd);
+            string site="";
+            var delai=Stopwatch.StartNew();
+            int resultat=DemarrageJeu.AvecReprise(relance=>{
+                if(LancementVodka.VodkaTourne())return 41;
+                if(relance)Console.WriteLine(DemarrageJeu.Prefixe+Langue.L("Relance automatique après un arrêt au chargement.","Retrying after a startup failure."));
+                // La session détient son verrou. Archive() conserve les journaux
+                // de la première tentative dans l'historique normal du profil.
+                int pid;var depart=DateTime.UtcNow;
+                int code=ExecuterUneFois(p,cmd,id,out pid);
+                if(code==DemarrageJeu.Point)site=DemarrageJeu.Dernier(Path.Combine(p.Dossier,"logs"),cmd.EnvironmentVariables["LARP_DATA_DIR"],pid,depart);
+                return code;
+            },()=>id=="off"&&DemarrageJeu.Reprise(cmd,site,delai.Elapsed));
+            if(resultat==DemarrageJeu.Point)Console.WriteLine(DemarrageJeu.Prefixe+DemarrageJeu.Message(site));
+            return resultat;
+        }
+        static int ExecuterUneFois(PaquetVodka p,ProcessStartInfo cmd,string id,out int pid) {
             var logs=Path.Combine(p.Dossier,"logs");
             var log=Path.Combine(logs,"play.log");
             Directory.CreateDirectory(cmd.EnvironmentVariables["LARP_CACHE_DIR"]);
@@ -181,6 +201,7 @@ namespace Hnh {
             using(var err=new FileStream(log+".err",FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var proc=Process.Start(cmd))
             using(var mesure=standardOnly?null:new SuiviGpt(proc.Id)) {
+                pid=proc.Id;
                 var stdout=proc.StandardOutput.BaseStream.CopyToAsync(output);
                 var stderr=proc.StandardError.BaseStream.CopyToAsync(err);
                 if(premiere)chargeR3=PassifR3.Collect(proc);
