@@ -11,69 +11,29 @@ using O = Hnh.Online;
 using Dico = System.Collections.Generic.Dictionary<string, object>;
 
 namespace Hnh {
-    // « Personnage », « Amis », « Mods et profils » de HNH Online.
+    // « Mon pseudo », « Amis », « Mods et profils » de HNH Online.
     sealed partial class VuePrincipale {
-        // ---------- Personnage ----------
+        // ---------- Identité sociale ----------
 
         string monNom;
-        Dico perso;                                     // le personnage en cours de changement
-
-        static readonly string[] Traits={"modele","morphologie","coiffure","tenue","acc1","acc2","acc3","acc4"};
-        static string NomTrait(string c){
-            switch(c){
-                case "modele":return L("Personnage","Character");
-                case "morphologie":return L("Morphologie","Body shape");
-                case "coiffure":return L("Coiffure","Hair");
-                case "tenue":return L("Tenue","Outfit");
-                default:return L("Accessoire","Accessory")+(OnlineCatalogue.Codes("accessoires").Count>1?" "+c.Substring(3):"");
-            }
-        }
-        static string NomChoix(string trait,string liste,uint n){
-            if(n==0)return trait.StartsWith("acc")?L("Aucun","None"):L("Par défaut","Default");
-            return OnlineCatalogue.Nom(liste,n)??L("Plus dans la liste : celui par défaut sera montré","No longer in the list: the default one is shown");
-        }
-        // (Un numero de personnage depasse la moitie des entiers de 32 bits : jamais « int » ici.)
-        static uint Numero(object o){uint n;return UInt32.TryParse(Convert.ToString(o,System.Globalization.CultureInfo.InvariantCulture),out n)?n:0;}
-
+        string identitePseudo;
         FrameworkElement PagePersonnage(){
-            var p=PageEnLigne(L("Personnage","Character"),L("Ce que les autres voient de toi.","What others see of you."));
+            var p=PageEnLigne(L("Mon pseudo","My name"),L("Le nom que voient tes amis en ligne.","The name your friends see online."));
             if(!O.Outil.Present)return p;
-            var r=Lu("personnage");
-            if(!Arrivee(p,r))return p;
-            if(monNom==null)monNom=O.Mot(r.R,"nom");
-            var moi=Lu("moi");
-            p.Children.Add(Ui.Carte(Ui.Section(L("Ton nom","Your name")),
-                Nomme(L("Celui que les autres voient","The one others see"),Champ("moi-nom",L("Ton nom","Your name"),monNom,NomMax,v=>monNom=v),B("moi-nommer",L("Changer","Change"),()=>{
-                    var n=(monNom??"").Trim();if(n.Length==0)return;
-                    monNom=null;perso=null;Puis("moi-nommer",new Dico{{"nom",n}},L("Nom changé.","Name changed."));
-                },null,!onlineOccupe)),
-                moi==null?null:moi.Ok?Nomme(L("Ton identifiant : un ami en a besoin pour t’ajouter.","Your ID: a friend needs it to add you."),Identifiant(O.Mot(moi.R,"id")),Copie("mon-id-copier",O.Mot(moi.R,"id"))).Marge(0,10,0,0)
-                    :Ui.Puce("Alerte",moi.Texte).Marge(0,10,0,0)));
-            if(perso==null)perso=new Dico(O.Objet(r.R));
-            var carte=Ui.Carte(Ui.Section(L("Ton apparence","Your look")),
-                Ui.Note(L("Pour l’instant, le jeu montre aux autres le personnage que tu joues. Ces choix lui parviennent, mais il ne les applique pas encore.",
-                    "For now, the game shows others the character you play. These choices reach it, but it does not apply them yet.")));
-            var pile=(Panel)carte.Child;
-            for(int i=0;i<Traits.Length;i++){
-                string trait=Traits[i], de=trait=="modele"?"modeles":trait=="morphologie"?"morphologies":trait=="coiffure"?"coiffures":trait=="tenue"?"tenues":"accessoires";
-                object v;if(!perso.TryGetValue(trait,out v))continue;
-                uint n=Numero(v);
-                var choix=new List<uint>{0};choix.AddRange(OnlineCatalogue.Codes(de));
-                // Rien a choisir (aucune tenue, un seul accessoire pour quatre places) : la ligne ne se montre pas.
-                if(n==0&&(trait.StartsWith("acc")?i-3:1)>=choix.Count)continue;
-                int ou=choix.IndexOf(n);
-                Func<int,uint> pas=d=>choix[((ou<0?0:ou+d)+choix.Count)%choix.Count];
-                var avant=B("avant-"+trait,"‹",()=>{perso[trait]=pas(-1);Rafraichir();},null,choix.Count>1||ou<0);
-                var apres=B("apres-"+trait,"›",()=>{perso[trait]=pas(1);Rafraichir();},null,choix.Count>1||ou<0);
-                AutomationProperties.SetName(avant,NomTrait(trait)+L(" : précédent",": previous"));
-                AutomationProperties.SetName(apres,NomTrait(trait)+L(" : suivant",": next"));
-                pile.Children.Add(Briques.LigneReglage(NomTrait(trait),NomChoix(trait,de,n),Ui.Rangee(avant,apres)).Marge(0,4,0,4));
-            }
-            pile.Children.Add(Ui.Rangee(B("personnage-changer",L("Enregistrer","Save"),()=>{
-                var envoi=new Dico(perso);envoi.Remove("nom");perso=null;
-                Puis("personnage-changer",envoi,L("Personnage enregistré.","Character saved."));
-            },"Principal",!onlineOccupe)).Marge(0,8,0,0));
-            p.Children.Add(carte);
+            var moi=Lu("moi");if(!Arrivee(p,moi))return p;
+            string id=O.Mot(moi.R,"id"),actuel=O.Mot(moi.R,"nom");
+            Designer1151.Activer(id);
+            if(String.IsNullOrEmpty(id)){p.Children.Add(Ui.Puce("Alerte",L("Profil indisponible.","Profile unavailable.")));return p;}
+            if(identitePseudo!=id||monNom==null){identitePseudo=id;monNom=actuel;}
+            bool libre=!onlineOccupe&&!E.JeuLance;
+            Func<string,bool> valide=n=>libre&&!String.IsNullOrWhiteSpace(n)&&n.Trim()!=actuel;
+            var sauver=B("moi-nommer",L("Enregistrer","Save"),()=>EnregistrerPseudo(id,actuel),"Principal",valide(monNom));
+            var nom=Champ("moi-nom",L("Pseudo","Name"),monNom,NomMax,v=>{monNom=v;sauver.IsEnabled=valide(v);});
+            nom.IsEnabled=libre;
+            nom.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter&&sauver.IsEnabled){e.Handled=true;EnregistrerPseudo(id,actuel);}};
+            p.Children.Add(Ui.Carte(Nomme(L("Pseudo","Name"),nom,sauver),
+                Ui.Note(L("Tu personnalises ton personnage directement en jeu.","Customise your character in the game.")).Marge(0,10,0,0)));
+            p.Children.Add(Ui.Carte(Nomme(L("Identifiant à partager avec un ami","ID to share with a friend"),Identifiant(id),Copie("mon-id-copier",id))));
             return p;
         }
         static TextBox Identifiant(string id){

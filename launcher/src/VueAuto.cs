@@ -66,7 +66,7 @@ namespace Hnh {
                 var avancement=new Progress<string>(m=>{if(autoOccupe)Dire(m);});
                 Action<string> etape=((IProgress<string>)avancement).Report;
                 var result=await Task.Run(()=>{
-                    KitMods.Installer();
+                    KitMods.InstallerOnline();
                     OnlineFichiers.Installer();
                     OnlineXS.ControlerPaquet(false);
                     var vc=InstallUnClic.ManqueVc(bin);
@@ -106,6 +106,21 @@ namespace Hnh {
                 pile.Children.Add(B("xs-vc","Télécharger chez Microsoft",()=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(InstallUnClic.LienVcRedist){UseShellExecute=true});}catch(Exception e){Dire(e.Message,"Alerte");}}));
             }
             if(ok)pile.Children.Add(ReglageGenerationOnline(libre));
+            if(Directory.Exists(OnlineXS.OrigineOnline)){
+                var libreOnline=OnlineXS.Libre;
+                Action<bool> choisir=libreChoisie=>{
+                    try{
+                        if(!libre||onlineOccupe||VerrouVersion||libreChoisie==OnlineXS.Libre)return;
+                        OnlineXS.SelectionnerProgression(libreChoisie);reprendreXS=false;Oublier();Rafraichir();
+                    }catch(Exception e){Dire(e.Message,"Alerte");}
+                };
+                pile.Children.Add(Ui.Section(L("Sauvegarde Online","Online save")).Marge(0,12,0,6));
+                pile.Children.Add(Briques.Positions("progression-online",L("Progression","Save slot"),libre,
+                    new Position("en-ligne-initial",L("Partie Online initiale","Original Online save"),!libreOnline,()=>choisir(false)),
+                    new Position("en-ligne-libre",Directory.Exists(OnlineXS.NouvelleOnline)?L("Partie indépendante","Independent save"):L("Nouvelle partie séparée","New separate save"),libreOnline,()=>choisir(true))));
+                pile.Children.Add(Ui.Note(L("Les deux emplacements restent séparés du solo. Une nouvelle partie sans copie peut commencer au prologue.",
+                    "Both slots are separate from solo. A fresh game may start in the prologue.")));
+            }
             if(OnlineXS.PeutReprendre) {
                 var copie=new CheckBox{Content=Ui.Txt(OnlineXS.RepriseOnline?L("Reprendre ma progression Online précédente sur une copie","Copy my previous Online progress"):L("Reprendre ma progression solo Series "+OnlineXS.Serie+" sur une copie Online","Copy Series "+OnlineXS.Serie+" solo progress for Online")),IsChecked=reprendreXS,IsEnabled=libre};
                 copie.Click+=(s,e)=>reprendreXS=copie.IsChecked==true;

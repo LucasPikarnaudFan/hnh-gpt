@@ -44,6 +44,8 @@ inline bool Est(const char* sorte, std::uint64_t modele) {
 struct Contexte {
   const Api* api = nullptr;                  // nul : pas de partie en ligne, personne ne fait rien
   std::uint32_t ma_place = 0, presents = 0, temps_ms = 0;
+  // Diagnostic uniquement local, remis à zéro à la création du contexte de partie.
+  unsigned conflits=0, doublons=0, corrections=0;
   shvi_entity_ref moi{};                     // mon personnage (Ped) : une poignee du jeu fait 16 octets ; {0, 0} : aucune
   shvi_entity_ref pantin[HNH_JOUEURS] = {};  // ecrit par « pantins » : le Ped local de chaque autre joueur ; {0, 0} : absent
   shvi_entity_ref vehicule[HNH_VEHICULES + 1] = {};  // ecrit par « vehicules » : le Vehicle local de chaque numero partage ; {0, 0} : pas la

@@ -15,7 +15,7 @@ namespace Hnh {
     static class OnlinePartie {
         const string Mot="HNH_ONLINE_ORDRE";
         internal const string Mode="kit-online";
-        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1150");}}
+        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1152");}}
         static string MenuEnLigne {get{return Path.Combine(DossierMenu,"shvi");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
 
@@ -43,7 +43,7 @@ namespace Hnh {
             foreach(var ligne in PaquetPublic.Mods){
                 string chemin=ligne.Substring(66);
                 if(!chemin.StartsWith("menu/shvi/",StringComparison.Ordinal))continue;
-                string src=Path.Combine(KitMods.Racine,chemin);
+                string src=Path.Combine(KitMods.KitOnline,chemin);
                 string dest=Path.Combine(DossierMenu,chemin.Substring(5));
                 Gpt.Composant(dest,ligne.Substring(0,64),()=>File.OpenRead(src));
             }
@@ -54,7 +54,7 @@ namespace Hnh {
         internal static bool Est(string partie){
             try{
                 var f=new FileInfo(Path.Combine(partie,"env-depart.txt"));
-                return f.Exists&&f.Length<1<<16&&File.ReadLines(f.FullName).Any(l=>l.StartsWith("LARP_DATA_DIR=",StringComparison.Ordinal)&&l.Trim().TrimEnd('\\').EndsWith(@"\data-en-ligne",StringComparison.OrdinalIgnoreCase));
+                return f.Exists&&f.Length<1<<16&&File.ReadLines(f.FullName).Any(l=>l.StartsWith("LARP_DATA_DIR=",StringComparison.Ordinal)&&(l.Trim().TrimEnd('\\').EndsWith(@"\data-en-ligne",StringComparison.OrdinalIgnoreCase)||l.Trim().TrimEnd('\\').EndsWith(@"\data-en-ligne-libre",StringComparison.OrdinalIgnoreCase)));
             }catch(ArgumentException){return false;}catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
         }
         internal static LancementVodka.Commande Commande(){
@@ -76,21 +76,34 @@ namespace Hnh {
             onlineOccupe=true;
             try{
                 Rafraichir();
+                await SuspendreInvitations();
                 non=VerrouVersion?L("Une partie ou une autre opération est déjà en cours.","A game or another task is already running."):await Task.Run(()=>OnlineXS.Manque());
             }finally{onlineOccupe=false;}
             if(non!=null){Dire("HNH Online   ·   "+non,"Alerte");Rafraichir();}
             return non==null;
         }
         // L'ordre ecrit par hnh-online : le jeu le recoit le temps de ce lancement, et rien qu'un fichier de notre dossier.
-        async Task LancerEnLigne(string ordre,bool hote){
+        async Task LancerEnLigne(string ordre,bool hote,bool viaRelais=true){
             if(!O.Allume||!DisponibleAuto||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu){
                 Dire(L("Profil modifié. Recommence la demande.","Profile changed. Start again."),"Alerte");return;
             }
             if(onlineOccupe||VerrouVersion)return;
             try{
                 string plein=OnlinePartie.OrdreValide(ordre);
-                try{CodeSession.Debut(hote);await JouerXS(plein);}
-                finally{CodeSession.Fin();}
+                try{
+                    await SuspendreInvitations();
+                    if(VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
+                    CodeSession.Debut(hote);
+                    relaisAmis115=hote&&viaRelais;
+                    if(relaisAmis115) {
+                        onlineOccupe=true;
+                        try{await PreparerAmisF4();}
+                        finally{onlineOccupe=false;}
+                    }
+                    if(ferme115||VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
+                    await JouerXS(plein);
+                }
+                finally{FermerInvitationsF4();CodeSession.Fin();}
             }catch(Exception e){Dire(e.Message,"Alerte");}
             finally{Oublier();Rafraichir();}
         }

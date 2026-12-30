@@ -1090,7 +1090,223 @@ void Rappel() {
     CHECK(p.fx.t.Set("look.james", true) && p.Dit("décoche avant de quitter le jeu"));
 }
 
+void EssayerEnLigne() {
+    Partie p;
+    std::array<std::uint32_t,13> choix{};
+    p.fx.t.CreateurEnLigne(true);
+    choix[0]=trainer::hnh::kLucia;
+    choix[2]=kRideau;
+    choix[4]=kPerles;
+    choix[8]=kJeune;
+    choix[9]=kSweat;
+    choix[10]=kChino;
+    choix[11]=kBaskets;
+    choix[12]=kRouge;
+    CHECK(!p.fx.t.EssayerEnLigne(choix) && p.j.Comme());
+    choix[0]=trainer::hnh::kJason;
+    CHECK(p.fx.t.EssayerEnLigne(choix)==6);
+    p.Images(8,600);
+    CHECK(p.j.SaTete() && p.j.Element(M("shoes"))==kBaskets && p.j.Element(M("pants"))==kChino);
+    CHECK(p.j.Element(M("hair"))==kRideau && p.j.Element(M("haircolor"))==kRouge);
+    CHECK(p.j.Element(M("sweatshirts"))==kSweat && p.j.Element(M("necklaces"))==kPerles);
+    CHECK(!p.O("look.james").on && p.fx.t.AnnulerEssaiEnLigne());
+    p.Images(8,600);
+    CHECK(p.j.Comme() && p.j.SaTete() && !p.O("look.james").on);
+}
+
+// Le créateur affiche uniquement les pièces présentes dans cette garde-robe.
+void CatalogueEnLigne() {
+    using S = trainer::hnh::Silhouette;
+    fen::Dossier d;
+    Fixture fx;
+    Penderie j;
+    j.Ajoute(kJeune,M("heads"));
+    for (auto h : S::kCransGraisse) j.Ajoute(h,trainer::hnh::kGraisse);
+    for (auto h : S::kCransMuscles) j.Ajoute(h,trainer::hnh::kMuscles);
+    d.Ecrire("hnh_james.txt","case 0\n");
+    d.Ecrire("hnh_corps.txt","profil témoin\n");
+    fx.t.SetJamesFile(d.Nom()+"hnh_james.txt");
+    fx.t.SetCorpsFile(d.Nom()+"hnh_corps.txt");
+    const auto images=[&](int n){for(int i=0;i<n;++i) fx.Frame(250);};
+    images(30);
+    CHECK(!fx.t.CreateurPret());
+    fx.t.CreateurEnLigne(true);
+    CHECK(fx.t.CreateurPret());
+    CHECK(fx.t.ChoixCreateur(-1).empty() && fx.t.ChoixCreateur(7).empty() && fx.t.ChoixCreateur(13).empty());
+    CHECK(fx.t.ChoixCreateur(1).size()==22 && fx.t.ChoixCreateur(3).size()==12);
+    const auto visages=fx.t.ChoixCreateur(8);
+    CHECK(visages.size()==2 && visages.front().first==0 && visages.back().first==kJeune);
+    const auto cheveux=fx.t.ChoixCreateur(2);
+    CHECK(std::none_of(cheveux.begin(),cheveux.end(),[](const auto& x){return x.first==kFemme;}));
+    std::array<std::uint32_t,13> choix{};
+    choix[7]=kPerles;
+    choix[2]=kSweat;
+    CHECK(!fx.t.EssayerEnLigne(choix) && j.Comme());
+    choix[1]=S::PieceDe(S::Graisse,-4);
+    choix[2]=kRideau;
+    choix[3]=S::PieceDe(S::Muscles,6);
+    choix[4]=kPerles;
+    choix[5]=0x6894377Cu;
+    choix[6]=kSourcilsNoirs;
+    choix[7]=0;
+    choix[8]=kJeune;
+    choix[9]=kSweat;
+    choix[10]=kChino;
+    choix[11]=kBaskets;
+    choix[12]=kRouge;
+    for(int k=1;k<=12;++k) if(choix[k]){
+        const auto catalogue=fx.t.ChoixCreateur(k);
+        CHECK(std::any_of(catalogue.begin(),catalogue.end(),[&](const auto& x){return x.first==choix[k]&&!x.second.empty();}));
+    }
+    fx.t.CreateurEnLigne(false);
+    fx.t.Fermer(true);
+    CHECK(!fx.t.CreateurPret() && fx.t.ChoixCreateur(2).empty() && !fx.t.EssayerEnLigne(choix));
+    fx.t.CreateurEnLigne(true,true);
+    CHECK(!fx.t.CreateurPret() && !fx.t.EssayerEnLigne(choix));
+    fx.t.CreateurEnLigne(true,false);
+    CHECK(fx.t.CreateurPret() && !fx.t.Activate("james.wear") && !fx.t.Activate("look.allback"));
+    CHECK(fx.t.EssayerEnLigne(choix)==11);
+    CHECK(!fx.t.CreateurPret());
+    images(36);
+    CHECK(j.Jeune() && j.Element(trainer::hnh::kTeinteSourcils)==kSourcilsNoirs);
+    CHECK(j.Element(trainer::hnh::kGraisse)==choix[1] && j.Element(trainer::hnh::kMuscles)==choix[3]);
+    CHECK(j.Element(M("hair"))==kRideau && j.Element(M("haircolor"))==kRouge);
+    CHECK(j.Element(M("sweatshirts"))==kSweat && j.Element(M("necklaces"))==kPerles);
+    CHECK(j.Element(M("shoes"))==kBaskets && j.Element(M("pants"))==kChino);
+    CHECK(d.Texte("hnh_james.txt")=="case 0\n" && d.Texte("hnh_corps.txt")=="profil témoin\n");
+    CHECK(fx.t.AnnulerEssaiEnLigne());
+    images(36);
+    CHECK(j.Comme() && j.SaTete());
+    CHECK(!j.Element(trainer::hnh::kGraisse) && !j.Element(trainer::hnh::kMuscles));
+    CHECK(d.Texte("hnh_james.txt")=="case 0\n" && d.Texte("hnh_corps.txt")=="profil témoin\n");
+    CHECK(fx.t.CreateurPret());
+    CHECK(fx.t.EssayerEnLigne(choix)==11 && fx.t.AnnulerEssaiEnLigne());
+    images(20);
+    CHECK(j.Comme() && j.SaTete() && !j.Element(trainer::hnh::kGraisse) && !j.Element(trainer::hnh::kMuscles));
+}
+
+// Les identifiants de cet essai ne proviennent d'aucune donnée de jeu.
+void AccessoiresDuSalon() {
+    Fixture fx;
+    Penderie j;
+    constexpr const char* mots[]={"glasses","hats","watches","bracelets","rings","earrings",
+                                  "gloves","scarf","belts","socks","jackets","shorts","boots"};
+    constexpr int champs[]={7,13,14,15,16,17,18,19,20,21,9,10,11};
+    using Tenue=std::array<std::uint32_t,22>;
+    Tenue tenue{};
+    for (std::size_t k=0;k<std::size(mots);++k) {
+        const auto id=static_cast<std::uint32_t>(41000+k);
+        j.Ajoute(id,M(mots[k]));
+        tenue[champs[k]]=id;
+    }
+    const auto armure=M("hnh_test_armure"), modele=M("hnh_test_parent");
+    j.Ajoute(armure,M("armour"));
+    j.Ajoute(modele,M("glasses"));
+    j.Ajoute(M("hnh_test_lunettes"),M("glasses"));
+    j.base.back().parent=modele;
+    const auto images=[&](int n){for (int i=0;i<n;++i) fx.Frame(250);};
+    images(32);
+    auto& t=fx.t;
+    auto& f=*t.Find("player.heal");
+    auto& s=*t.Find("player.health");
+    f.due=true;
+    s.suivre=true;
+    t.Fermer(true);
+    CHECK(!f.due && !s.suivre && !t.CreateurPret() && !t.EssayerEnLigne(tenue));
+    t.CreateurEnLigne(true,false);
+    f.due=true;
+    s.suivre=true;
+    const auto deja=Count("SET_ENTITY_HEALTH");
+    images(25);
+    CHECK(!f.due && !s.suivre && Count("SET_ENTITY_HEALTH")==deja);
+    CHECK(!t.Set("player.god",true) && !t.Activate("look.wear") && !t.Activate("care.armor"));
+    CHECK(t.CreateurPret() && t.Ferme());
+    const auto lectures=Count("HNH_LOOK_ITEMS"), etiquettes=Count("HNH_LOOK_PART_TAGS");
+    for (int champ:champs) {
+        const auto liste=t.ChoixCreateur(champ);
+        CHECK(!liste.empty() && liste[0].first==0);
+        CHECK(std::any_of(liste.begin(),liste.end(),[&](const auto& x){return x.first==tenue[champ] && !x.second.empty();}));
+        CHECK(std::none_of(liste.begin(),liste.end(),[&](const auto& x){return x.first==armure || x.first==modele;}));
+    }
+    CHECK(Count("HNH_LOOK_ITEMS")==lectures && Count("HNH_LOOK_PART_TAGS")==etiquettes);
+    Tenue refusee{};
+    refusee[7]=modele;
+    refusee[9]=armure;
+    refusee[13]=tenue[7];
+    CHECK(!t.EssayerEnLigne(refusee) && j.Comme());
+    g_results[H("GET_VEHICLE_PED_IS_USING")]={kVeh.lo,kVeh.hi};
+    images(2);
+    CHECK(!t.CreateurPret() && !t.EssayerEnLigne(tenue));
+    g_results.erase(H("GET_VEHICLE_PED_IS_USING"));
+    images(2);
+    CHECK(t.EssayerEnLigne(tenue)==13);
+    const int avant=j.poses;
+    t.CreateurEnLigne(true,true);
+    images(12);
+    CHECK(!t.CreateurPret() && !t.AnnulerEssaiEnLigne() && j.poses==avant);
+    t.CreateurEnLigne(true,false);
+    images(24);
+    for (std::size_t k=0;k<std::size(mots);++k) CHECK(j.Element(M(mots[k]))==tenue[champs[k]]);
+    CHECK(!t.Activate("look.allback") && !t.Activate("tp.go") && t.Ferme());
+    t.CreateurEnLigne(false);
+    images(36);
+    CHECK(j.Comme() && !t.CreateurPret() && t.Ferme());
+    for (auto mot:mots) CHECK(j.Element(M(mot))==0);
+    t.CreateurEnLigne(true);
+    CHECK(t.EssayerEnLigne(tenue)==13);
+    const auto poses=j.poses;
+    t.CreateurEnLigne(false);
+    images(12);
+    CHECK(j.Comme() && !j.Element(M("glasses")) && j.poses==poses);
+    t.CreateurEnLigne(true);
+    Tenue un{};
+    un[7]=tenue[7];
+    // Une pièce a changé de famille avec le streaming, sans changement
+    // d'identifiant ni de nombre d'éléments. L'ancien choix devient invalide.
+    for (auto& i:j.base) if (i.item==un[7]) i.part=M("armour");
+    CHECK(!t.EssayerEnLigne(un) && j.Comme());
+    const auto actualise=t.ChoixCreateur(7);
+    CHECK(std::none_of(actualise.begin(),actualise.end(),[&](const auto& x){return x.first==un[7];}));
+    t.CreateurEnLigne(false);
+}
+
+void HerosDuSalon() {
+    Fixture fx;
+    Penderie j;
+    g_results[H("VI_GET_PLAYER_CHARACTER_HASH")]={trainer::hnh::kLucia};
+    g_faux[H("HNH_LOOK_TAGS")]=[](const std::vector<std::uint64_t>& a)->std::uint64_t {
+        if (a[0]!=kPeau) return 0;
+        const std::uint32_t t[2]={garde::kSexe,garde::kFemme};
+        FauxJeu::Mettre(a[1],t,sizeof(t));
+        return 1;
+    };
+    const auto images=[&](int n){for (int i=0;i<n;++i) fx.Frame(250);};
+    auto& t=fx.t;
+    t.Fermer(true);
+    t.CreateurEnLigne(true);
+    images(32);
+    CHECK(t.CreateurPret() && t.ChoixCreateur(8).empty());
+    const auto coupes=t.ChoixCreateur(2);
+    CHECK(std::any_of(coupes.begin(),coupes.end(),[](auto& x){return x.first==kFemme;}));
+    CHECK(std::none_of(coupes.begin(),coupes.end(),[](auto& x){return x.first==kRideau;}));
+    std::array<std::uint32_t,22> tenue{};
+    tenue[0]=trainer::hnh::kJason;
+    tenue[2]=kFemme;
+    CHECK(!t.EssayerEnLigne(tenue));
+    tenue[0]=0;
+    CHECK(t.EssayerEnLigne(tenue)==1);
+    images(12);
+    CHECK(j.Element(M("hair"))==kFemme && j.SaTete());
+    t.CreateurEnLigne(false);
+    images(16);
+    CHECK(j.Comme() && t.Ferme());
+}
+
 void Tout() {
+    AccessoiresDuSalon();
+    HerosDuSalon();
+    EssayerEnLigne();
+    CatalogueEnLigne();
     Noms();
     Filtre();
     Bouton();

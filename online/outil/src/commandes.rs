@@ -67,9 +67,9 @@ impl Ici<'_> {
         Ok((self.permis)(&self.moi()?))
     }
 
-    /// Les mods que la partie de ce code demande : suivis si je garde les miens, ou si son hote garde les siens.
+    /// Les mods que la partie de ce code demande : seul l'hôte autorisé peut les proposer.
     fn suivre(&self, code: &str, demandes: &[ExigenceMod]) -> Result<(), Refus> {
-        mods_de_la_partie(demandes, demandes.is_empty() || self.libre()? || (self.permis)(&(self.hote)(code)?))
+        mods_de_la_partie(demandes, demandes.is_empty() || (self.permis)(&(self.hote)(code)?))
     }
 
     fn coffre(&self) -> Result<Coffre, Refus> {
@@ -240,7 +240,8 @@ impl Ici<'_> {
             "exigences-preparer" => {
                 let depuis = champ::<Option<String>>(d, "profil")?.unwrap_or_else(|| p.actif().to_owned());
                 let x = champ::<Exigences>(d, "exigences")?;
-                json_de(if self.libre()? { p.preparer(&x, &depuis)? } else { p.preparer_propre(&x, &depuis)? })
+                // La préparation concerne une arrivée, jamais le profil personnel de l'hôte.
+                json_de(p.preparer_propre(&x, &depuis)?)
             }
             _ => Err(Refus::nouveau("commande.inconnue", "Cette version de HNH Online ne connaît pas cette commande.")),
         }
@@ -266,7 +267,7 @@ impl Ici<'_> {
         let creer = faire == Faire::Creer;
         // La liste de l'hote, quand le launcher l'a (fiche).
         let demandees: Option<Exigences> = if creer { None } else { champ(&d, "exigences")? };
-        if !self.libre()? {
+        if !creer || !self.libre()? {
             // Aucun mod a lui. Sans la liste de l'hote : aucun mod du tout.
             let de_la_partie = demandees.as_ref().map_or(&[][..], |x| x.mods.as_slice());
             self.suivre(champ::<Option<String>>(&d, "code")?.as_deref().unwrap_or_default(), de_la_partie)?;
@@ -408,11 +409,16 @@ mod tests {
         let sans = f("profils", json!({})).unwrap().as_array().unwrap().iter().find(|p| p["sans_mods"] == true).unwrap()["nom"].clone();
         let ordre = f("ordre-creer", json!({"nom": "Convoi", "profil": "Convoi du samedi"})).unwrap()["ordre"].as_str().unwrap().to_owned();
         let hote = Ordre::lire(&std::fs::read_to_string(ordre).unwrap(), 1_800_000_000).unwrap().exigences;
-        let entrer = |p: &Value| f("ordre-rejoindre", json!({"profil": p, "code": "HNH1-ESSAI", "exigences": hote}));
+        // Même profil, cette fois invité chez l'hôte autorisé du banc.
+        let invite = outil(&d);
+        let entrer = |p: &Value| invite("ordre-rejoindre", json!({"profil": p, "code": "HNH1-ESSAI-P", "exigences": hote}));
         assert_eq!(entrer(&sans), Err("exigences.non".into()), "sans le mod commun, on n'entre pas");
         assert!(f("profils", json!({})).unwrap().as_array().unwrap().iter().any(|p| p["nom"] == "Convoi du samedi" && p["actif"] == true), "un refus ne change rien");
-        assert!(entrer(&json!("Convoi du samedi")).is_ok(), "le profil choisi convient");
-        assert_eq!(f("profil-precedent", json!({})).unwrap()["nom"], sans);
+        assert_eq!(entrer(&json!("Convoi du samedi")), Err("mods.coupes".into()), "le mod personnel ne suit pas le joueur");
+        let pret = invite("exigences-preparer", json!({"exigences": hote, "profil": "Convoi du samedi"})).unwrap();
+        assert_ne!(pret["profil"], "Convoi du samedi");
+        assert!(entrer(&pret["profil"]).is_ok(), "le profil commun préparé convient");
+        assert_eq!(f("profil-precedent", json!({})).unwrap()["nom"], "Convoi du samedi", "le profil initial reste disponible");
     }
 
     fn exemple(n: &str) -> Value {
@@ -459,17 +465,24 @@ mod tests {
         // La fiche d'une partie : ses mods ne se suivent que chez un hote permis ; une partie sans mods est ouverte a tous.
         assert_eq!(f("fiche", json!({"code": "HNH1-MODS-AMI"})), Err("mods.partie".into()));
         assert!(f("fiche", json!({"code": "HNH1-MODS-P"})).is_ok() && f("fiche", json!({"code": "HNH1-ESSAI-AMI"})).is_ok());
-        assert!(permis("fiche", json!({"code": "HNH1-MODS-AMI"})).is_ok());
+        assert_eq!(permis("fiche", json!({"code": "HNH1-MODS-AMI"})), Err("mods.partie".into()));
 
         // Preparer : un profil propre, et le mien intact.
         let prepare = |x: &Value| f("exigences-preparer", json!({"exigences": x, "profil": "Les deux"})).unwrap()["profil"].clone();
         assert_eq!(prepare(&sans), "Sans mods");
         assert!(f("ordre-rejoindre", json!({"profil": prepare(&avec), "code": "HNH1-ESSAI-P", "exigences": avec})).is_ok());
-        assert_eq!(permis("exigences-preparer", json!({"exigences": sans, "profil": "A moi"})).unwrap()["profil"], "A moi");
+        assert_eq!(permis("exigences-preparer", json!({"exigences": sans, "profil": "A moi"})).unwrap()["profil"], "Sans mods");
         f("profil-activer", json!({"nom": "A moi"})).unwrap();
         assert_eq!(f("campagne-creer", json!({"nom": "La côte"})), coupes());
         assert!(permis("campagne-creer", json!({"nom": "La côte"})).is_ok());
-        assert!(permis("ordre-rejoindre", json!({"profil": "Les deux", "code": "HNH1-ESSAI-AMI", "exigences": avec})).is_ok(), "chez n'importe quel hote");
+        assert_eq!(permis("ordre-rejoindre", json!({"profil": "Les deux", "code": "HNH1-ESSAI-AMI", "exigences": avec})), Err("mods.partie".into()));
+        assert_eq!(permis("ordre-rejoindre", json!({"profil": "A moi", "code": "HNH1-ESSAI-AMI", "exigences": sans})), coupes());
+        assert_eq!(permis("ordre-rejoindre", json!({"profil": "A moi", "code": "HNH1-ESSAI-AMI"})), coupes());
+        assert_eq!(actif(), "A moi", "essai refusé, profil personnel intact");
+        assert!(permis("ordre-rejoindre", json!({"profil": "Sans mods", "code": "HNH1-ESSAI-AMI", "exigences": sans})).is_ok());
+        let personnel = permis("ordre-creer", json!({"profil": "A moi"})).unwrap();
+        let texte = std::fs::read_to_string(personnel["ordre"].as_str().unwrap()).unwrap();
+        assert!(Ordre::lire(&texte, 1_800_000_000).unwrap().exigences.mods.is_empty(), "rien de personnel n'est imposé à l'invité");
     }
 
     #[test]

@@ -251,9 +251,10 @@ private:
 // ------------------------------------------------------------------ faire suivre sa copie
 enum class Geste { kRien, kSuivre, kReposer };
 struct Consigne { Geste geste = Geste::kRien; V3 pos, vitesse; Quat orientation; };
-// Celui dont on suit le dire : le conducteur du registre ; pendant le passage, l'ancien compte encore, pour que rien ne saute.
-inline bool Croire(const Fiche& f, const HnhVehicule& v, std::uint32_t ms) {
-    return v.fait_foi == static_cast<std::uint32_t>(f.foi) || ms - f.foiDepuis < kPassageMs;
+// Un seul proprietaire a la fois, y compris au moment du passage de volant.
+// Un paquet tardif de l'ancien n'a pas le droit de deplacer ni detruire la copie.
+inline bool Croire(const Fiche& f, const HnhVehicule& v, std::uint32_t) {
+    return v.fait_foi == static_cast<std::uint32_t>(f.foi);
 }
 // `ici` : ma copie. `la` : le dernier etat recu, vieux de `age` ms. La vitesse d'abord : elle porte l'ecart restant, rattrape en un quart de
 // seconde. Remettre en place, seulement au-dela de 3 m ou de 25 degres.
@@ -338,7 +339,7 @@ inline constexpr const char* kBesoins[] = {
     "GET_VEHICLE_PED_IS_USING", "GET_PED_IN_VEHICLE_SEAT", "GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", "GET_ENTITY_MODEL", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR",
     "GET_ENTITY_ROTATION", "GET_ENTITY_HEADING", "GET_ENTITY_SPEED_VECTOR", "DOES_ENTITY_EXIST", "IS_ENTITY_DEAD", "SET_ENTITY_VELOCITY", "SET_ENTITY_COORDS_NO_OFFSET",
     "SET_ENTITY_ROTATION", "SET_ENTITY_HEADING", "SET_PED_INTO_VEHICLE", "TASK_LEAVE_ANY_VEHICLE", "SET_VEHICLE_ENGINE_ON", "SET_VEHICLE_STEER_BIAS",
-    "GET_VEHICLE_ENGINE_HEALTH", "SET_VEHICLE_ENGINE_HEALTH", "GET_VEHICLE_BODY_HEALTH", "SET_VEHICLE_BODY_HEALTH", "EXPLODE_VEHICLE", "SET_ENTITY_AS_MISSION_ENTITY",
+    "GET_VEHICLE_ENGINE_HEALTH", "SET_VEHICLE_ENGINE_HEALTH", "GET_VEHICLE_BODY_HEALTH", "SET_VEHICLE_BODY_HEALTH", "SET_ENTITY_AS_MISSION_ENTITY",
     "DELETE_VEHICLE", "SET_VEHICLE_AS_NO_LONGER_NEEDED", "IS_PED_DEAD_OR_DYING", "CLEAR_PED_TASKS_IMMEDIATELY"};
 inline constexpr int kToucheMonter = 'G';  // monter comme passager, ou prendre le volant quand il se libere ; F reste au jeu
 
@@ -359,6 +360,7 @@ struct Copie {
     V3 tourne, vitesse;
     std::uint64_t pour = 0;  // le modele annonce, quand cette copie en remplace une que ce jeu n'a pas ; 0 : c'est bien la sienne
     Trajet trajet;           // a quelle vitesse les etats recus la font vraiment aller
+    std::uint32_t approcht = 0;
     float auPlus = 0;        // le plus que ce jeu lui connait ; 0 : pas encore demande
 };
 // Une creation, tenue pour que le jeu ne la jette pas. remplace : le modele annonce est refuse, une autre voiture nait a sa place.
@@ -390,7 +392,12 @@ struct Memoire {
     const char* manque = nullptr;                   // la fonction que ce jeu n'a pas : aucune voiture n'est partagee
     Unite unite = Unite::kInconnue;
     int verifie = 0;                                // -1 : une fonction manque, tout est coupe
-    bool touche = false, commence = false;
+    bool touche = false, commence = false, collisionParPaire = false;
+    int siegeDemande = kAucunSiege;
+    unsigned conflits=0, doublons=0, corrections=0;
+    std::uint32_t releveA=0;
+    Ref aReprendre{};
+    int placeAttendue=kAucunSiege;
 };
 inline Memoire& M() { static Memoire m; return m; }
 
@@ -424,10 +431,36 @@ inline int MonSiege(const Ref& ped, const Ref& veh, int passagers) {
 
 inline int Passagers(const Ref& v) { return std::clamp(Jeu<int>("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", v.lo, v.hi), 0, kSieges - 1); }
 inline std::uint64_t Modele(const Ref& r) { return Jeu<std::uint64_t>("GET_ENTITY_MODEL", r.lo, r.hi); }
-inline Ref SaVoiture(const Ref& ped) { return Quelquun(ped) ? Jeu<Ref>("GET_VEHICLE_PED_IS_USING", ped.lo, ped.hi, false) : Ref{}; }
+inline Ref SaVoiture(const Ref& ped) { return Vivant(ped) ? Jeu<Ref>("GET_VEHICLE_PED_IS_USING", ped.lo, ped.hi, false) : Ref{}; }
 inline Ref SurSiege(const Ref& v, int siege) { return Jeu<Ref>("GET_PED_IN_VEHICLE_SEAT", v.lo, v.hi, siege); }
 inline bool Etranger(const Contexte& c, const Ref& la) {  // un personnage du jeu : ni moi, ni un des autres joueurs
     return Quelquun(la) && !Meme(la, c.moi) && std::none_of(std::begin(c.pantin), std::end(c.pantin), [&la](const Ref& p) { return Meme(p, la); });
+}
+// Seulement cette paire, cette image. Ni le sol, ni la circulation, ni les autres collisions ne changent.
+inline void Ecarter(const Ref& ped,const Ref& v) {
+    if (M().collisionParPaire && !Meme(ped,v) && Vivant(ped) && Vivant(v))
+        Jeu("SET_ENTITY_NO_COLLISION_ENTITY", ped.lo,ped.hi,v.lo,v.hi,true);
+}
+inline bool APortee(const V3& a,const V3& b,float lim) {
+    return Fini(a) && Fini(b) && Long(Moins(a,b))<=lim;
+}
+inline bool ProtegerPortieres(const Contexte& c,const Ref& v,const Fiche& f,const V3& pos) {
+    if (!M().collisionParPaire || !Fini(pos)) return false;
+    bool proche=false;
+    for (std::uint32_t j=0;j<HNH_JOUEURS;++j) {
+        const bool local=j==c.ma_place;
+        if (!local && !(c.presents >> j & 1u)) continue;
+        const Ref ped=local ? c.moi : c.pantin[j];
+        if (!Quelquun(ped)) continue;
+        const auto place=f.SiegeDe(static_cast<int>(j));
+        if (place!=kAucunSiege && c.assis[j]==f.numero && c.temps_ms-f.accordeA>=1200) continue;
+        // La copie qui marche vers la portiere peut encore etre plus loin que l'etat recu.
+        if (!local && c.frais[j] && !APortee(De(c.etat[j].pos),pos,10.0f) && place==kAucunSiege) continue;
+        if (!Vivant(ped) || !APortee(Ou(ped),pos,4.0f)) continue;
+        Ecarter(ped,v);
+        proche=true;
+    }
+    return proche;
 }
 inline std::uint32_t Lequel(const Contexte& c, const Ref& v) {  // le numero de cette voiture ; 0 : personne ne la partage
     for (std::uint32_t k = 1; k <= HNH_VEHICULES; ++k) if (Quelquun(c.vehicule[k]) && Meme(c.vehicule[k], v)) return k;
@@ -518,13 +551,17 @@ inline std::uint64_t ModeleSur(const Contexte& c) {
     return mieux;
 }
 // Chacun a son monde : la voiture garee devant la maison y est deja, au meme endroit. La prendre, au lieu d'en faire naitre une seconde dedans.
-inline Ref DejaLa(const Contexte& c, std::uint64_t modele, const V3& pos) {
+inline Ref DejaLa(const Contexte& c, std::uint64_t modele, const V3& pos, bool& bloque) {
     float loin = kPareilM;
     Ref mieux{};
     for (const Ref& r : Autour()) {
-        if (!Vivant(r) || Modele(r) != modele || Lequel(c, r)) continue;
+        if (!Vivant(r)) continue;
         const float d = Long(Moins(Ou(r), pos));
-        if (d >= loin || Quelquun(Jeu<Ref>("GET_PED_IN_VEHICLE_SEAT", r.lo, r.hi, kVolant)) || Jeu<bool>("IS_ENTITY_DEAD", r.lo, r.hi)) continue;
+        if (!std::isfinite(d) || d>=kPareilM) continue;
+        bloque=true; // meme une autre voiture, deja occupee ou detruite, empeche une apparition dans sa carrosserie
+        if (d>=loin || Modele(r)!=modele || Lequel(c,r) || Jeu<bool>("IS_ENTITY_DEAD",r.lo,r.hi)) continue;
+        const Ref conducteur=SurSiege(r,kVolant);
+        if (Etranger(c,conducteur)) continue;
         loin = d;
         mieux = r;
     }
@@ -536,6 +573,7 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
     // Il faut pouvoir l'abandonner sans la perdre de vue. Plus de place : ce jeu ne finit plus rien, on ne lui demande plus rien.
     if (std::all_of(m.orphelines.begin(), m.orphelines.end(), [](const Attente& o) { return o.epingle != 0; })) return;
     m.creeA = c.temps_ms;
+    bool bloque=false;
     std::uint64_t modele = e.modele;
     if (!Est("IS_MODEL_A_VEHICLE", modele)) {
         modele = ModeleSur(c);
@@ -543,11 +581,15 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
         m.refuseA = c.temps_ms;
         Noter("vehicules : numero %u, le modele 0x%llX n'est pas une voiture de ce jeu : %s", e.numero, static_cast<unsigned long long>(e.modele), modele ? "une autre la remplace" : "elle ne sera pas montree");
         if (!modele) return;
-    } else if (const Ref la = DejaLa(c, modele, De(e.pos)); Quelquun(la)) {
+    }
+    if (const Ref la = DejaLa(c, modele, De(e.pos),bloque); Quelquun(la)) {
+        ++m.doublons; ++c.doublons;
         c.vehicule[e.numero] = la;
         m.copies[e.numero] = Copie{};
+        if (modele!=e.modele) m.copies[e.numero].pour=e.modele;
         return;
     }
+    if (bloque) { ++m.doublons; ++c.doublons; return; }
     const char* permis = std::getenv("SHVI_EXPERIMENTAL_VEHICLE");
     if (!permis || std::strcmp(permis, "1")) return;
     std::uint64_t a[13] = {};
@@ -577,12 +619,14 @@ inline void FinirCreation(Contexte& c) {
     }
     const std::uint32_t n = m.creation.numero;
     if (la > 0) {
+        if (Lequel(c,faite) || Meme(SaVoiture(c.moi),faite)) { Lacher(m.creation); return; }
         Jeu("SET_ENTITY_AS_MISSION_ENTITY", faite.lo, faite.hi, true, true);
         const Fiche* f = m.registre.De(n);
         if (f && f->modele == m.creation.modele && !Quelquun(c.vehicule[n])) {
             c.vehicule[n] = faite;
             m.copies[n] = Copie{};
             m.copies[n].faite = true;
+            ProtegerPortieres(c,faite,*f,Ou(faite));
             if (m.creation.remplace) m.copies[n].pour = m.creation.modele;
         } else Effacer(faite);  // ce numero a deja sa voiture, ou en designe une autre
     }
@@ -617,6 +661,10 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
     Memoire& m = M();
     const std::uint32_t t = c.temps_ms;
     const bool moi = w.joueur == static_cast<int>(c.ma_place);
+    // Ne jamais appliquer la reponse d'une ancienne tentative a une nouvelle voiture.
+    if (moi && (!Vivant(m.demande) || t-m.demandeA>kReponseMs || Annonce(c,m.demande)!=e.a ||
+        (m.siegeDemande!=w.siege && (m.siegeDemande==kVolant || w.siege==kVolant)) ||
+        (m.demandeNumero!=e.numero && !APortee(Ou(m.demande),De(e.pos),kPareilM+1.f)))) return;
     if (!w.accorde) {
         if (!moi) return;
         if (e.numero != m.demandeNumero) Lier(c, e);  // non, mais il a reconnu la voiture : elle est a nous deux
@@ -634,12 +682,20 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
         if (Vivant(v)) c.assis[w.joueur] = e.numero;
         return;
     }
-    const bool tard = t - m.demandeA > kReponseMs;  // j'ai pu m'en aller entre-temps
-    if (m.bouge != Bouge::kNon && !tard && Vivant(v) && (m.bouge == Bouge::kOui || Meme(SaVoiture(c.moi), v))) {
-        const Ref la = SurSiege(v, w.siege);
-        if (!Etranger(c, la)) {  // un ami y est encore, ici, ou il en sort : il n'y a plus droit, et le jeu n'assied personne sur un siege occupe
-            if (Quelquun(la) && !Meme(la, c.moi)) Jeu("CLEAR_PED_TASKS_IMMEDIATELY", la.lo, la.hi, true, false);
-            Asseoir(c.moi, v, w.siege);
+    if (m.bouge != Bouge::kNon && Vivant(v) && Vivant(c.moi) && !Jeu<bool>("IS_PED_DEAD_OR_DYING",c.moi.lo,c.moi.hi,true)
+            && !Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi) && w.siege>=kVolant && w.siege<Passagers(v)) {
+        const Ref enCours=SaVoiture(c.moi);
+        const bool aPied=m.bouge==Bouge::kOui && !Quelquun(enCours) && APortee(Ou(c.moi),Ou(v),6.5f);
+        const Ref la=SurSiege(v,w.siege);
+        if ((aPied || Meme(enCours,v)) && !Quelquun(la)) {
+            Ecarter(c.moi,v);
+            Asseoir(c.moi,v,w.siege);
+        } else if (Meme(enCours,v) && Quelquun(la) && !Meme(la,c.moi) && !Etranger(c,la)) {
+            m.aReprendre=v;
+            m.placeAttendue=w.siege;
+        } else if (!Meme(la,c.moi)) {
+            // Une portiere occupee, un autre vehicule ou un joueur deja parti : rendre la place.
+            if (Redescendre(c,e.numero,w.siege)) m.registre.Descendre(w.joueur,t);
         }
     }
     m.assisA = t;
@@ -648,7 +704,20 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
 inline void Juger(Contexte& c, const HnhEvenement& e, Mot w) {
     // Combien de sieges elle a, c'est la mienne qui le sait, si je l'ai : lui a pu en dire trop.
     if (const Ref v = c.vehicule[e.numero]; Vivant(v) && Modele(v) == e.a) w.passagers = std::min(w.passagers, Passagers(v));
-    const Registre::Reponse r = M().registre.Juger(w.joueur, e.numero, e.a, De(e.pos), w.siege, w.passagers);
+    auto r = M().registre.Juger(w.joueur, e.numero, e.a, De(e.pos), w.siege, w.passagers);
+    // Deux passagers visent la meme portiere. Le second recoit une autre place libre de la meme voiture.
+    if (!r.oui) { ++M().conflits; ++c.conflits; }
+    if (!r.oui && w.siege>=0 && w.siege<w.passagers) {
+        const auto* f=M().registre.De(r.numero);
+        if (f && !f->Ailleurs(e.a,De(e.pos)) && f->SiegeDe(w.joueur)==kAucunSiege) {
+            const Ref v=c.vehicule[r.numero];
+            const int places=Vivant(v) ? std::min(Passagers(v),w.passagers) : w.passagers;
+            for (int s=0;s<places;++s) if (f->Libre(s) && (!Vivant(v) || !Quelquun(SurSiege(v,s)))) {
+                auto autre=M().registre.Juger(w.joueur,r.numero,e.a,De(e.pos),s,places);
+                if (autre.oui) { w.siege=s; r=autre; break; }
+            }
+        }
+    }
     HnhEvenement dit = e;
     w.reponse = true;
     w.accorde = r.oui;
@@ -675,6 +744,7 @@ inline void Demander(Contexte& c, const Ref& v, std::uint32_t numero, int siege,
     if (c.ma_place && !Poster(c, e)) return;
     m.demande = v;
     m.demandeNumero = numero;
+    m.siegeDemande = siege;
     m.bouge = bouge;
     if (!c.ma_place) Juger(c, e, w);
 }
@@ -717,24 +787,45 @@ inline float Plafond(Copie& k, const Ref& v, const V3& la, std::uint32_t t) {
 inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     Copie& k = M().copies[e.numero];
     const bool mort = Jeu<bool>("IS_ENTITY_DEAD", v.lo, v.hi);
-    if ((e.drapeaux & 16) && !k.detruite) {
-        k.detruite = true;
-        // Une explosion est vraie, ici : elle me blesserait. Personne ne se blesse, ou c'est trop pres de moi : la voiture s'en va, sans exploser.
-        if (!mort && (!c.blessures || Long(Moins(Ou(v), Ou(c.moi))) < kSouffleM)) return Rendre(c, e.numero);
-        if (!mort) Jeu("EXPLODE_VEHICLE", v.lo, v.hi, true, false, 0ull, 0ull);
+    if (e.drapeaux & 16) {
+        // Une destruction distante est un fait, pas une ordre d'exploser la voiture physique de ce PC.
+        // On rend la copie sans endommager ses occupants ni le decor.
+        return Rendre(c,e.numero);
     }
     if (mort || k.detruite) return;
+    const auto* f=M().registre.De(e.numero);
+    if (!f || !Croire(*f,e,c.temps_ms) || Meme(SurSiege(v,kVolant),c.moi)) return;
+    const V3 ici=Ou(v);
+    if (!Fini(ici)) return;
+    const bool dedans=Meme(SaVoiture(c.moi),v);
+    const bool enCours=(Quelquun(M().demande) && Meme(M().demande,v) && c.temps_ms-M().demandeA<kReponseMs);
+    const bool devant=!dedans && APortee(ici,Ou(c.moi),4.0f);
+    if (devant || enCours || c.temps_ms-f->accordeA<850u) k.approcht=c.temps_ms;
+    const bool proteger=enCours || devant || (k.approcht && c.temps_ms-k.approcht<400u);
     Vers(e.vitesse, Borner(De(e.vitesse), Plafond(k, v, De(e.pos), c.temps_ms)));
     const Quat q = Orientation(v);
     const std::uint32_t age = c.temps_ms - e.temps_ms;              // lisse, donc un peu en retard : dit a mon horloge
-    const Consigne s = Suivre(Ou(v), q, e, age <= 1000 ? age : 0);  // une date impossible : rien a deviner
+    Consigne s = Suivre(ici, q, e, age <= 1000 ? age : 0);  // une date impossible : rien a deviner
     if (s.geste == Geste::kReposer && Long(Moins(s.pos, Ou(v))) > kSautM && Meme(SaVoiture(c.moi), v)) {
         if (c.temps_ms - k.pose < 2000) return;
         k.pose = c.temps_ms;
         return Jeu("TASK_LEAVE_ANY_VEHICLE", c.moi.lo, c.moi.hi, 0, 0);
     }
+    // Une rotation de 25 degres ne justifie pas un saut de position a la portiere.
+    // Les corrections ne doivent jamais embarquer de force un passager ou lancer une voiture garee.
+    if ((proteger || dedans) && s.geste!=Geste::kRien) {
+        const auto d=Moins(s.pos,ici);
+        const auto vitesse=Long(De(e.vitesse));
+        if (proteger && vitesse<0.25f && Long(d)<0.4f) return;
+        if (s.geste==Geste::kReposer || (proteger && vitesse<3.0f)) {
+            s.geste=Geste::kSuivre;
+            s.vitesse=Plus(De(e.vitesse),Borner(Fois(d,4.0f),proteger && vitesse<3.0f ? (Long(d)>3.f && !enCours ? 3.5f : 1.6f) : 8.f));
+            s.orientation=Entre(q,s.orientation,proteger ? 0.06f : 0.20f);
+        }
+    }
     if (s.geste == Geste::kReposer && c.temps_ms - k.pose >= 250) {
         k.pose = c.temps_ms;
+        ++M().corrections; ++c.corrections;
         Jeu("SET_ENTITY_COORDS_NO_OFFSET", v.lo, v.hi, XY(s.pos), s.pos.z, false, false, false, -1.0f);
         Orienter(v, s.orientation);
         Lancer(v, s.vitesse);
@@ -744,7 +835,7 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     }
     Jeu("SET_VEHICLE_STEER_BIAS", v.lo, v.hi, std::clamp(e.volant, -1.0f, 1.0f));
     if (((e.drapeaux & 1) != 0) != k.lancee) { k.lancee = !k.lancee; Jeu("SET_VEHICLE_ENGINE_ON", v.lo, v.hi, k.lancee, true, false); }
-    if (c.temps_ms - k.lu < 500) return;
+    if (proteger || dedans || !k.faite || c.temps_ms - k.lu < 500) return;
     k.lu = c.temps_ms;
     const int moteur = std::max<int>(e.moteur, kMoteurBas);
     if (std::abs(EnMille(Jeu<float>("GET_VEHICLE_ENGINE_HEALTH", v.lo, v.hi)) - moteur) > 20) Jeu("SET_VEHICLE_ENGINE_HEALTH", v.lo, v.hi, static_cast<float>(moteur) / 1000.0f);
@@ -766,6 +857,18 @@ inline void MoiEtMaVoiture(Contexte& c) {
     const bool attend = t - m.demandeA < (Quelquun(m.demande) ? kReponseMs : kRedemanderMs);
     const Fiche* const inscrit = m.registre.OuEstAssis(moi);
     const Ref v = SaVoiture(c.moi);
+    if (Quelquun(m.aReprendre)) {
+        const int s=m.placeAttendue;
+        const Ref w=m.aReprendre;
+        m.aReprendre={};
+        if (t-m.assisA<kReponseMs && Meme(v,w) && Vivant(v) && inscrit && inscrit->numero==Lequel(c,v) && inscrit->SiegeDe(moi)==s &&
+                s>=kVolant && s<Passagers(v) && !Jeu<bool>("IS_PED_DEAD_OR_DYING",c.moi.lo,c.moi.hi,true) && !Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) {
+            const Ref la=SurSiege(v,s);
+            if (!Quelquun(la)) { Ecarter(c.moi,v); Asseoir(c.moi,v,s); }
+            else if (!Meme(la,c.moi) && !Etranger(c,la)) m.aReprendre=v;
+            return;
+        }
+    }
     if (Vivant(v)) {
         const int passagers = Passagers(v), assis = MonSiege(c.moi, v, passagers);
         if (assis == kAucunSiege || attend) return;  // encore a la portiere, ou l'hote n'a pas repondu
@@ -788,7 +891,14 @@ inline void MoiEtMaVoiture(Contexte& c) {
         if (autre == kPersonne || autre == moi) return Demander(c, v, numero, siege, Bouge::kNon);
         // Ce siege est a un autre joueur (nous y sommes montes en meme temps) : le mien s'il m'en reste un, sinon un libre, sinon dehors.
         m.demandeA = t;
-        if (ici) return Asseoir(c.moi, v, inscrit->SiegeDe(moi));
+        if (ici) {
+            const int s=inscrit->SiegeDe(moi);
+            if (s>=kVolant && s<passagers && !Quelquun(SurSiege(v,s))) {
+                Ecarter(c.moi,v);
+                Asseoir(c.moi,v,s);
+            }
+            return;
+        }
         for (int s = 0; s < std::min(passagers, kSieges - 1); ++s) if (f->Libre(s) && !Etranger(c, SurSiege(v, s))) return Demander(c, v, numero, s, Bouge::kSiDedans);
         return Jeu("TASK_LEAVE_ANY_VEHICLE", c.moi.lo, c.moi.hi, 0, 0);
     }
@@ -811,13 +921,14 @@ inline void MoiEtMaVoiture(Contexte& c) {
             if (const float d = Long(Moins(Ou(c.vehicule[k]), ici)); d < loin) { loin = d; pres = k; }
     if (!pres) return;
     const Ref w = c.vehicule[pres];
+    if (Jeu<bool>("IS_ENTITY_DEAD",w.lo,w.hi) || Jeu<bool>("IS_PED_DEAD_OR_DYING",c.moi.lo,c.moi.hi,true)) return;
     const Fiche& f = *m.registre.De(pres);
     const Quat q = Orientation(w);
     const V3 d = Moins(ici, Ou(w));
     const int places = Passagers(w), conducteur = f.Conducteur();
     const bool mission = conducteur >= 0 && (c.etat[conducteur].drapeaux & HNH_EN_MISSION);  // a cote de lui : la place de son compagnon de l'histoire
     for (const int depuis : {mission ? 1 : 0, 0}) {
-        const int siege = SiegeProche(Scalaire(d, Droite(q)), Scalaire(d, Devant(q)), places, false, [&](int s) { return s >= depuis && f.Libre(s) && !Etranger(c, SurSiege(w, s)); });
+        const int siege = SiegeProche(Scalaire(d, Droite(q)), Scalaire(d, Devant(q)), places, false, [&](int s) { return s >= depuis && f.Libre(s) && !Quelquun(SurSiege(w, s)); });
         if (siege != kAucunSiege) return Demander(c, w, pres, siege, Bouge::kOui);
     }
 }
@@ -848,7 +959,8 @@ inline void AsseoirLesAutres(Contexte& c) {
         const int s = f->SiegeDe(static_cast<int>(j));
         if (a.numero != n || a.siege != s || !Meme(a.ped, ped)) { a.numero = n; a.siege = s; a.ped = ped; a.essais = 0; a.sort = false; }
         if (!Vivant(ped) || (a.essais && t - a.quand < (a.essais < kEssais ? kRasseoirMs : kPatienceMs))) continue;
-        const bool existe = s < Passagers(v);  // un siege que cette voiture n'a pas ici : une autre la remplace, ou il dit n'importe quoi
+        if (Meme(ped,c.moi) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) continue;
+        const bool existe = s>=kVolant && s < Passagers(v);  // un siege que cette voiture n'a pas ici : une autre la remplace, ou il dit n'importe quoi
         const Ref ici = existe ? SurSiege(v, s) : Ref{};
         if (Meme(ici, ped) || Meme(ici, c.moi)) continue;  // j'ai pris sa place (avec F) : l'hote va m'en donner une autre
         int la = s;
@@ -862,10 +974,17 @@ inline void AsseoirLesAutres(Contexte& c) {
         a.essais = a.essais < kEssais ? a.essais + 1 : 1;
         a.quand = t;
         if (la == kAucunSiege) continue;
-        // Lu dans le programme : le jeu n'assied personne sur un siege occupe. Un autre ami y est encore, ici (ils ont echange leurs places, ou il en
-        // sort) : l'hote a donne ce siege a celui-ci. « true » : l'autre est hors de la voiture, tout de suite.
-        if (la == s && Quelquun(ici)) Jeu("CLEAR_PED_TASKS_IMMEDIATELY", ici.lo, ici.hi, true, false);
-        Jeu("CLEAR_PED_TASKS_IMMEDIATELY", ped.lo, ped.hi, false, false);  // sans cela, il suivrait en voiture le but qu'il avait a pied
+        // Un occupant qui quitte le siege doit pouvoir finir sa sortie sans etre projete.
+        Ecarter(ped,v);
+        if (la==s && Quelquun(ici)) {
+            if (Vivant(ici) && !Meme(ici,c.moi) && !Etranger(c,ici)) {
+                Ecarter(ici,v);
+                Jeu("TASK_LEAVE_ANY_VEHICLE",ici.lo,ici.hi,0,0);
+            }
+            continue;
+        }
+        Jeu("CLEAR_PED_TASKS_IMMEDIATELY", ped.lo, ped.hi, false, false);
+        if (!Vivant(ped) || !Vivant(v) || Quelquun(SurSiege(v,la))) continue;
         Asseoir(ped, v, la);
     }
 }
@@ -881,6 +1000,7 @@ inline bool Pret(Contexte& c) {
     if (!c.api || !Quelquun(c.moi)) return false;
     if (!m.verifie) {
         m.verifie = 1;
+        m.collisionParPaire=shvi::native_exists(shvi::sdk::EngineHash("SET_ENTITY_NO_COLLISION_ENTITY"));
         for (const char* n : kBesoins)
             if (!shvi::native_exists(std::string_view(n))) {
                 Noter("vehicules : la fonction %s manque a ce jeu, aucune voiture ne sera partagee", n);
@@ -896,7 +1016,13 @@ inline void tour(Contexte& c) {
     if (!Pret(c)) return;
     Memoire& m = M();
     const std::uint32_t t = c.temps_ms;
-    if (!m.commence) { m.commence = true; m.debut = t; }
+    if (!m.commence) { m.commence = true; m.debut = m.releveA = t; }
+    if (t-m.releveA>=10000u) {
+        if (m.conflits || m.doublons || m.corrections)
+            Noter("vehicules : conflits=%u doublons=%u corrections=%u",m.conflits,m.doublons,m.corrections);
+        m.conflits=m.doublons=m.corrections=0;
+        m.releveA=t;
+    }
     // Les sieges des autres : leurs evenements d'abord, puis leurs etats, ou le noyau les a ecrits. Un arrivant n'a que les etats.
     for (std::uint32_t j = 0; j < HNH_JOUEURS; ++j) {
         const int k = static_cast<int>(j);
@@ -910,6 +1036,12 @@ inline void tour(Contexte& c) {
     }
     for (std::uint32_t k = 1; k <= HNH_VEHICULES; ++k) if (Quelquun(c.vehicule[k]) && !Vivant(c.vehicule[k])) { c.vehicule[k] = {}; m.copies[k] = Copie{}; }
     FinirCreation(c);
+    // Pendant la montee, eviter les contacts entre les pantins repliques et les portieres, meme sur le PC conducteur.
+    if (m.collisionParPaire) for (std::uint32_t k=1;k<=HNH_VEHICULES;++k) {
+        const auto* f=m.registre.De(k);
+        if (!f || (f->Vide() && t-f->accordeA>=1200) || !Quelquun(c.vehicule[k])) continue;
+        if (ProtegerPortieres(c,c.vehicule[k],*f,f->pos)) m.copies[k].approcht=t;
+    }
     const V3 ici = Ou(c.moi);
     m.recus.resize(HNH_VEHICULES);
     const int n = c.api->lire_vehicules ? std::clamp(c.api->lire_vehicules(m.recus.data(), HNH_VEHICULES), 0, static_cast<int>(HNH_VEHICULES)) : 0;
@@ -918,6 +1050,7 @@ inline void tour(Contexte& c) {
         if (!e.numero || e.numero > HNH_VEHICULES || e.fait_foi >= HNH_JOUEURS || !Plausible(e)) continue;
         const Fiche* f = m.registre.De(e.numero);
         const bool mienne = e.fait_foi == c.ma_place, conduis = f && f->Conducteur() == static_cast<int>(c.ma_place);
+        if (f && f->Conducteur()!=kPersonne && !Croire(*f,e,t)) continue;
         if (conduis || (mienne && Quelquun(c.vehicule[e.numero]))) continue;  // la mienne : c'est moi qui la decris, rien a deplacer
         if (!mienne) m.copies[e.numero].decrite = t;
         if (f && t - f->accordeA < kPassageMs && f->Ailleurs(e.modele, De(e.pos))) continue;  // un etat d'avant : ce numero vient d'etre redonne
@@ -926,7 +1059,7 @@ inline void tour(Contexte& c) {
         if (!f) continue;
         if (Quelquun(c.vehicule[e.numero])) {
             // Je viens d'en prendre le volant, et l'hote ne l'a pas encore dit : rien ne la tire sous moi.
-            const bool sousMoi = f->Conducteur() == kPersonne && Meme(SurSiege(c.vehicule[e.numero], kVolant), c.moi);
+            const bool sousMoi = Meme(SurSiege(c.vehicule[e.numero], kVolant), c.moi);
             if (!sousMoi && f->foi != static_cast<int>(c.ma_place) && Croire(*f, e, t)) FaireSuivre(c, e, c.vehicule[e.numero]);
         } else if (Long(Moins(f->pos, ici)) < kPorteeM && !(e.drapeaux & 16) && e.numero != Souvenir(c)) Creer(c, e);  // l'hote aussi : il en repond, et il ne l'a plus
     }
@@ -951,11 +1084,15 @@ inline void evenement(Contexte& c, const HnhEvenement& e) {
     const std::uint32_t t = c.temps_ms;
     if (e.sorte == HNH_EV_MONTER) {
         Mot w;
-        if (!e.numero || e.numero > HNH_VEHICULES || !Lire(e.b, w)) return;
+        if (!e.numero || e.numero > HNH_VEHICULES || !Lire(e.b, w) || w.siege==kAucunSiege || !e.a || !Fini(De(e.pos))) return;
         if (w.reponse) { if (e.de == 0 && c.ma_place) Repondu(c, e, w); }            // seul l'hote repond
         else if (!c.ma_place && w.joueur == static_cast<int>(e.de)) Juger(c, e, w);  // et personne ne demande pour un autre
     } else if (e.sorte == HNH_EV_DESCENDRE || e.sorte == HNH_EV_DEPART) {
         if (moi) return;
+        if (e.sorte==HNH_EV_DESCENDRE) {
+            const auto* f=m.registre.OuEstAssis(static_cast<int>(e.de));
+            if (f && f->numero!=e.numero) return; // depart ancien, deja remonte ailleurs
+        }
         m.registre.Descendre(static_cast<int>(e.de), t);
         m.assises[e.de].evenementA = t;
         const Ref p = c.pantin[e.de];

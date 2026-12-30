@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Le troisieme fil : il tient la `Session`, fait ce qu'elle dit, et traduit tout en lignes pour le jeu (`hnh_online_api.h`).
 
-use crate::api::JOUEURS;
+use crate::api::{HOTE, JOUEURS};
 use crate::copies::Copies;
 use crate::modules::{self, Assemblage, Permis};
 use crate::reseau::salon::{Cote, Nouvelle, Route, court, hote_du_code};
@@ -92,9 +92,8 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
     let (avatar, copies, vues) = (a.avatar, a.copies, a.vues);
     Partie::avec_seance(reglages, cote, route, cle, move |p, nouvelles| {
         let hote = session.hote();
-        p.arbitre().commencer(permis);
         let mut s = Seance {
-            permis, p, session, hote, social, avatar, copies, vues, assis: [None; JOUEURS], carnet: Vec::new(), roles: true, montres: BTreeMap::new(), a_la_porte: BTreeMap::new(),
+            permis, dernier_droit: None, p, session, hote, social, avatar, copies, vues, assis: [None; JOUEURS], carnet: Vec::new(), roles: true, montres: BTreeMap::new(), a_la_porte: BTreeMap::new(),
             sortis: Vec::new(), passe: None,
         };
         if s.p.est_hote() {
@@ -112,6 +111,7 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
 struct Seance<'a> {
     /// Qui garde ses mods.
     permis: fn(&JoueurId) -> bool,
+    dernier_droit: Option<bool>,
     p: &'a Arc<Partie>,
     session: Session,
     /// Celui que le reseau connait ; la session peut en avoir change.
@@ -165,6 +165,10 @@ impl Seance<'_> {
     fn tenir(&mut self, mut nouvelles: Receiver<Nouvelle>) {
         let (mut battu, mut redit, mut tout, mut pese) = (0, 0, 0, 0);
         while !self.p.finie() {
+            // Le réseau peut passer d'ouverture à HOTE sans faire suivre de nouvel état.
+            if self.dernier_droit != Some(self.mods_locaux()) {
+                self.dire_mes_droits();
+            }
             if self.p.figee() {
                 std::thread::sleep(PAS);
                 continue;
@@ -192,6 +196,11 @@ impl Seance<'_> {
             }
             if ms >= redit + REDIRE {
                 redit = ms;
+                // Une bascule entre deux lectures C++ peut faire écarter la première autorisation.
+                // Relire le rôle à chaque rappel. Une ancienne autorisation n'est jamais rejouée.
+                if self.dernier_droit == Some(true) {
+                    self.dire_mes_droits();
+                }
                 self.montrer_les_joueurs(true);
                 self.qui_se_blesse();
             }
@@ -207,6 +216,7 @@ impl Seance<'_> {
             }
             std::thread::sleep(PAS);
         }
+        self.dire_mes_droits();
         // Le dernier mot de l'hote est peut-etre encore la, et le jeu doit le lire.
         for _ in 0..256 {
             let Ok(n) = nouvelles.try_recv() else { break };
@@ -263,7 +273,7 @@ impl Seance<'_> {
             Nouvelle::Paquet(de, Paquet::Campagne(mot)) => return self.copie_recue(de, mot),
             Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "carnet" => return self.carnet_recu(de, &mot["l"]),
             Nouvelle::Paquet(de, mut p) => {
-                if let Paquet::Intention(i) = &mut p && i.module == "mission" && self.p.est_hote() && !(self.permis)(&de) {
+                if let Paquet::Intention(i) = &mut p && i.module == "mission" && self.p.est_hote() {
                     let place = self.places().find(|(_, q)| *q == de).map(|(place, _)| place as u32);
                     situer(&mut i.quoi, place.and_then(|n| self.p.ou_est(n)).map(|e| e.pos));
                 }
@@ -293,6 +303,7 @@ impl Seance<'_> {
         (self.hote, self.assis, self.roles) = (hote, [None; JOUEURS], true);
         self.carnet.clear();
         self.p.changer_d_hote(hote);
+        self.dire_mes_droits();
         true
     }
 
@@ -379,9 +390,16 @@ impl Seance<'_> {
 
     // ---- les mods, et la garde (`hnh-garde`) ----
 
-    /// Le menu de mods du jeu suit cette ligne.
-    fn dire_mes_droits(&self) {
-        self.ligne("droits", &json!({"k": "moi", "mods": (self.permis)(&self.p.moi())}));
+    /// La liste ne suffit jamais. Les trois observations du rôle doivent être cohérentes.
+    fn mods_locaux(&self) -> bool {
+        !self.p.finie() && self.p.est_hote() && self.p.phase() == HOTE && self.session.hote() == self.p.moi() && (self.permis)(&self.p.moi())
+    }
+
+    /// Le menu de mods du jeu suit cette ligne, même lorsque la relève n'envoie aucun autre fait.
+    fn dire_mes_droits(&mut self) {
+        let permis = self.mods_locaux();
+        self.dernier_droit = Some(permis);
+        self.ligne("droits", &json!({"k": "moi", "mods": permis}));
     }
 
     /// Chez l'hote : ce qui s'est repete. Il decide.

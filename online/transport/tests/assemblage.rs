@@ -154,7 +154,7 @@ fn un_mod_commun_de_trop_se_dit_avant_d_entrer() {
     };
     for n in 0..2 {
         let faire = || if n == 0 { hnh_contrat::Faire::Creer } else { hnh_contrat::Faire::Rejoindre };
-        assert_eq!(essayer(&a, faire()).as_deref(), Some("exigences.non"));
+        assert_eq!(essayer(&a, faire()).as_deref(), Some(if n == 0 { "exigences.non" } else { "mods.coupes" }));
         assert_eq!(essayer(&vide, faire()), None);
     }
     assert!(!vide.join("mods").exists());

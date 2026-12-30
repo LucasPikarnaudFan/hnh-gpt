@@ -104,6 +104,7 @@ public:
         t_.SetBuckmeFile(dossier_ + "hnh_buckme.txt");
         aides_.Lire(dossier_);
         enLigne_.Dossier(dossier_);
+        enLigne_.Prevenir();
         t_.LeGarage().Dossier(dossier_);
         t_.SetTraqueurFile(dossier_ + "hnh_traqueur.txt");
         avis_ = t_.Notices();
@@ -125,13 +126,15 @@ public:
         const Feature* const tenue = t_.Find("look.james");
         const bool tenait = tenue && tenue->on;
         ToutEteindre(false);
-        if (!tenait && t_.AllureChangee()) t_.Activate("look.allback");
+        if (!tenait && !enLigne_.EssaiEnCours() && t_.AllureChangee()) t_.Activate("look.allback");
         avis_ = t_.Notices();  // une seule phrase, celle de la page En ligne
         t_.Fermer(true);
     }
 
     // Fait un ordre de la fenetre. Rien de ce qu'il dit n'est cru : une option inconnue est laissee, une valeur est bornee.
     void Faire(const Ordre& o) {
+        enLigne_.Prevenir();
+        enLigne_.AccuserCreateur();
         fait_ = o.numero;
         switch (o.verbe) {
         case Ordre::Ouvre:
@@ -147,9 +150,13 @@ public:
     }
 
     // A chaque image. Rend ce qu'il faut envoyer au moteur, ou rien.
-    std::string Suite(std::uint32_t now) {
-        if (!t_.Ferme()) aides_.Suite(now);
+    void AvantCommandes(std::uint32_t now) {
         enLigne_.Suite(now);
+        aJour_=true;
+    }
+    std::string Suite(std::uint32_t now) {
+        if (!std::exchange(aJour_,false)) enLigne_.Suite(now);
+        if (!t_.Ferme()) aides_.Suite(now);
         if (ouverte_ && now - lu_ >= 250) {
             lu_ = now;
             t_.ReadValues();
@@ -174,11 +181,14 @@ public:
         if (fait_ != faitEnvoye_) ordre_ = now;
         if (!presse && now - construit_ < (!ouverte_ ? 1000u : now - ordre_ < 1000 ? 100u : 250u)) return {};
         construit_ = now ? now : 1;
-        if (presse || ouverte_) {
+        // Même sans entrée, renvoyer le modèle tant que le moteur n’a pas donné
+        // suite à la demande. F10 peut retenir la priorité plusieurs secondes.
+        const bool ouvrir=enLigne_.OuvrirCreateur();
+        if (presse || ouverte_ || ouvrir) {
             std::string texte = Modele();
             faitEnvoye_ = fait_;
             messageEnvoye_ = message_;
-            if (texte != dernier_) {
+            if (ouvrir || texte != dernier_) {
                 dernier_ = std::move(texte);
                 envoye_ = now;
                 return dernier_;
@@ -194,7 +204,9 @@ public:
         std::string s = Ligne({"V", "2", Dit("fr", "en"), std::to_string(taille_), std::to_string(opacite_), std::to_string(fait_),
                                Valid(t_.Context().ped) ? "1" : "0"});
         // F4 : la page commune passe avant les reglages et les fonctions solo.
-        s += enLigne_.Page();
+        if (enLigne_.OuvrirCreateur()) s+=Ligne({"A","createur","1"});
+        s+=enLigne_.Page();
+        s+=enLigne_.OngletCreateur();
         for (const Volet& v : LesVolets()) {
             if (aides_.EstLaPage(v)) {
                 if (!t_.Ferme()) s += aides_.Page(v);
@@ -627,7 +639,7 @@ private:
     std::string dossier_;
     int taille_ = 100, opacite_ = 94;
     bool etat_ = true;
-    bool ouverte_ = false;
+    bool ouverte_ = false, aJour_=false;
     bool sale_ = false;  // des reglages a ecrire
     bool coupes_ = false;  // une partie en ligne a tout rendu comme avant
     std::uint32_t saleDepuis_ = 0, lu_ = 0;

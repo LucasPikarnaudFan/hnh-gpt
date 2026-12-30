@@ -201,6 +201,15 @@ class TestStreamline {
             Console.WriteLine("HNH Online installé et réparé sans lancement du jeu.");
             Check(avantR8.SequenceEqual(File.ReadAllBytes(exeXS))&&avantRendu.SequenceEqual(File.ReadAllBytes(fichiersR8[0])),"Réparation R8");
             Check(lireXS("Local").StartsWith(root+"\\"),"Isolation du profil R8");
+            var kitOnline=a.GetType("Hnh.KitMods",true);
+            var menuVersionne=(string)kitOnline.GetProperty("KitOnline",S).GetValue(null);
+            var trainerOnline=Path.Combine(menuVersionne,"menu","shvi","plugins","trainer.asi");
+            Check(menuVersionne.StartsWith(root+"\\")&&File.Exists(trainerOnline),"Menu Online installé au démarrage");
+            var avantMenu=File.ReadAllBytes(trainerOnline);
+            File.Delete(trainerOnline);
+            Check(!(bool)kitOnline.GetProperty("PretOnline",S).GetValue(null),"Détection du menu manquant");
+            kitOnline.GetMethod("InstallerOnline",S).Invoke(null,null);
+            Check(avantMenu.SequenceEqual(File.ReadAllBytes(trainerOnline)),"Réparation du menu Online");
             var precedent=Directory.CreateDirectory(Path.Combine(root,"Mods","data-en-ligne","7952987A","saves")).FullName;
             File.WriteAllText(Path.Combine(precedent,"temoin"),"en ligne X");
             var soloS=Directory.CreateDirectory(Path.Combine(root,"Series-S","outil","hnh-vodka","data","7952987A","saves")).FullName;
@@ -226,6 +235,18 @@ class TestStreamline {
                 Check(psi.EnvironmentVariables["LARP_SHADER_REPLACE"]==shaderXS,"Rendu R8 "+serie);
                 xs.GetMethod("Essais",S).Invoke(null,new object[]{psi});
             }
+            foreach(var serie in new[]{"S","X"}){
+                xs.GetMethod("Changer",S).Invoke(null,new object[]{serie});
+                string independant=lireXS("Donnees"),initial=lireXS("OrigineOnline");
+                Check(independant==lireXS("NouvelleOnline")&&independant!=initial,"Nouvelle progression "+serie);
+                var fichierInitial=Path.Combine(Directory.CreateDirectory(Path.Combine(initial,"7952987A","saves")).FullName,"temoin");
+                File.WriteAllText(fichierInitial,"historique "+serie);
+                Check(lireXS("Donnees")==initial,"Priorité à la sauvegarde existante "+serie);
+                xs.GetMethod("SelectionnerProgression",S).Invoke(null,new object[]{true});
+                Check(lireXS("Donnees")==independant&&File.ReadAllText(Path.Combine(independant,"7952987A","saves","temoin"))==(serie=="S"?"solo S":"en ligne X"),"Retour à la progression indépendante "+serie);
+                xs.GetMethod("SelectionnerProgression",S).Invoke(null,new object[]{false});
+                Check(lireXS("Donnees")==initial&&File.ReadAllText(fichierInitial)=="historique "+serie,"Retour au premier emplacement "+serie);
+            }
             Check(profilSolo==(string)g.GetField("ProfileRoot",S).GetValue(null)&&File.ReadAllText(Path.Combine(precedent,"temoin"))=="en ligne X"&&File.ReadAllText(Path.Combine(soloS,"temoin"))=="solo S","Originaux inchangés");
             Console.WriteLine("R8 X et S, ancien profil Online, rendu, réparation et précontrôles sans jeu OK.");
             var reglageOnline=a.GetType("Hnh.Online",true).GetProperty("Allume",S);
@@ -241,6 +262,8 @@ class TestStreamline {
             Check(active("pretAuto"),"Préparation auto WPF");
             Check(buttonXS("rapide-creer").IsEnabled&&!buttonXS("rapide-rejoindre").IsEnabled,"Création rapide et attente du code");
             Check(buttonXS("online-options").IsEnabled&&!active("optionsRapides"),"Options accessibles sur demande");
+            Check(buttonXS("perso-direct").IsEnabled&&buttonXS("amis-direct").IsEnabled,"Pseudo et répertoire des amis");
+            Check(!active("accord115")&&!buttonXS("bilan-online").IsEnabled,"Invitations désactivées et aucun rapport sur profil vierge");
             Check(buttonXS("ami-launcher").IsEnabled && buttonXS("ami-lien").IsEnabled,"Partage du launcher");
             go(18);
             Check((string)view.GetField("chemin",I).GetValue(grid)=="relais" && !active("accord")&&!buttonXS("creer").IsEnabled,"Relais avec accord requis");

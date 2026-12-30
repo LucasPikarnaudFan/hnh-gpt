@@ -8,18 +8,18 @@ use super::police::{Polices, Style};
 use super::toile::{Boite, Teinte, Toile, entre, teinte, voile};
 use super::{CHERCHER, CLIGNOTER, Cible, Etat, Mise, REPLI, Zone};
 
-// Les couleurs du launcher.
-const FOND: Teinte = teinte(0x14_10_26);
-const COLONNE: Teinte = teinte(0x1B_16_32);
-const TEXTE: Teinte = teinte(0xFF_F6_F0);
-const DOUX: Teinte = teinte(0xC3_BC_D3);
-const FAIBLE: Teinte = teinte(0x8D_84_A6);
-const ACCENT: Teinte = teinte(0xFF_91_B7);
-const COUCHANT: Teinte = teinte(0xFF_C8_7F);
-const ALLUME: Teinte = teinte(0x78_EF_DB);
-const CHAMP: Teinte = teinte(0x2A_26_42);
-const BORD: Teinte = teinte(0x51_47_62);
-const RAIL: Teinte = teinte(0x3D_36_58);
+// Palette de la navigation HNH Online.
+const FOND: Teinte = teinte(0x06_11_29);
+const COLONNE: Teinte = teinte(0x11_29_52);
+const TEXTE: Teinte = teinte(0xF2_F7_FF);
+const DOUX: Teinte = teinte(0xC0_D4_F1);
+const FAIBLE: Teinte = teinte(0x8C_A5_C7);
+const ACCENT: Teinte = teinte(0x90_C8_FF);
+const COUCHANT: Teinte = teinte(0xBA_DC_FF);
+const ALLUME: Teinte = teinte(0x89_D1_FD);
+const CHAMP: Teinte = teinte(0x10_26_49);
+const BORD: Teinte = teinte(0x44_67_99);
+const RAIL: Teinte = teinte(0x25_44_74);
 const REFUS: Teinte = teinte(0xFF_8E_A8);
 
 const LARGEUR: f32 = 1400.0;
@@ -65,6 +65,8 @@ fn icone(nom: &str) -> char {
     }
 }
 
+include!("studio.rs");
+
 /// L'ombre dépasse de tant autour de la fenêtre, pour une image de cette taille.
 pub(super) fn ombre([l, h]: [f32; 2]) -> (f32, f32) {
     (l * MARGE / (LARGEUR + 2.0 * MARGE), h * MARGE / (HAUTEUR + 2.0 * MARGE))
@@ -89,9 +91,21 @@ struct Dessin<'a> {
 /// L'image de `e` pour cet écran, ce qu'on y touche, et où en sont la page et la liste une fois qu'elles ont suivi les flèches.
 pub(super) fn peindre(e: &Etat, polices: &mut Polices, ecran: [u32; 2], t: Instant) -> (Toile, Mise, f32, Option<f32>) {
     let (taille, opacite) = e.modele.as_ref().map_or((100, 94), |m| (m.taille, m.opacite));
-    let k = echelle(ecran, taille);
+    let creation = e.atelier();
+    let k = if creation {
+        let [l, h] = ecran.map(|v| v as f32);
+        (h / 1440.0 * taille as f32 / 100.0).clamp(h / 1680.0, h * 0.946 / 1160.0).min(l * 0.95 / 748.0).max(0.35)
+    } else { echelle(ecran, taille) };
     let marge = (MARGE * k).round();
-    let fenetre = Boite::new(marge, marge, (LARGEUR * k).round(), (HAUTEUR * k).round());
+    // En mode aperçu ou ouverture manuelle, ne pas masquer le personnage
+    // avec un grand panneau vide. La liste complète reste défilable.
+    let (large, haut) = if creation {
+        let contenu = e.page().map_or(0.0, |p| p.sections.iter().map(|s| {
+            (if s.nom.is_empty() {0.0} else {SECTION}) + RANGEE * s.options.len() as f32
+        }).sum::<f32>());
+        (748.0, (contenu + 372.0).clamp(490.0,1160.0))
+    } else { (LARGEUR, HAUTEUR) };
+    let fenetre = Boite::new(marge, marge, (large * k).round(), (haut * k).round());
     let mut d = Dessin {
         t: Toile::new((fenetre.l + 2.0 * marge) as usize, (fenetre.h + 2.0 * marge) as usize),
         p: polices,
@@ -100,7 +114,9 @@ pub(super) fn peindre(e: &Etat, polices: &mut Polices, ecran: [u32; 2], t: Insta
         mise: Mise { rangee: (RANGEE * k).round(), liste_vues: VUES, ..Mise::default() },
         clair: (t.duration_since(e.saisie.as_ref().map_or(t, |s| s.depuis)).as_millis() / CLIGNOTER.as_millis()).is_multiple_of(2),
     };
-    let (defile, liste) = d.tout(fenetre, opacite as f32 / 100.0, e.vivant(t));
+    let (defile, liste) = if creation {
+        d.studio(fenetre, opacite as f32 / 100.0, e.vivant(t))
+    } else { d.tout(fenetre, opacite as f32 / 100.0, e.vivant(t)) };
     (d.t, d.mise, defile, liste)
 }
 
@@ -294,11 +310,14 @@ impl Dessin<'_> {
         let e = self.e;
         let Some(page) = e.page() else { return 0.0 };
         let blanc = self.u(BLANC);
+        if !e.atelier() {
         let (nom, resume) = (self.s(31.0, 600), self.s(20.0, 400));
         let x = b.x + blanc + self.u(8.0);
         self.texte(Boite::new(x, b.y + self.u(14.0), b.l - 2.0 * blanc, self.u(40.0)), nom, TEXTE, 0.0, &page.nom);
         self.texte(Boite::new(x, b.y + self.u(52.0), b.l - 2.0 * blanc, self.u(28.0)), resume, DOUX, 0.0, &page.resume);
-        let vue = Boite::new(b.x, b.y + self.u(TETE), b.l, b.h - self.u(TETE));
+        }
+        let bandeau = if e.atelier() { 0.0 } else { self.u(TETE) };
+        let vue = Boite::new(b.x, b.y + bandeau, b.l, b.h - bandeau);
         let (rangee, section) = (self.u(RANGEE), self.u(SECTION));
         // D'abord la hauteur de tout, et où est la rangée visée.
         let mut haut = 0.0;
@@ -340,6 +359,14 @@ impl Dessin<'_> {
                 y += rangee;
             }
             for s in page.sections.iter().filter(|s| s.avancee == passe && (!passe || depliee)) {
+                if e.atelier() {
+                    let haut = rangee * s.options.len() as f32 + if s.nom.is_empty(){0.0}else{section};
+                    let carte = Boite::new(b.x+self.u(16.0),vue.y+y-defile+self.u(3.0),b.l-self.u(32.0),haut-self.u(7.0));
+                    if carte.commun(&vue).h > 0.0 {
+                        self.t.arrondi_degrade(carte,self.u(21.0),teinte(0x15_36_70),teinte(0x0E_23_46));
+                        self.t.contour(carte,self.u(21.0),self.fin(1.0),voile(BORD,0.76));
+                    }
+                }
                 if !s.nom.is_empty() {
                     let mut l = ligne(y);
                     l.h = section;
@@ -378,7 +405,7 @@ impl Dessin<'_> {
         if b.commun(vue).h <= 0.0 {
             return;
         }
-        let style = self.s(19.0, 600);
+        let style = if self.e.atelier() { self.s(21.0, 700) } else { self.s(19.0, 600) };
         let texte = Boite::new(b.x + self.u(8.0), b.y + self.u(10.0), b.l - self.u(16.0), b.h - self.u(10.0));
         let fin = self.texte(texte, style, ACCENT, 0.0, nom);
         let y = texte.milieu().round();
@@ -450,7 +477,7 @@ impl Dessin<'_> {
             Some((self.mot("refusé", "refused"), REFUS))
         } else if r.redemarrage {
             Some((self.mot("au redémarrage", "after restart"), COUCHANT))
-        } else if r.essai {
+        } else if r.essai && !e.atelier() {
             Some((self.mot("à l’essai", "trial"), COUCHANT))
         } else {
             None
@@ -474,14 +501,18 @@ impl Dessin<'_> {
         let h = self.u(38.0);
         let b = Boite::new(fin - l, case.milieu() - h * 0.5, l, h);
         let dessus = utilisable && (self.survole(&cible) || vise && !self.e.a_la_souris);
-        let r = self.u(9.0);
-        if dessus {
+        let r = if self.e.atelier() { h * 0.5 } else { self.u(9.0) };
+        let principal = utilisable && self.e.atelier() && matches!(&cible,
+            Cible::Commande(id) if id == "online.perso.enregistrer" || id == "online.perso.ouvrir");
+        if principal && !dessus {
+            self.t.arrondi_degrade(b, r, teinte(0xC4_E5_FF), teinte(0x79_B7_FF));
+        } else if dessus {
             self.t.arrondi_degrade(b, r, ACCENT, entre(ACCENT, COUCHANT, 0.45));
         } else {
             self.t.arrondi(b, r, voile(CHAMP, if utilisable { 1.0 } else { 0.5 }));
             self.t.contour(b, r, self.fin(1.0), if utilisable { entre(BORD, ACCENT, 0.25) } else { voile(BORD, 0.6) });
         }
-        self.texte(b, style, if dessus { FOND } else if utilisable { TEXTE } else { FAIBLE }, 0.5, verbe);
+        self.texte(b, style, if dessus || principal { FOND } else if utilisable { TEXTE } else { FAIBLE }, 0.5, verbe);
         self.zone(b.commun(vue), cible);
         b.x
     }
@@ -538,7 +569,7 @@ impl Dessin<'_> {
         let saisie = e.saisie.as_ref().filter(|s| s.id == r.id);
         if let Some(s) = saisie {
             let bord = if s.faux { REFUS } else { ACCENT };
-            self.t.arrondi(b, rond, teinte(0x0F_0C_1E));
+            self.t.arrondi(b, rond, teinte(0x07_19_38));
             self.t.contour(b, rond, self.fin(2.0), bord);
             let dedans = b.dedans(self.u(6.0));
             if s.neuve && !s.texte.is_empty() {
@@ -592,7 +623,7 @@ impl Dessin<'_> {
         let e = self.e;
         let h = self.u(38.0);
         let y = case.milieu() - h * 0.5;
-        let rond = self.u(8.0);
+        let rond = if e.atelier() { h * 0.5 } else { self.u(8.0) };
         let force = if r.utilisable { 1.0 } else { 0.5 };
         let large = self.u(if r.boutons.len() > 2 { 230.0 } else { 290.0 });
         let apres = Boite::new(fin - h, y, h, h);
@@ -600,7 +631,7 @@ impl Dessin<'_> {
         let avant = Boite::new(b.x - self.u(4.0) - h, y, h, h);
         for (fleche, cible, cote) in [(avant, Cible::Avant(r.id.clone()), 2), (apres, Cible::Apres(r.id.clone()), 1)] {
             let dessus = r.utilisable && self.survole(&cible);
-            self.t.arrondi(fleche, rond, voile(if dessus { ACCENT } else { CHAMP }, force));
+            self.t.arrondi(fleche, rond, voile(if dessus { ACCENT } else if e.atelier() {teinte(0x23_48_7D)} else { CHAMP }, force));
             self.t.chevron(fleche.x + h * 0.5, fleche.milieu(), self.u(13.0), cote, (2.2 * self.k).max(1.2), if dessus { FOND } else { voile(DOUX, force) });
             self.zone(fleche.commun(vue), cible);
         }
@@ -734,7 +765,7 @@ impl Dessin<'_> {
         let b = Boite::new(x, y, large, haut).nette();
         let rond = self.u(12.0);
         self.t.ombre(b, rond, self.u(18.0), 0.5);
-        self.t.arrondi(b, rond, teinte(0x1E_19_38));
+        self.t.arrondi(b, rond, teinte(0x10_27_50));
         self.t.contour(b, rond, self.fin(1.0), entre(BORD, ACCENT, 0.4));
         self.zone(b, Cible::Liste);
         if cherche {
@@ -838,7 +869,7 @@ pub(super) fn pointeur(cote: usize) -> Toile {
         t.trait_((a.0 + k, a.1 + 1.4 * k), (z.0 + k, z.1 + 1.4 * k), 3.4 * k, voile(teinte(0), 0.22));
     }
     for i in 0..points.len() {
-        t.trait_(points[i], points[(i + 1) % points.len()], 3.0 * k, teinte(0x3A_1D_3B));
+        t.trait_(points[i], points[(i + 1) % points.len()], 3.0 * k, teinte(0x0C_28_4C));
     }
     for y in 0..cote {
         for x in 0..cote {

@@ -210,12 +210,23 @@ public:
         std::vector<Item> t(static_cast<std::size_t>(kEnTout));
         if (Demander(0, 0, kBase, t) <= 0) return false;
         std::sort(t.begin(), t.end(), [](const Item& a, const Item& b) { return a.item < b.item; });
-        if (!std::equal(t.begin(), t.end(), tout_.begin(), tout_.end(), [](const Item& a, const Item& b) { return a.item == b.item; }))
-            dites_.clear();  // d'autres pieces : leurs etiquettes sont a relire
-        tout_.assign(t.begin(), t.end());
+        // Les numéros restent parfois les mêmes après un chargement, tandis que
+        // le parent, le type ou les étiquettes ont changé. Ne garder ni pointeurs
+        // ni noms provenant de la version précédente du catalogue.
+        if (!std::equal(t.begin(), t.end(), tout_.begin(), tout_.end(), [](const Item& a, const Item& b) {
+            return a.item==b.item && a.parent==b.parent && a.part==b.part && a.tags==b.tags &&
+                a.states==b.states && a.state==b.state && a.shared==b.shared && a.sameState==b.sameState;
+        })) {
+            dites_.clear();
+            tout_.assign(t.begin(), t.end());
+            parPartie_.clear();
+            for (std::size_t k=0;k<tout_.size();++k) parPartie_[tout_[k].part].push_back(k);
+            ++revision_;
+        }
         return true;
     }
     const std::vector<Item>& Tout() const { return tout_; }
+    std::uint64_t Revision() const { return revision_; }
     const Item* Trouver(std::uint32_t item) const {
         const auto i = std::lower_bound(tout_.begin(), tout_.end(), item, [](const Item& a, std::uint32_t h) { return a.item < h; });
         return i != tout_.end() && i->item == item ? &*i : nullptr;
@@ -298,8 +309,11 @@ public:
     std::vector<Item> QuiLuiVont(std::uint32_t part) const {
         std::vector<Item> l;
         std::vector<std::uint32_t> parents;
-        for (const Item& i : tout_) {
-            if (i.part != part) continue;
+        const auto ligne = parPartie_.find(part);
+        if (ligne == parPartie_.end()) return {};
+        l.reserve(ligne->second.size());
+        for (std::size_t k : ligne->second) {
+            const Item& i=tout_[k];
             l.push_back(i);
             if (i.parent) parents.push_back(i.parent);
         }
@@ -461,6 +475,16 @@ public:
         attends_ = std::move(phrase);
         ditA_ = now;
         if (!muet) dire(attends_);
+    }
+    // Une annulation invalide les demandes d'essayage qui ne sont pas encore
+    // parties. Une pose déjà envoyée (étape 2) finit d'abord sa vérification.
+    void AnnulerEssayage() {
+        if (!doux_ || retour_ || !EnCours()) return;
+        attente_.clear();
+        if (etape_==1) {
+            Rendre();
+            Finir(true);
+        }
     }
     // A chaque image : la suite du changement en cours, et la premiere lecture d'un nouveau personnage.
     void Suite(const Ref& ped, std::uint32_t now) {
@@ -929,6 +953,8 @@ private:
     std::unordered_map<std::uint32_t, std::string> noms_;
     std::vector<Piece> porte_;
     std::vector<Item> lesCorps_, lesChoix_, tout_;
+    std::unordered_map<std::uint32_t, std::vector<std::size_t>> parPartie_;
+    std::uint64_t revision_ = 0;
     mutable std::unordered_map<std::uint32_t, std::vector<garde::Etiquette>> dites_;  // par partie
     std::vector<std::uint32_t> toutes_, lesParties_, lesEtats_;
     std::uint32_t partie_ = 0, sexe_ = 0, faits_ = 0;

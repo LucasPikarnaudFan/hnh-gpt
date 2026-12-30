@@ -50,6 +50,9 @@ namespace Hnh {
         }
 
         static IEnumerable<string> OriginesLocales() {
+            if(!Chemins.DonneesDetournees){
+                yield return Path.Combine(Gpt.Root,"modules","r8-online","D090CA890752","VODKA");
+            }
             // Ancien ZIP extrait à côté du nouveau launcher. On ne parcourt pas le
             // disque et on n'exécute rien dans les précédents dossiers du joueur.
             yield return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "R8", "VODKA");

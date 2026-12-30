@@ -23,6 +23,17 @@ namespace Hnh {
         internal const string Mode="kit-mods";
         // Ne jamais déployer le kit du paquet dans le dossier du joueur.
         internal static string Racine {get{return Path.Combine(Gpt.Root,"Mods");}}
+        // Contenu Online versionné. L'ancien kit solo et son retour restent intacts.
+        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1152");}}
+        internal static void InstallerOnline(){
+            for(int i=0;i<PaquetPublic.Mods.Length;i++){
+                string l=PaquetPublic.Mods[i],chemin=l.Substring(66);
+                if(chemin.StartsWith("menu/shvi/",StringComparison.Ordinal))
+                    Gpt.PoserMod(Path.Combine(KitOnline,chemin),l.Substring(0,64),()=>Ouvrir(i));
+            }
+        }
+        internal static bool PretOnline {get{return PaquetPublic.Mods.Where(l=>l.Substring(66).StartsWith("menu/shvi/",StringComparison.Ordinal))
+            .All(l=>File.Exists(Path.Combine(KitOnline,l.Substring(66))));}}
         static string Chemin(string ligne){return Path.Combine(Racine,ligne.Substring(66).Replace('/','\\'));}
         static Stream Ouvrir(int i){
             var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("mods."+i);
@@ -82,7 +93,7 @@ namespace Hnh {
         internal static ProcessStartInfo PreparerPartie(bool enLigne){
             if(!CommunR4.Ready||C1927.Small||LancementVodka.VodkaTourne())
                 throw new IOException("Le profil solo PC43 R4 doit être disponible.");
-            Installer();
+            if(enLigne)InstallerOnline();else Installer();
             var d=enLigne?null:ModsGpt.Lire();
             string ordre=null;
             if(enLigne){
@@ -96,7 +107,7 @@ namespace Hnh {
             var cmd=moteur.Command(p,0);
             CommunR4.ConfigurerSolo(cmd,p,0,false);
             string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=enLigne?OnlinePartie.DossierMenu:Path.Combine(ModsGpt.Dossier,"menu"), shvi=Path.Combine(menu,"shvi");
-            string data=enLigne?Path.Combine(Racine,"data-en-ligne"):Path.Combine(Racine,"data");
+            string data=enLigne?OnlineXS.Donnees:Path.Combine(Racine,"data");
             string cache=enLigne?Path.Combine(Racine,"cache-en-ligne"):Profils115.CacheMods;
             Gpt.MakeFolder(cache);
             VerifierArbre(shvi);

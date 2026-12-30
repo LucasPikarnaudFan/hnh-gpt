@@ -141,7 +141,7 @@ namespace Hnh {
         internal static readonly object Pose=new object();
         internal static string Etat {get{return Path.Combine(Gpt.Root,"modules","paquet-"+Appli.VersionTexte+".ok");}}
         internal static bool Necessaire {
-            get{return !File.Exists(Etat)||!KitMods.Pret||!OnlineFichiers.Presents||!CoopGpt.Ready||!File.Exists(DuoFiles.Node)||!File.Exists(Gpt.R3Exe)||!File.Exists(Gpt.R4Exe)
+            get{return !File.Exists(Etat)||!KitMods.Pret||!KitMods.PretOnline||!OnlineFichiers.Presents||!CoopGpt.Ready||!File.Exists(DuoFiles.Node)||!File.Exists(Gpt.R3Exe)||!File.Exists(Gpt.R4Exe)
                 ||!File.Exists(Path.Combine(VersionDuo.R3.Base,"online",HistoireR3.Dossier,"salon.cjs"));}
         }
         internal static string Installer(Suivi suivi,CancellationToken token) {
@@ -159,6 +159,7 @@ namespace Hnh {
             };
             etape("Moteur solo PC43 R4 et graphismes",()=>Gpt.InstallR4());
             etape(Langue.L("Kit de mods hors ligne","Offline mod kit"),KitMods.Installer);
+            etape("Menu HNH Online",KitMods.InstallerOnline);
             etape("HNH Online",OnlineFichiers.Installer);
             etape("Moteur PC43 R3 et HNH FG",()=>Gpt.InstallR3());
             etape("Salon Duo et Histoire de l’hôte",()=>HistoireR3.Preparer(PaquetDuo.Entretenir(VersionDuo.R3)));

@@ -4,6 +4,8 @@
 //! Les invites se relient aussi entre eux, pour les `Paquet` : l'hote peut alors changer sans que personne ne sorte.
 //! `gens`, `porte` et `lignes` se prennent seuls, jamais avec `liens` ni `noyau`.
 
+pub mod invitations;
+
 use super::*;
 use crate::porte::{Porte, Reseau};
 use crate::{adresses, paquets};

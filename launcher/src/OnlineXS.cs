@@ -22,9 +22,32 @@ namespace Hnh {
         internal static string Base {get{return Path.Combine(Gpt.Root,"modules","r8-online",EmpreinteXS.Moteur.Substring(0,12));}}
         internal static string Bin {get{return Path.Combine(Base,"VODKA");}}
         internal static string Exe {get{return Path.Combine(Bin,"vodka.exe");}}
-        internal static string Donnees {get{return Path.Combine(Foyer,"data-en-ligne");}}
+        internal static string OrigineOnline {get{return Path.Combine(Foyer,"data-en-ligne");}}
+        internal static string NouvelleOnline {get{return Path.Combine(Foyer,"data-en-ligne-libre");}}
+        static string ChoixProgression {get{return Path.Combine(Local,"profil-online-"+Serie+".txt");}}
+        internal static bool Libre {
+            get {
+                var f=ChoixProgression;
+                if(!File.Exists(f))return !Directory.Exists(OrigineOnline);
+                Simple(f);
+                if(new FileInfo(f).Length>12)throw new IOException("Sélection Online invalide.");
+                string valeur=File.ReadAllText(f).Trim();
+                if(valeur!="libre"&&valeur!="initial")throw new IOException("Sélection Online inconnue.");
+                return valeur=="libre";
+            }
+        }
+        internal static string Donnees {get{return Libre?NouvelleOnline:OrigineOnline;}}
+        internal static void SelectionnerProgression(bool libre){
+            Dossier(Local);
+            var verrou=Path.Combine(Local,"jouer.verrou");Simple(verrou);
+            using(File.Open(verrou,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+                if(LancementVodka.VodkaTourne())throw new IOException("Ferme la partie avant de changer de sauvegarde.");
+                if(!libre&&!Directory.Exists(OrigineOnline))throw new IOException("Progression initiale absente.");
+                Poser(ChoixProgression,Encoding.ASCII.GetBytes(libre?"libre":"initial"));
+            }
+        }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1150");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1152");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
@@ -84,7 +107,7 @@ namespace Hnh {
             foreach(string ligne in PaquetPublic.Mods){
                 string chemin=ligne.Substring(66);
                 if(!chemin.StartsWith("menu/shvi/",StringComparison.Ordinal))continue;
-                Verifier(Path.Combine(KitMods.Racine,chemin),ligne.Substring(0,64),copie?Path.Combine(Menu,chemin.Substring(5)):null);
+                Verifier(Path.Combine(KitMods.KitOnline,chemin),ligne.Substring(0,64),copie?Path.Combine(Menu,chemin.Substring(5)):null);
             }
             Verifier(OnlineFichiers.Bibliotheque,OnlineEmpreintes.Bibliotheque,copie?Path.Combine(shvi,"plugins","hnh_online.dll"):null);
             if(!copie)return;
@@ -139,7 +162,11 @@ namespace Hnh {
                     if(Directory.Exists(src))CopierArbre(src,Path.Combine(titre,nom),0,ref quota);
                 }
             }
-            C1927.InitPicture(Path.Combine(titre,"settings.ini"),Bin,(Serie=="S"));
+            var configuration=Path.Combine(titre,"settings.ini");
+            var avant=Path.Combine(OrigineOnline,Vodka.Titre,"settings.ini");
+            if(Libre&&DetectionLocale.Local(avant)&&File.Exists(avant)&&new FileInfo(avant).Length<=1048576)
+                File.Copy(avant,configuration,false);
+            else C1927.InitPicture(configuration,Bin,(Serie=="S"));
             Exiger(File.Exists(Path.Combine(titre,"settings.ini")),"Impossible de créer les réglages.");
             Directory.Move(nouveau,Donnees);
         }
@@ -178,6 +205,7 @@ namespace Hnh {
             env["SHVI_EXPERIMENTAL_VEHICLE"]="1";
             env["HNH_ONLINE_ORDRE"]=ordre;
             Profils115.Code(env);
+            Designer1151.Configurer(env);
             env["LARP_HNH_EN_LIGNE"]="1";
             env["LARP_MNK_BINDINGS"]=Path.Combine(Foyer,"bindings.ini");
             RuntimesXS.GenerationOnline(env);
@@ -196,7 +224,7 @@ namespace Hnh {
             Dossier(racine);
             string id=DateTime.Now.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture);
             string dossier=Path.Combine(racine,id+"-mods");
-            if(Directory.Exists(dossier))dossier=Path.Combine(racine,id+"-"+Guid.NewGuid().ToString("N"));
+            if(Directory.Exists(dossier))dossier=Path.Combine(racine,id+"-"+Guid.NewGuid().ToString("N")+"-mods");
             string provisoire=Path.Combine(racine,"copie-"+Guid.NewGuid().ToString("N"));
             long quota=1024L*1024*1024;
             CopierArbre(source,Path.Combine(provisoire,"avant"),0,ref quota);
@@ -245,20 +273,41 @@ namespace Hnh {
                             Essais(psi);
                             Exiger(serie==Serie&&jeu==Jeu,"Le profil Online a changé.");
                             string partie=SauverAvantPartie(serie);
+                            Designer1151.Preparer(psi.EnvironmentVariables);
                             GenerationOnline.Appliquer(generation,serie,psi.EnvironmentVariables);
+                            psi.EnvironmentVariables["LARP_HNH_LATENCE"]="1";
+                            psi.EnvironmentVariables["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
+                            var suivi=Path.Combine(Menu,"shvi","shvi.log");
+                            var foyer=Foyer;
                             Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus démarrer.");
-                            using(var log=new FileStream(Path.Combine(partie,"play.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-                            using(var err=new FileStream(Path.Combine(partie,"play.log.err"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-                            using(var p=Process.Start(psi)) {
-                                var a=p.StandardOutput.BaseStream.CopyToAsync(log);var b=p.StandardError.BaseStream.CopyToAsync(err);
-                                p.WaitForExit();Task.WaitAll(a,b);
-                                Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(p.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                                return p.ExitCode;
-                            }
+                            return Observer(psi,partie,foyer,serie,suivi);
                         }
                     }
                 }finally{session.ReleaseMutex();}
             }
+        }
+
+        // Fermer les deux flux avant de rouvrir les traces. File.ReadLines ne
+        // partage pas les accès en écriture, même après un Flush sous Windows.
+        internal static int Observer(ProcessStartInfo psi,string partie,string foyer,string serie,string suivi){
+            var depart=DateTime.UtcNow;
+            int code;
+            using(var log=new FileStream(Path.Combine(partie,"play.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+            using(var err=new FileStream(Path.Combine(partie,"play.log.err"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+            using(var p=Process.Start(psi)){
+                var a=p.StandardOutput.BaseStream.CopyToAsync(log);
+                var b=p.StandardError.BaseStream.CopyToAsync(err);
+                p.WaitForExit();
+                Task.WaitAll(a,b);
+                code=p.ExitCode;
+            }
+            try{
+                Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(code.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }finally{
+                RapportOnline1152.Terminer(partie,foyer,serie,suivi,depart);
+            }
+            Diagnostic115.CompterVoitures(suivi,partie,depart);
+            return code;
         }
     }
 }

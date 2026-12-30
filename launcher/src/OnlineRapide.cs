@@ -111,26 +111,32 @@ namespace Hnh {
             return b;
         }
         static FrameworkElement AvisModsOnline(){
-            return Ui.Note(L("Les mods en ligne sont réservés aux profils autorisés. Les autres joueurs participent sans mods personnels.",
-                             "Online mods are limited to authorized profiles. Other players join without personal mods."));
+            return Ui.Note(L("Seul l’hôte autorisé peut utiliser ses mods personnels. Tout le monde peut personnaliser son apparence en jeu.",
+                             "Only the authorized host can use personal mods. All players can customize their appearance in game."));
         }
         FrameworkElement AccueilRapide(){
             var p=PageEnLigne("HNH Online","R8 PC    /    Series "+OnlineXS.Serie);
             if(CodeSession.Hote)p.Children.Add(CarteCodeSession());
             if(E.JeuLance){
+                if(CodeSession.Hote)p.Children.Add(AmisAInviter());
                 p.Children.Add(CartePartageOnline());
                 return p;
             }
             var profil=ProfilAuto();
+            if(acceptee115!=null){
+                p.Children.Add(Ui.Carte(Ui.Section(L("Invitation acceptée","Invitation accepted")),
+                    Ui.Note(L("Après la préparation de ton profil, le launcher rejoindra la partie.","The launcher will join once your profile is ready.")),
+                    Ui.Rangee(B("annuler-invitation",L("Annuler","Cancel"),()=>{acceptee115=null;entreeRapide="";Rafraichir();}))));
+            }
             if(!DisponibleAuto)p.Children.Add(profil);
-            bool libre=DisponibleAuto&&!onlineOccupe&&O.Outil.Present&&O.Allume&&!VerrouVersion;
+            bool libre=acceptee115==null&&DisponibleAuto&&!onlineOccupe&&O.Outil.Present&&O.Allume&&!VerrouVersion;
             var entrer=ActionRapide(false,libre&&entreeRapide.Trim().Length>0);
             string label=L("Code de ton ami","Your friend’s code");
             var champ=Champ("rapide-code",label,entreeRapide,2048,v=>{
                 entreeRapide=v;
                 entrer.IsEnabled=libre&&v.Trim().Length>0;
             });
-            champ.IsEnabled=!onlineOccupe;
+            champ.IsEnabled=acceptee115==null&&!onlineOccupe;
             champ.KeyDown+=(s,e)=>{if(e.Key==Key.Enter&&entrer.IsEnabled){e.Handled=true;PartirRapide(false);}};
             p.Children.Add(AvisModsOnline());
             p.Children.Add(Briques.Grille(318,2,
@@ -141,6 +147,11 @@ namespace Hnh {
                 Ui.Carte(Ui.Section(label),Ui.Saisie(champ),entrer)));
             if(etapeRapide.Length>0)p.Children.Add(Ui.Puce("Doux",etapeRapide).Marge(0,0,0,10));
             p.Children.Add(Ui.Note(ProgressionEnLigne));
+            p.Children.Add(Ui.Rangee(B("perso-direct",L("Mon pseudo","My nickname"),()=>Aller(PagePersoNo),null,!onlineOccupe),
+                B("amis-direct",L("Mes amis","My friends"),()=>Aller(PageAmisNo),null,!onlineOccupe),
+                B("bilan-online",L("Bilan de partie","Session report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null)).Marge(0,6,0,4));
+            p.Children.Add(Ui.Note(L("Bilan automatique sur ce PC après la partie · fluidité, réseau et véhicules.","Saved locally after each session · frame times, network and vehicles.")));
+            p.Children.Add(AccordsInvitations());
             p.Children.Add(Ui.Rangee(B("online-options",optionsRapides?L("Masquer les options","Hide options"):L("Plus d’options","More options"),
                 ()=>{optionsRapides=!optionsRapides;Rafraichir();},null,!onlineOccupe),
                 B("retour-solo",L("Revenir au solo","Back to solo"),()=>Aller(0),null,!onlineOccupe)).Marge(0,2,0,12));
@@ -187,7 +198,7 @@ namespace Hnh {
                     etapeRapide="";
                     Oublier();
                 }
-                if(!hote&&ordre.Length>0)entreeRapide="";
+                if(!hote)entreeRapide="";
                 await LancerEnLigne(ordre,hote);
             }catch(OperationCanceledException){Dire(L("Demande annulée. Reviens sur HNH Online pour recommencer.","Request cancelled. Return to HNH Online to start again."),"Alerte");}
             catch(Exception e){Dire("HNH Online   ·   "+e.Message,"Alerte");}

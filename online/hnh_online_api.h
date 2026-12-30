@@ -126,8 +126,9 @@ int32_t hnh_online_ligne(char* texte, uint32_t taille);
 //   hote	propose	id="...	nom="...             l'hote voudrait que ce joueur prenne la suite
 //   chat	dit	place=1	nom="...	texte="...	groupe=false
 //   invitation	prete	numero=1	code="HNH1...	minutes=120	usages=3 ; invitation	fermee	numero=1
-//   droits	moi	mods=true|false                 a l'ouverture, et apres chaque etat	neuf. mods=false : le menu de mods est ferme et ses effets
-//                                               coupes tant que la phase n'est pas 0. Pas encore lue : comme false.
+//   droits	moi	mods=true|false                 a l'ouverture, a la bascule d'hote et apres chaque etat neuf.
+//                                               Exiger aussi phase=HNH_HOTE et place=0. Sans accord explicite, fermer le
+//                                               menu et couper les effets personnels. Aucun droit chez un invite.
 //   refus	<code>	texte="... ; annonce	<code>	texte="...
 //     annonce	campagne.a_part : une autre suite de la campagne attend le choix du joueur, dans le launcher, apres la partie
 

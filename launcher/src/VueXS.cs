@@ -7,14 +7,14 @@ using System.Windows.Controls;
 
 namespace Hnh {
     sealed partial class VuePrincipale {
-        bool reprendreXS=true;
+        bool reprendreXS=false;
 
         string serieAttendue,jeuAttendu;
         void ChangerXS(string serie) {
             if(VerrouVersion||onlineOccupe||serie==OnlineXS.Serie)return;
             try {
                 OnlineXS.Changer(serie);choixGenerationOnline="profil";faitPour="";pretAuto=false;
-                reprendreXS=true;fiche=null;accord=false;Oublier();Rafraichir();
+                reprendreXS=false;fiche=null;accord=false;Oublier();Rafraichir();
             }catch(Exception e){Dire(e.Message,"Alerte");}
         }
         async Task JouerXS(string ordre) {

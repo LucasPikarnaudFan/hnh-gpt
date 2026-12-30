@@ -51,6 +51,7 @@ namespace Hnh {
             onlineOccupe=true;
             OnlineReponse r;
             try{
+                if(commande=="fiche"||commande.StartsWith("ordre-",StringComparison.Ordinal))await SuspendreInvitations();
                 if(outil.Immediat)r=outil.Appeler(commande,args);
                 else{Rafraichir();r=await Task.Run(()=>outil.Appeler(commande,args));}
             }finally{onlineOccupe=false;}
@@ -190,7 +191,7 @@ namespace Hnh {
                 TuileOnline(PageCreerNo,L("Régler les places, les combats et la campagne.","Choose seats, combat and campaign.")),
                 TuileOnline(PageRejoindreNo,L("Vérifier le salon ou choisir un autre réseau.","Preview the session or choose another network.")),
                 TuileOnline(PageReprendreNo,L("Tes campagnes, leurs points et leurs copies.","Your campaigns, their checkpoints and copies.")),
-                TuileOnline(PagePersoNo,L("Ton nom et ton apparence.","Your name and look.")),
+                TuileOnline(PagePersoNo,L("Ton pseudo et ton identifiant.","Your nickname and ID.")),
                 TuileOnline(PageAmisNo,L("Ajouter, retirer, bloquer.","Add, remove, block.")),
                 TuileOnline(PageProfilsNo,L("Choisir, vérifier et partager tes mods.","Choose, check and share your mods.")),
                 TuileOnline(PageParametresNo,L("Les réglages du launcher.","The launcher settings."))).Marge(0,0,0,16));
@@ -248,7 +249,7 @@ namespace Hnh {
                 var args=AvecChemin(new Dico{{"nom",nomPartie.Trim()},{"genre",genre},{"places",places},{"regles",new Dico{{"combat",combat},{"passif_permis",passif}}},{"profil",profilPartie}});
                 if(campagneChoisie.Length>0)args["campagne"]=campagneChoisie;
                 var reponse=await Faire("ordre-creer",args);
-                if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"),true);
+                if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"),true, Object.Equals(args["chemin"],"relais")&&Object.Equals(args["relais"],OnlineRapide.Relais));
             },"Principal",pret());
             p.Children.Add(Ui.Rangee(creer).Marge(0,0,0,6));
             p.Children.Add(Ui.Note(ProgressionEnLigne).Marge(4,0,4,8));

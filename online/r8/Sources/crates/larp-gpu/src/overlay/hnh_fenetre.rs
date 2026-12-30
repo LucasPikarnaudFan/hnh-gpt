@@ -195,6 +195,7 @@ struct Mise {
 #[derive(Clone)]
 struct Etat {
     ouverte: bool,
+    creation_proposee: bool,
     modele: Option<Arc<Modele>>,
     texte: Arc<str>,
     vu: Option<Instant>,
@@ -236,6 +237,7 @@ impl Etat {
     fn new() -> Etat {
         Etat {
             ouverte: false,
+            creation_proposee: false,
             modele: None,
             texte: Arc::from(""),
             vu: None,
@@ -290,7 +292,15 @@ impl Etat {
             let deplies = m.pages.iter().enumerate().filter(|(_, p)| rang(&p.id).is_some_and(|k| self.deplies.contains(&k))).map(|(k, _)| k).collect();
             (self.page, self.defile, self.deplies) = (page, defile, deplies);
         }
+        let retour = self.atelier() && self.option("online.perso.ouvrir").is_none() &&
+            m.option("online.perso.ouvrir").is_some();
         self.modele = Some(Arc::new(m));
+        if retour && let Some(i) = self.modele.as_ref().and_then(|m| m.pages.iter().position(|p| p.id == "online")) {
+            self.aller_page(i);
+            self.liste = None;
+            self.survol = None;
+            self.mise = Arc::new(Mise::default());
+        }
         // Ce qui n'est plus là ne se vise plus.
         let la = |id: &str| id == REPLI || self.modele.as_ref().is_some_and(|m| m.option(id).is_some());
         if self.visee.as_deref().is_some_and(|id| !la(id)) {
@@ -307,6 +317,40 @@ impl Etat {
 
     fn vivant(&self, t: Instant) -> bool {
         self.vu.is_some_and(|v| t.duration_since(v) < MUET)
+    }
+
+    fn atelier(&self) -> bool {
+        self.page().is_some_and(|p| p.id == "createur")
+    }
+
+    fn emplacement(&self) -> places::Place {
+        self.place.or_else(|| self.atelier().then_some((0.832, 0.50)))
+    }
+
+    // Le modèle peut être répété à l'identique tant que F10 ou une saisie est prioritaire.
+    // Ne jamais injecter de touche, interrompre un glissé, ni forcer une réouverture.
+    fn proposer_creation(&mut self, texte: &str, disponible: bool, t: Instant) -> bool {
+        if texte == "B" || self.texte.as_ref() != texte {
+            return false;
+        }
+        let Some(m) = self.modele.as_ref() else { return false };
+        if texte.lines().nth(1) != Some("A\tcreateur\t1") {
+            self.creation_proposee = false;
+            return false;
+        }
+        if !disponible || !m.monde || self.creation_proposee || self.prise.is_some() ||
+            self.saisie.is_some() || self.liste.is_some() || self.ouverte {
+            return false;
+        }
+        let Some(i) = m.pages.iter().position(|p| p.id == "createur" && p.sections.iter()
+            .flat_map(|s| &s.options).any(|o| o.utilisable && o.id.starts_with("online.perso."))) else { return false };
+        self.creation_proposee = true;
+        self.aller_page(i);
+        self.ouvrir(t);
+        self.zone = Zone::Page;
+        self.mise = Arc::new(Mise::default());
+        if let Some(y) = self.defile.get_mut(i) { *y = 0.0; }
+        true
     }
 
     fn page(&self) -> Option<&Page> {
@@ -1094,9 +1138,13 @@ pub fn recevoir(texte: &str) {
         return refermer();
     }
     let mut e = etat();
-    let change = e.mods.recevoir(texte, Instant::now());
-    let montrer = change && e.mods.ouverte && !e.reglages.ouverte;
+    let t = Instant::now();
+    let change = e.mods.recevoir(texte, t);
+    let disponible = !e.reglages.ouverte && !super::menu_shown() && branchee() && !IMPOSSIBLE.load(Relaxed);
+    let ouverture = e.mods.proposer_creation(texte, disponible, t);
+    let montrer = (change || ouverture) && e.mods.ouverte && !e.reglages.ouverte;
     suite(e, montrer);
+    if ouverture { peintre(); }
 }
 
 /// Le menu de mods se ferme, et rend le clavier et la souris.
@@ -1184,7 +1232,7 @@ pub fn souris(quoi: Souris) {
     let mut e = etat();
     let clavier = !e.a_la_souris;
     let dans = |e: &Etat, x: f32, y: f32| {
-        let coin = carte::coin(e.place, [lx, ly]);
+        let coin = carte::coin(e.emplacement(), [lx, ly]);
         (x * lx as f32 - coin.0, y * ly as f32 - coin.1)
     };
     let change = match quoi {
@@ -1193,7 +1241,7 @@ pub fn souris(quoi: Souris) {
             if matches!(e.prise, Some(Prise::Barre { .. })) {
                 // Seule sa place change : l'image, déjà faite, est posée ailleurs.
                 if e.tirer([lx, ly], carte::taille()) {
-                    carte::deplacer(e.place);
+                    carte::deplacer(e.emplacement());
                 }
                 false
             } else if main {
@@ -1207,7 +1255,7 @@ pub fn souris(quoi: Souris) {
             (e.souris, e.a_la_souris) = ((x * lx as f32, y * ly as f32), true);
             let (x, y) = dans(&e, x, y);
             e.appuyer(x, y, t);
-            carte::deplacer(e.place);
+            carte::deplacer(e.emplacement());
             true
         }
         Souris::Relache(..) => {
@@ -1298,7 +1346,7 @@ fn peintre() {
                     let (toile, mise, defile, liste) = dessin::peindre(&vue, &mut polices, lieu, Instant::now());
                     let mut garde = etat();
                     // L'autre menu s'est ouvert entre-temps : ce dessin n'est pas le sien.
-                    if garde.reglages.ouverte != reglages {
+                    if garde.reglages.ouverte != reglages || garde.atelier() != vue.atelier() {
                         return true;
                     }
                     let e: &mut Etat = &mut garde;
@@ -1315,7 +1363,7 @@ fn peintre() {
                         (l.defile, l.suivre) = (d, false);
                     }
                     e.mise = Arc::new(mise);
-                    let place = e.place;
+                    let place = e.emplacement();
                     // Sous une souris immobile, la page a pu glisser : ce qu'elle touche maintenant s'allume.
                     if e.a_la_souris && e.prise.is_none() {
                         let c = carte::coin_de(place, lieu, [toile.l as f32, toile.h as f32]);

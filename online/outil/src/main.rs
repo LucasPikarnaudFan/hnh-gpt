@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod commandes;
+mod invitations;
 mod racine;
 
 use hnh_campagne::Coffre;
@@ -30,7 +31,9 @@ fn faire() -> Result<Value, Refus> {
         return Err(usage());
     }
     let mut texte = String::new();
-    if !stdin().is_terminal() {
+    if commande == invitations::ECOUTER {
+        texte = invitations::lire()?;
+    } else if !stdin().is_terminal() {
         stdin().take(ENTREE_MAX + 1).read_to_string(&mut texte).map_err(|_| Refus::nouveau("demande.fausse", "Demande illisible."))?;
     }
     if texte.len() as u64 > ENTREE_MAX {
@@ -41,6 +44,9 @@ fn faire() -> Result<Value, Refus> {
         t => serde_json::from_str(t).map_err(|_| Refus::nouveau("demande.fausse", "Demande illisible."))?,
     };
     let racine = racine::Racine::ouvrir(&PathBuf::from(dossier))?;
+    if commande == invitations::ECOUTER || commande == invitations::ENVOYER {
+        return invitations::executer(&racine, commande == invitations::ECOUTER, demande);
+    }
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let regarder = |code: &str, chemin: Chemin, relais: Option<&str>| fiche(&racine, code, chemin, relais);
     commandes::Ici { racine: &racine, moi: &moi, fiche: &regarder, hote: &salon::hote_du_code, permis: &hnh_contrat::mods_permis, secs }.faire(commande.to_str().ok_or_else(usage)?, demande)

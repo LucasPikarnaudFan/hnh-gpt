@@ -49,7 +49,7 @@ namespace Hnh {
                 if(args.Length==1 && args[0]=="--controle-r4")return C1927.Enter(C1927.Selected())?CommunR4.Controler():65;
                 Gpt.Init();
                 if (test) return Gpt.Check();
-                
+
                 if (commun) return Commun43.VerifierInstallation();
                 if (args.Length==1 && args[0]=="--verifier-version") {
                     var status=GptUpdate.Check(GptUpdate.Repertoire,false);
@@ -70,6 +70,8 @@ namespace Hnh {
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     var f = new Fenetre();
                     if(args.Length==0||jouer){
+                        f.ContentRendered+=(s,e)=>f.Vue.DemarrerSocial();
+                        f.Closed+=(s,e)=>f.Vue.ArreterSocial();
                         if(GptUpdate.IsInstalled)GptUpdate.Raccourcis();
                         f.Vue.JouerAuDemarrage=jouer;
                         f.Vue.RestoreHome24();

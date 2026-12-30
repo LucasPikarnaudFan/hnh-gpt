@@ -76,11 +76,11 @@ namespace Hnh {
         internal static void Raccourcis(){
             if(Chemins.DonneesDetournees||!IsInstalled)return;
             Raccourci(Same(Root,Gpt.Root)?"HNH GPT Launcher":"HNH GPT Launcher (GitHub)","");
-            Raccourci("Jouer à HNH GPT",Direct);
+            // Le seul raccourci du bureau ouvre les choix de partie.
         }
         internal static int Setup(bool jouer) {
             // Le double-clic installe la version signée dans le profil Windows, sans élévation.
-            // Le jeu ne part que par le raccourci de jeu dédié.
+            // Les anciens raccourcis explicites --jouer restent compatibles.
             if(File.Exists(Installed) && File.Exists(Installed+".sig") && Verified(Installed,Installed+".sig")>=Current) {
                 if(Gpt.RedirectInstalled(jouer))return 0;
             }

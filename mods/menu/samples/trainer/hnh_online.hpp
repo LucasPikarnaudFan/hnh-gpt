@@ -136,6 +136,10 @@ public:
     const HnhEtat& Moi() const { return moi_; }  // mon dernier etat envoye : ou je suis, ou je regarde
     std::uint32_t Phase() const { return Active() ? phase_ : static_cast<std::uint32_t>(HNH_COUPE); }
     bool Dedans() const { return phase_ == HNH_HOTE || phase_ == HNH_DEDANS; }
+    // Ne jamais réutiliser le rôle de l'image précédente pour une action privilégiée.
+    bool HoteCourant() const {
+        return Active() && phase_==HNH_HOTE && c_.ma_place==0 && api_.phase()==HNH_HOTE && api_.place()==0;
+    }
     bool EnMission() const { return (moi_.drapeaux & HNH_EN_MISSION) != 0; }
     Panne LaPanne() const { return panne_; }
     const std::string& Manque() const { return manque_; }

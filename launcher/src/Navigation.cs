@@ -54,7 +54,7 @@ namespace Hnh {
                 case PageCreerNo:return L("Créer","Create");
                 case PageRejoindreNo:return L("Rejoindre","Join");
                 case PageReprendreNo:return L("Reprendre une campagne","Resume a campaign");
-                case PagePersoNo:return L("Personnage","Character");
+                case PagePersoNo:return L("Mon pseudo","My nickname");
                 case PageAmisNo:return L("Amis","Friends");
                 case PageProfilsNo:return L("Mods et profils","Mods and profiles");
                 default:return L("Aide","Help");

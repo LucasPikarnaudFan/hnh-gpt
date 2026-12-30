@@ -683,3 +683,61 @@ fn les_images_a_regarder() {
         }
     }
 }
+
+#[test]
+fn studio_online_ouverture_clics_et_reprise() {
+    let source = concat!(
+        "V\t2\tfr\t100\t95\t0\t1\nA\tcreateur\t1\n",
+        "C\tonline\tjoueur\tEn ligne\tMa session\n",
+        "C\tcreateur\tjoueur\tMon personnage\tPersonnalise ton apparence sur ce PC.\n",
+        "S\tVisage et coiffure\t0\n");
+    let mut modele=source.to_owned();
+    for (n, nom, choix) in [
+        (8,"Visage","Origine\tVisage 02"),(2,"Coiffure","Origine\tRideau\tCourte\tMi-longue"),
+        (12,"Couleur des cheveux","Origine\tChâtain"),(5,"Sourcils","Origine\tForme 02"),
+        (6,"Couleur des sourcils","Origine\tBrun"),(1,"Corpulence","Origine\t+1"),
+        (3,"Musculature","Origine\t+1"),(9,"Haut","Origine\tT-shirt"),
+        (10,"Pantalon","Origine\tJean"),(11,"Chaussures","Origine\tBaskets"),(4,"Collier","Origine\tChaîne")
+    ] {
+        if n==1 { modele.push_str("S\tSilhouette\t0\n"); }
+        if n==9 { modele.push_str("S\tTenue\t0\n"); }
+        modele.push_str(&format!("O\tonline.perso.trait.{n}\tc\tue\t0\t0\t1\t1\t0\t\t\t{nom}\tClique pour ouvrir la liste.\nL\tonline.perso.trait.{n}\t{choix}\n"));
+    }
+    modele.push_str("S\tMon choix\t0\nO\tonline.perso.apercu\tb\tue\tAperçu\t0\t0\t0\t0\t\t\tEssayer mes choix\tVoir le résultat.\nO\tonline.perso.enregistrer\tb\tue\tEnregistrer\t0\t0\t0\t0\t\t\tGarder ce personnage\tMémoriser sur ce PC.\n");
+    let mut p=police::Polices::new();
+    for ecran in [[1280,720],[1920,1080],GRAND,[3440,1440]] {
+        let t=Instant::now();
+        let mut e=Etat::new();
+        e.recevoir(&modele,t);
+        assert!(!e.proposer_creation(&modele,false,t));
+        assert!(e.proposer_creation(&modele,true,t));
+        assert!(e.ouverte&&e.atelier());
+        assert_eq!(e.ordres.len(),1);
+        assert!(!e.proposer_creation(&modele,true,t));
+        let toile=dessiner(&mut e,&mut p,ecran);
+        let coin=carte::coin_de(e.emplacement(),ecran,[toile.l as f32,toile.h as f32]);
+        assert!(coin.0>ecran[0] as f32*0.55);
+        assert!(toile.h<=ecran[1] as usize);
+        if let Some(dir)=std::env::var_os("HNH_STUDIO_APERCU") {
+            let mut pixels=vec![15;toile.l*toile.h*3];
+            composer(&mut pixels,toile.l,toile.h,&toile,0,0);
+            std::fs::write(PathBuf::from(dir).join(format!("studio-{}.png",ecran[0])),png(toile.l,toile.h,&pixels)).unwrap();
+        }
+        let id="online.perso.trait.2".to_owned();
+        cliquer(&mut e,&Cible::Commande(id.clone()));
+        assert!(e.liste.is_some());
+        dessiner(&mut e,&mut p,ecran);
+        cliquer(&mut e,&Cible::Choix(1));
+        assert!(e.ordres.last().unwrap().contains("\tregler\tonline.perso.trait.2\t1"));
+        dessiner(&mut e,&mut p,ecran);
+        for id in ["apercu","enregistrer"]{
+            cliquer(&mut e,&Cible::Commande(format!("online.perso.{id}")));
+            assert!(e.ordres.last().unwrap().ends_with(&format!("\tagir\tonline.perso.{id}")));
+        }
+        e.fermer(t);
+        assert!(!e.proposer_creation(&modele,true,t));
+        assert!(!e.ouverte);
+        e.recevoir("V\t2\tfr\t100\t95\t4\t1\nC\tonline\tjoueur\tEn ligne\tMa session\nC\tcreateur\tjoueur\tMon personnage\t...\nS\tMoi\t0\nO\tonline.perso.ouvrir\tb\tue\tModifier\t0\t0\t0\t0\t\t\tMon personnage\tAide\n",t);
+        assert!(e.page().is_some_and(|p|p.id=="online"));
+    }
+}

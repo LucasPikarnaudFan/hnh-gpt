@@ -90,7 +90,7 @@ namespace Hnh {
             Motion43.Enabled=oui;Ambiance.AnimationLocale=oui;Ambiance.Evaluer();
         }
         void ChoisirOnline(bool oui){
-            try{Online.Allume=oui;}catch(Exception e){if(!(e is IOException||e is UnauthorizedAccessException))throw;Dire(e.Message,"Alerte");}
+            try{Online.Allume=oui;if(!oui)CouperInvitations();}catch(Exception e){if(!(e is IOException||e is UnauthorizedAccessException))throw;Dire(e.Message,"Alerte");}
             Relire();
         }
         // Une grande case qui mene a une page.
@@ -107,6 +107,7 @@ namespace Hnh {
                     Briques.LigneReglage(L("Langue","Language"),L("Tout le launcher change de langue. Le jeu garde la sienne.","The whole launcher switches. The game keeps its own language."),langue).Marge(0,8,0,0),
                     Briques.Interrupteur("animations",L("Animations","Animations"),L("Elles s’arrêtent toutes seules pendant que tu joues.","They stop on their own while you play."),Ambiance.AnimationLocale,true,ChoisirAnimations),
                     Briques.Interrupteur("online",L("HNH Online (essai)","HNH Online (trial)"),L("Affiche l’onglet Online. Aucune connexion avant ton accord.","Show the Online tab. No connection before consent."),Online.Allume,true,ChoisirOnline)),
+                AccordsInvitations(),
                 Briques.Grille(300,2,
                     TuilePage(PageCommandesNo,L("La souris, la caméra et toutes les touches.","Mouse, camera and every key.")),
                     TuilePage(8,L("Revenir à une copie de ta partie.","Go back to a copy of your save.")),

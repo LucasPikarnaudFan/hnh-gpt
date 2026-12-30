@@ -144,6 +144,29 @@ public:
         return p >= 0 ? p : LaLigne(g).rang;
     }
     bool Tenue() const { return tenir_; }
+    // Essai ponctuel du vestiaire, sans activer la case persistante ni remplacer le protagoniste.
+    // Le profil enregistré est relu une seule fois à l'arrivée. Attendre la fin
+    // de toutes les lignes de choix avant de le considérer comme applicable.
+    bool EssaiPossible() const { return qui_==kJason && !vraie_ && !tenir_ && !enAttente_ && !laCase_ && !aRefaire_; }
+    bool CorpsDeSession(std::uint32_t qui) const {
+        return qui==qui_ && (EssaiPossible() ||
+            (qui==kLucia && !vraie_ && !tenir_ && !enAttente_ && !laCase_));
+    }
+    void AnnulerChoixDeSession() { presse_.fill(-1); enAttente_=false; teteDeSession_=false; }
+    void FinDeSession() {
+        AnnulerChoixDeSession();
+        encore_=attendu_=voulu_=0;
+        tient_=false;
+    }
+    // Une variante de tête n'est proposée qu'avec le visage entier. La ligne des
+    // visages de l'atelier ordinaire offre aussi ceux que la zone n'a pas chargés.
+    bool Essayable(const Look& l, int g, std::uint32_t item) const {
+        if (!item || Refusee(item)) return false;
+        if (g != Visage) return l.Trouver(item) != nullptr;
+        const int indice = IndiceDe(item);
+        return indice > 0 && Disponible(indice);
+    }
+
 
     // Le launcher a-t-il ecrit que la vraie tete est la ? « 1 », avec ou sans fin de ligne ; autre chose, ou pas de fichier : non.
     static bool Annoncee(const std::string& chemin) {
@@ -185,11 +208,12 @@ public:
         Appliquer(l, ped, now, tous, false);
     }
     // Une ligne : la piece choisie, un instant apres le dernier clic (on peut donc avancer vite).
-    void Choisir(Look& l, const Ref& ped, int g, int rang, std::uint32_t now) {
+    void Choisir(Look& l, const Ref& ped, int g, int rang, std::uint32_t now, bool session = false) {
         if (!Pret(l, ped, true)) { change_ = true; return; }
         const Ligne& x = lignes_[static_cast<std::size_t>(g)];
         if (rang < 0 || rang >= static_cast<int>(x.pieces.size())) return;
         presse_[static_cast<std::size_t>(g)] = rang;
+        if (g == Visage) teteDeSession_ = session;
         if (g == Visage) tetePressee_ = x.pieces[static_cast<std::size_t>(rang)];  // la ligne peut etre refaite avant qu'il soit mis
         presseDepuis_ = now;
         enAttente_ = true;
@@ -1109,8 +1133,11 @@ private:
             presse_[static_cast<std::size_t>(g)] = -1;
             if (rang < 0) continue;
             if (g == Visage) {
-                clique_ = true;
-                if (choisi_ != (rang > 0)) {  // un passant : desormais, c'est son choix a lui, et le jeu peut le recharger avec ; Jason : plus rien
+                // Le profil Online utilise sa propre garde-robe. Un aperçu ne modifie
+                // ni le choix du joueur hors ligne ni son fichier de préférences.
+                const bool local = std::exchange(teteDeSession_, false);
+                if (!local) clique_ = true;
+                if (!local && choisi_ != (rang > 0)) {  // un passant : desormais, c'est son choix a lui, et le jeu peut le recharger avec ; Jason : plus rien
                     choisi_ = rang > 0;
                     Ecrire(laCase_);
                 }
@@ -1352,6 +1379,7 @@ private:
     bool vraie_ = false;    // la vraie tete de James Lee est la (LaVraieTete)
     bool tient_ = false;    // elle tient la barbe, les cheveux et les deux teintes ; plus apres « Tout comme avant »
     bool choisi_ = false;   // le visage de passant qu'il porte, c'est le joueur qui l'a choisi (un clic, ou « Garder ce visage »)
+    bool teteDeSession_ = false;
     bool clique_ = false;   // il a clique dans la ligne « Visage » depuis le lancement
     bool rendu_ = false;    // ce qu'il avait avant la vraie tete lui a ete rendu depuis le lancement
     bool laisser_ = false;    // le jeu a impose une tete : on attend que celle de Jason soit de retour

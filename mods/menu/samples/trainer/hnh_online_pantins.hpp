@@ -296,10 +296,18 @@ inline HnhEtat lire_moi(const Contexte& c) {
     e.siege = -1;
     if (La("GET_VEHICLE_PED_IS_USING")) {
         const Ref auto_ = A::GET_VEHICLE_PED_IS_USING(moi, false);
-        if (Quelquun(auto_)) {
-            for (std::uint32_t n = 1; n <= HNH_VEHICULES && !e.vehicule; ++n) if (Meme(c.vehicule[n], auto_)) e.vehicule = n;
-            if (e.vehicule && La("GET_PED_IN_VEHICLE_SEAT"))
-                for (std::int32_t s = -1; s < 8; ++s) if (Meme(A::GET_PED_IN_VEHICLE_SEAT(auto_, s), moi)) { e.siege = s; break; }
+        if (Quelquun(auto_) && A::DOES_ENTITY_EXIST(auto_) && La("GET_PED_IN_VEHICLE_SEAT") && La("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS")) {
+            // Le jeu peut deja renvoyer le vehicule pendant l'animation de la portiere.
+            // Pas de conducteur implicite et jamais une lecture hors de la capacite reelle.
+            const auto places=std::clamp(A::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(auto_),0,15);
+            for (std::uint32_t n=1;n<=HNH_VEHICULES;++n) if (Meme(c.vehicule[n],auto_)) {
+                for (int siege=-1;siege<places;++siege) if (Meme(A::GET_PED_IN_VEHICLE_SEAT(auto_,siege),moi)) {
+                    e.siege=siege;
+                    e.vehicule=n;
+                    break;
+                }
+                break;
+            }
         }
     }
     return e;
@@ -434,7 +442,7 @@ inline void Armer(Corps& p, std::uint32_t voulue, std::uint32_t t) {
 }
 inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
     const Ref ped = p.ped;
-    if (o.replacer) {
+    if (o.replacer && !(e.drapeaux & (HNH_ENTRE|HNH_SORT))) {
         A::SET_ENTITY_COORDS_NO_OFFSET(ped, V(e.pos), false, false, false, -1.0f);
         A::SET_ENTITY_HEADING(ped, e.cap * kRad);
     }
@@ -538,6 +546,16 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     vu.cap = A::GET_ENTITY_HEADING(p.ped) * kDeg;
     if (!std::isfinite(ici.x) || !std::isfinite(ici.y) || !std::isfinite(ici.z) || !std::isfinite(vu.cap)) return;
     vu.mort = A::IS_PED_DEAD_OR_DYING(p.ped, true);
+    // Une silhouette qui monte n'a pas a marcher vers le centre de la voiture.
+    // Les sieges seront attribues par « vehicules » apres le passage des personnages.
+    if (!e.vehicule && (e.drapeaux & HNH_ENTRE) && !vu.mort && (e.drapeaux & HNH_VIVANT)) {
+        if (p.m.geste==Geste::kAller) {
+            A::TASK_STAND_STILL(p.ped,500);
+            p.m.geste=Geste::kRien;
+        }
+        p.m.loin=false;
+        return;
+    }
     const Ordre o = Decider(e, vu, p.m, t);
     if (o.geste == Geste::kRevenir) { Retirer(p); return; }  // vivant de nouveau : un corps neuf, la ou il est
     // Sa sante n'est jamais recopiee : « combat » y tient une reserve et y mesure les coups. Seule sa mort se montre (Geste::kMourir).

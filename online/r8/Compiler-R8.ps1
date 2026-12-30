@@ -25,14 +25,14 @@ foreach($ligne in Get-Content -LiteralPath "$PSScriptRoot\sources.sha256"){
     if([IO.File]::Exists($file) -and ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)){throw "Lien interdit $nom"}
     if(![IO.File]::Exists($file) -or (Get-FileHash -LiteralPath $file).Hash -ne $hash){[IO.File]::Copy($src,$file,$true)}
 }
-if($liste.Count -ne 1359){throw 'Inventaire R8 incomplet'}
+if($liste.Count -ne 1360){throw 'Inventaire R8 incomplet'}
 Write-Output "R8 PC, $($liste.Count) fichiers contrôlés"
 if($SourcesSeules){return}
 $env:CARGO_TARGET_DIR=Join-Path $Travail 'target'
 $env:HNH_SANS_CARTE='1'
 $env:LARP_OPUS_SRC='../../third-party/opus-1.5.2'
 $env:LARP_DEFLATE_SRC='../../third-party/libdeflate-1.27'
-$env:VODKA_BUILD_ID='hnh-r8pc-07f6bc65-public-1142'
+$env:VODKA_BUILD_ID='hnh-r8pc-online-public-1152'
 $env:CARGO_PROFILE_RELEASE_DEBUG='0'
 $env:CARGO_ENCODED_RUSTFLAGS=@('-C','target-cpu=x86-64-v3',"--remap-path-prefix=$env:USERPROFILE=HNH","--remap-path-prefix=$Travail=HNH_BUILD") -join [char]31
 $opts=@('build','--release','--locked','-p','larp','--target','x86_64-pc-windows-msvc','-j',$Taches)

@@ -170,6 +170,8 @@ fn les_droits_se_disent_et_les_mods_des_autres_restent_dehors() {
     let h = Pc::avec(None, ordre(Faire::Creer, None), "A", &SecretKey::generate(), Vec::new(), Permis(|_| true));
     h.recoit("invitation\tprete", "numero=1");
     h.recoit("droits\tmoi", "mods=true");
+    assert_eq!(h.p.phase(), HOTE);
+    h.oublier();
     // Il annonce un mod que la partie ne demande pas : la porte dit non, avant meme que l'hote soit derange.
     let a_lui = ModPret { id: "hnh.triche".into(), version: Version(1, 0, 0), empreinte: Empreinte([3; 32]) };
     let c = Pc::avec(None, ordre(Faire::Rejoindre, Some(h.p.code())), "C", &SecretKey::generate(), vec![a_lui], Permis::default());
@@ -193,17 +195,19 @@ fn les_droits_se_disent_et_les_mods_des_autres_restent_dehors() {
 /// Une teleportation : l'hote, donc les missions et les autres joueurs, le voit encore la ou il etait.
 #[test]
 fn l_hote_ne_croit_pas_une_teleportation() {
-    for (permis, croit) in [(Permis::default(), false), (Permis(|_| true), true)] {
+    // Une identité autorisée, une fois invitée, reste soumise à la même validation du déplacement.
+    for permis in [Permis::default(), Permis(|_| true)] {
         let h = Pc::avec(None, ordre(Faire::Creer, None), "A", &SecretKey::generate(), Vec::new(), permis);
         h.recoit("invitation\tprete", "numero=1");
-        let b = Pc::invite(h.p.code(), "B", &SecretKey::generate());
+        let b = Pc::avec(None, ordre(Faire::Rejoindre, Some(h.p.code())), "B", &SecretKey::generate(), vec![], permis);
         h.laisse_entrer();
         b.attendre("dedans", |p| p.phase() == DEDANS);
         let jeu = Instant::now();
         marcher(&b, jeu, 5.0, 2);
         assert!(h.p.ou_est(1).is_some_and(|e| (e.pos[0] - 5.0).abs() < 1.0));
         marcher(&b, jeu, 5_000.0, 2);
-        assert_eq!(h.p.ou_est(1).map(|e| e.pos[0] > 1_000.0), Some(croit));
+        assert_eq!(h.p.ou_est(1).map(|e| e.pos[0] > 1_000.0), Some(false));
+        assert!(b.a_lu("droits\tmoi", "mods=true").is_none());
     }
 }
 
@@ -369,6 +373,63 @@ fn le_chat_du_groupe() {
     h.demande("chat\tdire\ttexte=\"A tous");
     c.recoit("chat\tdit", "texte=\"A tous");
     assert!(c.a_lu("chat\tdit", "groupe=true").is_none());
+}
+
+/// Le même profil autorisé n'a de droits que lorsqu'il héberge réellement.
+/// Les permissions sont locales à la séance. Cette simulation ne touche aucun profil réel.
+#[test]
+fn droits_uniquement_pendant_hebergement() {
+    for hote_initial_permis in [true, false] {
+        let local = |ok| if ok { Permis(|_| true) } else { Permis(|_| false) };
+        let a = Pc::avec(None, ordre(Faire::Creer, None), "A", &SecretKey::generate(), vec![], local(hote_initial_permis));
+        a.recoit("invitation\tprete", "numero=1");
+        a.recoit("droits\tmoi", if hote_initial_permis { "mods=true" } else { "mods=false" });
+        let b = Pc::avec(None, ordre(Faire::Rejoindre, Some(a.p.code())), "B", &SecretKey::generate(), vec![], local(!hote_initial_permis));
+        a.laisse_entrer();
+        b.attendre("arrivé", |p| p.phase() == DEDANS);
+        b.recoit("droits\tmoi", "mods=false");
+        assert!(b.a_lu("droits\tmoi", "mods=true").is_none());
+        if !hote_initial_permis {
+            assert!(a.a_lu("droits\tmoi", "mods=true").is_none());
+        } else {
+            // Le menu peut avoir écarté le premier accord reçu entre deux images.
+            a.oublier();
+            a.patienter(5, "rappel authentifié", |_| a.a_lu("droits\tmoi", "mods=true").is_some());
+        }
+        // Un retour avec le même identifiant reste une arrivée comme invité.
+        b.oublier();
+        b.p.couper_pour_essai(0);
+        b.recoit("annonce\thote.perdu", "");
+        b.attendre("retour", |p| p.phase() == DEDANS && p.place() == 1);
+        b.recoit("droits\tmoi", "mods=false");
+        assert!(b.a_lu("droits\tmoi", "mods=true").is_none());
+        un_jeton(17, &a, &[&a, &b]);
+        a.oublier();
+        b.oublier();
+        a.demande("hote\tceder\tplace=1");
+        b.recoit("hote\tpropose", "");
+        b.demande("hote\toui");
+        b.attendre("relève", |p| p.phase() == HOTE && p.place() == 0);
+        a.attendre("ex-hôte invité", |p| p.phase() == DEDANS && p.place() == 1);
+        a.recoit("droits\tmoi", "mods=false");
+        // Jusqu'à la confirmation de la relève A pouvait encore recevoir un rappel.
+        // Après la révocation, aucun rappel ne peut rétablir les droits d'un invité.
+        a.lire();
+        {
+            let lignes = a.lues.lock().unwrap();
+            let coupe = lignes.iter().position(|l| l == "droits\tmoi\tmods=false").unwrap();
+            assert!(!lignes[coupe..].iter().any(|l| l == "droits\tmoi\tmods=true"));
+        }
+        b.recoit("droits\tmoi", if hote_initial_permis { "mods=false" } else { "mods=true" });
+        if hote_initial_permis {
+            assert!(b.a_lu("droits\tmoi", "mods=true").is_none());
+        }
+        un_jeton(18, &b, &[&a, &b]);
+        b.oublier();
+        b.p.quitter();
+        b.recoit("droits\tmoi", "mods=false");
+        a.p.quitter();
+    }
 }
 
 /// Coupe, il revient seul, sans refrapper, et tout ce qu'il a manque est la.

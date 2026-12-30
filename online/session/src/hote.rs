@@ -4,7 +4,7 @@ use crate::releve::Mot;
 use crate::seau::Seau;
 use crate::{DEBIT_CHAT, DEBIT_DEMANDES, DEBIT_JOUEUR, PLACE_GARDEE, Pair, Session, Sortie, annonce, envoyer, porte};
 use hnh_contrat::{
-    Contexte, Entree, Fait, FicheSession, Intention, JoueurId, Paquet, Participant, Rattrapage, Refus, Reponse, Role, mods_permis, nom_propre, sans_mods_a_lui,
+    Contexte, Entree, Fait, FicheSession, Intention, JoueurId, Paquet, Participant, Rattrapage, Refus, Reponse, Role, nom_propre, sans_mods_a_lui,
 };
 
 /// Ceux qui attendent un oui a la porte, et combien de temps.
@@ -72,7 +72,7 @@ impl Session {
             Some(Refus::nouveau("entree.refusee", "L'hôte a dit non. Réessaie dans une minute."))
         } else {
             // `de` est prouve par la liaison. Ses mods a lui, ceux que la partie ne demande pas, restent dehors.
-            let sans_les_siens = |f: &FicheSession| if mods_permis(&de) { Ok(()) } else { sans_mods_a_lui(&f.exigences.mods, &e.mods) };
+            let sans_les_siens = |f: &FicheSession| sans_mods_a_lui(&f.exigences.mods, &e.mods);
             self.fiche.as_ref().and_then(|f| porte::verifier(&f.exigences, &e).and_then(|()| sans_les_siens(f)).err())
         };
         if let Some(refus) = refus {

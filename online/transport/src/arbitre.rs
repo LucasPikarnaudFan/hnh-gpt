@@ -2,7 +2,7 @@
 //! Chez l'hote : la garde (`hnh-garde`) branchee sur le canal rapide. Le noyau connait des places, la garde connait des joueurs.
 
 use crate::api::JOUEURS;
-use hnh_contrat::{JoueurId, mods_permis};
+use hnh_contrat::JoueurId;
 use hnh_garde::{Avis, Coup, Garde, Vu};
 use hnh_noyau::{GENRE_COUP, HnhEtat, HnhEvenement, Juge, Noyau};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,7 +21,7 @@ pub struct Arbitre(Arc<Mutex<Etat>>);
 
 impl Default for Arbitre {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(Etat { garde: Garde::nouvelle(mods_permis), places: [None; JOUEURS], ici: [[0.0; 3]; JOUEURS], blessables: [false; JOUEURS] })))
+        Self(Arc::new(Mutex::new(Etat { garde: Garde::nouvelle(|_| false), places: [None; JOUEURS], ici: [[0.0; 3]; JOUEURS], blessables: [false; JOUEURS] })))
     }
 }
 
@@ -35,9 +35,7 @@ impl Arbitre {
         n.juger_par(Box::new(self.clone()));
         n
     }
-    pub fn commencer(&self, permis: fn(&JoueurId) -> bool) {
-        self.etat().garde = Garde::nouvelle(permis);
-    }
+    // Ici seuls les invités sont observés. Même un hôte habituel est jugé comme les autres quand il rejoint.
     pub fn asseoir(&self, places: &[Option<JoueurId>; JOUEURS]) {
         self.etat().places = *places;
     }

@@ -59,6 +59,17 @@ public:
     bool TakeDirty() { const bool d = change_; change_ = false; return d; }
     int Montre(int k) const { return En(montre_, k); }
     bool Fige() const { const Reglage* r = Sien(); return r && r->fige; }
+    std::uint32_t HerosLu() const { return qui_; }
+    void SuspendreChoix() { attend_.fill(kRien); }
+    bool EssaiPossible() const {
+        return Sien() && !Fige() && !enlever_ && Voulu(Graisse) == kRien && Voulu(Muscles) == kRien;
+    }
+    void DebutEssai() { essai_ = true; }
+    void AnnulerEssai(bool retour) {
+        if (!essai_) return;
+        attend_.fill(kRien);
+        if (!retour) essai_ = false;
+    }
 
     // Un curseur : mis tout de suite, ou des que le changement en cours est fini. Seule la derniere valeur compte.
     void Choisir(const Look& l, const Ref& ped, int k, int cran) {
@@ -167,7 +178,7 @@ public:
         if (!Same(ped, ped_)) {  // un autre personnage, ou le meme que le jeu a refait
             ped_ = ped;
             depuis_ = quiVu_ = 0;
-            connu_ = notre_ = adopte_ = enlever_ = abandon_ = false;
+            connu_ = notre_ = adopte_ = enlever_ = abandon_ = essai_ = false;
             essais_ = 0;
             attend_.fill(kRien);
             enRoute_.fill(kRien);
@@ -196,8 +207,10 @@ public:
             faits_ = l.Faits();
             regarde_ = now;  // la demande vient de tout reposer
             if (l.ToutRemis()) {
-                *r = Reglage{};
-                Ecrire();
+                // Rétablir la silhouette de l'essayage ne doit pas écraser le
+                // fichier du mode solo, même si seul un vêtement a changé.
+                if (essai_) essai_ = false;
+                else { *r = Reglage{}; Ecrire(); }
             } else if (adopte_ && !notre_) Adopter(l, *r);
             notre_ = adopte_ = false;
             change_ = true;
@@ -286,7 +299,7 @@ private:
 
     void Appliquer(Look& l, const Ref& ped, std::uint32_t now, Reglage& r) {
         l.Relever(ped);  // le jeu a pu le rhabiller depuis la derniere lecture
-        Retenir(l, ped, r);
+        if (!essai_) Retenir(l, ped, r);
         std::vector<Look::Swap> s;
         for (int k = kCurseurs - 1; k >= 0; --k) {
             const Look::Piece* p = l.Porte(kParties[k]);
@@ -305,7 +318,7 @@ private:
         }
         const Sorte pourquoi = enlever_ ? Garde : Choix;
         enlever_ = false;
-        Ecrire();
+        if (!essai_) Ecrire();
         if (s.empty()) Lignes(l);
         else Lancer(l, ped, now, std::move(s), pourquoi);
     }
@@ -391,7 +404,7 @@ private:
             *r = Reglage{};
             Ecrire();
             dire(Dit("Corps : remis comme avant.", "Body: back as before."));
-        } else if (pourquoi == Choix && !r->fige && !r->dit) {  // une fois par personnage
+        } else if (!essai_ && pourquoi == Choix && !r->fige && !r->dit) {  // une fois par personnage
             r->dit = true;
             dire(Dit("C'est changé. Coche « Figer ce corps » pour que le jeu n'y touche plus.", "Changed. Tick \"Freeze this body\" to keep it."));
         }
@@ -414,6 +427,7 @@ private:
     }
 
     std::string chemin_;
+    bool essai_ = false;
     std::array<Reglage, 2> reglages_{};
     Ref ped_{};
     std::uint32_t qui_ = 0, depuis_ = 0, quiVu_ = 0, regarde_ = 0, mis_ = 0, faits_ = 0, carrure_ = 0;

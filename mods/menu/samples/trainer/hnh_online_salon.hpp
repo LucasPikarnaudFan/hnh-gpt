@@ -161,6 +161,7 @@ public:
     Pause LaPause() const { return pause_; }
     Droits LesDroits() const { return droits_; }
     void OublierDroits() { droits_ = Droits::Inconnus; }
+    void RefuserMods() { droits_ = Droits::Coupes; }
     const std::map<CleDePorte, EtatDePorte>& Portes() const { return portes_; }
     std::uint32_t Revision() const { return revision_; }  // change des qu'une porte change
 

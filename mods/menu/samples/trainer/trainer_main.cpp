@@ -302,7 +302,9 @@ void ScriptMain(void*) {
         t.SetFlight(static_cast<float>(g_forward.load() - g_back.load()), static_cast<float>(g_right.load() - g_left.load()),
                     static_cast<float>(g_up.load() - g_down.load()), g_fast.load() != 0);
         t.SetMenuOuvert(fenetre ? fenetre->Ouverte() : menu->IsOpen());
+        if (fenetre) fenetre->LaPageEnLigne().Prevenir();
         t.Tick();
+        if (fenetre) fenetre->AvantCommandes(now);
 
         if (!autorun.empty() && trainer::Valid(t.Context().ped)) {
             if (!worldSince) {

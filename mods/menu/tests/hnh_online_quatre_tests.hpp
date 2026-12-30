@@ -90,6 +90,7 @@ struct Monde {
     bool pasAssis = false;  // le jeu n'assied personne pour l'instant : celui-la tombe, ou il brule
     bool vise = false;
     std::uint64_t absente = 0;  // une fonction que ce jeu-la n'a pas
+    int contactsFiltres = 0;
     int explosions = 0, souffles = 0, renverses = 0;  // souffles : il etait a moins de quinze metres ; renverses : une voiture lancee est passee sur lui
     float lancee = 0;                                 // la plus grande vitesse donnee a une voiture
     std::set<std::uint32_t> reperes;                  // ceux que le menu a mis sur la carte
@@ -390,6 +391,11 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("SET_VEHICLE_BODY_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->caisse = shvi_u2f(a[2]); });
         n("GET_VEHICLE_ESTIMATED_MAX_SPEED", [](Monde&, const std::uint64_t*, std::uint64_t* r) { r[0] = shvi_f2u(kRoule); });
         for (const char* q : {"SET_VEHICLE_ENGINE_ON", "SET_VEHICLE_STEER_BIAS"}) n(q, rien);
+        n("SET_ENTITY_NO_COLLISION_ENTITY", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
+            Etre *p=E(m,a), *v=E(m,a+2);
+            if (!p || !v || p->voiture || !v->voiture || a[4]!=1) return m.Faute("filtre de contact persistant ou invalide");
+            ++m.contactsFiltres;
+        });
         n("EXPLODE_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (E(m, a)) m.Exploser(a[0]); });
         n("DELETE_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             const Ref r = A<Ref>(a);
@@ -1211,6 +1217,7 @@ void Ensemble(Soiree& s) {
     s.Appuyer(1);
     s.Passe(800);
     CHECK(Dedans(s, 1, 0) == n && s.Pareil("deux joueurs dans la voiture"));
+    CHECK(s.P(0).monde.contactsFiltres>0 && s.P(1).monde.contactsFiltres>0);
     s.P(2).fenetre = true;  // la fenetre du menu est ouverte : la touche n'est pas pour le jeu
     s.Appuyer(2);
     s.Passe(500);
@@ -1769,8 +1776,7 @@ void Explosions(Soiree& s) {
         chez.etres[id].mort = true;
         s.Passe(1500);
         for (int k : {0, 1, 2}) {
-            const bool loin = k == 1 && cochee;  // lui la voit exploser ; pour les autres, elle n'est plus la
-            CHECK(s.P(k).monde.explosions == (loin ? 1 : 0) && (s.Vue(k).vehicule[n].lo != 0) == loin && !s.P(k).monde.souffles && s.Joueur(k).sante == 200);
+            CHECK(!s.P(k).monde.explosions && !s.Vue(k).vehicule[n].lo && !s.P(k).monde.souffles && s.Joueur(k).sante == 200);
         }
     }
     chez.Descendre(Monde::moi);
@@ -1867,16 +1873,16 @@ void Bornes(Soiree& s) {
     s.Quitter(1);
     s.Passe(1500);
     Monde& sien = s.P(1).monde;
-    sien.absente = shvi::sdk::EngineHash("EXPLODE_VEHICLE");
+    sien.absente = shvi::sdk::EngineHash("SET_VEHICLE_STEER_BIAS");
     sien.journal.clear();
     CHECK(s.Rejoindre(1));
     s.Passe(3000);
     {
         const Soiree::Chez lui(s, 1);
         const char* const n = hnh_online::Partie::SansVoitures();
-        CHECK(n && std::string(n) == "EXPLODE_VEHICLE" && !hnh_online::Partie::SansPersonnages());
+        CHECK(n && std::string(n) == "SET_VEHICLE_STEER_BIAS" && !hnh_online::Partie::SansPersonnages());
     }
-    CHECK(sien.Lignes("EXPLODE_VEHICLE") == 1 && sien.ANous(false) == 3 && !sien.ANous(true));
+    CHECK(sien.Lignes("SET_VEHICLE_STEER_BIAS") == 1 && sien.ANous(false) == 3 && !sien.ANous(true));
     s.Quitter(1);
     s.Passe(1500);
     sien.absente = 0;

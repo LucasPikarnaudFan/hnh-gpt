@@ -42,7 +42,7 @@ void Volant() {
     CHECK(r.De(1)->Vide() && r.De(1)->foi == 0 && r.De(2)->foi == 2 && r.OuEstAssis(2)->numero == 2);
     HnhVehicule e{};
     e.fait_foi = 2;
-    CHECK(v::Croire(*r.De(1), e, 7100) && !v::Croire(*r.De(1), e, 7000 + v::kPassageMs));  // l'ancien compte encore un instant, puis plus
+    CHECK(!v::Croire(*r.De(1), e, 7100) && !v::Croire(*r.De(1), e, 7000 + v::kPassageMs));  // l'ancien conducteur ne deplace plus la voiture, meme pendant le passage
     e.fait_foi = 0;
     CHECK(v::Croire(*r.De(1), e, 9000));
 }

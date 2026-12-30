@@ -363,10 +363,44 @@ void CodeEtSuivi() {
     _wputenv_s(L"LOCALAPPDATA", d.ou.c_str());
     _wputenv_s(L"HNH_CODE_FICHIER", chemin.c_str());
     fs::create_directories(chemin.parent_path());
+    const std::string id(64,'b');
+    d.Ecrire((std::string(nom)+".amis").c_str(),id+"\tZoé\r\n"+id+"\tdoublon\nmalformed\n");
+    const std::string req=std::string(nom)+".inviter";
+    const auto envPerso=variable(L"HNH_CREATEUR_FICHIER");
+    const auto perso=chemin.parent_path()/L"0123456789abcdef0123456789abcdef.perso";
+    _wputenv_s(L"HNH_CREATEUR_FICHIER",perso.c_str());
+    CHECK(hnh_online::CodeLocal::Profil()==perso.wstring());
+    const std::string styleDisque="version=2\nmodele=1\ngraisse=2\ncoiffure=3\nmuscles=4\ncollier=5\nsourcils=6\nteinte_sourcils=7\nreserve=8\nvisage=9\nhaut=10\nbas=11\nchaussures=12\nteinte=4294967295\n";
+    const auto styleLu=trainer::hnh::LireStyleSession(styleDisque);
+    CHECK(styleLu[7]==0 && styleLu[13]==0 && styleLu[21]==0);
+    auto profil3=styleLu;
+    profil3[7]=19; profil3[21]=81;
+    const auto v3=trainer::hnh::EcrireStyleSession(profil3);
+    CHECK(v3.starts_with("version=3\n") && trainer::hnh::LireStyleSession(v3)==profil3);
+    CHECK(trainer::hnh::LireStyleSession(v3+"x")==trainer::hnh::LookSession{});
+    CHECK(trainer::hnh::LireStyleSession(v3.substr(0,v3.size()-1))==trainer::hnh::LookSession{});
+    CHECK(hnh_online::CodeLocal::Garder(perso.wstring(),styleDisque));
+    CHECK(hnh_online::CodeLocal::LirePetit(perso.wstring(),1024)==styleDisque && !fs::exists(perso.wstring()+L".tmp"));
+    CHECK(!hnh_online::CodeLocal::Garder(chemin.wstring(),styleDisque));
+    _wputenv_s(L"HNH_CREATEUR_FICHIER",chemin.c_str());
+    CHECK(hnh_online::CodeLocal::Profil().empty());
+    _wputenv_s(L"HNH_CREATEUR_FICHIER",perso.c_str());
+    CHECK(styleLu[0]==1 && styleLu[8]==9 && styleLu[12]==4294967295u);
+    CHECK(!trainer::hnh::LireStyleSession(styleDisque.substr(0,styleDisque.size()-1))[0]);
+    CHECK(!trainer::hnh::LireStyleSession(styleDisque.substr(0,styleDisque.size()-2)+"6\n")[0]);
+    CHECK(!trainer::hnh::LireStyleSession(styleDisque+"teinte=1\n")[0]);
     {
         Banc b;
         b.Parler(true);
         CHECK(d.Texte(nom)==g_f.code && !AuJournal(g_f.code.c_str()));
+        CHECK(b.La("online.perso.ouvrir"));
+        b.Dire("agir\tonline.perso.ouvrir"); CHECK(b.La("online.perso.fermer"));
+        b.Dire("agir\tonline.perso.fermer"); b.Attendre(5,300); CHECK(b.La("online.perso.ouvrir"));
+        CHECK(b.La("online.amis") && b.Nom("online.ami.0")=="Zoé" && !b.La("online.ami.1"));
+        b.Dire("agir\tonline.ami.0"); CHECK(!fs::exists(d.ou/req));
+        b.Dire("agir\tonline.ami.0"); CHECK(d.Texte(req.c_str())==id && !AuJournal(id.c_str()));
+        fs::remove(d.ou/req);
+        b.Dire("agir\tonline.amis"); CHECK(d.Texte(req.c_str())=="ami");
         if (fs::exists(chemin)) {
             const auto quand=fs::last_write_time(chemin);
             b.Attendre(6,300);
@@ -388,7 +422,11 @@ void CodeEtSuivi() {
     {
         Banc b;
         b.Parler(false,"droits\tmoi\tmods=false");
-        CHECK(!fs::exists(chemin));
+        CHECK(b.La("online.perso.ouvrir") && b.Ligne("C","createur") && !b.La("online.perso.fermer") && !b.La("player.god"));
+        b.Dire("agir\tonline.perso.ouvrir");
+        CHECK(!b.La("online.perso.apercu") && !b.La("online.perso.enregistrer"));
+        CHECK(!fs::exists(chemin) && !fs::exists(d.ou/req) && !b.La("online.amis"));
+        b.Dire("agir\tonline.amis"); CHECK(!fs::exists(d.ou/req));
         g_f.frais[0]=true;
         g_f.autres[0].pos[0]=50;
         b.Image(300);
@@ -402,6 +440,15 @@ void CodeEtSuivi() {
         b.Image(300);
         CHECK(b.AEcran().empty());
     }
+    {
+        Banc b;
+        b.Parler(true,"droits\tmoi\tmods=false");
+        CHECK(b.La("online.amis") && b.La("online.perso.ouvrir") && !b.La("player.god"));
+        b.Dire("agir\tonline.amis"); CHECK(d.Texte(req.c_str())=="ami");
+        b.Dire("agir\tonline.quitter");
+        CHECK(!fs::exists(chemin) && !fs::exists(d.ou/req));
+    }
+    _wputenv_s(L"HNH_CREATEUR_FICHIER",envPerso.c_str());
     {
         d.Ecrire(nom,"deja present");
         Banc b;
@@ -545,7 +592,7 @@ void Manquante() {
         Banc b;
         for (const char* n : hnh_online::pantins::kIlFaut) g_bound.insert(H(n));
         for (const char* n : hnh_online::vehicules::kBesoins) g_bound.insert(H(n));
-        if (!toutes) g_bound.erase(H("TASK_JUMP")), g_bound.erase(H("EXPLODE_VEHICLE"));
+        if (!toutes) g_bound.erase(H("TASK_JUMP")), g_bound.erase(H("SET_VEHICLE_STEER_BIAS"));
         b.Dire("agir\tonline.creer");
         g_f.phase = HNH_HOTE;
         b.Image(300);
@@ -555,7 +602,7 @@ void Manquante() {
             return l && (*l)[12].find(quoi) != std::string::npos && fen::Lettres((*l)[12]) <= 130;
         };
         CHECK(b.La("online.manque.joueurs") == !toutes && b.La("online.manque.voitures") == !toutes);
-        CHECK(toutes || (dit("online.manque.joueurs", "TASK_JUMP") && dit("online.manque.voitures", "EXPLODE_VEHICLE")));
+        CHECK(toutes || (dit("online.manque.joueurs", "TASK_JUMP") && dit("online.manque.voitures", "SET_VEHICLE_STEER_BIAS")));
         b.Dire("agir\tonline.quitter");
     }
 }
@@ -871,7 +918,7 @@ void Droits() {
         g_log.clear();
         b.Parler(true);
         b.Attendre(20, 300);
-        CHECK(b.O("player.god").on && b.La("player.god") && b.Message().find("mods") == std::string::npos && !AuJournal("mods") && !AuJournal("droits"));
+        CHECK(b.O("player.god").on && b.La("player.god") && b.Message().find("mods") == std::string::npos && !AuJournal("Tes mods") && !AuJournal("droits"));
         b.Dire("agir\tplayer.superjump");
         CHECK(b.O("player.superjump").on);
         g_f.autres[1].pos[0] = 100.0f;
@@ -1701,7 +1748,179 @@ void Preparee() {
     CHECK(!b.Ligne("C", "online") && g_f.charges == 0 && g_f.ordres == 0);
 }
 
+static void ParcoursCreateur() {
+#if defined(_WIN32)
+    namespace fs=std::filesystem;
+    fen::Dossier d;
+    const auto variable = [](const wchar_t* nom) {
+        std::wstring w(32767, L'\0');
+        w.resize(GetEnvironmentVariableW(nom,w.data(),32767));
+        return w;
+    };
+    const auto local=variable(L"LOCALAPPDATA"), cible=variable(L"HNH_CREATEUR_FICHIER");
+    const auto perso=d.ou/L"HNH Online codes"/L"ab1234567890ab1234567890ab123456.perso";
+    fs::create_directories(perso.parent_path());
+    _wputenv_s(L"LOCALAPPDATA",d.ou.c_str());
+    _wputenv_s(L"HNH_CREATEUR_FICHIER",perso.c_str());
+    {
+        enl::Banc b;
+        jam::Penderie j;
+        b.Dire("ferme");
+        b.Parler(true);
+        b.Attendre(32,250);
+        CHECK(b.Ligne("A","createur") && b.Ligne("C","createur") && b.Ligne("C","online"));
+        auto lire=[&]{b.fx.Frame(1200);return b.f.Suite(b.fx.now);};
+        CHECK(lire().find("\nA\tcreateur\t1\n")!=std::string::npos);
+        CHECK(lire().find("\nA\tcreateur\t1\n")!=std::string::npos);
+        b.Dire("ouvre");
+        CHECK(!b.Ligne("A","createur"));
+        CHECK(b.La("player.god"));
+        CHECK(b.La("online.perso.apercu") && b.La("online.perso.trait.2") && b.La("online.amis")==false);
+        b.Dire("agir\tonline.perso.fermer"); b.Attendre(8,250); CHECK(!b.La("online.perso.apercu") && b.La("online.perso.ouvrir"));
+        b.Dire("agir\tonline.perso.ouvrir");
+        CHECK(!b.f.LaPageEnLigne().Regler("online.perso.trait.2",99999.0));
+        b.Dire("regler\tonline.perso.trait.2\t1");
+        CHECK(b.Valeur("online.perso.trait.2")=="1");
+        b.Dire("agir\tonline.perso.apercu"); b.Attendre(12,400);
+        CHECK(b.La("online.perso.retablir") && !fs::exists(perso) && j.Element(jam::M("hair"))==jam::kRideau);
+        b.Dire("agir\tonline.perso.enregistrer"); b.Attendre(3,250);
+        CHECK(fs::exists(perso) && b.La("online.perso.ouvrir"));
+        CHECK(trainer::hnh::LireStyleSession(hnh_online::CodeLocal::LirePetit(perso.wstring(),1024))[2]==jam::kRideau);
+        b.Dire("agir\tonline.perso.ouvrir");
+        b.Dire("agir\tonline.perso.retablir"); b.Attendre(8,600);
+        CHECK(j.Comme() && !b.La("online.perso.retablir"));
+    }
+    {
+        enl::Banc b;
+        jam::Penderie j;
+        b.Parler(false); b.Attendre(40,250);
+        CHECK(j.Element(jam::M("hair"))==jam::kRideau && b.La("online.perso.ouvrir"));
+        b.Entendre({"droits\tmoi\tmods=false"});
+        b.Attendre(8,600);
+        CHECK(b.La("online.perso.ouvrir") && !b.La("player.god") && j.Element(jam::M("hair"))==jam::kRideau);
+        b.Dire("agir\tonline.quitter"); b.Attendre(12,400);
+        CHECK(!b.Ligne("C","createur") && j.Comme());
+    }
+    fs::remove(perso);
+    {
+        enl::Banc b;
+        jam::Penderie j;
+        b.Dire("ferme");
+        b.Parler(false,"droits\tmoi\tmods=false"); b.Attendre(36,250);
+        CHECK(b.Ligne("A","createur") && b.Ligne("C","createur") && !b.Ligne("C","joueur") && !b.La("player.god"));
+        b.Dire("ouvre"); CHECK(!b.Ligne("A","createur") && b.La("online.perso.trait.2"));
+        CHECK(!b.f.LaPageEnLigne().Regler("online.perso.trait.0",0));
+        CHECK(!b.f.LaPageEnLigne().Regler("online.perso.trait.22",1));
+        b.Dire("regler\tonline.perso.trait.2\t1");
+        b.Dire("agir\tonline.perso.apercu"); b.Attendre(10,400);
+        CHECK(j.Element(jam::M("hair"))==jam::kRideau && !fs::exists(perso));
+        b.Dire("agir\tplayer.god");
+        CHECK(!b.O("player.god").on && !b.fx.t.Activate("tp.waypoint"));
+        b.Dire("agir\tonline.perso.fermer"); b.Attendre(10,400);
+        CHECK(j.Comme() && !fs::exists(perso) && !b.Ligne("A","createur"));
+        b.Dire("agir\tonline.perso.ouvrir");
+        b.Dire("regler\tonline.perso.trait.2\t1");
+        b.Dire("agir\tonline.perso.enregistrer"); b.Attendre(10,400);
+        CHECK(j.Element(jam::M("hair"))==jam::kRideau && fs::exists(perso) && !b.La("player.god"));
+        b.Dire("agir\tonline.quitter"); b.Attendre(12,400);
+        CHECK(j.Comme() && !b.Ligne("C","createur"));
+
+    }
+    _wputenv_s(L"HNH_CREATEUR_FICHIER",cible.c_str());
+    _wputenv_s(L"LOCALAPPDATA",local.c_str());
+#endif
+}
+void SuiviAnonyme() {
+    Banc b;
+    g_log.clear();
+    b.Parler(true);
+    b.Attendre(6,1000);
+    const auto compte=[] {
+        return std::count_if(g_log.begin(),g_log.end(),[](const auto& l){return l.starts_with("hnh_suivi ");});
+    };
+    CHECK(compte()>=2 && compte()<8);
+    const auto avant=compte();
+    b.Attendre(50,5); CHECK(compte()==avant);
+    b.Attendre(5,1000); CHECK(compte()==avant+1);
+    bool trouve=false;
+    for (const auto& l:g_log) if (l.starts_with("hnh_suivi ")) {
+        CHECK(l.size()<200 && l.find("Ana")==std::string::npos && l.find(g_f.code)==std::string::npos && l.find("id-")==std::string::npos);
+        CHECK(l.ends_with("conflits=0 doublons=0 corrections=0"));
+        if (l.find("hot=1 nb=2 etat=2 mods=1")!=std::string::npos) trouve=true;
+    }
+    CHECK(trouve);
+    b.Dire("agir\tonline.quitter");
+    CHECK(AuJournal("hot=0 nb=0 etat=0 mods=0"));
+    const auto fin=compte();
+    b.Attendre(12,1000); CHECK(compte()==fin);
+}
+
+void LotsCreateur() {
+    trainer::hnh::LotCreateur lot;
+    std::vector<std::pair<std::uint32_t,std::string>> liste;
+    lot.Construire(liste,0,8); CHECK(!lot.nombre);
+    for (std::uint32_t i=0;i<=4096u;++i) liste.emplace_back(i,std::to_string(i));
+    lot.Construire(liste,4096u,0); CHECK(lot.choix==4096u && lot.fin==liste.size() && !lot.Epingler());
+    lot.Construire(liste,4096u,1); CHECK(lot.Epingler() && lot.debut==1 && lot.fin==1025);
+    std::size_t suivant=1;
+    for (auto i=std::size_t(1);i<=lot.nombre;++i) {
+        lot.Construire(liste,18,i);
+        CHECK(lot.fin>lot.debut && lot.fin-lot.debut<=lot.kParPage && lot.debut==suivant);
+        suivant=lot.fin;
+    }
+    CHECK(suivant==liste.size());
+    lot.Construire(liste,9999,9999); CHECK(!lot.choix && !lot.numero);
+}
+
+void DroitsALaReleve() {
+    {
+        Banc h;
+        h.Dire("agir\tplayer.god");
+        h.Parler(true);
+        CHECK(h.La("player.god") && h.O("player.god").on);
+        g_f.phase=HNH_REJOINT;
+        h.Dire("agir\tplayer.superjump");
+        CHECK(!h.O("player.god").on && !h.O("player.superjump").on && !h.La("player.god"));
+        g_f.phase=HNH_HOTE;
+        h.Image(300);
+        CHECK(!h.La("player.god"));
+        h.Entendre({"droits\tmoi\tmods=true"}); CHECK(h.La("player.god") && !h.O("player.god").on);
+    }
+    Banc b;
+    b.Parler(false,"droits\tmoi\tmods=true");  // même un ancien service accordant un droit d'invité ne suffit pas
+    CHECK(!b.La("player.god") && !b.La("tp.waypoint") && b.La("online.quitter"));
+    b.Dire("agir\tplayer.god");
+    CHECK(!b.O("player.god").on && !b.fx.t.Set("player.god",true));
+    g_f.phase=HNH_HOTE;
+    g_f.place=0;
+    b.Image(300);
+    CHECK(!b.La("player.god"));  // la permission reçue comme invité ne prend jamais effet
+    b.Entendre({"droits\tmoi\tmods=true"});
+    CHECK(b.La("player.god") && !b.O("player.god").on);
+    b.Dire("agir\tplayer.god");
+    CHECK(b.O("player.god").on);
+    g_f.phase=HNH_DEDANS; g_f.place=1;
+    b.Dire("agir\tplayer.superjump"); // avant même la mise à jour visuelle
+    CHECK(!b.O("player.god").on && !b.O("player.superjump").on && !b.La("player.god"));
+    b.Entendre({"droits\tmoi\tmods=true"});
+    CHECK(!b.La("player.god"));
+    g_f.phase=HNH_HOTE;
+    b.Entendre({"droits\tmoi\tmods=true"});
+    CHECK(!b.La("player.god"));  // toujours à la place de l'invité
+    g_f.place=0; b.Image(300); CHECK(!b.La("player.god"));
+    b.Entendre({"droits\tmoi\tmods=true"});
+    b.Dire("agir\tplayer.god"); CHECK(b.O("player.god").on);
+    b.Entendre({"droits\tmoi\tmods=false"});
+    CHECK(!b.O("player.god").on && !b.La("player.god") && b.La("online.copier"));
+    b.Dire("agir\tonline.quitter");
+    b.Attendre(5,300); CHECK(b.La("player.god") && !b.O("player.god").on);
+}
+
 void Tout() {
+    SuiviAnonyme();
+    LotsCreateur();
+    DroitsALaReleve();
+    ParcoursCreateur();
     Coupee();
     Solo();
     Pannes();

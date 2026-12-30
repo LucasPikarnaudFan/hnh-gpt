@@ -43,7 +43,9 @@ namespace Hnh {
             string p=Fichier;Fichier="";
             if(p.Length==0)return;
             try{
-                if((File.GetAttributes(Path.GetDirectoryName(p))&FileAttributes.ReparsePoint)==0)File.Delete(p);
+                if((File.GetAttributes(Path.GetDirectoryName(p))&FileAttributes.ReparsePoint)==0)
+                    foreach(var fichier in new[]{p,p+".inviter",p+".amis"})
+                        try{File.Delete(fichier);}catch(IOException){}catch(UnauthorizedAccessException){}
             }catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }

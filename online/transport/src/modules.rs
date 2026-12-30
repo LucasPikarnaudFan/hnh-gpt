@@ -106,7 +106,7 @@ fn mods(racine: Option<&Path>, ordre: &Ordre, moi: &JoueurId, Permis(permis): Pe
     let x: &Exigences = &ordre.exigences;
     let dossier = racine.map(|r| r.join("mods"));
     // L'ordre n'est qu'un fichier : ce que l'outil a verifie se verifie encore ici. Un mod personnel, dont la partie ne sait rien, compte.
-    if !permis(moi) {
+    if ordre.faire != Faire::Creer || !permis(moi) {
         let de_la_partie = if ordre.faire == Faire::Creer { &[][..] } else { x.mods.as_slice() };
         let hote_permis = || ordre.code.as_deref().is_some_and(|c| hote_du_code(c).is_ok_and(|h| permis(&h)));
         mods_de_la_partie(de_la_partie, !de_la_partie.is_empty() && hote_permis())?;
