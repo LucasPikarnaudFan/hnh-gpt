@@ -55,11 +55,28 @@ namespace Hnh {
         }
 
         async Task<bool> VerifierKit() {
-            suiviMaj=new GptUpdate.Attempt { Stage="Contrôle des fichiers NVIDIA DLSS-G…" };
+            suiviMaj=new GptUpdate.Attempt { Stage="Préparation de la génération d’images…" };
+            var suivi=suiviMaj;
+            string options="";
+            if(!GptUpdate.GameActive){
+                try{
+                    options=await Task.Run(()=>RuntimesXS.PreparerOptions(OnlineXS.Bin,m=>suivi.Stage=m,false,false));
+                }catch(Exception e){
+                    Journal.Erreur("Préparation graphique Online",e);
+                    options=L("Modules Online à vérifier.","Check Online modules.");
+                }
+            }
+            bool pret=await VerifierNvidia();
+            if(options.Length>0)kitEtat+=" "+options;
+            return pret;
+        }
+
+        async Task<bool> VerifierNvidia() {
+            suiviMaj.Stage="Contrôle des fichiers NVIDIA DLSS-G…";
             try {
                 int max=await Task.Run(()=>Gpt.MaxCard.Value);
                 if(max<2) {
-                    kitEtat="Aucune GeForce RTX 40 ou 50 détectée. Aucun téléchargement NVIDIA.";
+                    kitEtat=L("Aucune RTX 40 ou 50 détectée. DLSS-G facultatif.","No RTX 40 or 50 detected. DLSS-G is optional.");
                     return true;
                 }
                 bool installed=await Task.Run(()=>KitStreamline.Install(suiviMaj));
@@ -213,8 +230,8 @@ namespace Hnh {
                 Ui.Carte(Ui.Section("HNH FG ×3 et ×4   /   RTX 40"),
                 Ui.Note(L("Le moteur PC43 R3 est inclus dans la mise à jour. Sélectionne PC43 R3 en solo ou en coop, puis DirectX 12. Active la reconstruction DLSS ou FSR et coupe Frame Warp.","The update includes PC43 R3. Select PC43 R3 for solo or co-op, then DirectX 12. Turn on DLSS or FSR upscaling and turn off Frame Warp.")),
                 Ui.Note(L("Désactive la génération d’images avant de choisir HNH FG · essai, puis ×3 ou ×4. Ce mode expérimental peut ajouter de la latence et des défauts visuels.","Turn off frame generation, then select experimental HNH FG and ×3 or ×4. This may add latency and visual artifacts."))),
-                Ui.Carte(Ui.Section("NVIDIA DLSS-G   /   Solo et Duo"),Ui.Note(kitEtat),
-                Ui.Note("Le launcher récupère les fichiers manquants chez NVIDIA. Le choix du multiplicateur reste dans tes réglages.")),
+                Ui.Carte(Ui.Section(L("Génération d’images   /   Solo, Duo et Online","Frame generation   /   Solo, Duo and Online")),Ui.Note(kitEtat),
+                Ui.Note(L("Dans HNH Online, choisis Auto ×2 pour laisser le moteur choisir entre DLSS-G et FSR selon le pilote.","In HNH Online, select Auto ×2 to let the engine choose between DLSS-G and FSR based on driver support."))),
                 Ui.Carte(Ui.Section("Retour à la version précédente"),
                 Ui.Note("Le retour restaure la version précédente et son moteur associé. Tes parties et réglages restent en place."),
                 Ui.Rangee(Ui.Bouton("Restaurer la version précédente",()=>{

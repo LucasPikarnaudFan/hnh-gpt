@@ -246,7 +246,7 @@ namespace Hnh {
             try{Reseau(journal);}catch(Exception){limites.Add("Lecture du suivi interrompue.");}
             foreach(var nom in new[]{"play.log","play.log.err"})
                 try{Moteur(Path.Combine(partie,nom));}catch(Exception){limites.Add("Lecture moteur interrompue.");}
-            var b=new StringBuilder("# HNH Online 1.15.5 · bilan de partie\n\n");
+            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n\n");
             string fin=Fin(partie);
             b.AppendLine("Series "+(serie=="S"?"S":"X")+" · "+depart.ToString("dd/MM/yyyy HH:mm:ss",Inv)+" · heure locale · "+fin+".");
             b.AppendLine("\n## Moteur\n");

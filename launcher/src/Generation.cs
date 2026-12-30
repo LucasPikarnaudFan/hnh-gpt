@@ -11,13 +11,25 @@ namespace Hnh {
         internal static string StreamlinePath {get{return Path.Combine(Root,"modules","streamline-2.14.16");}}
         internal static bool KitC21 {get{return KitStreamline.Ready;}}
         internal static int MaxDlss(string card) {
-            if(Regex.IsMatch(card??"", @"\bRTX\s*50\d\d\b", RegexOptions.IgnoreCase))return 4;
-            if(Regex.IsMatch(card??"", @"\bRTX\s*40\d\d\b", RegexOptions.IgnoreCase))return 2;
-            return 0;
+            // RTX 4060, RTX4060Ti et RTX 4060 Laptop GPU. Ne pas confondre
+            // les Quadro RTX 4000/5000 avec les GeForce 40 et 50.
+            var m=Regex.Match(card??"", @"\bRTX[\s-]*([45])0[5-9]\d(?=$|[\W_]|Ti\b|Super\b|Laptop\b)", RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            return !m.Success?0:m.Groups[1].Value=="5"?4:2;
         }
+        internal static Dxgi.Carte PourGeneration(Dxgi.Carte[] cartes) {
+            if(cartes==null||cartes.Length==0)return null;
+            // Une puce intégrée peut piloter l’écran du portable, tandis que
+            // le moteur utilise une carte dédiée. Respecter l’ordre entre GPU dédiés.
+            foreach(var c in cartes)
+                if(c.Memoire>=2L*1024*1024*1024 || (c.Fabricant==0x10de&&MaxDlss(c.Nom)>0))return c;
+            return cartes[0];
+        }
+        internal static readonly Lazy<Dxgi.Carte> CarteGeneration=new Lazy<Dxgi.Carte>(()=>{
+            try{return PourGeneration(Dxgi.Cartes());}catch(Exception){return null;}
+        });
         internal static readonly Lazy<int> MaxCard=new Lazy<int>(()=> {
-            try {var dx=Dxgi.Lire();return dx==null||dx.Fabricant!=0x10de?0:MaxDlss(dx.Nom);}
-            catch(Exception){return 0;}
+            var dx=CarteGeneration.Value;
+            return dx==null||dx.Fabricant!=0x10de?0:MaxDlss(dx.Nom);
         });
         // Le plafond réellement disponible est vérifié ensuite par le moteur auprès du pilote.
         internal static int MaxGeneration(PaquetVodka p,string generator) {

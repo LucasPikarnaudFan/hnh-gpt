@@ -43,11 +43,12 @@ namespace Hnh {
             Gpt.Plain(Path.GetDirectoryName(dir));
             Gpt.Plain(dir);
             var contents=new DirectoryInfo(dir).GetFileSystemInfos();
-            foreach(var item in contents) {
-                if((item.Attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0 ||
-                   !Files.Any(p=>string.Equals(p.Name,item.Name,StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidDataException("Contenu inconnu dans le dossier Streamline.");
-            }
+            // Un lien ou un sous-dossier reste bloquant. Les fichiers ordinaires
+            // inattendus restent intacts dans la copie .avant-... après réparation.
+            if(contents.Any(item=>(item.Attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0))
+                throw new InvalidDataException("Lien ou sous-dossier inattendu dans Streamline.");
+            if(contents.Any(item=>!Files.Any(p=>string.Equals(p.Name,item.Name,StringComparison.OrdinalIgnoreCase))))
+                return false;
             if(contents.Length!=Files.Length)return false;
             var files=Files.Select(p=>new FileInfo(Path.Combine(dir,p.Name))).ToArray();
             for(int i=0;i<files.Length;i++)if(files[i].Length!=Files[i].Size)return false;
@@ -67,13 +68,28 @@ namespace Hnh {
         }
 
         static byte[] Download(GptUpdate.Attempt progress) {
-            var req=new DemandeHttp {Position=Start,FinIncluse=End,DelaiMs=45000};
-            using(var limit=new CancellationTokenSource(TimeSpan.FromMinutes(2)))
+            using(var limit=new CancellationTokenSource(TimeSpan.FromMinutes(2))){
+                try {
+                    return LireArchive(progress,new DemandeHttp{Position=Start,FinIncluse=End,DelaiMs=45000},limit);
+                }catch(Exception e)when(!limit.IsCancellationRequested&&
+                    (e is ReseauCoupe||e is System.Net.WebException||e is EndOfStreamException||e is InvalidDataException||e is PlageRefusee)){
+                    // Certains réseaux refusent les requêtes partielles. Même URL,
+                    // même contrôle du segment et des six empreintes avant installation.
+                    progress.Stage="Nouvelle tentative de téléchargement NVIDIA…";
+                    return LireArchive(progress,new DemandeHttp{DelaiMs=45000},limit);
+                }
+            }
+        }
+        sealed class PlageRefusee:IOException {}
+        static byte[] LireArchive(GptUpdate.Attempt progress,DemandeHttp req,CancellationTokenSource limit) {
             using(var r=GptUpdate.OuvrirGithub(new Uri(Url),limit.Token,req)) {
+                if(req.Position>0&&(r.Statut==400||r.Statut==416))throw new PlageRefusee();
                 if(r.Statut==206) {
                     if(r.Entete("Content-Range")!="bytes "+Start+"-"+End+"/276016170")
                         throw new InvalidDataException("Plage Streamline incorrecte.");
-                    return r.Lire(Length,(n,t)=>progress.Transferred(n,Length));
+                    var bloc=r.Lire(Length,(n,t)=>progress.Transferred(n,Length));
+                    if(bloc.Length!=Length)throw new EndOfStreamException();
+                    return bloc;
                 }
                 // Si le proxy ignore Range, ignorer le début du ZIP et fermer dès le dernier bloc.
                 if(r.Statut!=200 || (r.Longueur>=0 && r.Longueur!=276016170))

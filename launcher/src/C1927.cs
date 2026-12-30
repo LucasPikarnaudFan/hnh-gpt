@@ -51,7 +51,7 @@ namespace Hnh {
         }
         internal static void InitPicture(string path,string bin,bool small) {
             bool rtx=false;
-            try {var dx=Dxgi.Lire();rtx=dx!=null && dx.Fabricant==0x10de && (dx.Nom??"").IndexOf("RTX",StringComparison.OrdinalIgnoreCase)>=0;}
+            try {var dx=Gpt.CarteGeneration.Value;rtx=dx!=null && dx.Fabricant==0x10de && (dx.Nom??"").IndexOf("RTX",StringComparison.OrdinalIgnoreCase)>=0;}
             catch(Exception e) when (e is InvalidOperationException || e is System.Runtime.InteropServices.COMException || e is IOException){}
             rtx=rtx && File.Exists(Path.Combine(bin,"dlss","nvngx_dlss.dll"));
             bool fsr=new[]{"amd_fidelityfx_upscaler_dx12.dll","amd_fidelityfx_loader_dx12.dll"}.All(n=>File.Exists(Path.Combine(bin,"fsr",n)));

@@ -290,7 +290,10 @@ namespace Hnh
         }
 
         // null : pas de DXGI, ou aucune carte matérielle.
-        public static Carte Lire()
+        public static Carte Lire() { return Cartes().FirstOrDefault(); }
+
+        // R8 essaie aussi les cartes suivantes si la première est intégrée.
+        internal static Carte[] Cartes()
         {
             Guid iid1 = IidFactory1, iid6 = IidFactory6, iidCarte = IidAdapter1;
             IntPtr f1 = IntPtr.Zero, f6 = IntPtr.Zero;
@@ -298,7 +301,7 @@ namespace Hnh
             bool parPreference = false;
             try
             {
-                if (CreateDXGIFactory1(ref iid1, out f1) < 0 || f1 == IntPtr.Zero) return null;
+                if (CreateDXGIFactory1(ref iid1, out f1) < 0 || f1 == IntPtr.Zero) return new Carte[0];
                 if (Fonction<FnQueryInterface>(f1, PlaceQueryInterface)(f1, ref iid6, out f6) < 0) f6 = IntPtr.Zero;
                 parPreference = f6 != IntPtr.Zero;
                 for (uint i = 0; i < 16; i++)
@@ -307,7 +310,16 @@ namespace Hnh
                     int hr = parPreference
                         ? Fonction<FnEnumAdapterByGpuPreference>(f6, PlaceEnumAdapterByGpuPreference)(f6, i, HautePerformance, ref iidCarte, out a)
                         : Fonction<FnEnumAdapters1>(f1, PlaceEnumAdapters1)(f1, i, out a);
-                    if (hr < 0 || a == IntPtr.Zero) break;      // DXGI_ERROR_NOT_FOUND : la fin de la liste
+                    if (hr < 0 || a == IntPtr.Zero)
+                    {
+                        if (cartes.Count == 0 && parPreference)
+                        {
+                            parPreference = false;
+                            i = 0;
+                            hr = Fonction<FnEnumAdapters1>(f1, PlaceEnumAdapters1)(f1, i, out a);
+                        }
+                        if (hr < 0 || a == IntPtr.Zero) break;
+                    }
                     try
                     {
                         DESC1 d;
@@ -327,8 +339,7 @@ namespace Hnh
                 Rendre(f6);
                 Rendre(f1);
             }
-            if (cartes.Count == 0) return null;
-            return parPreference ? cartes[0] : cartes.OrderByDescending(c => c.Memoire).First();
+            return parPreference ? cartes.ToArray() : cartes.OrderByDescending(c => c.Memoire).ToArray();
         }
     }
 }

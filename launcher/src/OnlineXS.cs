@@ -224,6 +224,8 @@ namespace Hnh {
             env["LARP_HNH_EN_LIGNE"]="1";
             env["LARP_MNK_BINDINGS"]=Path.Combine(Foyer,"bindings.ini");
             RuntimesXS.GenerationOnline(env);
+            if(env["LARP_STREAMLINE_DIR"]==null&&File.Exists(Path.Combine(Bin,"streamline","sl.interposer.dll")))
+                throw new IOException("Module Streamline non vérifié près du moteur R8. Déplace ce dossier avant de lancer la partie.");
             foreach(string k in new[]{"dlss","fsr"})if(RuntimesXS.OptionPrete(Bin,k))env["LARP_"+k.ToUpperInvariant()+"_PATH"]=Path.Combine(Bin,k);
             Dossier(Rendu);env["LARP_SHADER_REPLACE"]=Rendu;
             int n=Math.Max(2,Math.Min(8,Environment.ProcessorCount/2));

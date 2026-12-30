@@ -86,6 +86,7 @@ namespace Hnh {
             yield return Path.Combine(Gpt.Pack(Gpt.ProfileS), "VODKA");
             yield return Path.Combine(Gpt.Pack(OnlineXS.Ancien),"VODKA");
             yield return Path.Combine(Gpt.Pack(DuoSetup.Profile(OnlineXS.Ancien,"S")),"VODKA");
+            yield return Path.Combine(CoopGpt.Root,"bin");
             yield return Gpt.EngineDir;
             yield return Path.GetDirectoryName(ModsGpt.Moteur);
             yield return Path.Combine(CommunR4.Workspace, "VODKA");
@@ -156,6 +157,7 @@ namespace Hnh {
                     Verifier(copie, f);
                     aPoser.Add(f);
                 }
+                if(aPoser.Count>0&&GptUpdate.GameActive)throw new IOException("Installation différée pendant la partie.");
                 foreach (var f in aPoser) {
                     string cible = Chemin(bin, f);
                     Gpt.MakeFolder(Path.GetDirectoryName(cible));
@@ -224,21 +226,8 @@ namespace Hnh {
             env["LARP_HNH_FG_MAX"]=max.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        // Même préférence que le réglage de la première partie (C1927.InitPicture).
-        // L'absence de carte détectée ne justifie aucun téléchargement graphique.
-        static string Choisir(Dxgi.Carte carte) {
-            if (carte == null) return null;
-            if (carte.Fabricant == 0x10de && (carte.Nom ?? "").IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "dlss";
-            return "fsr";
-        }
-
-        // Sur une RTX antérieure à la 40, DLSS reconstruit l'image mais ne fournit
-        // pas le générateur. Réévaluer même les profils marqués prêts dans une ancienne
-        // version. Les échecs des modules optionnels restent indépendants.
-        internal static bool BesoinFsr(bool toutes,bool demandeFsr,string option,int max,bool kit,bool dlss) {
-            return toutes||demandeFsr||option=="fsr"||(option=="dlss"&&(!dlss||max<2||!kit));
-        }
+        // Les fichiers Streamline vérifiés ne garantissent pas la prise en
+        // charge de DLSS-G par le pilote. Toujours préparer aussi FSR.
         static bool IncidentOption(Exception e) {
             return e is IOException||e is UnauthorizedAccessException||e is InvalidDataException
                 ||e is InvalidOperationException||e is System.Runtime.InteropServices.COMException
@@ -249,27 +238,29 @@ namespace Hnh {
         internal static string PreparerOnline(string bin,Action<string> progression,bool toutes) {
             Action<string> dire=progression??delegate{};
             Preparer(bin,dire,false);
-            string option=null;
-            try{option=Choisir(Dxgi.Lire());}catch(Exception e)when(IncidentOption(e)){}
-            var etat=new List<string>{"DirectX 12 prêt."};
-            if(option==null)etat.Add("Carte non détectée. Options disponibles manuellement.");
-            Func<string,bool> preparer=type=>{
+            return "DirectX 12 prêt. "+PreparerOptions(bin,dire,toutes,true);
+        }
+        internal static string PreparerOptions(string bin,Action<string> dire,bool toutes,bool verifierKit) {
+            var carte=Gpt.CarteGeneration.Value;
+            bool rtx=carte!=null&&carte.Fabricant==0x10de&&(carte.Nom??"").IndexOf("RTX",StringComparison.OrdinalIgnoreCase)>=0;
+            var etat=new List<string>();
+            if(carte==null)etat.Add("Carte non détectée. Vérification du mode FSR.");
+            Action<string> preparer=type=>{
                 var fichiers=SourcesOfficielles.Connus.Where(f=>f.Dossier==type).ToArray();
                 try{
                     dire("Vérification · "+fichiers[0].Paquet);
                     Paquet(bin,fichiers,toutes,dire);
                 }catch(Exception e)when(IncidentOption(e)){
+                    Journal.Erreur("Préparation Online "+type,e);
                     dire("Préparation incomplète · "+type.ToUpperInvariant());
                 }
                 bool pret=OptionPrete(bin,type);
                 etat.Add(type.ToUpperInvariant()+(pret?" prêt.":" indisponible."));
-                return pret;
             };
-            bool dlss=(toutes||option=="dlss")&&preparer("dlss");
             int max=Gpt.MaxCard.Value;
-            if(max>=2)etat.Add(PreparerGeneration(dire));
-            if(BesoinFsr(toutes,Hnh.GenerationOnline.ProfilFsr(),option,max,
-                max>=2&&KitStreamline.CheckForLaunch(),dlss))preparer("fsr");
+            if(toutes||rtx||max>=2)preparer("dlss");
+            if(verifierKit&&max>=2)etat.Add(PreparerGeneration(dire));
+            preparer("fsr");
             return String.Join(" ",etat);
         }
     }

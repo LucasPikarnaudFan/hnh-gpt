@@ -25,6 +25,11 @@ class TestStreamline {
         foreach(var c in LogicalTreeHelper.GetChildren(obj))if(c is DependencyObject)
             foreach(var b in Buttons((DependencyObject)c))yield return b;
     }
+    static IEnumerable<RadioButton> Options(DependencyObject obj){
+        if(obj is RadioButton)yield return (RadioButton)obj;
+        foreach(var c in LogicalTreeHelper.GetChildren(obj))if(c is DependencyObject)
+            foreach(var r in Options((DependencyObject)c))yield return r;
+    }
     static void Pump(Func<bool> done){
         var frame=new DispatcherFrame();
         var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(50)};
@@ -57,6 +62,26 @@ class TestStreamline {
             Func<string[]> modes=()=>(string[])video.GetMethod("Available",S).Invoke(null,new object[]{"X",Path.Combine(root,"PC43-R3","Duo-43","profils")});
             Func<string,int> max=name=>(int)g.GetMethod("MaxDlss",S).Invoke(null,new object[]{name});
             Check(max("NVIDIA GeForce RTX 5080")==4 && max("GeForce RTX 4070 Ti")==2 && max("RTX 3080")==0,"Cartes");
+            Check(max("NVIDIA GeForce RTX 4060")==2 && max("GeForce RTX 4060 Laptop GPU")==2 &&
+                max("RTX4060Ti")==2 && max("RTX-4060")==2 && max("NVIDIA Quadro RTX 4000")==0 &&
+                max("RTX 40600")==0 && max("GeForce RTX 5060 Laptop GPU")==4,"RTX 4060 et noms voisins");
+            var carte=a.GetType("Hnh.Dxgi+Carte",true);
+            Func<string,uint,long,object> gpu=(nom,vendeur,mo)=>{
+                var d=Activator.CreateInstance(carte);
+                carte.GetField("Nom",I).SetValue(d,nom);
+                carte.GetField("Fabricant",I).SetValue(d,vendeur);
+                carte.GetField("Memoire",I).SetValue(d,mo<<20);
+                return d;
+            };
+            var portable=Array.CreateInstance(carte,2);
+            var igpu=gpu("Intel Iris Xe",0x8086,128);
+            var rtx=gpu("NVIDIA GeForce RTX 4060 Laptop GPU",0x10de,8192);
+            portable.SetValue(igpu,0);portable.SetValue(rtx,1);
+            Func<object> choisirGpu=()=>g.GetMethod("PourGeneration",S).Invoke(null,new object[]{portable});
+            Check(choisirGpu()==rtx,"RTX 4060 derrière le GPU intégré");
+            var discrete=gpu("AMD Radeon RX 7800 XT",0x1002,16384);
+            portable.SetValue(discrete,0);
+            Check(choisirGpu()==discrete,"Priorité entre cartes dédiées");
             Check(!(bool)u.GetProperty("GameActive",S).GetValue(null),"Essai réservé à une machine hors partie");
             var app=new Application();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -108,6 +133,12 @@ class TestStreamline {
             var avantModule=File.ReadAllBytes(module);
             var xs=a.GetType("Hnh.OnlineXS",true);
             Func<string,string> lireXS=nom=>(string)xs.GetProperty(nom,S).GetValue(null);
+            var xsModules=a.GetType("Hnh.RuntimesXS",true);
+            Func<string,bool> valide=type=>(bool)xsModules.GetMethod("OptionPrete",S).Invoke(null,new object[]{lireXS("Bin"),type});
+            Check(valide("fsr"),"FSR vérifié dès la mise à jour sans DLSS-G");
+            string fsrDll=Path.Combine(lireXS("Bin"),"fsr","amd_fidelityfx_framegeneration_dx12.dll");
+            File.WriteAllText(fsrDll,"corrompu");
+            Check(!valide("fsr"),"Fausse DLL FSR acceptée");
             var exeXS=lireXS("Exe");
             var shaderXS=lireXS("Rendu");
             var fichiersR8=Directory.GetFiles(shaderXS,"*",SearchOption.AllDirectories);
@@ -125,6 +156,7 @@ class TestStreamline {
             Check(!ready() && !modes().Contains("dlss-3x"),"Kit initial");
             auto();
             Check(ready() && Directory.GetFileSystemEntries(dir).Length==6,"Installation automatique");
+            Check(valide("fsr")&&valide("dlss"),"Réparation FSR et reconstruction dès la mise à jour avec DLSS-G");
             Check(modes().Contains("dlss-3x") && modes().Contains("dlss-4x"),"Modes RTX 50");
             var progress=view.GetField("suiviMaj",I).GetValue(grid);
             Check((long)progress.GetType().GetField("Received",I).GetValue(progress)>=6491583,"Progression");
@@ -267,6 +299,11 @@ class TestStreamline {
             Pump(()=>DateTime.UtcNow>debut.AddSeconds(90)||(!active("autoOccupe")&&((string)view.GetField("faitPour",I).GetValue(grid))=="X"));
             Console.WriteLine(view.GetField("bilanAuto",I).GetValue(grid));
             Check(active("pretAuto"),"Préparation auto WPF");
+            Func<string,RadioButton> fgOnline=id=>Options(grid).SingleOrDefault(r=>System.Windows.Automation.AutomationProperties.GetAutomationId(r)=="online-fg-"+id);
+            Check(fgOnline("auto2").IsEnabled&&fgOnline("fsr2").IsEnabled&&fgOnline("dlss2").IsEnabled&&fgOnline("dlss4")==null,"RTX 4060 WPF");
+            fgOnline("auto2").IsChecked=true;
+            Check((string)view.GetField("choixGenerationOnline",I).GetValue(grid)=="auto2","Sélection Auto ×2");
+            fgOnline("profil").IsChecked=true;
             Check(buttonXS("rapide-creer").IsEnabled&&!buttonXS("rapide-rejoindre").IsEnabled,"Création rapide et attente du code");
             Check(buttonXS("online-options").IsEnabled&&!active("optionsRapides"),"Options accessibles sur demande");
             Check(buttonXS("perso-direct").IsEnabled&&buttonXS("amis-direct").IsEnabled,"Pseudo et répertoire des amis");
@@ -301,7 +338,15 @@ class TestStreamline {
             string extra=Path.Combine(dir,"temoin.txt");
             File.WriteAllText(extra,"conserver");
             manual();
-            Check(!ready() && File.ReadAllText(extra)=="conserver","Fichier inconnu");
+            Check(ready() && !File.Exists(extra) && Directory.GetFileSystemEntries(dir).Length==6,"Réparation du dossier NVIDIA");
+            var avant=Directory.GetDirectories(Path.GetDirectoryName(dir),Path.GetFileName(dir)+".avant-*");
+            Check(avant.Any(d=>File.Exists(Path.Combine(d,"temoin.txt"))&&File.ReadAllText(Path.Combine(d,"temoin.txt"))=="conserver"),"Fichier d’origine préservé");
+            var blocage=Directory.CreateDirectory(Path.Combine(dir,"sous-dossier")).FullName;
+            Check(!ready(),"Sous-dossier inattendu accepté");
+            try{kit.GetMethod("Install",S).Invoke(null,new object[]{progress});throw new Exception("Dossier ambigu remplacé");}
+            catch(TargetInvocationException ex){Check(ex.InnerException is InvalidDataException,"Refus attendu");}
+            Check(Directory.Exists(blocage),"Sous-dossier supprimé");
+            Console.WriteLine("RTX 4060, portable hybride, Auto ×2, réparation FSR et conservation NVIDIA OK.");
             Console.WriteLine("OK démarrage, bouton WPF, progression, cartes, intégrité, réparation et conservation.");
             return 0;
         }catch(Exception e){Console.WriteLine(e.GetBaseException());return 1;}
