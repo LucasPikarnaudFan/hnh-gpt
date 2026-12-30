@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+
+namespace Hnh {
+    // Les DLL des constructeurs restent chez leurs éditeurs. Le lanceur autonome
+    // utilise les mêmes tailles, empreintes, signatures et redirections que HNH GPT.
+    internal static class RuntimesXS {
+        static readonly FichierOfficiel Core = SourcesOfficielles.Connus.Single(f =>
+            f.Dossier == "D3D12" && f.Nom == "D3D12Core.dll");
+
+        static string Chemin(string bin, FichierOfficiel f) {
+            return Path.Combine(bin, f.Dossier, f.Nom);
+        }
+
+        // Lecture seule. On ne consulte ni le réseau ni le magasin de certificats
+        // pour peindre la page du launcher.
+        internal static bool Pret(string bin) {
+            return !String.IsNullOrWhiteSpace(bin) && Conforme(Chemin(bin, Core), Core);
+        }
+
+        internal static bool OptionPrete(string bin, string dossier) {
+            if (String.IsNullOrWhiteSpace(bin) || (dossier != "dlss" && dossier != "fsr")) return false;
+            var dll = SourcesOfficielles.Connus.Where(f => f.Dossier == dossier && f.Signataire != null).ToArray();
+            return dll.Length != 0 && dll.All(f => Conforme(Chemin(bin, f), f));
+        }
+
+        static bool Conforme(string fichier, FichierOfficiel f) {
+            try {
+                if (!File.Exists(fichier) || new FileInfo(fichier).Length != f.Taille) return false;
+                for (string p = Path.GetFullPath(fichier); p != null; p = Path.GetDirectoryName(p))
+                    Gpt.Plain(p);
+                return String.Equals(Hachage.Fichier(fichier, null, CancellationToken.None),
+                                     f.Sha256, StringComparison.OrdinalIgnoreCase);
+            } catch (IOException) { return false; }
+              catch (UnauthorizedAccessException) { return false; }
+        }
+
+        static void Verifier(string fichier, FichierOfficiel f) {
+            if (!Conforme(fichier, f))
+                throw new InvalidDataException(f.Nom + " ne correspond pas au fichier officiel.");
+            if (f.Signataire != null) {
+                string refus = Authenticode.Verifier(fichier, f.Signataire);
+                if (refus != null) throw new InvalidDataException(f.Nom + " — " + refus);
+            }
+        }
+
+        static IEnumerable<string> OriginesLocales() {
+            // Ancien ZIP extrait à côté du nouveau launcher. On ne parcourt pas le
+            // disque et on n'exécute rien dans les précédents dossiers du joueur.
+            yield return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "R8", "VODKA");
+            string launcher = Path.GetDirectoryName(typeof(RuntimesXS).Assembly.Location);
+            if (!String.IsNullOrWhiteSpace(launcher))
+                yield return Path.Combine(launcher, "R8", "VODKA");
+            yield return Path.Combine(OnlineXS.Local, "R8", "VODKA");
+            yield return Path.Combine(Gpt.Pack(Gpt.ProfileRoot), "VODKA");
+            yield return Path.Combine(Gpt.Pack(Gpt.Root), "VODKA");
+            yield return Path.Combine(Gpt.Pack(Gpt.ProfileS), "VODKA");
+            yield return Path.Combine(Gpt.Pack(OnlineXS.Ancien),"VODKA");
+            yield return Path.Combine(Gpt.Pack(DuoSetup.Profile(OnlineXS.Ancien,"S")),"VODKA");
+            yield return Gpt.EngineDir;
+            yield return Path.GetDirectoryName(ModsGpt.Moteur);
+            yield return Path.Combine(CommunR4.Workspace, "VODKA");
+        }
+
+        static void Recevoir(FichierOfficiel f, string sortie) {
+            long maximum = f.Dans == null ? f.Taille : SourcesOfficielles.TailleArchiveMax;
+            using (var entree = SourcesOfficielles.Ouvrir(SourcesOfficielles.Adresse(f.Url), 0, CancellationToken.None))
+            using (var fichier = new FileStream(sortie, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                var tampon = new byte[65536];
+                int n;
+                while ((n = entree.Read(tampon, 0, tampon.Length)) > 0) {
+                    if (fichier.Position + n > maximum)
+                        throw new InvalidDataException(f.Paquet + " dépasse la taille permise.");
+                    fichier.Write(tampon, 0, n);
+                }
+                fichier.Flush(true);
+            }
+            if (f.Dans != null && !String.Equals(Hachage.Fichier(sortie, null, CancellationToken.None),
+                    f.Sha256Archive, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Archive officielle non conforme pour " + f.Paquet + ".");
+        }
+
+        static void Paquet(string bin, FichierOfficiel[] fichiers, bool toutesLesNotices, Action<string> dire) {
+            // Une zone courte, sur le même volume que la destination. Ne remplacer
+            // aucun fichier avant validation de tout le paquet de cet éditeur.
+            string travail = Path.Combine(bin, ".xs-" + Guid.NewGuid().ToString("N"));
+            string archive = Path.Combine(travail, "officiel.zip");
+            var aPoser = new List<FichierOfficiel>();
+            bool telecharge = false;
+            try {
+                foreach (var f in fichiers.OrderBy(x => x.Signataire == null ? 1 : 0)) {
+                    string refus = SourcesOfficielles.Refus(f.Nom, f.Url, f.Dans, f.Sha256Archive, f.Signataire);
+                    if (refus != null) throw new InvalidDataException(f.Nom + " — " + refus);
+                    string cible = Chemin(bin, f);
+                    Gpt.MakeFolder(Path.GetDirectoryName(cible));
+                    if (File.Exists(cible)) Gpt.Plain(cible);
+                    if (Conforme(cible, f)) {
+                        if (f.Signataire != null) {
+                            string erreur = Authenticode.Verifier(cible, f.Signataire);
+                            if (erreur != null) throw new InvalidDataException(f.Nom + " — " + erreur);
+                        }
+                        continue;
+                    }
+                    string local = OriginesLocales().Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Select(d => Chemin(d, f)).FirstOrDefault(p => Conforme(p, f));
+                    // Si toutes les DLL sont déjà sur ce PC, aucun accès extérieur
+                    // pour une notice manquante. Chaque nouveau téléchargement
+                    // récupère en revanche les notices officielles du paquet.
+                    if (local == null && f.Signataire == null && !toutesLesNotices && !telecharge) continue;
+                    Gpt.MakeFolder(travail);
+                    string copie = Path.Combine(travail, f.Nom);
+                    if (local != null) {
+                        dire("Copie locale vérifiée · " + f.Nom);
+                        File.Copy(local, copie);
+                    } else if (f.Dans == null) {
+                        dire("Téléchargement officiel · " + f.Nom);
+                        Recevoir(f, copie);
+                        telecharge = true;
+                    } else {
+                        if (!File.Exists(archive)) {
+                            dire("Téléchargement officiel · " + f.Paquet);
+                            Recevoir(f, archive);
+                            telecharge = true;
+                        }
+                        SourcesOfficielles.Extraire(archive, f.Dans, copie, f.Taille, CancellationToken.None);
+                    }
+                    Verifier(copie, f);
+                    aPoser.Add(f);
+                }
+                foreach (var f in aPoser) {
+                    string cible = Chemin(bin, f);
+                    Gpt.MakeFolder(Path.GetDirectoryName(cible));
+                    GptUpdate.Swap(Path.Combine(travail, f.Nom), cible);
+                }
+            } finally {
+                if (Directory.Exists(travail)) {
+                    Gpt.Plain(travail);
+                    foreach (string nom in fichiers.Select(f => f.Nom).Concat(new[] { "officiel.zip" })) {
+                        string p = Path.Combine(travail, nom);
+                        if (File.Exists(p)) File.Delete(p);
+                    }
+                    Directory.Delete(travail, false);
+                }
+            }
+        }
+
+        internal static void Preparer(string bin, Action<string> progression, bool options) {
+            if (String.IsNullOrWhiteSpace(bin) || !Path.IsPathRooted(bin))
+                throw new ArgumentException("Dossier du moteur requis.", "bin");
+            Action<string> dire = progression ?? delegate { };
+            foreach (string dossier in options ? new[] { "D3D12", "dlss", "fsr" } : new[] { "D3D12" }) {
+                var fichiers = SourcesOfficielles.Connus.Where(f => f.Dossier == dossier).ToArray();
+                dire("Vérification · " + fichiers[0].Paquet);
+                Paquet(bin, fichiers, options, dire);
+            }
+            dire(options ? "Direct3D 12, DLSS et FSR prêts" : "Direct3D 12 prêt");
+        }
+
+        // Même préférence que le réglage de la première partie (C1927.InitPicture).
+        // L'absence de carte détectée ne justifie aucun téléchargement graphique.
+        static string Choisir(Dxgi.Carte carte) {
+            if (carte == null) return null;
+            if (carte.Fabricant == 0x10de && (carte.Nom ?? "").IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "dlss";
+            return "fsr";
+        }
+
+        internal static string Automatique(string bin, Action<string> progression) {
+            Action<string> dire = progression ?? delegate { };
+            Preparer(bin, dire, false);
+            string option = null;
+            try {
+                dire("Détection de la carte graphique…");
+                option = Choisir(Dxgi.Lire());
+                if (option == null) return "DirectX 12 prêt. Carte graphique non détectée. Options disponibles manuellement.";
+                var fichiers = SourcesOfficielles.Connus.Where(f => f.Dossier == option).ToArray();
+                dire("Vérification · " + fichiers[0].Paquet);
+                Paquet(bin, fichiers, false, dire);
+                return "DirectX 12 et " + option.ToUpperInvariant() + " prêts.";
+            } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException
+                || e is InvalidOperationException || e is System.Runtime.InteropServices.COMException
+                || e is System.Security.SecurityException || e is System.Security.Cryptography.CryptographicException
+                || e is DllNotFoundException || e is EntryPointNotFoundException || e is System.Net.WebException) {
+                string nom = option == null ? "Détection graphique" : option.ToUpperInvariant();
+                dire(nom + " · " + e.Message);
+                return "DirectX 12 prêt. " + nom + " indisponible. Tu peux réessayer depuis le launcher.";
+            }
+        }
+    }
+}

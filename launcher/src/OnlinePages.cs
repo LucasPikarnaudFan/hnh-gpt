@@ -98,6 +98,13 @@ namespace Hnh {
         // Le haut d'une page : son titre, et ce qui l'empeche de marcher.
         StackPanel PageEnLigne(string titre,string phrase){
             var p=Ui.Pile(Ui.Titre(titre,Ui.Pastille(phrase)));
+            if(Page==PageOnlineNo||Page==PageCreerNo||Page==PageRejoindreNo) {
+                p.Children.Add(ProfilAuto());
+                if(Page==PageOnlineNo||Page==PageCreerNo)p.Children.Add(CartePartageOnline());
+                p.Children.Add(Ui.Carte(Ui.Section("HNH Online 2    /    Series "+OnlineXS.Serie+"    ·    R8 PC"),
+                    Ui.Note(L("Relais est présélectionné pour jouer à distance. Confirmez chacun votre accord. En jeu, l’hôte utilise F4 → En ligne pour copier le code puis accepter son ami.",
+                    "Different networks? Both choose Relay and the same address. Start here. In the game the host uses F4 → Online to copy the code and accept a friend."))));
+            }
             if(!O.Outil.Present)p.Children.Add(Ui.Carte(Ui.Puce("Alerte",O.Absent),
                 Ui.Note(L("Ces pages marcheront quand il sera là. Le jeu solo ne change pas.","These pages will work once it is there. The solo game does not change."))));
             else if(onlineOccupe)p.Children.Add(Ui.Carte(Ui.Puce("Doux",L("Un instant…","One moment…"))));
@@ -133,7 +140,7 @@ namespace Hnh {
 
         // ---------- Le chemin de la liaison ----------
 
-        string chemin="ce_pc", relais="";
+        string chemin="relais", relais="https://euc1-1.relay.n0.iroh.link/";
         bool accord;
         static string PhraseChemin(string c){
             switch(c){
@@ -146,15 +153,16 @@ namespace Hnh {
         bool CheminPret {get{return chemin=="ce_pc"||accord&&(chemin!="relais"||relais.Trim().Length>0);}}
         FrameworkElement CarteChemin(Action change){
             var c=Ui.Carte(Ui.Section(L("Chemin de la liaison","Connection path")),
-                Parmi("chemin",L("Chemin de la liaison","Connection path"),chemin,v=>{chemin=v;accord=false;Rafraichir();},
+                Parmi("chemin",L("Chemin de la liaison","Connection path"),chemin,v=>{chemin=v;accord=false;fiche=null;ficheRefusee=null;Rafraichir();},
                     "ce_pc|"+L("Ce PC","This PC"),"maison|"+L("Maison","Home"),"direct|"+L("Direct","Direct"),"relais|"+L("Relais","Relay")),
                 Ui.Puce(chemin=="ce_pc"?"Bon":"Alerte",PhraseChemin(chemin)).Marge(0,10,0,0));
             var pile=(Panel)c.Child;
-            if(chemin=="relais")pile.Children.Add(Nomme(L("Adresse du relais","Relay address"),Champ("relais",L("Adresse du relais","Relay address"),relais,200,v=>{relais=v;change();})).Marge(0,4,0,0));
+            CheckBox ouiRelais=null;
+            if(chemin=="relais")pile.Children.Add(Nomme(L("Adresse du relais","Relay address"),Champ("relais",L("Adresse du relais","Relay address"),relais,200,v=>{relais=v;accord=false;fiche=null;ficheRefusee=null;if(ouiRelais!=null)ouiRelais.IsChecked=false;change();})).Marge(0,4,0,0));
             if(chemin!="ce_pc"){
                 var oui=new CheckBox{Content=Ui.Txt(L("J’ai compris et je suis d’accord","I understand and I agree")),IsChecked=accord};
                 AutomationProperties.SetAutomationId(oui,"accord");
-                oui.Click+=(s,e)=>{accord=oui.IsChecked==true;change();};
+                ouiRelais=oui;oui.Click+=(s,e)=>{accord=oui.IsChecked==true;if(fiche!=null){fiche=null;Rafraichir();}else change();};
                 pile.Children.Add(oui.Marge(0,10,0,0));
             }
             return c;
@@ -197,8 +205,8 @@ namespace Hnh {
 
         // ---------- Creer ----------
 
-        string nomPartie="", genre="invitation", combat="cooperation", campagneChoisie="", profilPartie="";
-        int places=4;
+        string nomPartie="Session privée", genre="invitation", combat="cooperation", campagneChoisie="", profilPartie="";
+        int places=2;
         bool passif=true;
 
         FrameworkElement PageCreer(){
@@ -206,7 +214,7 @@ namespace Hnh {
             var profils=LesProfils();
             if(profils.All(x=>O.Mot(x,"nom")!=profilPartie))profilPartie=Actif(profils);
             Button creer=null;
-            Func<bool> pret=()=>O.Outil.Present&&!onlineOccupe&&nomPartie.Trim().Length>0&&profilPartie.Length>0&&CheminPret;
+            Func<bool> pret=()=>DisponibleAuto&&O.Outil.Present&&!onlineOccupe&&nomPartie.Trim().Length>0&&profilPartie.Length>0&&CheminPret;
             Action change=()=>{if(creer!=null)creer.IsEnabled=pret();};
             p.Children.Add(Ui.Carte(Ui.Section(L("La partie","The session")),
                 Nomme(L("Nom de la partie","Session name"),Champ("partie-nom",L("Nom de la partie","Session name"),nomPartie,NomMax,v=>{nomPartie=v;change();})),
@@ -238,7 +246,7 @@ namespace Hnh {
             p.Children.Add(CarteChemin(change));
             // (L'ordre active lui-meme le profil choisi, et remet celui d'avant s'il refuse.)
             creer=B("creer",L("Ouvrir la partie","Open the session"),async()=>{
-                if(!await JeuEnLignePret())return;
+                if(!pret()||!await JeuEnLignePret()||!pret())return;
                 var args=AvecChemin(new Dico{{"nom",nomPartie.Trim()},{"genre",genre},{"places",places},{"regles",new Dico{{"combat",combat},{"passif_permis",passif}}},{"profil",profilPartie}});
                 if(campagneChoisie.Length>0)args["campagne"]=campagneChoisie;
                 var reponse=await Faire("ordre-creer",args);
@@ -248,8 +256,7 @@ namespace Hnh {
             p.Children.Add(Ui.Note(ProgressionEnLigne).Marge(4,0,4,8));
             return p;
         }
-        static string ProgressionEnLigne {get{return L("Le jeu s’ouvre sur une progression à part, copiée la première fois de ta partie avec mods. Aucun mod du solo ne s’allume.",
-            "The game opens on separate progress, copied the first time from your game with mods. No solo mod is turned on.");}}
+        static string ProgressionEnLigne {get{return L("Progression Online séparée sur ce PC. Une invitation ne transfère pas la sauvegarde de l’hôte.","Online saves stay on this PC. Invitations do not transfer the host’s save.");}}
 
         // ---------- Rejoindre ----------
 
@@ -288,16 +295,16 @@ namespace Hnh {
         }
 
         FrameworkElement PageRejoindre(){
-            var p=PageEnLigne(L("Rejoindre","Join"),L("Colle le code reçu. Rien n’est contacté avant ton clic.","Paste the code you got. Nothing is contacted before you click."));
+            var p=PageEnLigne(L("Rejoindre","Join"),L("Colle le code reçu. Ton hôte sera contacté quand tu cliqueras sur Voir la partie.","Paste the code you got. The host is contacted when you click Show the session."));
             Button voir=null;
-            Func<bool> pretVoir=()=>O.Outil.Present&&!onlineOccupe&&code.Trim().Length>0&&CheminPret;
+            Func<bool> pretVoir=()=>DisponibleAuto&&O.Outil.Present&&!onlineOccupe&&code.Trim().Length>0&&CheminPret;
             Action change=()=>{if(voir!=null)voir.IsEnabled=pretVoir();};
             voir=B("voir-partie",L("Voir la partie","Show the session"),async()=>{
                 fiche=null;aFaire.Clear();ficheRefusee=null;
-                string demande=code;
+                string demande=code,cheminAvant=chemin,relaisAvant=relais;
                 var reponse=await Faire("fiche",AvecChemin(new Dico{{"code",demande.Trim()}}));
                 // (Le code a change pendant la demande : cette fiche n'est plus la bonne.)
-                if(reponse==null||demande!=code)return;
+                if(reponse==null||demande!=code||cheminAvant!=chemin||relaisAvant!=relais||!CheminPret)return;
                 if(reponse.Ok)fiche=reponse.R;else ficheRefusee=reponse;
                 Rafraichir();
             },null,pretVoir());
@@ -350,10 +357,10 @@ namespace Hnh {
             if(!place)p.Children.Add(Ui.Carte(Ui.Puce("Mauvais",L("La partie est pleine.","The session is full."))));
             // (La liste de l'hote part avec la demande : elle est relue contre les fichiers de ce PC au moment d'entrer.)
             p.Children.Add(Ui.Rangee(B("rejoindre",L("Entrer","Join"),async()=>{
-                if(!await JeuEnLignePret())return;
+                if(fiche==null||!CheminPret||!await JeuEnLignePret()||fiche==null||!CheminPret)return;
                 var reponse=await Faire("ordre-rejoindre",AvecChemin(new Dico{{"code",code.Trim()},{"profil",profilEntree},{"exigences",exigences}}));
                 if(reponse!=null&&reponse.Ok)await LancerEnLigne(O.Mot(reponse.R,"ordre"));
-            },"Principal",modsPrets&&place&&CheminPret&&!onlineOccupe)).Marge(0,0,0,6));
+            },"Principal",DisponibleAuto&&modsPrets&&place&&CheminPret&&!onlineOccupe)).Marge(0,0,0,6));
             p.Children.Add(Ui.Note(ProgressionEnLigne).Marge(4,0,4,8));
             return p;
         }

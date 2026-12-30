@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Hnh {
+    sealed partial class VuePrincipale {
+        bool reprendreXS=true;
+
+        string serieAttendue,jeuAttendu;
+        void ChangerXS(string serie) {
+            if(VerrouVersion||onlineOccupe||serie==OnlineXS.Serie)return;
+            try {
+                OnlineXS.Changer(serie);faitPour="";pretAuto=false;
+                reprendreXS=true;fiche=null;accord=false;Oublier();Rafraichir();
+            }catch(Exception e){Dire(e.Message,"Alerte");}
+        }
+        async Task JouerXS(string ordre) {
+            if(VerrouVersion||onlineOccupe)return;
+            E.JeuLance=true;onlineOccupe=true;Ambiance.Jeu(true);
+            try {
+                bool copie=reprendreXS&&OnlineXS.PeutReprendre;
+                string serie=serieAttendue,jeu=jeuAttendu;
+                Dire("R8 PC    ·    Series "+serie+"    ·    Démarrage de la partie en ligne…","Bon");
+                Rafraichir();
+                var result=await Task.Run(()=>OnlineXS.Jouer(ordre,copie,serie,jeu));
+                if(result!=0)Dire("Fin du jeu avec le code "+result+". Journaux dans "+OnlineXS.Foyer,"Alerte");
+                else Dire("Partie terminée. Ta progression Online reste sur ce PC.","Bon");
+            } catch(Exception e){Dire(e.Message,"Alerte");}
+            finally {onlineOccupe=false;E.JeuLance=false;Ambiance.RegarderLeJeu();Oublier();Rafraichir();}
+        }
+    }
+}

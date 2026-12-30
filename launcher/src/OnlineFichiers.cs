@@ -17,20 +17,22 @@ namespace Hnh {
             return new System.IO.Compression.GZipStream(flux,System.IO.Compression.CompressionMode.Decompress);
         }
         internal static void VerifierPaquet(){
-            foreach(var nom in new[]{"hnh-online.exe","hnh_online.dll"})
+            foreach(var nom in new[]{"hnh-online.exe","hnh_online.dll","r8"})
                 using(var h=SHA256.Create())
                 using(var fichier=Ouvrir(nom)){
-                    string attendu=nom.EndsWith(".exe")?OnlineEmpreintes.Programme:OnlineEmpreintes.Bibliotheque;
+                    string attendu=nom=="r8"?EmpreinteXS.Moteur:nom.EndsWith(".exe")?OnlineEmpreintes.Programme:OnlineEmpreintes.Bibliotheque;
                     if(BitConverter.ToString(h.ComputeHash(fichier)).Replace("-","")!=attendu)
                         throw new InvalidDataException("HNH Online incompatible.");
                 }
         }
         internal static void Installer(){
+            Gpt.Composant(OnlineXS.Exe,EmpreinteXS.Moteur,()=>Ouvrir("r8"));
+            OnlineXS.InstallerRendu();
             Gpt.Composant(Programme,OnlineEmpreintes.Programme,()=>Ouvrir("hnh-online.exe"));
             Gpt.Composant(Bibliotheque,OnlineEmpreintes.Bibliotheque,()=>Ouvrir("hnh_online.dll"));
         }
         internal static bool Presents {get{
-            return OnlineEmpreintes.Programme.Length==64&&OnlineEmpreintes.Bibliotheque.Length==64&&File.Exists(Programme)&&File.Exists(Bibliotheque);
+            return OnlineEmpreintes.Programme.Length==64&&OnlineEmpreintes.Bibliotheque.Length==64&&File.Exists(Programme)&&File.Exists(Bibliotheque)&&File.Exists(OnlineXS.Exe);
         }}
         internal const string ChangeFr="Un fichier de HNH Online n’est pas celui de ce launcher : rien n’est lancé. Remets le launcher.",
             ChangeEn="An HNH Online file is not the one from this launcher: nothing is started. Reinstall the launcher.";

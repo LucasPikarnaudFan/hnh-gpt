@@ -50,6 +50,30 @@ foreach($nom in 'hnh-online.exe','hnh_online.dll'){
     $online+="/resource:$temp,online.$nom.gz"
 }
 # Le kit solo est incorporé au launcher. Les chemins de sortie ne proviennent jamais du PC du joueur.
+$r8=Join-Path $PSScriptRoot '..\online\r8'
+$r8exe=Join-Path $r8 'sortie\vodka.exe'
+$sha8=(Get-FileHash -LiteralPath $r8exe).Hash
+if(!$DuoLocal -and $sha8 -cne $manifest.onlineR8.sha256){throw 'Empreinte R8 PC incorrecte'}
+$temp=Join-Path $Sortie 'r8.gz'
+$stream=[IO.File]::OpenRead($r8exe)
+try{
+    $gz=[IO.Compression.GZipStream]::new([IO.File]::Create($temp),[IO.Compression.CompressionLevel]::Optimal)
+    try{$stream.CopyTo($gz)}finally{$gz.Dispose()}
+}finally{$stream.Dispose()}
+$online+="/resource:$temp,online.r8.gz"
+$online+="/resource:$r8\reglages-xs.txt,r8.reglages"
+$online+="/resource:$r8\shader-index.txt,r8.catalogue"
+$rendus8=@{}
+foreach($ligne in Get-Content -LiteralPath "$r8\shader-index.txt"){
+    if($ligne -cnotmatch '^([0-9A-F]{64}) [01] ([a-z0-9_./-]+)$'){throw "Programme R8 inconnu $ligne"}
+    $hash=$Matches[1];$nom=$Matches[2]
+    if($nom.Split('/') -contains '..' -or $nom.StartsWith('/') -or $rendus8.ContainsKey($nom)){throw 'Chemin R8 interdit'}
+    $rendus8[$nom]=$true
+    $fichier=Join-Path "$r8\sortie\shader-replace" $nom
+    if((Get-FileHash -LiteralPath $fichier).Hash -cne $hash){throw "Programme R8 incorrect $nom"}
+    $online+="/resource:$fichier,r8.rendu.$nom"
+}
+if($rendus8.Count -ne 211){throw 'Catalogue de rendu R8 incomplet'}
 $resourcesMods=@()
 $hashesMods=@()
 $nomsMods=@('VODKA/vodka.exe','menu/shvi/shvi_core.dll','menu/shvi/plugins/trainer.asi','menu/shvi/trainer_models.txt','menu/shvi/natives/1794606036.json','menu/shvi/LICENCE-GPL-3.0.txt')
@@ -150,6 +174,7 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$Version.0")]
 [assembly: AssemblyInformationalVersion("$Version")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+namespace Hnh { internal static class EmpreinteXS { internal const string Moteur="$sha8"; } }
 namespace Hnh { internal static class OnlineEmpreintes { internal static string Programme="$($clesOnline[0])",Bibliotheque="$($clesOnline[1])"; } }
 namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal static readonly string[] Mods={$($hashesMods -join ',')}; internal const string R4="$hash4"; internal static readonly string[] ProgrammesR4={$($shaders4 -join ',')}; internal const string R3="$(Get-EditionHash '43r3')"; } }
 namespace Hnh { internal static class C23Embarque {public const string Hash="$diagHash"; public const string Collector="$((Get-FileHash -LiteralPath $hunter).Hash)";} }

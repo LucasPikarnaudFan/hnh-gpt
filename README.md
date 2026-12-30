@@ -1,6 +1,6 @@
-# HNH GPT 1.14.1 pour Windows
+# HNH GPT 1.14.2 pour Windows
 
-[**Télécharger HNH GPT 1.14.1 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.14.1) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.14.2 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.14.2) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
@@ -14,15 +14,22 @@ La préparation comprend le kit de mods hors ligne, PC43 R4 pour le solo sur Ser
 
 Pour gagner du temps au premier démarrage, le launcher peut télécharger LarpCity, 4PlayersCoop et Node.js en parallèle. Il contrôle les empreintes des fichiers reçus. Si seul un fichier du mod coop manque, il réutilise la base LarpCity vérifiée sur le PC.
 
-### HNH Online en essai
+### HNH Online 2 sur Series X et S
 
-Les deux composants de HNH Online sont inclus dans le launcher. Le mode reste désactivé par défaut. Pour l’essayer, utilise le profil **Series X avec PC43 R4**, active **Paramètres → HNH Online (essai)** et clique sur le globe. Utilise le profil **Sans mods** pour une partie publique. La progression en ligne est séparée de la partie solo. Le salon Duo reste disponible à part.
+La 1.14.2 inclut le moteur R8 PC, les 211 fichiers de rendu qu’il compile et le menu Online. Le solo et le salon Duo gardent leurs propres moteurs. Le mode en ligne reste désactivé jusqu’à ce que tu l’actives.
 
-Les contrôles ont été effectués avec plusieurs joueurs simulés sur un seul PC. Le fonctionnement en partie réelle entre deux PC reste à confirmer.
+1. Sur les deux PC, active **Paramètres → HNH Online (essai)** et clique sur le globe. Choisis **Series X** ou **Series S** sur la page Online. Le choix reste indépendant du solo. Attends que la préparation du moteur et de DirectX 12 soit terminée. Windows peut te demander d’installer Visual C++ x64.
+2. Sur le PC hôte, choisis **Créer**, **Invitation**, **Sans campagne** et **Sans mods** pour un premier essai à deux. Pour jouer depuis deux réseaux, sélectionnez le même relais. Chacun doit accepter que le relais voie son adresse IP. Le choix **Ce PC** sert aux essais locaux.
+3. Ouvre la partie depuis le launcher. Dans le jeu, utilise **F4 → En ligne** pour copier le code. Envoie-le en privé à ton ami. Dans **Rejoindre**, il colle le code, clique sur **Voir la partie** puis sur **Entrer**. Vérifie son nom et accepte sa demande dans le menu F4.
+4. Si ton ami n’a pas encore le launcher, tu peux copier le fichier signé ou son lien depuis la page Online. Chacun doit avoir sa propre installation compatible du jeu.
+
+La progression Online est séparée par profil. Si le profil Online X de la 1.14.1 existe, le launcher propose de le copier en priorité. Une progression R8 existante est conservée. Une invitation ne transfère aucune sauvegarde. R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible DirectX 12 avec barrières améliorées, Shader Model 6.6, Resource Binding Tier 3 et Wave32.
+
+Les tests locaux utilisent des joueurs simulés. La connexion entre deux PC par Internet et la synchronisation en partie réelle restent à confirmer.
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.14.1 |
+| Action | Dans la 1.14.2 |
 | --- | --- |
 | Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
 | Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
@@ -73,7 +80,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.14.1 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.14.2 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -87,7 +94,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.14.1 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.14.2 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -147,7 +154,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.14.1 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.14.2 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -179,9 +186,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.14.1, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.14.2, un clic vérifie aussi les composants sans redémarrage.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.14.1 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.14.2 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 
@@ -191,13 +198,14 @@ Le fichier `version.txt` identifie une version stable au format `vX.Y.Z`. Le lau
 
 Les sources sont disponibles au tag de chaque version. [versions.json](versions.json) donne la version du launcher, la version du moteur et l’empreinte du moteur officiel. Les [sources de Duo et les instructions de compilation](duo/README.md) sont incluses. La reconstruction des modules demande également Python 3, Node.js 24 et CMake 3.24 ou plus récent. Les [instructions du menu](mods/menu/README.md) précisent les outils C++ nécessaires.
 
-Compile aussi [les deux composants HNH Online](online/README.md) avant de lancer le script du launcher.
+Compile aussi [les deux composants HNH Online](online/README.md) avant de lancer le script du launcher. La [construction de R8](online/r8/README.md) est incluse dans les commandes ci-dessous.
 
 Avec PowerShell 7, Visual Studio 2022 et ses outils C++ et .NET Framework 4.8, le SDK Windows et Rust MSVC indiqué dans [rust-toolchain.toml](moteur/rust-toolchain.toml), exécute depuis la racine du dépôt les commandes suivantes.
 
 ```powershell
 .\Compiler-Moteur.ps1
 .\Compiler-R4.ps1
+.\online\r8\Compiler-R8.ps1
 .\rendu\Compiler-Rendu.ps1
 .\mods\moteur\Compiler-Mods.ps1
 .\mods\menu\Compiler-Menu.ps1

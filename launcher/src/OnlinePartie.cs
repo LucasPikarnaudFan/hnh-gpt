@@ -70,26 +70,25 @@ namespace Hnh {
     sealed partial class VuePrincipale {
         // Avant d'ecrire un ordre : le jeu peut-il partir ? Sinon, une phrase, et rien d'autre.
         async Task<bool> JeuEnLignePret(){
-            if(onlineOccupe)return false;
+            if(onlineOccupe||!DisponibleAuto||!O.Allume)return false;
+            serieAttendue=OnlineXS.Serie;jeuAttendu=OnlineXS.Jeu;
             string non;
             onlineOccupe=true;
             try{
                 Rafraichir();
-                non=VerrouVersion?L("Une partie ou une autre opération est déjà en cours.","A game or another task is already running."):await Task.Run(()=>OnlinePartie.Manque());
+                non=VerrouVersion?L("Une partie ou une autre opération est déjà en cours.","A game or another task is already running."):await Task.Run(()=>OnlineXS.Manque());
             }finally{onlineOccupe=false;}
             if(non!=null){Dire("HNH Online   ·   "+non,"Alerte");Rafraichir();}
             return non==null;
         }
         // L'ordre ecrit par hnh-online : le jeu le recoit le temps de ce lancement, et rien qu'un fichier de notre dossier.
         async Task LancerEnLigne(string ordre){
-            string plein;
-            try{plein=Path.GetFullPath(ordre);}catch(Exception e){if(!(e is ArgumentException||e is NotSupportedException||e is PathTooLongException))throw;plein="";}
-            if(!plein.StartsWith(Path.GetFullPath(O.Racine)+"\\",StringComparison.OrdinalIgnoreCase)||!File.Exists(plein)){
-                Dire(L("HNH Online n’a pas rendu d’ordre valable : rien n’est lancé.","HNH Online returned no valid order: nothing was started."),"Alerte");return;
+            if(!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu){
+                Dire(L("Profil modifié. Recommence la demande.","Profile changed. Start again."),"Alerte");return;
             }
-            O.Ordre=plein;
-            try{await JouerEnLigne();}
-            finally{O.Ordre=null;Oublier();}
+            try{await JouerXS(OnlinePartie.OrdreValide(ordre));}
+            catch(IOException e){Dire(e.Message,"Alerte");}
+            finally{Oublier();}
         }
         // Une partie en ligne qui s'est mal finie. On y revient par ses pages : rien du solo ne s'allume.
         FrameworkElement CarteFinEnLigne(FinMods f,string vue){
