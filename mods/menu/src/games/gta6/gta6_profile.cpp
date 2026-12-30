@@ -50,7 +50,13 @@
 #include "games/gta6/gta6_mode.h"
 #include "games/gta6/hnh_items.h"
 #include "games/gta6/hnh_objets.h"
+#include "games/gta6/hnh_portefeuille.h"
+#include "games/gta6/hnh_sac.h"
+#include "games/gta6/hnh_buckme.h"
+#include "games/gta6/hnh_garage.h"
+#include "games/gta6/hnh_pieces.h"
 #include "games/gta6/hnh_tenue.h"
+#include "games/gta6/hnh_verrou.h"
 #include "games/gta6/vi_ecs.h"
 #include "games/gta6/vi_script.h"
 #include "games/gta6/vi_vehicle_experiment.h"
@@ -59,6 +65,8 @@
 #include "core/native_table.h"
 #include "engine/draw.h"
 
+#include <set>
+#include <thread>
 #include <unordered_map>
 #include "shvi/shvi.h"
 #include <mutex>
@@ -1046,6 +1054,14 @@ constexpr std::uint32_t kMainStory = 0x5B5EEFFEu;
 std::atomic<bool> g_wantStoryTick{false};
 std::atomic<std::uint64_t> g_wantStoryUntilUs{0};
 
+// HNH : ce qu'une fonction du jeu laisse pris quand une faute l'arrete (hnh_verrou.h). Le verrou et sa fonction viennent du don d'objet,
+// qui les a deja compares octet par octet.
+gta6::verrou::Acces g_garde;
+static_assert(sizeof(gta6::verrou::Etat) <= CallGuard::kMots * sizeof(std::uint64_t) && std::is_trivially_copyable_v<gta6::verrou::Etat>);
+void NoterAvant(std::uint64_t* mots) { gta6::verrou::Noter(g_garde, reinterpret_cast<gta6::verrou::Etat*>(mots)); }
+std::uint32_t RemettreApres(const std::uint64_t* mots) { return gta6::verrou::Remettre(g_garde, reinterpret_cast<const gta6::verrou::Etat*>(mots)); }
+std::uint32_t HnhCallFaults() { return g_fautes.load(std::memory_order_relaxed); }
+
 bool IsMainStoryTick() {
     __try {
         const auto t = reinterpret_cast<std::uintptr_t>(t_tickThread);
@@ -1072,9 +1088,30 @@ std::int32_t HnhGiveItem(std::uint64_t lo, std::uint64_t hi, std::uint32_t item,
     return rc;
 }
 
+// HNH : les pieces qu'un vehicule accepte, pour la page « Garage » du menu (hnh_garage.h). Deux lectures, rien d'autre.
+gta6::garage::Calls g_garage;
+std::int32_t HnhGarageParts(std::uint32_t collection, std::uintptr_t out, std::int32_t max) {
+    return gta6::garage::Lister(g_garage, collection, reinterpret_cast<gta6::garage::Piece*>(out), max);
+}
+std::int32_t HnhGarageMission() { return gta6::garage::EnMission(g_garage); }
+std::int32_t HnhGarageVersions(std::uint64_t modele, std::uintptr_t out, std::int32_t max) {
+    return gta6::garage::Versions(g_garage, modele, reinterpret_cast<std::uint32_t*>(out), max);
+}
+std::uint32_t HnhGarageVersion(std::uint64_t lo, std::uint64_t hi) { return gta6::garage::Version(g_garage, lo, hi); }
+std::int32_t HnhGaragePaints(std::uint64_t lo, std::uint64_t hi, std::uintptr_t out, std::int32_t max) {
+    return gta6::garage::Peintures(g_garage, lo, hi, reinterpret_cast<gta6::garage::Peinture*>(out), max);
+}
+
+// Toutes celles que ce vehicule accepte, par sa fiche d'usine (hnh_pieces.h).
+const std::uint8_t* const* g_fiches = nullptr;
+std::int32_t HnhGarageFits(std::uint64_t lo, std::uint64_t hi, std::uintptr_t connus, std::int32_t combien, std::uintptr_t out, std::int32_t max) {
+    return gta6::garage::Acceptees(g_garage, g_fiches, lo, hi, reinterpret_cast<const std::uint32_t*>(connus), combien, reinterpret_cast<gta6::garage::Piece*>(out), max);
+}
+
 // HNH : l'argent, les munitions, les outils et les deblocages (hnh_objets.h). Branches par nom, comme le don. Chaque demande
 // laisse deux lignes : une avant (si le jeu tombe, on sait sur quoi), une apres avec la raison et le numero du sac.
 gta6::objets::Calls g_items;
+gta6::buckme::Appels g_buckme;  // le compte BuckMe (hnh_buckme.h)
 gta6::objets::PedRef HnhWho(std::uint64_t lo, std::uint64_t hi) {
     gta6::objets::PedRef ped;
     ped.lo = lo;
@@ -1083,6 +1120,7 @@ gta6::objets::PedRef HnhWho(std::uint64_t lo, std::uint64_t hi) {
 }
 std::int32_t HnhItemChange(std::uint64_t lo, std::uint64_t hi, std::uint32_t item, gta6::objets::Geste what, std::int32_t n) {
     const char* geste = what == gta6::objets::Geste::kAjouter ? "ajouter" : what == gta6::objets::Geste::kRetirer ? "retirer" : "mettre a";
+    if (item == gta6::objets::kArgent) n = static_cast<std::int32_t>(gta6::buckme::Permis(g_buckme, g_items, HnhWho(lo, hi), what, n));
     SHVI_LOG("hnh: objet %08X : %s %d...", item, geste, n);
     gta6::objets::Bilan b;
     const std::int32_t rc = gta6::objets::Changer(g_items, HnhWho(lo, hi), item, what, n, &b);
@@ -1101,6 +1139,19 @@ std::int32_t HnhItemList(std::uint32_t type, std::uintptr_t out, std::int32_t ma
 std::int32_t HnhMoneyPockets(std::uint64_t lo, std::uint64_t hi, std::uintptr_t out, std::int32_t max) {
     return gta6::objets::Poches(g_items, HnhWho(lo, hi), reinterpret_cast<std::int64_t*>(out), max);
 }
+std::int32_t HnhBuckmeChange(std::uint64_t lo, std::uint64_t hi, std::int32_t what, std::int32_t n) {  // 0 ajouter, 1 reprendre, 2 mettre a
+    if (what < 0 || what > 2) return gta6::objets::kHorsBornes;
+    const char* const geste = what == 0 ? "ajouter" : what == 1 ? "reprendre" : "mettre a";
+    SHVI_LOG("hnh: buckme : %s %d...", geste, n);
+    gta6::objets::Bilan b;
+    const std::int32_t rc = gta6::buckme::Changer(g_buckme, g_items, HnhWho(lo, hi), static_cast<gta6::objets::Geste>(what), n, &b);
+    SHVI_LOG("hnh: buckme : %s %d : %s (%d) ; sac %08X, le compte avait %lld, demande envoyee %+lld", geste, n, gta6::objets::Raison(rc), rc, b.sac,
+             static_cast<long long>(b.avant), static_cast<long long>(b.demande));
+    return rc;
+}
+std::int32_t HnhBuckmeState(std::uint64_t lo, std::uint64_t hi, std::uintptr_t out, std::int32_t max) {
+    return gta6::buckme::Etat(g_buckme, g_items, HnhWho(lo, hi), reinterpret_cast<std::int64_t*>(out), max);
+}
 std::int32_t HnhPedMoneyPut(std::uint64_t lo, std::uint64_t hi, std::uint64_t otherLo, std::uint64_t otherHi, std::int32_t n) {
     SHVI_LOG("hnh: argent : %d sur une personne...", n);
     std::int64_t now = -1;
@@ -1116,6 +1167,59 @@ std::int32_t HnhUnlockSet(std::uint32_t key, std::int32_t wish) {  // 1 ouvrir, 
     const std::int32_t rc = gta6::objets::Debloquer(g_items, key, wish, &before);
     SHVI_LOG("hnh: deblocage %08X : %s : %s (%d) ; bits avant %d, bits maintenant %d", key, geste, gta6::objets::Raison(rc), rc, before,
              gta6::objets::EtatDeblocage(g_items, key));
+    return rc;
+}
+
+// HNH : la limite du portefeuille (hnh_portefeuille.h), et celle du compte BuckMe qui la suit toujours. Deux fils y touchent : la veille
+// d'avant la partie, puis le menu.
+gta6::portefeuille::Limite g_wallet, g_account;
+std::mutex g_walletMu;
+std::atomic<bool> g_walletWatch{false};
+std::int32_t HnhWalletSet(bool none, const char* who, bool watch = false) {
+    std::lock_guard lock(g_walletMu);
+    if (watch && !g_walletWatch) return gta6::objets::kDeja;  // le menu vient de choisir : sa reponse est la bonne
+    const std::int32_t rc = gta6::portefeuille::Regler(g_wallet, none);
+    if (rc != gta6::objets::kPasPret)
+        SHVI_LOG("hnh: portefeuille : %s, %s : code %d ; maximum maintenant %lld, celui du jeu %lld", who, none ? "sans limite" : "avec la limite du jeu", rc,
+                 static_cast<long long>(gta6::portefeuille::Maximum(g_wallet)), static_cast<long long>(g_wallet.duJeu));
+    if (const std::int32_t b = g_account ? gta6::portefeuille::Regler(g_account, none) : gta6::objets::kPasPret; b != gta6::objets::kPasPret)
+        SHVI_LOG("hnh: buckme : %s, premier palier %s : code %d ; maximum maintenant %lld, celui du jeu %lld", who, none ? "sans limite" : "avec la limite du jeu", b,
+                 static_cast<long long>(gta6::portefeuille::Maximum(g_account)), static_cast<long long>(g_account.duJeu));
+    return rc;
+}
+std::int32_t HnhWalletLimit(std::int32_t none) {  // 1 : sans limite ; 0 : celle du jeu
+    g_walletWatch = false;                        // le menu a choisi : la veille n'a plus rien a faire
+    return HnhWalletSet(none != 0, "le menu");
+}
+std::int64_t HnhWalletMax() { return gta6::portefeuille::Maximum(g_wallet); }
+// Le jeu quitte le mode histoire : sa limite revient tout de suite, si elle avait ete enlevee. Plus rien ne l'enleve ensuite, le garde-fou
+// en ligne reste ferme jusqu'a la fin du jeu.
+void HnhWalletOutOfStory() {
+    g_walletWatch = false;
+    if (g_wallet) HnhWalletSet(false, "hors du mode histoire");  // sous le verrou : la veille etait peut-etre en train de l'enlever
+}
+
+// HNH : combien d'armes tient le sac d'un heros (hnh_sac.h) : celui qu'il porte, et ce que copiera un sac neuf.
+gta6::sac::Acces g_bag;
+std::atomic<bool> g_bagWide{false};
+void HnhBagFactory(bool wide, const char* who) {
+    if (!g_bag || g_bagWide.exchange(wide) == wide) return;
+    void* const at = reinterpret_cast<void*>(g_bag.base + gta6::sac::kUsineOu);
+    DWORD old = 0;
+    const bool open = VirtualProtect(at, 32, PAGE_READWRITE, &old) != 0;
+    const std::int32_t rc = gta6::sac::Usine(g_bag, wide);
+    if (open) VirtualProtect(at, 32, old, &old);
+    SHVI_LOG("hnh: sac : %s, les sacs neufs %s : code %d", who, wide ? "tiendront 50 armes de chaque sorte" : "ont les limites du jeu", rc);
+}
+std::int32_t HnhBagLimits(std::uint64_t lo, std::uint64_t hi, std::int32_t what, std::uintptr_t out, std::int32_t max) {  // 0 lire, 1 agrandir, 2 remettre
+    std::int32_t n[gta6::sac::kNombres] = {};
+    const std::int32_t rc = gta6::sac::Regler(g_bag, g_items, HnhWho(lo, hi), what, n);
+    if (rc == gta6::objets::kFait || rc == gta6::objets::kDeja) {
+        if (what != gta6::sac::kLire) HnhBagFactory(what == gta6::sac::kAgrandir, "le menu");
+        for (std::int32_t k = 0; out && k < max && k < gta6::sac::kNombres; ++k) reinterpret_cast<std::int32_t*>(out)[k] = n[k];
+    }
+    if (rc != gta6::objets::kDeja)
+        SHVI_LOG("hnh: sac : %s : code %d ; longues %d, de poing %d, corps a corps %d", what == 1 ? "agrandir" : what == 2 ? "remettre" : "lire", rc, n[1], n[2], n[5]);
     return rc;
 }
 
@@ -1146,18 +1250,58 @@ std::int32_t HnhLookStates(std::uint32_t item, std::uintptr_t out, std::int32_t 
     if (!gta6::tenue::Lire(g_look, item, &e, nullptr, 0, reinterpret_cast<std::uint32_t*>(out), max)) return -1;
     return static_cast<std::int32_t>(e.etats);
 }
+// La demande en cours (il n'y en a qu'une a la fois), pour que le journal ne dise que ce qui change.
+struct HnhLookWatch {
+    std::uint32_t request = 0xFFFFFFFFu;
+    ULONGLONG since = 0, told = 0;  // en millisecondes
+    std::uint32_t loaded = 0xFFFFFFFFu;
+    int lines = 0;
+    struct Refusal { std::int32_t code = 0; ULONGLONG at = 0; } refused[4];  // par façon de poser
+} g_lookWatch;
 std::int32_t HnhLookLoad(std::uint32_t request) {
     const std::int32_t rc = gta6::tenue::Charger(g_look, request);
-    SHVI_LOG("hnh: tenue %08X : chargement %s", request, rc == gta6::tenue::kOui ? "demande" : "refuse");
+    const gta6::tenue::Examen x = gta6::tenue::Examiner(g_look, nullptr, request);
+    SHVI_LOG("hnh: tenue %08X : chargement %s ; tenue de base %08X, %u pieces changees, niveaux exiges %X", request,
+             rc == gta6::tenue::kOui ? "demande" : "refuse", x.tenue, x.pieces, x.exige);
+    g_lookWatch = {};
+    g_lookWatch.request = request;
+    g_lookWatch.since = g_lookWatch.told = GetTickCount64();
     return rc;
 }
-std::int32_t HnhLookReady(std::uint32_t request) { return gta6::tenue::Prete(g_look, request); }
-std::int32_t HnhLookPlace(std::uint64_t lo, std::uint64_t hi, std::uint32_t request) {
-    SHVI_LOG("hnh: tenue %08X : pose...", request);
-    const std::int32_t rc = gta6::tenue::Poser(g_look, HnhPed(lo, hi), request);
-    SHVI_LOG("hnh: tenue %08X : %s", request, rc == gta6::tenue::kOui ? "posee" : "refusee");
+// Demandee a chaque image. Une ligne quand un niveau de detail arrive, une toutes les cinq secondes si cela traine, vingt au plus.
+std::int32_t HnhLookReady(std::uint32_t request) {
+    const std::int32_t rc = gta6::tenue::Prete(g_look, request);
+    if (g_lookWatch.request != request || g_lookWatch.lines >= 20) return rc;
+    const gta6::tenue::Examen x = gta6::tenue::Examiner(g_look, nullptr, request);
+    const ULONGLONG now = GetTickCount64();
+    if (x.arrive == g_lookWatch.loaded && now - g_lookWatch.told < 5000) return rc;
+    g_lookWatch.loaded = x.arrive;
+    g_lookWatch.told = now;
+    ++g_lookWatch.lines;
+    SHVI_LOG("hnh: tenue %08X : apres %llu ms, niveaux arrives %X sur %X (demandes %X) : %s", request, now - g_lookWatch.since, x.arrive, x.exige, x.voulu,
+             rc == gta6::tenue::kOui ? "prete" : gta6::tenue::Raison(x.code));
     return rc;
 }
+// Pose par une des façons (hnh_tenue.h, PoserPar). Rend 1, ou la raison du refus. Le menu redemande un refus passager quatre fois par
+// seconde : le journal le dit une fois toutes les cinq secondes, et des que la raison change.
+std::int32_t HnhLookPlaceBy(std::uint64_t lo, std::uint64_t hi, std::uint32_t request, std::int32_t way) {
+    const ULONGLONG now = GetTickCount64();
+    HnhLookWatch::Refusal& last = g_lookWatch.refused[way >= 1 && way <= 3 ? way : 0];
+    const bool again = last.code != 0 && now - last.at < 5000;
+    if (!again) SHVI_LOG("hnh: tenue %08X : pose, facon %d (%s), apres %llu ms...", request, way, gta6::tenue::Facon(way), now - g_lookWatch.since);
+    gta6::tenue::Examen x;
+    const std::int32_t rc = gta6::tenue::PoserPar(g_look, HnhPed(lo, hi), request, way, &x);
+    if (rc == gta6::tenue::kOui || !again || rc != last.code) {
+        const std::int32_t after = gta6::tenue::Applicable(g_look, HnhPed(lo, hi));
+        SHVI_LOG("hnh: tenue %08X : facon %d : %s (%d, %s) ; niveaux arrives %X sur %X, tenue de base %08X, %u pieces, %u poses en file, %u sur lui ; la file %s", request, way,
+                 rc == gta6::tenue::kOui ? "posee" : "refusee", rc, gta6::tenue::Raison(rc), x.arrive, x.exige, x.tenue, x.pieces, x.enFile, x.surLui,
+                 after == 1 ? "la mettra" : after == 0 ? "la jettera" : "ne dit rien");
+        last.at = now;
+    }
+    last.code = rc == gta6::tenue::kOui ? 0 : rc;
+    return rc;
+}
+std::int32_t HnhLookPlace(std::uint64_t lo, std::uint64_t hi, std::uint32_t request) { return HnhLookPlaceBy(lo, hi, request, gta6::tenue::kParDemande); }
 
 std::atomic<std::uint64_t> g_wantPedRemovalUntilUs{0};
 
@@ -1347,6 +1491,25 @@ std::string ReadSmallFile(const std::wstring& path) {
     return s;
 }
 
+// HNH : la case « Argent sans limite », cochee la derniere fois. La limite doit partir avant que le jeu relise la sauvegarde :
+// il ramene alors le portefeuille a son maximum. Meme regle que le garde-fou en ligne : seulement quand les deux cases du jeu
+// disent « histoire », et un autre mode l'arrete pour de bon. Une lecture toutes les dix millisecondes, dix minutes au plus ; elle
+// s'arrete des que c'est fait.
+void HnhWalletBeforeTheGame(std::uintptr_t modeGlobal) {
+    g_walletWatch = true;
+    std::thread([modeGlobal] {
+        for (int n = 0; n < 60000 && g_walletWatch; ++n) {
+            std::uint32_t cur = 0, req = 0;
+            const bool have = ReadModeFields(modeGlobal, &cur, &req);
+            const GameMode mode = gta6::ClassifyMode(have, cur, req);
+            if (mode == GameMode::Online || mode == GameMode::Transition) break;
+            if (mode == GameMode::Offline && HnhWalletSet(true, "avant la partie", true) != gta6::objets::kPasPret) break;
+            Sleep(10);
+        }
+        g_walletWatch = false;
+    }).detach();
+}
+
 class Gta6Xbox final : public GameProfile {
 public:
     const char* Name() const override { return "GTA VI (Xbox Series build, analysis profile)"; }
@@ -1458,7 +1621,12 @@ public:
         if (!modeGlobal_) return GameMode::Unknown;  // fail closed
         std::uint32_t cur = 0, req = 0;
         bool have = ReadModeFields(modeGlobal_, &cur, &req);
-        return gta6::ClassifyMode(have, cur, req);
+        const GameMode mode = gta6::ClassifyMode(have, cur, req);
+        if (mode == GameMode::Online || mode == GameMode::Transition) {
+            HnhWalletOutOfStory();
+            HnhBagFactory(false, "hors du mode histoire");
+        }
+        return mode;
     }
 
     // ABI 1.6: a script function, run on the thread whose outermost script_call just returned.
@@ -1473,6 +1641,8 @@ public:
         if (!prog) return SHVI_E_NOT_READY;
         ProgramInfo pi{};
         if (!ReadProgram(prog, &pi) || !pi.valid || pi.name != program) return SHVI_E_NOT_READY;
+        const std::pair<std::uint32_t, std::uint32_t> laquelle{program, offset};
+        if (arretees_.count(laquelle)) return SHVI_E_INVALID_ARG;  // HNH : elle a deja fait une faute, plus jusqu'a la fermeture du jeu
         if (offset == gta6::vehicle_experiment::kSentinel) {
             SHVI_LOG("vehicle experiment: gate enabled=%d build=%u program=%08X argc=%u retc=%u",
                      ExperimentalVehicleEnabled(), build_, program, argc, retc);
@@ -1537,9 +1707,12 @@ public:
         if (g_pinMode && g_heaps.imageBase && SehProbeHeaps(g_heaps.imageBase, EngineTlsBlock(), &hpPin))
             for (int hi = 0; hi < 3; ++hi)
                 if (hpPin.heap[hi]) snapN[hi] = SehSnapshotHandles(hpPin.heap[hi], g_snapBefore[hi], 8192);
+        gta6::verrou::Etat avant;
+        if (g_garde) gta6::verrou::Noter(g_garde, &avant);
         bool ok = heap >= 0 ? SehScriptCallInHeap(g_call.original, t_tickThread, &ref, argc, args, ret, retc,
                                                   g_heaps.imageBase, heap)
                             : SehScriptCall(g_call.original, t_tickThread, &ref, argc, args, ret, retc);
+        const std::uint32_t remis = !ok && g_garde ? gta6::verrou::Remettre(g_garde, &avant) : 0;
         if (ok && g_pinMode && heap >= 0 && retc == 1 && ret && ret[0] > 0x10000) {
             int changedSlots = 0;
             for (int hi = 0; hi < 3; ++hi) {
@@ -1561,11 +1734,15 @@ public:
             if (!changedSlots) SHVI_LOG("gta6: no handle slot changed during the call (result %p)", reinterpret_cast<void*>(ret[0]));
         }
         if (!ok) {
-            SHVI_LOG("gta6: script_function_call 0x%08X+0x%X faulted", program, offset);
+            g_fautes.fetch_add(1, std::memory_order_relaxed);
+            arretees_.insert(laquelle);
+            SHVI_LOG("gta6: script_function_call 0x%08X+0x%X faulted; script lock released %u time(s), context %05X; not called again until the game closes",
+                     program, offset, remis & 0xFFFFu, remis >> 16);
             return SHVI_E_INVALID_ARG;
         }
         return SHVI_OK;
     }
+    CallGuard Guard() override { return g_garde ? CallGuard{&NoterAvant, &RemettreApres} : CallGuard{}; }
 
     // ABI 1.7: a table-2 (strong) handle through the engine's own helper, owned by the current script instance.
     int PinScriptObject(std::uint64_t object, std::uint64_t* pin) override {
@@ -1655,6 +1832,14 @@ private:
             g_give = gta6::items::Find(build_, exe.image.begin, exe.image.size, &bad);
             if (g_give) engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t, std::int32_t)>(EngineHash("HNH_GIVE_ITEM"), &HnhGiveItem);
             SHVI_LOG("hnh: don d'objet %s (%08X)", g_give ? "pret" : "absent : le jeu differe a", bad);
+            engine_.Bind<std::uint32_t()>(EngineHash("HNH_CALL_FAULTS"), &HnhCallFaults);
+            if (g_give && gta6::verrou::Reconnu(exe.image.begin, exe.image.size, &bad)) {
+                g_garde.verrou = g_give.mutex;
+                g_garde.rendre = g_give.unlock;
+                g_garde.tls = &EngineTlsBlock;
+                g_garde.emprunte = [] { return reinterpret_cast<std::uintptr_t>(t_tickThread); };
+            }
+            SHVI_LOG("hnh: verrou des scripts %s (%08X)", g_garde ? "rendu apres une faute : pret" : "non : le jeu differe a", bad);
             g_look = gta6::tenue::Find(build_, exe.image.begin, exe.image.size, &bad);
             if (g_look) {
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_LOOK_WORN"), &HnhLookWorn);
@@ -1665,8 +1850,13 @@ private:
                 engine_.Bind<std::int32_t(std::uint32_t)>(EngineHash("HNH_LOOK_LOAD"), &HnhLookLoad);
                 engine_.Bind<std::int32_t(std::uint32_t)>(EngineHash("HNH_LOOK_READY"), &HnhLookReady);
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t)>(EngineHash("HNH_LOOK_PLACE"), &HnhLookPlace);
+                if (g_look.direct && g_look.fiche)
+                    engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, std::int32_t)>(EngineHash("HNH_LOOK_PLACE_BY"), &HnhLookPlaceBy);
             }
             SHVI_LOG("hnh: corps et tenue %s (%08X)", g_look ? "prets" : "absents : le jeu differe a", bad);
+            if (g_look)
+                SHVI_LOG("hnh: tenue, en plus : fiche %s, file %s, autres facons %s, par-dessus %s", g_look.fiche ? "oui" : "non", g_look.file ? "oui" : "non",
+                         g_look.direct ? "oui" : "non", g_look.calques ? "oui" : "non");
             std::uint32_t missing = 0;
             g_items = gta6::objets::Find(build_, exe.image.begin, exe.image.size, &bad, &missing);
             if (g_items) {
@@ -1682,8 +1872,51 @@ private:
                 if (g_items.poche) engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_MONEY_POCKETS"), &HnhMoneyPockets);
                 if (g_items.poserSur) engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("HNH_PED_MONEY_PUT"), &HnhPedMoneyPut);
             }
+            std::uint32_t autre = 0;
+            g_garage = gta6::garage::Find(build_, exe.image.begin, exe.image.size, &autre);
+            if (g_garage) {
+                engine_.Bind<std::int32_t(std::uint32_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_GARAGE_PARTS"), &HnhGarageParts);
+                engine_.Bind<std::int32_t()>(EngineHash("HNH_GARAGE_MISSION"), &HnhGarageMission);
+                if (g_garage.versions) {
+                    engine_.Bind<std::int32_t(std::uint64_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_GARAGE_VERSIONS"), &HnhGarageVersions);
+                    engine_.Bind<std::uint32_t(std::uint64_t, std::uint64_t)>(EngineHash("HNH_GARAGE_VERSION"), &HnhGarageVersion);
+                }
+                if (g_garage.peintures) engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_GARAGE_PAINTS"), &HnhGaragePaints);
+                std::uint32_t la = 0;
+                g_fiches = gta6::garage::Fiches(g_garage, exe.image.begin, exe.image.size, &la);
+                if (g_fiches) engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uintptr_t, std::int32_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_GARAGE_FITS"), &HnhGarageFits);
+                SHVI_LOG("hnh: pieces acceptees par la fiche du vehicule %s (%08X)", g_fiches ? "pretes" : "absentes : le jeu differe a", la);
+            }
+            SHVI_LOG("hnh: pieces des vehicules %s (%08X), versions toutes faites %s, peintures %s", g_garage ? "pretes" : "absentes : le jeu differe a", autre, g_garage.versions ? "pretes" : "absentes",
+                     !g_garage.peintures ? "absentes" : g_garage.couleurs ? "pretes" : "pretes, sans leur couleur");
             SHVI_LOG("hnh: argent, objets et deblocages %s (%08X)", g_items ? "prets" : "absents : le jeu differe a", bad);
             SHVI_LOG("hnh: argent sur une personne %s, poches de l'argent %s (%08X)", g_items.poserSur ? "pret" : "absent", g_items.poche ? "pretes" : "absentes", missing);
+            g_wallet = gta6::portefeuille::Find(g_items, exe.image.begin, exe.image.size, &bad);
+            g_buckme = gta6::buckme::Find(g_items, exe.image.begin, exe.image.size, &autre);
+            g_account = gta6::buckme::LaLimite(g_buckme, g_wallet);
+            if (g_buckme) {
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::int32_t, std::int32_t)>(EngineHash("HNH_BUCKME_CHANGE"), &HnhBuckmeChange);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_BUCKME_STATE"), &HnhBuckmeState);
+            }
+            SHVI_LOG("hnh: compte BuckMe %s (%08X)", g_buckme ? "pret" : "absent : le jeu differe a", autre);
+            bool early = false;
+            if (g_wallet) {
+                engine_.Bind<std::int32_t(std::int32_t)>(EngineHash("HNH_WALLET_LIMIT"), &HnhWalletLimit);
+                engine_.Bind<std::int64_t()>(EngineHash("HNH_WALLET_MAX"), &HnhWalletMax);
+                const std::string choice = ReadSmallFile(host.exeDir + L"\\shvi\\hnh_portefeuille.txt");
+                early = modeGlobal_ && gta6::portefeuille::ChoixSans(choice.data(), choice.size());
+                if (early) HnhWalletBeforeTheGame(modeGlobal_);
+            }
+            std::uint32_t bagBad = 0;
+            g_bag = gta6::sac::Find(g_items, exe.image.begin, exe.image.size, &bagBad);
+            SHVI_LOG("hnh: limites du sac d'armes %s (%08X)", g_bag ? "pretes" : "intouchables : le jeu differe a", bagBad);
+            if (g_bag) {
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::int32_t, std::uintptr_t, std::int32_t)>(EngineHash("HNH_BAG_LIMITS"), &HnhBagLimits);
+                const std::string kept = ReadSmallFile(host.exeDir + L"\\shvi\\hnh_armes.txt");
+                if (modeGlobal_ && gta6::sac::ChoixGrand(kept.data(), kept.size())) HnhBagFactory(true, "avant la partie");
+            }
+            SHVI_LOG("hnh: limite du portefeuille %s (%08X)%s", g_wallet ? "prete" : "intouchable : le jeu differe a", bad,
+                     early ? ", a enlever avant la partie : la case etait cochee" : "");
         }
         SHVI_LOG("gta6: %s", rep.log.c_str());
         NativeTarget dca = engine_.Find(EngineHash("DISABLE_CONTROL_ACTION"));
@@ -1780,6 +2013,7 @@ private:
     std::uintptr_t instances_ = 0;
     bool versionLogged_ = false;
     EngineTable engine_;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> arretees_;  // HNH : les fonctions de script qui ont fait une faute (programme, position)
 };
 
 class Gta6PcPlaceholder final : public GameProfile {

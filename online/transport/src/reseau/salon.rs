@@ -1,0 +1,1080 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! La partie avec une seance. Chaque liaison est prouvee par la cle du joueur, et l'invite y ouvre deux flux : le premier porte les
+//! `Paquet`, le second, une fois l'hote d'accord, le canal rapide (la poignee de la version 1, a la place que la seance a donnee).
+//! Les invites se relient aussi entre eux, pour les `Paquet` : l'hote peut alors changer sans que personne ne sorte.
+//! `gens`, `porte` et `lignes` se prennent seuls, jamais avec `liens` ni `noyau`.
+
+use super::*;
+use crate::porte::{Porte, Reseau};
+use crate::{adresses, paquets};
+use hnh_contrat::{Chemin, FicheSession, JoueurId, PROTOCOLE, Paquet, Refus, ecrire_ligne, nom_propre};
+use iroh::dns::DnsResolver;
+use iroh::endpoint::{BindOpts, IncomingAddr, QuicTransportConfig, presets};
+use iroh::{EndpointId, RelayMode, RelayUrl, TransportAddr};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::atomic::AtomicUsize;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+
+pub(super) const ALPN: &[u8] = b"hnh/en-ligne/2";
+/// Magie, version des `Paquet`, version du canal rapide, secret de l'invitation.
+const SALUT: usize = 28;
+const MAGIE: &[u8; 4] = b"HNH2";
+/// Secondes : un visiteur muet, puis un hote qui ne repond pas.
+const PREMIER_MOT: u64 = 10;
+const PATIENCE: u64 = 180;
+/// Entre deux essais d'appel : cela, puis le double, jusqu'a quatre secondes.
+const COURTE: Duration = Duration::from_millis(250);
+/// Celui qui n'est pas le premier a appeler laisse ce temps a l'autre.
+const APRES_LUI: Duration = Duration::from_secs(3);
+/// Deja dedans, une liaison coupee s'essaie encore une minute : l'hote peut redemarrer son jeu.
+const RETOUR: Duration = Duration::from_secs(60);
+/// En attente d'envoi : tant de paquets, et tant d'octets. Au-dela, l'autre ne suit plus : sa liaison est coupee, et il rattrape en revenant.
+const FILE: usize = 1024;
+const FILE_OCTETS: usize = 24 << 20;
+/// Ce qu'un invite peut nous faire garder (`paquets::poids`) : un mega-octet d'un coup, puis 256 Ko par seconde. Au-dela, il attend.
+const LU_COUP: f64 = 1_048_576.0;
+const LU_PAR_S: f64 = 262_144.0;
+/// Et l'hote : son etat et une copie de campagne d'un coup, puis 512 Ko par seconde.
+const HOTE_COUP: f64 = 100_663_296.0;
+const HOTE_PAR_S: f64 = 524_288.0;
+/// Un seul fait. Le registre en garde quelques milliers.
+const FAIT_POIDS: usize = 64 * 1024;
+/// Un morceau d'envoi, et le temps qu'il a pour partir : c'est plus que la plus longue pause d'un PC qui lit a son rythme.
+const ENVOI: usize = 64 * 1024;
+const MUETTE: Duration = Duration::from_secs(30);
+/// Places que le reseau laisse dans la file de la seance : une demande du joueur, « faire sortir », passe toujours.
+const RESERVE: usize = 64;
+const DITES_MAX: usize = 64;
+const DITES_PAR_JOUEUR: usize = 16;
+const LIGNES_MAX: usize = 8192;
+/// Le code montre au joueur : six heures.
+const CODE_DUREE: u64 = 6 * 3600;
+
+// ---- par ou passer ----
+
+/// Le chemin choisi par le joueur : ce PC seul, sauf par `choisir`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Route {
+    chemin: Chemin,
+    relais: Option<RelayUrl>,
+}
+
+impl Route {
+    /// `local` : `HNH_ONLINE_LOCAL=1`. Rien ne sort alors de ce PC, meme avec l'accord du joueur.
+    pub fn choisir(chemin: Chemin, relais: Option<&str>, local: bool) -> Result<Self, Refus> {
+        if local && chemin != Chemin::CePc {
+            return Err(Refus::nouveau("chemin.interdit", "Ce PC est réglé pour rester en local. Rien n'est sorti."));
+        }
+        let relais = match (chemin, relais) {
+            (Chemin::Relais, Some(r)) if r.starts_with("https://") && r.len() <= 120 => r.parse().ok(),
+            _ => None,
+        };
+        if chemin == Chemin::Relais && relais.is_none() {
+            return Err(Refus::nouveau("relais.faux", "L'adresse du relais est mal écrite."));
+        }
+        Ok(Self { chemin, relais })
+    }
+
+    /// L'hote de ce code se joint-il par la ? Une seule adresse d'un autre genre, et c'est non.
+    fn verifier(&self, a: &EndpointAddr) -> Result<(), Refus> {
+        let voulu = chemin_de(a)?;
+        // `Direct` accepte aussi un hote de la maison : le joueur a deja dit oui a plus.
+        if voulu != self.chemin && (voulu, self.chemin) != (Chemin::Maison, Chemin::Direct) {
+            return Err(Refus::nouveau("chemin.autre", format!("Ce code demande un autre chemin. {} Choisis-le dans le launcher si tu es d'accord.", voulu.dit())));
+        }
+        if a.relay_urls().next() != self.relais.as_ref() {
+            return Err(Refus::nouveau("relais.autre", "Ce code passe par un autre relais que celui que tu as accepté."));
+        }
+        Ok(())
+    }
+}
+
+fn chemin_de(a: &EndpointAddr) -> Result<Chemin, Refus> {
+    let toutes = |c| a.ip_addrs().all(|s| s.port() != 0 && adresses::permise(c, s.ip()));
+    match (a.relay_urls().count(), a.ip_addrs().count()) {
+        (1, 0) => Ok(Chemin::Relais),
+        (0, 1..) => [Chemin::CePc, Chemin::Maison, Chemin::Direct].into_iter().find(|c| toutes(*c)).ok_or_else(code_faux),
+        _ => Err(code_faux()),
+    }
+}
+
+fn code_faux() -> Refus {
+    Refus::nouveau("code.faux", "Ce code est incomplet ou mal recopié. Recopie-le en entier.")
+}
+
+/// Ce qu'un code demande, pour le dire au joueur avant son clic : le chemin, et l'adresse du relais s'il y en a un.
+pub fn chemin_du_code(texte: &str) -> Result<(Chemin, Option<String>), Refus> {
+    let a = code::lire(texte).ok_or_else(code_faux)?.adresse;
+    Ok((chemin_de(&a)?, a.relay_urls().next().map(|r| r.to_string())))
+}
+
+/// L'hote qui a ecrit ce code. La liaison le prouvera : personne ne peut repondre a sa place.
+pub fn hote_du_code(texte: &str) -> Result<JoueurId, Refus> {
+    Ok(JoueurId(*code::lire(texte).ok_or_else(code_faux)?.adresse.id.as_bytes()))
+}
+
+/// Une prise selon la route, et rien de plus : ni annuaire, ni relais que le joueur n'a pas choisi.
+pub(super) async fn ouvrir_bout(route: &Route, cle: SecretKey, alpns: Vec<Vec<u8>>, flux: u32) -> Result<Endpoint, String> {
+    let dit = |e: &dyn std::fmt::Display| e.to_string();
+    let duree = Duration::from_secs(8).try_into().map_err(|_| "duree".to_string())?;
+    let reglage = QuicTransportConfig::builder()
+        .max_idle_timeout(Some(duree))
+        .keep_alive_interval(Duration::from_secs(1))
+        .max_concurrent_bidi_streams(flux.into())
+        .max_concurrent_uni_streams(0u32.into())
+        // Apres un trou de reseau, seuls les etats les plus neufs partent encore.
+        .datagram_send_buffer_size(16 * 1024)
+        .build();
+    // Aucun nom a chercher, sauf celui du relais ; et alors par les reglages de ce PC, jamais par un annuaire public.
+    let noms = DnsResolver::builder();
+    let noms = if route.relais.is_some() { noms.with_system_defaults() } else { noms };
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(cle)
+        .relay_mode(route.relais.clone().map_or(RelayMode::Disabled, |r| RelayMode::custom([r])))
+        .clear_address_lookup()
+        .dns_resolver(noms.disable_fallback().build())
+        .clear_ip_transports()
+        .transport_config(reglage)
+        .alpns(alpns);
+    match route.chemin {
+        Chemin::CePc => b = b.bind_addr("127.0.0.1:0").map_err(|e| dit(&e))?,
+        Chemin::Maison => {
+            let ici = adresses::a_donner(Chemin::Maison, &adresses::de_ce_pc().map_err(|e| dit(&e))?);
+            if ici.is_empty() {
+                return Err("ce PC n'est relié à aucun réseau de la maison".into());
+            }
+            for i in ici {
+                let seule = BindOpts::default().set_prefix_len(i.prefixe).set_is_required(false).set_is_default_route(false);
+                b = b.bind_addr_with_opts(SocketAddr::new(i.ip, 0), seule).map_err(|e| dit(&e))?;
+            }
+        }
+        Chemin::Direct => {
+            b = b.bind_addr("0.0.0.0:0").map_err(|e| dit(&e))?;
+            b = b.bind_addr_with_opts("[::]:0", BindOpts::default().set_is_required(false)).map_err(|e| dit(&e))?;
+        }
+        // Aucune prise directe : iroh en profiterait pour montrer l'adresse aux autres joueurs.
+        Chemin::Relais => {}
+    }
+    netwatch::garder_les_prises(true);
+    let ouverte = b.bind().await;
+    netwatch::garder_les_prises(false);
+    ouverte.map_err(|e| dit(&e))
+}
+
+/// Le seul moyen de parler le premier : nos prises ne connaissent que ceux d'ici, et ceux qui leur ont parle (`netwatch::garder_les_prises`).
+pub(super) async fn appeler(bout: &Endpoint, vers: &EndpointAddr, alpn: &[u8]) -> Option<Connection> {
+    vers.ip_addrs().for_each(|a| netwatch::appeler(*a));
+    bout.connect(vers.clone(), alpn).await.ok()
+}
+
+/// Ce que l'hote met dans ses codes.
+async fn mon_adresse(route: &Route, bout: &Endpoint) -> Result<EndpointAddr, String> {
+    let mut a = EndpointAddr::new(bout.id());
+    let prises = bout.bound_sockets();
+    match route.chemin {
+        Chemin::CePc | Chemin::Maison => {
+            for s in prises.into_iter().filter(|s| adresses::permise(route.chemin, s.ip())).take(code::ADRESSES_MAX) {
+                a = a.with_ip_addr(s);
+            }
+        }
+        Chemin::Direct => {
+            let toutes = adresses::a_donner(Chemin::Direct, &adresses::de_ce_pc().map_err(|e| e.to_string())?);
+            for i in toutes.into_iter().take(code::ADRESSES_MAX) {
+                if let Some(p) = prises.iter().find(|p| p.is_ipv4() == i.ip.is_ipv4()) {
+                    a = a.with_ip_addr(SocketAddr::new(i.ip, p.port()));
+                }
+            }
+        }
+        Chemin::Relais => {
+            timeout(Duration::from_secs(10), bout.online()).await.map_err(|_| "le relais ne répond pas")?;
+            a = route.relais.iter().fold(a, |a, r| a.with_relay_url(r.clone()));
+        }
+    }
+    if a.addrs.is_empty() { Err("ce PC n'a aucune adresse par ce chemin".into()) } else { Ok(a) }
+}
+
+// ---- la partie, vue de la seance ----
+
+/// Ce que la seance apprend.
+#[derive(Debug)]
+pub enum Nouvelle {
+    /// Cette cle est prouvee, et sa liaison sert.
+    Relie(JoueurId),
+    Delie(JoueurId),
+    Paquet(JoueurId, Paquet),
+    /// Une ligne du jeu, deja decoupee : le module, puis la demande.
+    Demande(String, serde_json::Value),
+}
+
+#[derive(Debug)]
+pub enum Cote {
+    /// Places en tout, et ceux que ce joueur ne laisse jamais entrer.
+    Hote { places: u8, bloques: Vec<JoueurId> },
+    Invite { code: String, bloques: Vec<JoueurId> },
+}
+
+/// Un autre PC, relie.
+struct Lie {
+    conn: Connection,
+    /// Change a chaque liaison.
+    numero: u32,
+    /// Vide : on ne lui ecrit plus, et la liaison se ferme quand tout est parti.
+    envoi: Option<mpsc::Sender<Vec<u8>>>,
+    /// Octets qui attendent dans cette file.
+    en_file: Arc<AtomicUsize>,
+    invitation: Option<u32>,
+    /// Chez l'hote : sa place au canal rapide, une fois admis.
+    place: Option<usize>,
+}
+
+pub(super) struct Salon {
+    moi: JoueurId,
+    cle: SecretKey,
+    route: Route,
+    places: u8,
+    /// L'hote du code, seul a qui l'invitation se montre ; chez celui qui ouvre la partie, lui-meme.
+    premier: JoueurId,
+    /// L'hote du moment, selon la session. Change sous le verrou `liens`.
+    hote: watch::Sender<JoueurId>,
+    /// Chez un invite : sans l'hote, son joueur peut continuer de son cote ; et l'hote l'a deja laisse entrer.
+    suite: AtomicBool,
+    entre: AtomicBool,
+    /// Ou appeler chacun : l'hote du code, puis ceux que l'hote du moment voit.
+    carnet: Mutex<BTreeMap<JoueurId, EndpointAddr>>,
+    /// Les adresses que l'hote nous a dites : bornees, pour qu'il ne nous fasse pas appeler tout internet.
+    dites: Mutex<Vec<(JoueurId, SocketAddr)>>,
+    /// Le numero du code montre au joueur ; 0 : aucun.
+    numero: AtomicU32,
+    porte: Mutex<Porte>,
+    gens: Mutex<BTreeMap<JoueurId, Lie>>,
+    liaisons: AtomicU32,
+    nouvelles: mpsc::Sender<Nouvelle>,
+    adresse: Mutex<Option<EndpointAddr>>,
+    /// Chez l'invite : ce que l'hote a dit en fermant.
+    mot: Mutex<Option<Refus>>,
+    /// Vers le jeu ; vrai : trop de lignes, certaines sont perdues.
+    lignes: Mutex<(VecDeque<String>, bool)>,
+    /// La seance a dit au revoir a tous.
+    rangee: AtomicBool,
+}
+
+impl Salon {
+    pub(super) async fn ouvrir_ma_prise(&self, alpns: Vec<Vec<u8>>) -> Result<Endpoint, String> {
+        ouvrir_bout(&self.route, self.cle.clone(), alpns, 2).await
+    }
+}
+
+/// Compte dans la file de la porte tant qu'il existe.
+struct Tour(Arc<Partie>, Reseau);
+impl Drop for Tour {
+    fn drop(&mut self) {
+        verrou(&self.0.salon().porte).partir(self.1);
+    }
+}
+
+impl Partie {
+    /// Une partie dont `seance` tient les regles, sur un fil a elle : elle rend la main quand `finie()` est vrai.
+    /// Hors de 127.0.0.1, la route porte deja l'accord du joueur.
+    pub fn avec_seance<F>(mut reglages: Reglages, cote: Cote, route: Route, cle: SecretKey, seance: F) -> Result<Arc<Self>, Refus>
+    where
+        F: FnOnce(&Arc<Partie>, mpsc::Receiver<Nouvelle>) -> Result<(), String> + Send + 'static,
+    {
+        reglages.local = route.chemin == Chemin::CePc;
+        if !reglages.local {
+            (reglages.perte, reglages.retard_ms) = (0, 0);
+        }
+        let (hote, places, bloques, secret, vers) = match cote {
+            Cote::Hote { places, bloques } => (true, places, bloques, hasard16(), None),
+            Cote::Invite { code, bloques } => {
+                let i = code::lire(&code).ok_or_else(code_faux)?;
+                route.verifier(&i.adresse)?;
+                (false, JOUEURS as u8, bloques, i.secret, Some(i.adresse))
+            }
+        };
+        let moi = crate::identite::joueur(&cle);
+        let premier = vers.as_ref().map_or(moi, |a| JoueurId(*a.id.as_bytes()));
+        let (nouvelles, recues) = mpsc::channel(256);
+        let salon = Salon {
+            moi,
+            cle,
+            route,
+            places,
+            premier,
+            hote: watch::Sender::new(premier),
+            suite: AtomicBool::new(false),
+            entre: AtomicBool::new(false),
+            carnet: Mutex::new(vers.into_iter().map(|a| (premier, a)).collect()),
+            dites: Mutex::default(),
+            numero: AtomicU32::new(0),
+            porte: Mutex::new(Porte::nouvelle(bloques)),
+            gens: Mutex::default(),
+            liaisons: AtomicU32::new(0),
+            nouvelles,
+            adresse: Mutex::default(),
+            mot: Mutex::default(),
+            lignes: Mutex::default(),
+            rangee: AtomicBool::new(false),
+        };
+        let travail = move |p: &Arc<Partie>| {
+            // Meme si la seance tombe, le reseau n'attend pas pour rien.
+            struct Range(Arc<Partie>);
+            impl Drop for Range {
+                fn drop(&mut self) {
+                    let s = self.0.salon();
+                    verrou(&s.gens).values_mut().for_each(|l| l.envoi = None);
+                    s.rangee.store(true, SeqCst);
+                }
+            }
+            let _range = Range(p.clone());
+            seance(p, recues)
+        };
+        Self::nouvelle(reglages, hote, secret, Some(salon)).partir(None, Some(Box::new(travail))).map_err(|s| Refus::nouveau("panne", s.texte(false)))
+    }
+
+    fn salon(&self) -> &Salon {
+        self.salon.as_ref().expect("une partie avec seance")
+    }
+    pub fn a_une_seance(&self) -> bool {
+        self.salon.is_some()
+    }
+    pub fn moi(&self) -> JoueurId {
+        self.salon().moi
+    }
+    pub fn est_hote(&self) -> bool {
+        self.hote.load(SeqCst)
+    }
+    pub(super) fn hote_du_moment(&self) -> JoueurId {
+        *self.salon().hote.borrow()
+    }
+    fn relie_a(&self, qui: &JoueurId) -> bool {
+        verrou(&self.salon().gens).contains_key(qui)
+    }
+    /// Millisecondes depuis l'ouverture.
+    pub fn ms(&self) -> u64 {
+        self.ms_justes() as u64
+    }
+
+    // ---- ce que la seance fait faire ----
+
+    pub fn envoyer(&self, vers: &JoueurId, p: &Paquet) {
+        let o = match paquets::ecrire(p) {
+            Ok(o) => o,
+            // Un etat trop gros pour partir : mieux vaut le lui dire que le laisser dedans avec un trou.
+            Err(r) => return self.renvoyer(vers, r),
+        };
+        let mut gens = verrou(&self.salon().gens);
+        let Some(l) = gens.get_mut(vers) else { return };
+        let Some(e) = &l.envoi else { return };
+        let trop = l.en_file.fetch_add(o.len(), SeqCst) > FILE_OCTETS;
+        if trop || matches!(e.try_send(o), Err(mpsc::error::TrySendError::Full(_))) {
+            l.conn.close(COUPURE.into(), b"trop lent");
+        }
+    }
+    /// Lui dire pourquoi, puis couper.
+    pub fn renvoyer(&self, vers: &JoueurId, refus: Refus) {
+        if let Ok(o) = paquets::ecrire(&Paquet::Ferme(refus.clone()))
+            && let Some(l) = verrou(&self.salon().gens).get_mut(vers)
+        {
+            let _ = l.envoi.as_ref().map(|e| e.try_send(o));
+        }
+        self.couper(vers, refus);
+    }
+    /// Une fois parti ce qui est deja ecrit.
+    pub fn couper(&self, vers: &JoueurId, refus: Refus) {
+        let s = self.salon();
+        if !self.est_hote() && *vers == self.hote_du_moment() {
+            verrou(&s.mot).get_or_insert(refus);
+        }
+        if let Some(l) = verrou(&s.gens).get_mut(vers) {
+            l.envoi = None;
+        }
+    }
+    /// L'hote a dit oui : son invitation est consommee, et il reviendra d'une coupure sans elle.
+    pub fn admettre(&self, qui: &JoueurId) {
+        let s = self.salon();
+        let invitation = verrou(&s.gens).get(qui).and_then(|l| l.invitation);
+        verrou(&s.porte).admettre(*qui, invitation);
+    }
+    /// Dehors jusqu'a la fin de la partie, ou pour toujours (`bloque`). Le code avec lequel il est entre ne vaut plus : une autre cle suffirait
+    /// pour revenir sous un autre nom. Si c'etait celui de la partie, un neuf le remplace.
+    pub fn exclure(&self, qui: &JoueurId, bloque: bool) {
+        let s = self.salon();
+        let sien = {
+            let mut porte = verrou(&s.porte);
+            if bloque { porte.bloquer(*qui) } else { porte.exclure(*qui) }
+        };
+        if let Some(numero) = sien {
+            let de_la_partie = numero == s.numero.load(SeqCst);
+            self.fermer_un_code(numero);
+            if de_la_partie {
+                let _ = self.donner_un_code(false);
+            }
+        }
+    }
+    fn fermer_un_code(&self, numero: u32) {
+        if self.annuler(numero) {
+            self.dire_au_jeu(ecrire_ligne("invitation", &json!({"k": "fermee", "numero": numero})).unwrap_or_default());
+        }
+    }
+    /// Chez l'hote, avant d'envoyer `Admis` : qui est a quelle place du canal rapide. Celles qui changent de main sont rendues tout de suite.
+    pub fn asseoir(&self, avant: &[Option<JoueurId>; JOUEURS], places: &[Option<JoueurId>; JOUEURS]) {
+        self.arbitre.asseoir(places);
+        for (qui, l) in verrou(&self.salon().gens).iter_mut() {
+            l.place = (1..JOUEURS).find(|&p| places[p].as_ref() == Some(qui));
+        }
+        let mut liens = verrou(&self.liens);
+        for p in (1..JOUEURS).filter(|&p| avant[p].is_some() && avant[p] != places[p]) {
+            let l = &mut liens[p];
+            if l.prise {
+                // La liaison elle-meme est a `couper` : un dernier mot est peut-etre encore en route.
+                self.liberer(l, p);
+            }
+        }
+    }
+    /// Un code de plus : son numero, et le texte a donner.
+    pub fn inviter(&self, secondes: u64, usages: u32) -> Result<(u32, String), Refus> {
+        let s = self.salon();
+        let adresse = verrou(&s.adresse).clone().filter(|_| self.est_hote()).ok_or_else(|| Refus::nouveau("invitation.hote", "Seul l'hôte d'une partie ouverte peut inviter."))?;
+        let secret = hasard16();
+        let numero = verrou(&s.porte).inviter(secret, self.ms(), secondes.saturating_mul(1000), usages)?;
+        Ok((numero, code::ecrire(&Invitation { adresse, secret })))
+    }
+    /// Faux : aucun code de ce numero.
+    pub fn annuler(&self, numero: u32) -> bool {
+        let s = self.salon();
+        let oui = verrou(&s.porte).annuler(numero);
+        if oui && numero == s.numero.load(SeqCst) {
+            verrou(&self.code).clear();
+        }
+        oui
+    }
+
+    // ---- l'hote peut changer ----
+
+    /// La session a un autre hote. Les liaisons restent ; le canal rapide repart de rien, vers lui ou chez moi.
+    pub fn changer_d_hote(&self, hote: JoueurId) {
+        let s = self.salon();
+        let ici = hote == s.moi;
+        {
+            // Sous ce verrou : une poignee en cours avec l'ancien ne posera plus rien.
+            let mut liens = verrou(&self.liens);
+            for l in liens.iter_mut() {
+                l.reveil.notify_one();
+                *l = Lien::libre(l.generation + 1);
+            }
+            self.arbitre.asseoir(&[None; JOUEURS]);
+            *verrou(&self.noyau) = ici.then(|| self.arbitre.noyau(self.ms()));
+            self.hote.store(ici, SeqCst);
+            s.hote.send_replace(hote);
+        }
+        verrou(&s.gens).values_mut().for_each(|l| l.place = None);
+        verrou(&self.code).clear();
+        self.fermer_un_code(s.numero.swap(0, SeqCst));
+        if ici {
+            self.dire(HOTE, Statut::Hote { joueurs: 1 });
+            // Sans adresse a donner, la partie continue, sans nouveau venu.
+            let _ = self.donner_un_code(true);
+        } else {
+            self.dire(REJOINT, Statut::Reconnexion);
+        }
+    }
+
+    /// Ceux de la partie, selon la session : ils se relient entre eux sans invitation. `suite` : sans l'hote, mon joueur peut continuer de son cote.
+    pub fn connaitre(&self, eux: &[JoueurId], suite: bool) {
+        let s = self.salon();
+        s.suite.store(suite, SeqCst);
+        let hote = self.hote_du_moment();
+        if !self.est_hote() {
+            verrou(&s.porte).seulement(eux);
+            // Sorti de la partie, il l'est aussi de chez nous.
+            verrou(&s.gens).iter_mut().filter(|(q, _)| **q != hote && !eux.contains(q)).for_each(|(_, l)| l.envoi = None);
+        }
+        verrou(&s.carnet).retain(|q, _| *q == hote || eux.contains(q));
+    }
+
+    /// Par ou chacun est relie en ce moment ; rien : pas encore su, ou par le relais.
+    pub fn vus(&self) -> Vec<(JoueurId, Option<SocketAddr>)> {
+        let ou = |c: &Connection| {
+            c.paths().iter().find(|p| p.is_selected()).and_then(|p| match p.remote_addr() {
+                TransportAddr::Ip(a) => Some(SocketAddr::new(a.ip().to_canonical(), a.port())),
+                _ => None,
+            })
+        };
+        verrou(&self.salon().gens).iter().map(|(q, l)| (*q, ou(&l.conn))).collect()
+    }
+
+    /// L'hote dit ou il voit ce joueur. Suivi seulement par le chemin que mon joueur a choisi.
+    pub fn noter(&self, qui: JoueurId, ou: Option<SocketAddr>) {
+        let s = self.salon();
+        let Ok(id) = EndpointId::from_bytes(&qui.0) else { return };
+        let a = match (ou, &s.route.relais) {
+            (Some(a), None) => EndpointAddr::new(id).with_ip_addr(a),
+            (None, Some(r)) => EndpointAddr::new(id).with_relay_url(r.clone()),
+            _ => return,
+        };
+        if qui == s.moi || s.route.verifier(&a).is_err() {
+            return;
+        }
+        if let Some(ou) = ou.map(|o| (qui, o)) {
+            let mut dites = verrou(&s.dites);
+            if !dites.contains(&ou) {
+                if dites.len() >= DITES_MAX || dites.iter().filter(|(q, _)| *q == qui).count() >= DITES_PAR_JOUEUR {
+                    return;
+                }
+                dites.push(ou);
+            }
+        }
+        verrou(&s.carnet).insert(qui, a);
+    }
+
+    // ---- les lignes du jeu ----
+
+    /// Faux : trop de demandes en attente.
+    pub fn demander(&self, module: String, quoi: serde_json::Value) -> bool {
+        self.salon().nouvelles.try_send(Nouvelle::Demande(module, quoi)).is_ok()
+    }
+    pub fn dire_au_jeu(&self, ligne: String) {
+        let mut l = verrou(&self.salon().lignes);
+        if l.0.len() >= LIGNES_MAX {
+            *l = (VecDeque::new(), true);
+        }
+        l.0.push_back(ligne);
+    }
+    /// Vrai une fois : des lignes sont perdues, il faut tout redire.
+    pub fn lignes_perdues(&self) -> bool {
+        std::mem::take(&mut verrou(&self.salon().lignes).1)
+    }
+    /// La plus ancienne ; `prendre` dit si elle tient, sinon elle reste.
+    pub fn ligne<R>(&self, prendre: impl FnOnce(&str) -> (bool, R)) -> Option<R> {
+        let mut l = verrou(&self.salon.as_ref()?.lignes);
+        let (prise, r) = prendre(l.0.front()?);
+        if prise {
+            l.0.pop_front();
+        }
+        Some(r)
+    }
+
+    // ---- les liaisons ----
+
+    async fn apprendre(&self, n: Nouvelle) {
+        let vers = &self.salon().nouvelles;
+        while vers.capacity() <= RESERVE && !vers.is_closed() {
+            sleep(PAS).await;
+        }
+        let _ = vers.send(n).await;
+    }
+
+    /// Une cle, une liaison : la neuve remplace l'ancienne.
+    async fn inscrire(&self, qui: JoueurId, conn: &Connection, invitation: Option<u32>) -> (u32, mpsc::Receiver<Vec<u8>>, Arc<AtomicUsize>) {
+        let s = self.salon();
+        let ((envoi, file), en_file) = (mpsc::channel(FILE), Arc::new(AtomicUsize::new(0)));
+        let numero = s.liaisons.fetch_add(1, SeqCst);
+        let ancien = verrou(&s.gens).insert(qui, Lie { conn: conn.clone(), numero, envoi: Some(envoi), en_file: en_file.clone(), invitation, place: None });
+        if let Some(a) = ancien {
+            a.conn.close(COUPURE.into(), b"remplace");
+            self.apprendre(Nouvelle::Delie(qui)).await;
+        }
+        self.apprendre(Nouvelle::Relie(qui)).await;
+        (numero, file, en_file)
+    }
+
+    /// Qui s'en va le dit toujours, meme si l'autre a referme son flux plus vite.
+    fn clore(&self, conn: &Connection, raison: u32) {
+        conn.close(if self.finie() { FIN } else { raison }.into(), b"");
+    }
+
+    /// Faux : une liaison plus neuve a pris sa suite.
+    async fn oublier(&self, qui: JoueurId, numero: u32) -> bool {
+        let la_mienne = {
+            let mut gens = verrou(&self.salon().gens);
+            gens.get(&qui).is_some_and(|l| l.numero == numero) && gens.remove(&qui).is_some()
+        };
+        if la_mienne {
+            self.apprendre(Nouvelle::Delie(qui)).await;
+        }
+        la_mienne
+    }
+
+    /// Ecrit ce que la seance envoie. Elle a fini avec lui : le reste part, puis la liaison se ferme.
+    async fn ecrire_paquets(&self, mut flux: SendStream, mut file: mpsc::Receiver<Vec<u8>>, en_file: &AtomicUsize) -> u32 {
+        while let Some(o) = file.recv().await {
+            for morceau in o.chunks(ENVOI) {
+                // Muette dans un sens, elle rendrait tout d'un coup des minutes plus tard : elle se coupe, et se refait.
+                if !matches!(timeout(MUETTE, flux.write_all(morceau)).await, Ok(Ok(()))) {
+                    return COUPURE;
+                }
+            }
+            en_file.fetch_sub(o.len(), SeqCst);
+        }
+        let _ = flux.finish();
+        let _ = timeout(Duration::from_secs(1), flux.stopped()).await;
+        if self.finie() { FIN } else { REFUSE }
+    }
+
+    /// Un autre joueur, tant qu'il est relie : ses paquets, et le canal rapide si l'un des deux est l'hote.
+    async fn vivre_avec(self: &Arc<Self>, conn: Connection, envoi: SendStream, lecture: RecvStream, qui: JoueurId, invitation: Option<u32>, tour: Option<Tour>) {
+        let mon_hote = || !self.est_hote() && qui == self.hote_du_moment();
+        let (numero, file, en_file) = self.inscrire(qui, &conn, invitation).await;
+        let (parle, admis) = (AtomicBool::new(false), Notify::new());
+        let raison = tokio::select! {
+            // Dans cet ordre : le dernier mot de l'hote se lit avant de voir que la liaison est fermee.
+            biased;
+            r = self.ecouter(lecture, qui, &parle, &admis) => r,
+            r = self.ecrire_paquets(envoi, file, &en_file) => r,
+            r = self.patienter(tour, qui, &parle) => r,
+            r = self.canal_rapide(&conn, qui, &admis) => r,
+            _ = conn.closed() => COUPURE,
+        };
+        let fin = if mon_hote() { timeout(Duration::from_millis(200), conn.closed()).await.ok() } else { None };
+        self.clore(&conn, raison);
+        if self.oublier(qui, numero).await && mon_hote() && !self.finie() {
+            self.sans_hote(match fin {
+                Some(ConnectionError::ApplicationClosed(a)) => u32::try_from(a.error_code.into_inner()).unwrap_or(COUPURE),
+                _ => raison,
+            });
+        }
+    }
+
+    /// L'hote n'est plus relie : pour de bon, ou le temps qu'il revienne ou soit remplace.
+    fn sans_hote(&self, raison: u32) {
+        let s = self.salon();
+        let refus = verrou(&s.mot).clone();
+        match (refus, raison) {
+            (Some(r), _) => self.fermer(Statut::Refuse(r.texte)),
+            (None, FIN) if !s.suite.load(SeqCst) => self.fermer(Statut::HoteParti),
+            (None, REFUSE) => self.fermer(Statut::Refuse("L'hôte a fermé la liaison.".into())),
+            (None, FAUTE) => self.fermer(Statut::AutreVersion),
+            _ => self.dire(REJOINT, Statut::Reconnexion),
+        }
+    }
+
+    async fn ecouter(&self, mut flux: RecvStream, de: JoueurId, parle: &AtomicBool, admis: &Notify) -> u32 {
+        let mon_hote = || !self.est_hote() && de == self.hote_du_moment();
+        let droit = |hote| if hote { (HOTE_COUP, HOTE_PAR_S) } else { (LU_COUP, LU_PAR_S) };
+        let mut hote = mon_hote();
+        let (mut reste, mut vu) = (droit(hote).0, Instant::now());
+        loop {
+            let (p, poids) = match paquets::lire(&mut flux, mon_hote).await {
+                Ok(Some((Paquet::Fait(_), n))) if n > FAIT_POIDS => return self.mal_parle(mon_hote(), paquets::trop_lourd()),
+                Ok(Some(lu)) => lu,
+                Ok(None) => return COUPURE,
+                Err(r) => return self.mal_parle(mon_hote(), r),
+            };
+            self.degel().await;
+            parle.store(true, SeqCst);
+            let mut fin = false;
+            if mon_hote() {
+                match &p {
+                    Paquet::Ferme(r) => {
+                        *verrou(&self.salon().mot) = Some(court(r));
+                        fin = true;
+                    }
+                    Paquet::Attente => self.dire(REJOINT, Statut::Attend),
+                    Paquet::Fiche(_) | Paquet::Adieu | Paquet::Releve(_) | Paquet::Campagne(_) => {}
+                    // Le reste ne part que vers quelqu'un que l'hote a laisse entrer.
+                    _ => admis.notify_one(),
+                }
+            }
+            if hote != mon_hote() {
+                hote = !hote;
+                reste = droit(hote).0;
+            }
+            let (coup, par_s) = droit(hote);
+            reste = (reste + vu.elapsed().as_secs_f64() * par_s).min(coup) - poids as f64;
+            vu = Instant::now();
+            self.apprendre(Nouvelle::Paquet(de, p)).await;
+            if fin {
+                return REFUSE;
+            }
+            if reste < 0.0 {
+                sleep(Duration::from_secs_f64(-reste / par_s)).await;
+            }
+        }
+    }
+
+    /// Ce que notre code n'ecrit jamais : la liaison finit. Si c'est mon hote, mon joueur sait pourquoi.
+    fn mal_parle(&self, mon_hote: bool, r: Refus) -> u32 {
+        if mon_hote {
+            verrou(&self.salon().mot).get_or_insert(r);
+        }
+        FAUTE
+    }
+
+    /// Le canal rapide va d'un invite a l'hote du moment, par la liaison qu'ils ont deja. L'hote change : il repart dans l'autre sens, ou ailleurs.
+    async fn canal_rapide(self: &Arc<Self>, conn: &Connection, qui: JoueurId, admis: &Notify) -> u32 {
+        let mut hote = self.salon().hote.subscribe();
+        loop {
+            let h = *hote.borrow_and_update();
+            let sens = async {
+                if h == self.moi() {
+                    self.donner_sa_place(conn, qui).await
+                } else if h == qui {
+                    self.prendre_ma_place(conn, admis).await
+                } else {
+                    std::future::pending().await
+                }
+            };
+            tokio::select! {
+                r = sens => match r {
+                    // Rate parce que l'hote vient de changer : ce n'est la faute de personne.
+                    Some(raison) if self.hote_du_moment() == h => return raison,
+                    _ => sleep(COURTE).await,
+                },
+                _ = hote.changed() => {}
+            }
+        }
+    }
+
+    // ---- les liaisons, des deux cotes ----
+
+    /// La seance a dit au revoir, et ce qu'elle a ecrit est parti ; quatre secondes au plus.
+    pub(super) async fn vider(&self) {
+        let s = self.salon();
+        for _ in 0..800 {
+            if s.rangee.load(SeqCst) && verrou(&s.gens).is_empty() {
+                return;
+            }
+            sleep(PAS).await;
+        }
+    }
+
+    pub(super) async fn ouvrir_salon(&self, bout: &Endpoint) -> Result<(), String> {
+        if !self.est_hote() {
+            return Ok(());
+        }
+        let s = self.salon();
+        *verrou(&s.adresse) = Some(mon_adresse(&s.route, bout).await?);
+        self.donner_un_code(true).map_err(|r| r.texte)
+    }
+
+    /// Le code de la partie, pour les places libres. `ouvre` : elle s'ouvre avec lui.
+    fn donner_un_code(&self, ouvre: bool) -> Result<(), Refus> {
+        let s = self.salon();
+        let usages = u32::from(s.places.saturating_sub(1));
+        let (numero, code) = self.inviter(CODE_DUREE, usages)?;
+        let ligne = ecrire_ligne("invitation", &json!({"k": "prete", "numero": numero, "code": code, "minutes": CODE_DUREE / 60, "usages": usages}));
+        s.numero.store(numero, SeqCst);
+        *verrou(&self.code) = code;
+        if ouvre {
+            self.dire(HOTE, Statut::Hote { joueurs: 1 });
+        }
+        // En dernier : le jeu qui la lit trouve la partie deja ouverte.
+        if let Ok(l) = ligne {
+            self.dire_au_jeu(l);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn tenir_salon(self: Arc<Self>, bout: Endpoint) {
+        let mon_adresse = async {
+            let s = self.salon();
+            if !self.est_hote() {
+                // Pour le jour ou ce PC prendrait la suite.
+                *verrou(&s.adresse) = mon_adresse(&s.route, &bout).await.ok();
+            }
+        };
+        tokio::join!(self.clone().accueillir_au_salon(bout.clone()), self.clone().relier_tout(bout.clone()), mon_adresse);
+    }
+
+    /// Une tache par joueur du carnet. Chez un invite, sans hote depuis trop longtemps, la partie est perdue.
+    async fn relier_tout(self: Arc<Self>, bout: Endpoint) {
+        let s = self.salon();
+        let mut taches: BTreeMap<JoueurId, JoinHandle<()>> = BTreeMap::new();
+        let (mut hote, mut la) = (self.hote_du_moment(), Instant::now());
+        while !self.finie() {
+            let h = self.hote_du_moment();
+            if h != hote || self.est_hote() || self.relie_a(&h) {
+                (hote, la) = (h, Instant::now());
+            }
+            let entre = s.entre.load(SeqCst);
+            // Mon joueur peut continuer de son cote : qu'il ait le temps de choisir.
+            let assez = match (entre, s.suite.load(SeqCst)) {
+                (true, true) => Duration::from_secs(PATIENCE),
+                (true, false) => RETOUR,
+                (false, _) => REPRISE,
+            };
+            if la.elapsed() > assez {
+                return self.fermer(if entre { Statut::Perdu } else { Statut::Introuvable });
+            }
+            let connus: Vec<_> = verrou(&s.carnet).keys().copied().collect();
+            for qui in connus {
+                if taches.get(&qui).is_none_or(JoinHandle::is_finished) {
+                    taches.insert(qui, tokio::spawn(self.clone().garder(bout.clone(), qui)));
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Appelle ce joueur tant qu'il n'est pas relie. Un invite appelle l'hote aussitot ; entre invites, le plus petit commence. L'autre appelle
+    /// aussi, un peu plus tard : des appels des deux cotes ouvrent mieux les pare-feu.
+    async fn garder(self: Arc<Self>, bout: Endpoint, qui: JoueurId) {
+        let s = self.salon();
+        let (mut pause, mut seul) = (COURTE, Instant::now());
+        while !self.finie() {
+            self.degel().await;
+            let Some(vers) = verrou(&s.carnet).get(&qui).cloned() else { return };
+            let hote = self.hote_du_moment();
+            let a_moi = qui == hote || (hote != s.moi && s.moi < qui);
+            if self.relie_a(&qui) {
+                (pause, seul) = (COURTE, Instant::now());
+            } else if a_moi || seul.elapsed() > APRES_LUI {
+                let secret = if qui == s.premier { self.secret } else { [0; 16] };
+                match timeout(POIGNEE, frapper(&bout, &vers, &secret)).await {
+                    // Il m'a appele entre temps.
+                    Ok(Some((conn, ..))) if self.relie_a(&qui) => conn.close(COUPURE.into(), b"deja relie"),
+                    Ok(Some((conn, envoi, lecture))) => {
+                        self.vivre_avec(conn, envoi, lecture, qui, None, None).await;
+                        (pause, seul) = (COURTE, Instant::now());
+                    }
+                    _ => pause = (pause * 2).min(Duration::from_secs(4)),
+                }
+            }
+            sleep(pause).await;
+        }
+    }
+
+    // ---- la porte ----
+
+    async fn accueillir_au_salon(self: Arc<Self>, bout: Endpoint) {
+        let s = self.salon();
+        while let Some(entrant) = bout.accept().await {
+            self.degel().await;
+            let de = match entrant.remote_addr() {
+                IncomingAddr::Ip(a) if adresses::permise(s.route.chemin, a.ip()) => Reseau::from(a.ip()),
+                IncomingAddr::Relay { .. } if s.route.chemin == Chemin::Relais => Reseau::Relais,
+                // Il vient d'ailleurs que du chemin choisi : pas meme une reponse.
+                _ => {
+                    entrant.ignore();
+                    continue;
+                }
+            };
+            if verrou(&s.porte).chargee() && !entrant.remote_addr_validated() {
+                let _ = entrant.retry();
+            } else if !self.finie() && verrou(&s.porte).arriver(de, self.ms()) {
+                let tour = Tour(self.clone(), de);
+                tokio::spawn(self.clone().recevoir_quelqu_un(entrant, tour));
+            } else {
+                entrant.refuse();
+            }
+        }
+    }
+
+    async fn recevoir_quelqu_un(self: Arc<Self>, entrant: Incoming, tour: Tour) {
+        let Ok(Some((conn, envoi, lecture, salut))) = timeout(POIGNEE, salut_recu(entrant)).await else { return };
+        let s = self.salon();
+        // Prouve par la liaison : jamais ce qu'un message pretend.
+        let qui = JoueurId(*conn.remote_id().as_bytes());
+        let invitation = match salut {
+            _ if qui == s.moi => Err(Refus::nouveau("hote.moi", "C'est ta propre partie.")),
+            Err(refus) => Err(refus),
+            Ok(secret) => {
+                let porte = verrou(&s.porte);
+                if self.est_hote() || porte.connait(&qui) {
+                    porte.frapper(&qui, &secret, self.ms())
+                } else {
+                    Err(Refus::nouveau("hote.change", "L'hôte de cette partie a changé : demande-lui son nouveau code."))
+                }
+            }
+        };
+        match invitation {
+            Ok(i) => self.vivre_avec(conn, envoi, lecture, qui, i, Some(tour)).await,
+            Err(refus) => dire_non(conn, envoi, refus).await,
+        }
+    }
+
+    /// Un visiteur muet ne garde pas la porte ; un hote absent ne fait pas attendre sans fin. Admis : son tour est rendu.
+    async fn patienter(&self, tour: Option<Tour>, qui: JoueurId, parle: &AtomicBool) -> u32 {
+        // Celui que j'ai appele, ou un autre invite : pas de porte entre nous.
+        let Some(tour) = tour.filter(|_| self.est_hote()) else { return std::future::pending().await };
+        for s in 0..PATIENCE {
+            if self.place_de(&qui).is_some() {
+                drop(tour);
+                return std::future::pending().await;
+            }
+            if s >= PREMIER_MOT && !parle.load(SeqCst) {
+                return REFUSE;
+            }
+            sleep(Duration::from_secs(1)).await;
+        }
+        self.renvoyer(&qui, Refus::nouveau("hote.muet", "L'hôte n'a pas répondu. Réessaie quand il est devant son écran."));
+        std::future::pending().await
+    }
+
+    fn place_de(&self, qui: &JoueurId) -> Option<usize> {
+        verrou(&self.salon().gens).get(qui).and_then(|l| l.place)
+    }
+
+    // ---- le canal rapide : rend pourquoi couper la liaison, ou rien s'il a seulement fini ----
+
+    /// Chez l'hote : le second flux. Il vit dans sa propre tache : elle finit toujours par rendre sa place.
+    async fn donner_sa_place(self: &Arc<Self>, conn: &Connection, qui: JoueurId) -> Option<u32> {
+        let Ok((envoi, lecture)) = conn.accept_bi().await else { return Some(COUPURE) };
+        // Sa place est posee juste avant que `Admis` parte ; il n'y a jamais longtemps a attendre.
+        let place = async {
+            loop {
+                match self.place_de(&qui) {
+                    Some(p) => return p,
+                    None => sleep(PAS).await,
+                }
+            }
+        };
+        let Ok(place) = timeout(Duration::from_secs(2), place).await else { return Some(FAUTE) };
+        let Ok(Some((conn, envoi, lecture, place, generation))) = timeout(POIGNEE, self.saluer(conn.clone(), envoi, lecture, Some(place))).await else {
+            return Some(FAUTE);
+        };
+        // Un tir n'attend pas derriere un gros etat.
+        let _ = envoi.set_priority(1);
+        let moi = self.clone();
+        let _ = tokio::spawn(async move { moi.tenir(conn, envoi, lecture, place, generation).await }).await;
+        None
+    }
+
+    async fn prendre_ma_place(self: &Arc<Self>, conn: &Connection, admis: &Notify) -> Option<u32> {
+        admis.notified().await;
+        let Ok(Ok((conn, envoi, lecture, generation))) = timeout(POIGNEE, self.saluer_l_hote(conn.clone())).await else { return Some(COUPURE) };
+        let _ = envoi.set_priority(1);
+        self.salon().entre.store(true, SeqCst);
+        self.dire(DEDANS, Statut::Dedans { place: 0, joueurs: 0 });
+        let moi = self.clone();
+        let _ = tokio::spawn(async move { moi.tenir(conn, envoi, lecture, 0, generation).await }).await;
+        None
+    }
+}
+
+/// Un texte venu d'un autre PC : court, et sans caractere cache.
+fn net(t: &str, n: usize) -> String {
+    t.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')).take(n).collect()
+}
+
+pub fn court(r: &Refus) -> Refus {
+    let code: String = r.code.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).take(40).collect();
+    Refus { code: if code.is_empty() { "autre".into() } else { code }, texte: net(&r.texte, 240) }
+}
+
+/// Les 28 premiers octets d'un visiteur : son invitation, ou pourquoi c'est deja non. `None` : la liaison n'a rien donne.
+async fn salut_recu(entrant: Incoming) -> Option<(Connection, SendStream, RecvStream, Result<[u8; 16], Refus>)> {
+    let conn = entrant.accept().ok()?.await.ok()?;
+    let (envoi, mut lecture) = conn.accept_bi().await.ok()?;
+    let mut b = [0u8; SALUT];
+    lecture.read_exact(&mut b).await.ok()?;
+    let salut = if b[..12] == entete() { b[12..].try_into().ok() } else { None };
+    let salut = salut.ok_or_else(|| Refus::nouveau("version", "L'hôte n'a pas la même version de HNH Online que toi. Mettez-la à jour tous les deux."));
+    Some((conn, envoi, lecture, salut))
+}
+
+fn entete() -> [u8; 12] {
+    let mut b = [0; 12];
+    b[..4].copy_from_slice(MAGIE);
+    b[4..8].copy_from_slice(&PROTOCOLE.to_le_bytes());
+    b[8..].copy_from_slice(&VERSION.to_le_bytes());
+    b
+}
+
+async fn frapper(bout: &Endpoint, vers: &EndpointAddr, secret: &[u8; 16]) -> Option<(Connection, SendStream, RecvStream)> {
+    let conn = appeler(bout, vers, ALPN).await?;
+    let (mut envoi, lecture) = conn.open_bi().await.ok()?;
+    envoi.write_all(&[&entete()[..], secret].concat()).await.ok()?;
+    Some((conn, envoi, lecture))
+}
+
+/// Non, avec la raison, avant toute inscription.
+async fn dire_non(conn: Connection, mut envoi: SendStream, refus: Refus) {
+    if let Ok(o) = paquets::ecrire(&Paquet::Ferme(refus)) {
+        let _ = timeout(Duration::from_secs(1), async {
+            let _ = envoi.write_all(&o).await;
+            let _ = envoi.finish();
+            let _ = envoi.stopped().await;
+        })
+        .await;
+    }
+    conn.close(REFUSE.into(), b"");
+}
+
+/// Lit la fiche d'une partie et repart, sans entrer ni frapper, avec une cle d'un instant : l'hote n'apprend pas qui regarde, et ne montre
+/// que ce qu'il dit a tout le monde. Bloque dix secondes au plus : a appeler hors du fil de la fenetre.
+pub fn fiche(texte: &str, route: &Route) -> Result<FicheSession, Refus> {
+    fiche_avec(texte, route, SecretKey::generate())
+}
+
+/// Pareil, sous la cle de ce PC : un membre de la campagne voit tout. Une cle n'a qu'une liaison : jamais pendant qu'on joue chez cet hote.
+pub fn fiche_avec(texte: &str, route: &Route, cle: SecretKey) -> Result<FicheSession, Refus> {
+    let i = code::lire(texte).ok_or_else(code_faux)?;
+    route.verifier(&i.adresse)?;
+    let panne = |e: String| Refus::nouveau("panne", format!("Le réseau ne s'est pas ouvert : {e}"));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| panne(e.to_string()))?;
+    let lue = rt.block_on(async {
+        let bout = timeout(Duration::from_secs(5), ouvrir_bout(route, cle, Vec::new(), 2)).await;
+        let bout = bout.map_err(|_| panne("ouverture trop longue".into()))?.map_err(panne)?;
+        let lue = timeout(Duration::from_secs(8), demander_la_fiche(&bout, &i)).await;
+        let _ = timeout(Duration::from_secs(1), bout.close()).await;
+        lue.unwrap_or_else(|_| Err(Refus::nouveau("hote.absent", "Je ne trouve pas l'hôte. Vérifie que sa partie est ouverte.")))
+    });
+    rt.shutdown_timeout(Duration::from_secs(1));
+    lue
+}
+
+async fn demander_la_fiche(bout: &Endpoint, i: &Invitation) -> Result<FicheSession, Refus> {
+    let perdu = || Refus::nouveau("hote.perdu", "L'hôte n'a pas répondu jusqu'au bout. Réessaie.");
+    let absent = || Refus::nouveau("hote.absent", "Je ne trouve pas l'hôte. Vérifie que sa partie est ouverte.");
+    let (conn, mut envoi, mut lecture) = frapper(bout, &i.adresse, &i.secret).await.ok_or_else(absent)?;
+    // L'hote a pu dire non des le premier mot : l'ecriture echoue alors, la raison se lit quand meme.
+    let _ = envoi.write_all(&paquets::ecrire(&Paquet::Fiche(None))?).await;
+    loop {
+        match paquets::lire(&mut lecture, || false).await? {
+            Some((Paquet::Fiche(Some(f)), _)) => {
+                conn.close(FIN.into(), b"");
+                // Ces textes viennent d'un autre PC, et finissent a l'ecran.
+                let mut f = *f;
+                (f.nom, f.hote) = (nom_propre(&f.nom)?, nom_propre(&f.hote)?);
+                if let Some(c) = &mut f.campagne {
+                    (c.nom, c.point) = (net(&c.nom, 60), net(&c.point, 80));
+                    c.membres.truncate(32);
+                    c.membres.iter_mut().for_each(|m| *m = net(m, 24));
+                }
+                let x = &mut f.exigences;
+                (x.jeu, x.hnh) = (net(&x.jeu, 40), net(&x.hnh, 40));
+                x.mods.iter_mut().for_each(|m| (m.id, m.nom) = (net(&m.id, 80), net(&m.nom, 60)));
+                return Ok(f);
+            }
+            Some((Paquet::Ferme(r), _)) => return Err(court(&r)),
+            Some(_) => {}
+            None => return Err(perdu()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod essais {
+    use super::*;
+
+    /// Une adresse dite par l'hote ne fait jamais sortir ce PC du chemin que son joueur a choisi.
+    #[test]
+    fn le_carnet_reste_sur_le_chemin_choisi() {
+        let seance = |p: &Arc<Partie>, _: mpsc::Receiver<Nouvelle>| {
+            while !p.finie() {
+                std::thread::sleep(PAS);
+            }
+            Ok(())
+        };
+        let local = Reglages { local: true, perte: 0, retard_ms: 0, silence_ms: 0 };
+        let p = Partie::avec_seance(local, Cote::Hote { places: 4, bloques: Vec::new() }, Route::default(), SecretKey::generate(), seance).unwrap();
+        let (qui, ici) = (crate::identite::joueur(&SecretKey::generate()), Some("127.0.0.1:5".parse().unwrap()));
+        let connus = || verrou(&p.salon().carnet).len();
+        for ou in [None, Some("192.0.2.1:5"), Some("192.168.1.5:5"), Some("[2001:db8::1]:5"), Some("127.0.0.1:0")] {
+            p.noter(qui, ou.map(|a| a.parse().unwrap()));
+            assert_eq!(connus(), 0, "{ou:?}");
+        }
+        p.noter(p.moi(), ici);
+        assert_eq!(connus(), 0, "moi");
+        p.noter(qui, ici);
+        assert_eq!(connus(), 1);
+        p.connaitre(&[], false);
+        assert_eq!(connus(), 0, "plus de la partie");
+        p.quitter();
+    }
+}

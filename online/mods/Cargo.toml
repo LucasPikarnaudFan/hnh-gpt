@@ -1,0 +1,21 @@
+[package]
+name = "hnh-mods"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Les mods du joueur : bibliotheque, profils, conflits, et ce qu'une partie demande aux autres."
+
+[dependencies]
+hnh-contrat = { path = "../contrat" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 1

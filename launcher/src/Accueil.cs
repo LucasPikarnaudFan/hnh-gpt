@@ -115,7 +115,7 @@ namespace Hnh {
                 if(d.Joue&&!comptee)continue;       // celle qui tourne n’est pas finie
                 var p=comptee?Partie.Lire(m,true):null;
                 ACompter=p==null;
-                Session=p??new Partie{Dossier=m,Mods=true,Normale=true,Date=Copies.Date(m)};
+                Session=p??new Partie{Dossier=m,Mods=true,EnLigne=OnlinePartie.Est(m),Normale=true,Date=Copies.Date(m)};
                 return;
             }
         }

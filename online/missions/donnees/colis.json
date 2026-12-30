@@ -1,0 +1,19 @@
+{
+  "id": "colis",
+  "titre": "Les colis oubliés",
+  "resume": "Retrouvez-vous, ramassez trois colis, puis rapportez-les à la cachette.",
+  "min": 2,
+  "max": 4,
+  "argent": 500,
+  "roles": [
+    { "id": "eclaireur", "nom": "Éclaireur", "min": 1, "max": 2 },
+    { "id": "porteur", "nom": "Porteur", "min": 1, "max": 2 }
+  ],
+  "etapes": [
+    { "genre": "trajet", "texte": "Rejoignez le point de rendez-vous.", "x": 100, "y": 200, "z": 10, "rayon": 12, "a_verifier": true },
+    { "genre": "objectif", "texte": "Ramassez les trois colis.", "actions": ["colis_1", "colis_2", "colis_3"] },
+    { "genre": "cinematique", "nom": "message_contact", "texte": "Votre contact vous écrit : « Vite, à la cachette. »", "delai_s": 30 },
+    { "genre": "reprise" },
+    { "genre": "trajet", "texte": "Rapportez les colis à la cachette.", "x": 400, "y": 250, "z": 10, "rayon": 10, "a_verifier": true }
+  ]
+}

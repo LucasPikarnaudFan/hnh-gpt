@@ -76,22 +76,34 @@ namespace Hnh {
             string ini=Path.Combine(titre,"settings.ini");
             if(!File.Exists(ini))Ecrire(ini,File.ReadAllBytes(p.Reglages));
         }
-        internal static ProcessStartInfo Preparer(){
+        internal static ProcessStartInfo Preparer(){return PreparerPartie(false);}
+        internal static ProcessStartInfo PreparerPartie(bool enLigne){
             if(!CommunR4.Ready||C1927.Small||LancementVodka.VodkaTourne())
                 throw new IOException("Le profil solo PC43 R4 doit être disponible.");
             Installer();
-            var d=ModsGpt.Lire();
-            if(!ModsGpt.Actifs(d)||!ModsGpt.MenuCharge(d))throw new IOException("Menu désactivé.");
+            var d=enLigne?null:ModsGpt.Lire();
+            string ordre=null;
+            if(enLigne){
+                if(!Online.Allume)throw new IOException("HNH Online désactivé.");
+                ordre=OnlinePartie.OrdreValide(Environment.GetEnvironmentVariable("HNH_ONLINE_ORDRE"));
+                OnlineFichiers.Installer();
+                OnlinePartie.Preparer();
+            }else if(!ModsGpt.Actifs(d)||!ModsGpt.MenuCharge(d))throw new IOException("Menu désactivé.");
             var moteur=MoteurTest.V1943R4;
             var p=moteur.Inspect(0);
             var cmd=moteur.Command(p,0);
             CommunR4.ConfigurerSolo(cmd,p,0,false);
-            string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=Path.Combine(Racine,"menu"), shvi=Path.Combine(menu,"shvi");
-            string data=Path.Combine(Racine,"data"),cache=Path.Combine(Racine,"cache");
+            string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=enLigne?OnlinePartie.DossierMenu:Path.Combine(Racine,"menu"), shvi=Path.Combine(menu,"shvi");
+            string data=Path.Combine(Racine,enLigne?"data-en-ligne":"data"),cache=Path.Combine(Racine,enLigne?"cache-en-ligne":"cache");
             Gpt.MakeFolder(cache);
             VerifierArbre(shvi);
-            foreach(string f in Directory.GetFiles(Path.Combine(shvi,"plugins"),"*.asi",SearchOption.AllDirectories))
-                if(!Chemins.Memes(f,ModsGpt.Menu))throw new IOException("Extension additionnelle dans le dossier du kit solo.");
+            var plugins=Path.Combine(shvi,"plugins");
+            foreach(string f in Directory.GetFiles(plugins,"*",SearchOption.AllDirectories)){
+                if(Chemins.Memes(f,Path.Combine(plugins,"trainer.asi")))continue;
+                if(enLigne&&Chemins.Memes(f,Path.Combine(plugins,"hnh_online.dll")))continue;
+                if(enLigne||String.Equals(Path.GetExtension(f),".asi",StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Extension additionnelle dans le dossier du kit.");
+            }
             Gpt.PoserMod(Path.Combine(bin,"D3D12","D3D12Core.dll"),Gpt.CoreHash,
                 ()=>File.OpenRead(Path.Combine(p.Bin,"D3D12","D3D12Core.dll")));
             var env=cmd.EnvironmentVariables;
@@ -108,31 +120,41 @@ namespace Hnh {
             string warm=CommunR3.Historique43(cache)?"1":"0";
             env["LARP_LAZY_PIPELINES"]=warm;
             env["LARP_LAZY_DRAWN_REPLAY"]=warm;
-            var options=ModsGpt.Debut.Where(o=>d[o[1]]).ToList();
             var lignes=new StringBuilder();
-            if(options.Any(o=>o[4]=="essai"))lignes.AppendLine("4 settings.experimental on");
-            foreach(var o in options)lignes.AppendLine("5 "+o[1]+" on");
-            if(d["james"])lignes.AppendLine("5 look.james on");
+            env.Remove("HNH_ONLINE_ORDRE");
+            env.Remove("LARP_HNH_EN_LIGNE");
+            if(enLigne){
+                env["HNH_ONLINE_ORDRE"]=ordre;
+                env["LARP_HNH_EN_LIGNE"]="1";
+            }else{
+                var options=ModsGpt.Debut.Where(o=>d[o[1]]).ToList();
+                if(options.Any(o=>o[4]=="essai"))lignes.AppendLine("4 settings.experimental on");
+                foreach(var o in options)lignes.AppendLine("5 "+o[1]+" on");
+                if(d["james"])lignes.AppendLine("5 look.james on");
+            }
             Langue.Lire();
             Ecrire(Path.Combine(shvi,"hnh_langue.txt"),Encoding.ASCII.GetBytes(Langue.Anglais?"en":"fr"));
             Ecrire(Path.Combine(shvi,"trainer_autorun.txt"),Encoding.ASCII.GetBytes(lignes.ToString()));
-            Progression(p,data,d["recopier"]);
+            Progression(p,data,!enLigne&&d["recopier"]);
             return cmd;
         }
-        internal static int Jouer(){
-            var cmd=Preparer();
+        internal static int Jouer(bool enLigne){
+            var cmd=PreparerPartie(enLigne);
             CommunR4.ControlerSolo(cmd);
             string partie=Path.Combine(Racine,"parties",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-mods");
             if(Directory.Exists(partie))return 41;
             Gpt.MakeFolder(partie);
             CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));
             if(LancementVodka.VodkaTourne())return 41;
+            if(enLigne)Ecrire(Path.Combine(partie,"env-depart.txt"),Encoding.UTF8.GetBytes("LARP_DATA_DIR="+cmd.EnvironmentVariables["LARP_DATA_DIR"]));
             string log=Path.Combine(partie,"play.log");
             using(var o=new FileStream(log,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var e=new FileStream(log+".err",FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var proc=Process.Start(cmd)){
                 Task a=proc.StandardOutput.BaseStream.CopyToAsync(o),b=proc.StandardError.BaseStream.CopyToAsync(e);
                 proc.WaitForExit();Task.WaitAll(a,b);
+                try{Ecrire(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(proc.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));}
+                catch(IOException){}catch(UnauthorizedAccessException){}
                 return proc.ExitCode;
             }
         }

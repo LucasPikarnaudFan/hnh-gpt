@@ -1,0 +1,25 @@
+{
+  "id": "hnh.lisibilite",
+  "nom": "Lisibilité",
+  "auteur": "HNH",
+  "version": "1.0.0",
+  "api_mods": "1.0.0",
+  "role": "personnel",
+  "genre": "declaratif",
+  "description": "Des marqueurs plus grands et plus contrastés, chez toi seulement.",
+  "licence": "GPL-3.0-or-later",
+  "redistribuable": true,
+  "provenance": "",
+  "dependances": [],
+  "conflits": [],
+  "ressources": [],
+  "parametres": {},
+  "sauvegarde": 0,
+  "fichiers": [
+    {
+      "chemin": "contenu.json",
+      "octets": 356,
+      "empreinte": "a6f9794bab88d409bec8202c6ca37ea64ffc077fde9fe40712c18fd204fd93e1"
+    }
+  ]
+}

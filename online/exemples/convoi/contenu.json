@@ -1,0 +1,19 @@
+{
+  "api": "1.0.0",
+  "id": "hnh.convoi",
+  "defi": {
+    "titre": "Convoi",
+    "reussite": "Convoi arrivé !",
+    "points": [
+      { "texte": "Départ du convoi", "x": 100, "y": 0, "z": 10, "rayon": 8 },
+      { "texte": "Mi-parcours", "x": 250, "y": 0, "z": 10, "rayon": 8 },
+      { "texte": "Arrivée", "x": 400, "y": 0, "z": 10, "rayon": 8 }
+    ],
+    "roles": [
+      { "siege": "conducteur", "min": 1, "max": 1 },
+      { "siege": "passager", "min": 1, "max": 3 }
+    ],
+    "recompense": { "argent": 500 },
+    "livree": { "couleur": "#ff2a6d", "couleur2": "#05d9e8", "repli": "#ff2a6d" }
+  }
+}

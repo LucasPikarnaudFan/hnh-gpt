@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// HNH : ce que montre la fenetre du menu : ses neuf pages, leurs sections, chaque option avec son nom et une phrase d'aide, en
+// HNH : ce que montre la fenetre du menu : ses pages, leurs sections, chaque option avec son nom et une phrase d'aide, en
 // français et en anglais. L'identifiant d'une option est celui de la fonction (trainer.hpp) : il ne change jamais, l'appli s'en
 // sert aussi. tests/trainer_tests.cpp verifie que chaque fonction du menu y est, une seule fois, avec tous ses mots.
 #pragma once
@@ -63,6 +63,7 @@ struct Volet {
 inline const std::vector<Volet>& LesVolets() {
     using F = Fiche;
     static const std::vector<Volet> volets = {
+#include "hnh_aides_textes.inc"
         {"joueur", "joueur", "Joueur", "Player", "Ta vie, tes déplacements, ta capacité spéciale.", "Your health, how you move, your special ability.", {
             {"Vie", "Health", false, {
                 F("player.god", "God mode (invincible)", "God mode (invincible)", "Rien ne te blesse : ni les balles, ni les chutes, ni les explosions.",
@@ -72,10 +73,10 @@ inline const std::vector<Volet>& LesVolets() {
                     .Avec("player.heal", "Soigner", "Heal"),
                 F("player.autoheal", "Santé toujours pleine", "Always full health", "Ta santé remonte au maximum dès qu'elle baisse.",
                   "Your health goes back to full as soon as it drops."),
-                F("player.keepvitals", "Toutes les jauges pleines", "All meters full", "Santé, gilet pare-balles et les autres jauges restent au maximum.",
-                  "Health, body armour and the other meters stay at their maximum."),
-                F("player.vitals", "Remplir toutes les jauges", "Fill all the meters", "Une seule fois : santé, gilet pare-balles et les autres jauges au maximum.",
-                  "Just once: health, body armour and the other meters to their maximum.")
+                F("player.keepvitals", "Gilet toujours plein", "Body armour always full", "Ta protection remonte au maximum dès qu'elle baisse. Il faut porter un gilet.",
+                  "Your protection goes back to full as soon as it drops. You need to wear body armour."),
+                F("player.vitals", "Remplir le gilet", "Refill the body armour", "Une seule fois. Tu n'en portes pas ? « Gilet pare-balles » t'en met un.",
+                  "Just once. Not wearing any? \"Body armour\" puts one on.")
                     .Verbe("Remplir", "Fill"),
                 F("player.maxhealth", "Santé maximale", "Maximum health", "Jusqu'où ta santé peut monter. Elle est remplie en même temps.",
                   "How high your health can go. It is filled at the same time.")
@@ -136,10 +137,10 @@ inline const std::vector<Volet>& LesVolets() {
                   "Other characters can no longer hurt you."),
                 F("player.extinguish", "Éteindre le feu sur moi", "Put out the fire on me", "Si tu brûles, le feu s'arrête.", "If you are burning, the fire stops.")
                     .Verbe("Éteindre", "Put out"),
-                F("player.vitalindex", "Quelle jauge", "Which meter", "De 0 à 5 : la jauge que la ligne suivante va régler.",
-                  "From 0 to 5: the meter that the next line sets.")
+                F("player.vitalindex", "Quelle protection", "Which protection", "0 : la tête. 1 : le torse, donc le gilet. 2 et 3 : les bras. 4 et 5 : les jambes.",
+                  "0: the head. 1: the torso, so body armour. 2 and 3: the arms. 4 and 5: the legs.")
                     .SansCurseur(),
-                F("player.vitalvalue", "Niveau de cette jauge", "Level of that meter", "100 % : pleine. 0 % : vide.", "100%: full. 0%: empty.")
+                F("player.vitalvalue", "Niveau de cette protection", "Level of that protection", "100 % : pleine. 0 % : vide.", "100%: full. 0%: empty.")
                     .Unite("%", 100),
                 F("body.staminaup", "L'endurance revient", "Stamina comes back", "1 : normal. 5 : cinq fois plus vite.", "1: normal. 5: five times faster.")
                     .Unite("×", 1, 1).Neutre(),
@@ -170,19 +171,21 @@ inline const std::vector<Volet>& LesVolets() {
         {"police", "police", "Police et passants", "Police and people", "Les étoiles, la foule, la circulation, et ce qui est autour de toi.",
          "Stars, crowds, traffic, and what is around you.", {
             {"Étoiles de recherche", "Wanted stars", false, {
-                F("player.neverwanted", "Jamais recherché", "Never wanted", "Aucune étoile, quoi que tu fasses.", "No stars, whatever you do."),
+                F("player.neverwanted", "Jamais recherché", "Never wanted",
+                  "Ni étoile, ni recherche, ni témoin qui appelle. Si une mission impose la police, elle garde la main et le menu le dit.",
+                  "No stars, no search, no witness calling. If a mission forces the police on you, it keeps control and the menu says so."),
                 F("player.setwanted", "Étoiles", "Stars", "Choisis de 0 à 5 étoiles. Sans effet tant que « Jamais recherché » est allumé.",
                   "Pick 0 to 5 stars. No effect while \"Never wanted\" is on.")
                     .Avec("player.clearwanted", "Effacer", "Clear"),
-                F("player.maxwanted", "Étoiles au maximum", "Most stars", "La police ne dépassera pas ce nombre d'étoiles. 5 : normal.",
-                  "The police will not go above this number of stars. 5: normal.")
+                F("player.maxwanted", "Étoiles au maximum", "Most stars", "La police ne dépassera pas ce nombre d'étoiles. 6 : normal.",
+                  "The police will not go above this number of stars. 6: normal.")
                     .Neutre(),
                 F("player.policeignore", "La police m'ignore", "Police ignore me", "Les policiers ne réagissent plus à ce que tu fais.",
                   "Officers no longer react to what you do."),
                 F("world.nocops", "Pas de patrouilles", "No patrols", "Plus de policiers qui passent au hasard dans les rues.",
                   "No more officers passing by at random in the streets."),
-                F("player.wantedoff", "Couper les recherches", "Turn the wanted system off", "Une autre façon de ne jamais être recherché.",
-                  "Another way of never being wanted."),
+                F("player.wantedoff", "Couper les recherches", "Turn the wanted system off", "Tes délits ne sont plus retenus, mais une recherche en cours continue. « Jamais recherché » fait déjà ça.",
+                  "Your crimes no longer count, but a search under way goes on. \"Never wanted\" already does this."),
             }},
             {"Foule et circulation", "Crowds and traffic", false, {
                 F("player.ignored", "Tout le monde m'ignore", "Everyone ignores me", "Les passants ne réagissent plus à toi.", "People no longer react to you."),
@@ -227,7 +230,26 @@ inline const std::vector<Volet>& LesVolets() {
                 F("spawn.clone", "Un double de moi", "A copy of me", "Le même corps que toi, pas forcément tes habits. Il apparaît devant toi.", "The same body as you, not always your clothes. It appears in front of you.").Verbe("Apparaître", "Spawn"),
             }},
         }},
-        {"armes", "armes", "Armes", "Weapons", "Les munitions, les armes que tu portes, et les explosions.", "Ammo, the weapons you carry, and explosions.", {
+        {"armes", "armes", "Armes", "Weapons", "Mes armes, les munitions, et les explosions.", "My weapons, ammo, and explosions.", {
+            {"Mes armes", "My weapons", false, {
+                F("arme.gta", "Inventaire à la GTA", "GTA-style inventory", "Garde toutes tes armes, rangées par case. Une seule se voit sur toi, et tu en changes quand tu veux.",
+                  "Keeps all your weapons, sorted by slot. Only one shows on you, and you switch whenever you like."),
+                F("arme.case", "Case", "Slot", "Comme la roue de GTA V : chaque case garde autant d'armes que tu veux.", "Like the GTA V wheel: each slot keeps as many weapons as you want."),
+                F("arme.choix", "Arme de cette case", "Weapon of this slot", "« Prendre » la met en main. Si le jeu manque de place, une arme qui revient peut perdre ses accessoires.",
+                  "\"Take\" puts it in your hand. If the game runs out of room, a weapon that comes back may lose its attachments.")
+                    .Verbe("Prendre", "Take").Avec("arme.ranger", "Ranger", "Put away"),
+                F("arme.pour", "Pour qui", "For whom", "Armes et munitions : l'autre héros a les siennes dès que tu le joues. « Soigner » et « Remplir le gilet » : s'il est à côté.",
+                  "Weapons and ammo: the other hero gets theirs as soon as you play them. \"Heal\" and \"Refill the body armour\": if close by."),
+                F("arme.toutcase", "Tout ajouter à cette case", "Add every weapon of this slot", "Toutes les armes de cette sorte entrent dans la liste. « Pour qui », juste au-dessus, dit de quel héros.",
+                  "Every weapon of this kind goes into the list. \"For whom\", just above, says whose.").Verbe("Ajouter", "Add"),
+                F("arme.munitions", "Remplir les munitions", "Fill the ammo", "Celles des armes de cette case, au maximum du jeu.", "For the weapons of this slot, up to the game's maximum.")
+                    .Verbe("Remplir", "Fill"),
+                F("arme.suivante", "Touche : arme suivante", "Key: next weapon", "Menu fermé : l'arme suivante de la même case.", "With the menu closed: the next weapon of the same slot."),
+                F("arme.precedente", "Touche : arme précédente", "Key: previous weapon", "Menu fermé : l'arme précédente de la même case.", "With the menu closed: the previous weapon of the same slot."),
+                F("arme.casesuivante", "Touche : case suivante", "Key: next slot", "Menu fermé : passe à la case d'après.", "With the menu closed: goes to the next slot."),
+                F("arme.chiffres", "Chiffres 1 à 8 : une case chacun", "Number keys 1 to 8: one slot each", "Menu fermé. Le même chiffre encore : l'arme suivante de la case.",
+                  "With the menu closed. The same number again: the next weapon of the slot."),
+            }},
             {"Munitions", "Ammo", false, {
                 F("weapon.autorefill", "Munitions infinies", "Infinite ammo", "L'arme que tu tiens est remplie en permanence.",
                   "The weapon you hold is refilled all the time.")
@@ -248,7 +270,12 @@ inline const std::vector<Volet>& LesVolets() {
                     .Avec("weapon.give", "Donner", "Give"),
                 F("weapon.givecount", "Combien en donner", "How many to give", "Pour le bouton « Donner » juste au-dessus.", "For the \"Give\" button just above.")
                     .SansCurseur(),
-                F("weapon.giveall", "Toutes les armes de la liste", "Every weapon in the list", "Une de chaque.", "One of each.").Verbe("Donner", "Give"),
+                F("weapon.giveall", "Toutes les armes de la liste", "Every weapon in the list", "Toutes dans ton inventaire, munitions au maximum. L'autre héros : dès que tu le joues. Il faut l'inventaire à la GTA.",
+                  "All in your inventory, ammo at the maximum. The other hero: as soon as you play them. Needs the GTA-style inventory.")
+                    .Verbe("Donner", "Give"),
+                F("arme.avant", "Revenir à mes armes d'avant", "Back to my earlier weapons", "Remet ton sac d'avant ; l'autre héros, à son tour. À faire avant de jouer sans le menu. Une 3e grosse arme l'agrandit encore.",
+                  "Puts your earlier bag back; the other hero, in turn. Do it before playing without the menu. A 3rd big weapon enlarges it again.")
+                    .Verbe("Revenir", "Go back"),
                 F("weapon.collection", "Lot d'armes", "Weapon set", "Remplace les armes que tu portes par celles du lot.",
                   "Replaces the weapons you carry with those of the set.")
                     .Verbe("Prendre", "Take"),
@@ -259,7 +286,8 @@ inline const std::vector<Volet>& LesVolets() {
             {"Ce que je porte", "What I carry", false, {
                 F("weapon.keepdrop", "Garder mes armes en mourant", "Keep my weapons when I die", "Tes armes ne tombent plus par terre.",
                   "Your weapons no longer drop to the ground."),
-                F("weapon.hide", "Ranger mes armes", "Keep my weapons put away", "Elles restent rangées tant que c'est coché.", "They stay put away as long as this is on."),
+                F("weapon.hide", "Ranger mes armes", "Keep my weapons put away", "Elles restent rangées tant que c'est coché. Changer d'arme avec « Mes armes » le décoche.",
+                  "They stay put away as long as this is on. Switching with \"My weapons\" turns it off."),
                 F("weapon.drop", "Lâcher l'arme en main", "Drop the weapon in hand", "Elle tombe par terre.", "It falls to the ground.").Verbe("Lâcher", "Drop"),
                 F("weapon.removeammo", "Enlever toutes les munitions", "Remove all ammo", "De toutes tes armes.", "From all of your weapons.")
                     .Verbe("Enlever", "Remove"),
@@ -272,11 +300,19 @@ inline const std::vector<Volet>& LesVolets() {
         }},
         {"vehicules", "vehicules", "Véhicules", "Vehicles", "En faire apparaître, réparer, conduire autrement.", "Spawn them, repair them, drive differently.", {
             {"Faire apparaître un véhicule", "Spawn a vehicle", false, {
+                F("spawn.category", "Catégorie", "Category", "La ligne du dessous ne montre que cette sorte de véhicule. Le nombre dit combien il y en a.",
+                  "The line below only shows this kind of vehicle. The number says how many there are."),
                 F("spawn.model", "Véhicule", "Vehicle", "Ouvre la liste et tape des lettres pour chercher, puis « Faire apparaître ».",
                   "Open the list and type letters to search, then \"Spawn\".")
                     .Avec("spawn.vehicle", "Faire apparaître", "Spawn"),
+                F("spawn.special", "Montrer aussi les modèles spéciaux", "Also show special models", "Les véhicules déjà abîmés ou en morceaux, cachés d'habitude.",
+                  "Vehicles that are already damaged or in pieces, normally hidden."),
                 F("spawn.vehiclecopy", "Un véhicule comme le mien", "One like mine", "À pied : comme le plus proche de toi.", "On foot: like the one nearest to you.")
                     .Verbe("Apparaître", "Spawn"),
+                F("spawn.notracker", "Voitures sans traqueur", "Cars without a tracker", "Celles que tu fais apparaître perdent leur traqueur. Décochée : il est remis.",
+                  "The ones you spawn lose their tracker. Turned off: it is put back."),
+                F("spawn.notrackertaken", "Aussi celles que je prends dans la rue", "Also the ones I take in the street", "Enlevé quand tu montes dedans, jamais pendant une mission.",
+                  "Taken off when you get in, never during a mission."),
                 F("veh.warpnearest", "Monter dans le plus proche", "Get in the nearest one", "Au volant, sans marcher jusqu'à lui.",
                   "In the driver's seat, without walking to it.")
                     .Verbe("Monter", "Get in"),
@@ -297,6 +333,15 @@ inline const std::vector<Volet>& LesVolets() {
                 F("veh.jasonpersonal", "En faire la voiture de Jason", "Make it Jason's car", "Avec Jason, au volant. Peut enlever du garage sa voiture d'avant.",
                   "As Jason, at the wheel. Can remove his previous car from the garage.")
                     .Verbe("Remplacer", "Replace").AuVolant(),
+            }},
+            {"Dégâts", "Damage", false, {
+                F("veh.damage", "Dégâts réalistes", "Realistic damage", "Le même choc abîme plus la pièce touchée : tôle, phares, vitres, moteur, roues.",
+                  "The same crash does more damage to the part it hits: body, lights, windows, engine, wheels."),
+                F("veh.damageforce", "Force des dégâts", "Damage strength", "100 % : comme le jeu. 300 % : le même choc compte trois fois plus.",
+                  "100%: like the game. 300%: the same crash counts three times more.")
+                    .Unite("%").AuVolant().Allume("veh.damage"),
+                F("veh.damagenear", "Aussi les voitures proches", "Nearby cars too", "Les six plus proches, à moins de 40 mètres. Jamais celles d'une mission.",
+                  "The six nearest ones, less than 40 metres away. Never the ones a mission uses."),
             }},
             {"Conduite", "Driving", false, {
                 F("veh.speed", "Vitesse", "Speed", "La vitesse du véhicule en ce moment. Tape une valeur : il la prend aussitôt.",
@@ -325,6 +370,17 @@ inline const std::vector<Volet>& LesVolets() {
                     .Verbe("Fermer", "Close").AuVolant(),
                 F("veh.locks", "Verrouillage", "Locks", "Qui peut ouvrir ce véhicule.", "Who can open this vehicle.").AuVolant(),
                 F("misc.radionext", "Avancer la radio", "Skip the radio forward", "En voiture : passe plus loin dans la musique. Ne change pas de station.", "In a car: skips further into the music. Does not change the station.").Verbe("Avancer", "Skip"),
+            }},
+            {"Dégâts, partie par partie", "Damage, part by part", true, {
+                F("veh.damagebody", "Dégâts de la carrosserie", "Body damage", "Sa part de la force : tôle, vitres, phares, portes. 0 % : comme le jeu.",
+                  "Its share of the strength: body, windows, lights, doors. 0%: like the game.")
+                    .Unite("%").AuVolant().Allume("veh.damage"),
+                F("veh.damageengine", "Dégâts du moteur", "Engine damage", "Sa part de la force. 0 % : comme le jeu. Trop haut, il lâche vite.",
+                  "Its share of the strength. 0%: like the game. Too high, it gives out quickly.")
+                    .Unite("%").AuVolant().Allume("veh.damage"),
+                F("veh.damagewheels", "Dégâts des roues", "Wheel damage", "Leur part de la force, avec la suspension. 0 % : comme le jeu.",
+                  "Their share of the strength, with the suspension. 0%: like the game.")
+                    .Unite("%").AuVolant().Allume("veh.damage"),
             }},
             {"S'amuser", "Having fun", true, {
                 F("veh.invisible", "Véhicule invisible", "Invisible vehicle", "Il est toujours là, mais on ne le voit plus.", "It is still there, but you cannot see it."),
@@ -405,6 +461,13 @@ inline const std::vector<Volet>& LesVolets() {
                 F("weather.clear", "Rendre la météo au jeu", "Give the weather back to the game", "Le temps change de nouveau tout seul. « Garder ce temps » s'éteint.",
                   "The weather changes by itself again. \"Keep this weather\" turns off.")
                     .Verbe("Rendre", "Give back"),
+                F("weather.rhythm", "Changements de temps", "Weather changes",
+                  "Tous les combien le temps change tout seul. 100 % : comme le jeu ; 300 % : trois fois plus souvent. Le même réglage que dans F10.",
+                  "How often the weather changes by itself. 100%: like the game; 300%: three times as often. The same setting as in F10.")
+                    .Unite("%"),
+                F("weather.wet", "Pluie et orages", "Rain and storms", "Leur part du temps qu'il fait. 100 % : comme le jeu ; 200 % : deux fois plus. Les missions gardent leur temps.",
+                  "Their share of the weather. 100%: like the game; 200%: twice as much. Missions keep their own weather.")
+                    .Unite("%"),
             }},
             {"Heure", "Time", false, {
                 F("time.hour", "Heure", "Hour", "L'heure du jeu en ce moment, de 0 à 23.", "The game's time right now, from 0 to 23.")
@@ -435,19 +498,25 @@ inline const std::vector<Volet>& LesVolets() {
                 F("misc.tcstrength", "Force du filtre de couleurs", "Colour filter strength", "Seulement quand le jeu a mis un filtre (rêve, drogue, sous l'eau). 1 : normale.", "Only while the game has a filter on (dream, drugs, underwater). 1: normal.").Unite("", 1, 1).Neutre(),
                 F("misc.clearfx", "Enlever les effets d'écran", "Remove screen effects", "Flou, couleurs, ivresse : tout s'arrête.", "Blur, colours, drunkenness: it all stops.")
                     .Verbe("Enlever", "Remove"),
-                F("world.pause", "Mettre le jeu en pause", "Pause the game", "Le monde s'arrête. Le menu peut s'arrêter avec lui : à éviter.",
-                  "The world stops. The menu may stop with it: best avoided."),
             }},
         }},
-        {"argent", "argent", "Argent et objets", "Money and items", "Ton argent, le cloneur de clés, les outils, et ce que tu débloques.",
-         "Your money, the key cloner, tools, and what you unlock.", {
+        {"argent", "argent", "Argent et objets", "Money and items", "Ton argent, le gilet pare-balles, les soins, les outils, et ce que tu débloques.",
+         "Your money, body armour, health items, tools, and what you unlock.", {
             {"Argent", "Money", false, {
-                F("money.show", "Mon argent", "My money", "Ce que tu as sur toi en ce moment.", "What you have on you right now.").Verbe("Voir", "Show").Unite("$"),
+                F("money.show", "Mon argent", "My money", "Ce que tu as en poche, puis sur BuckMe.", "What you have in your pocket, then on BuckMe.").Verbe("Voir", "Show").Unite("$"),
+                F("money.ou", "Où va l'argent", "Where the money goes", "BuckMe : l'appli du téléphone, le même compte pour Jason et Lucia. En poche : le héros que tu joues.",
+                  "BuckMe: the phone app, one account for Jason and Lucia. My pocket: the hero you are playing."),
                 F("money.amount", "Montant", "Amount", "Clique le nombre, tape la somme, Entrée ; puis choisis ce que tu en fais.",
                   "Click the number, type the sum, Enter; then pick what to do with it.")
                     .Unite("$").SansCurseur().Avec("money.add", "Donner", "Give").Avec("money.remove", "Enlever", "Take away").Avec("money.set", "Mettre à", "Set to"),
                 F("money.1k", "Donner d'un clic", "Give in one click", "Ajoute à ton argent la somme écrite sur le bouton.", "Adds the sum on the button to your money.")
                     .Verbe("1 000 $", "$1,000").Avec("money.10k", "10 000 $", "$10,000").Avec("money.100k", "100 000 $", "$100,000").Avec("money.1m", "1 000 000 $", "$1,000,000"),
+                F("money.nolimit", "Argent sans limite", "No money limit",
+                  "En poche et sur BuckMe. Garde-la cochée : sans elle ou sans ce menu, le jeu remet ses limites en rechargeant.",
+                  "Pocket and BuckMe. Keep it ticked: without it or without this menu, the game puts its limits back when it loads."),
+                F("money.full", "Argent toujours plein", "Money always full",
+                  "Poche et BuckMe remontent dès que tu dépenses : au maximum, ou sans limite, à ta plus grosse somme depuis que c'est coché.",
+                  "Pocket and BuckMe fill up as you spend: to the maximum, or with no limit, to your largest sum since you ticked it."),
                 F("money.passer", "Mettre ce montant sur un passant", "Put this amount on someone",
                   "« Donner » le fait tout seul si le jeu refuse. La somme va sur la personne la plus proche : dépouille-la.",
                   "\"Give\" does it by itself if the game refuses. The money goes on the nearest person: rob them.")
@@ -465,41 +534,62 @@ inline const std::vector<Volet>& LesVolets() {
                 F("tool.carry", "Jumelles, lampe, pied-de-biche…", "Binoculars, flashlight, crowbar…", "Choisis un objet dans la liste, puis « Prendre ».",
                   "Pick an item from the list, then \"Take\".")
                     .Avec("tool.give", "Prendre", "Take"),
-                F("tool.items", "Un exemplaire de chaque outil", "One of every tool", "Tous les outils que le jeu range parmi ses objets, même sans nom connu.",
-                  "Every tool the game keeps among its items, even without a known name.")
+                F("care.armor", "Gilet pare-balles", "Body armour", "Un vrai gilet sur toi, protection pleine. Pour en choisir un autre : page Apparence.",
+                  "A real vest on you, full protection. To pick another one: Looks page.")
+                    .Verbe("Mettre", "Wear")
+                    .Avec("care.armoroff", "Enlever", "Take off"),
+                F("care.pick", "Trousses, Zombix, adrénaline…", "Health kits, Zombix, adrenaline…", "Choisis un soin, puis « Prendre » : tu en as le plus que le jeu permet.",
+                  "Pick a health item, then \"Take\": you get as many as the game allows.")
+                    .Avec("care.take", "Prendre", "Take"),
+                F("care.health", "Tous les soins", "All health items", "Toute la liste, au maximum. La nourriture, elle, se mange sur place : le jeu n'en garde pas sur toi.",
+                  "The whole list, to the maximum. Food is eaten on the spot: the game keeps none on you.")
                     .Verbe("Prendre", "Take"),
-                F("care.armor", "Tous les gilets pare-balles", "All body armour", "Autant que tu peux en porter.", "As many as you can carry.").Verbe("Prendre", "Take"),
-                F("care.health", "Tous les objets de soin", "All health items", "Autant que tu peux en porter.", "As many as you can carry.").Verbe("Prendre", "Take"),
+                F("tool.pick", "Parachute, tournevis, scanner…", "Parachute, screwdriver, scanner…", "Choisis un outil, puis « Prendre » : tu en as le plus que le jeu permet.",
+                  "Pick a tool, then \"Take\": you get as many as the game allows.")
+                    .Avec("tool.take", "Prendre", "Take"),
+                F("tool.items", "Tous ces outils", "All of these tools", "Toute la liste, au maximum, sauf ceux dont le nom n'est pas connu.",
+                  "The whole list, to the maximum, except those whose name is not known.")
+                    .Verbe("Prendre", "Take"),
             }},
             {"Déblocages", "Unlocks", false, {
-                F("unlock.cheats", "Codes de triche du jeu", "The game's own cheat codes", "Débloque les 61 codes. Rien ne s'allume tout seul.",
-                  "Unlocks all 61 codes. Nothing turns on by itself.")
+                F("unlock.cheats", "Codes de triche du jeu", "The game's own cheat codes", "Débloque les 61 codes. Rien ne s'allume tout seul. Pour les refermer : « Remettre comme avant », avant de quitter le jeu.",
+                  "Unlocks all 61 codes. Nothing turns on by itself. To lock them again: \"Put back as before\", before you quit the game.")
                     .Verbe("Débloquer", "Unlock"),
-                F("unlock.races", "Courses et défis de course", "Races and race challenges", "Débloque les 17.", "Unlocks all 17.").Verbe("Débloquer", "Unlock"),
+                F("unlock.races", "Courses et défis de course", "Races and race challenges",
+                  "Débloque les 17. Pour les refermer : « Remettre comme avant », avant de quitter le jeu.",
+                  "Unlocks all 17. To lock them again: \"Put back as before\", before you quit the game.")
+                    .Verbe("Débloquer", "Unlock"),
                 F("unlock.undo", "Remettre comme avant", "Put back as before",
-                  "Annule les déblocages et les outils ajoutés depuis le lancement. L'argent, les gilets, les soins, les jumelles… restent.",
-                  "Undoes the unlocks and the tools added since the game started. Money, armour, health items, binoculars… stay.")
+                  "Reprend les déblocages, les outils et les soins ajoutés depuis le lancement. L'argent, le gilet, les jumelles… restent.",
+                  "Takes back the unlocks, tools and health items added since the game started. Money, body armour, binoculars… stay.")
                     .Verbe("Remettre", "Restore"),
             }},
         }},
         {"apparence", "apparence", "Apparence", "Looks", "Ton corps, tes vêtements, ton allure.", "Your body, your clothes, your style.", {
             {"James Lee", "James Lee", false, {
-                F("james.wear", "L'allure de James Lee", "James Lee's look", "Cheveux roses, sans barbe, sweat clair, pantalon rose, collier, baskets blanches. Le visage reste le tien.",
-                  "Pink hair, no beard, light sweatshirt, pink trousers, necklace, white sneakers. The face stays yours.")
+                F("james.wear", "L'allure de James Lee", "James Lee's look", "Cheveux rouges en frange, sans barbe, sweat clair, pantalon rose, collier, baskets blanches. La tête ne change pas.",
+                  "Red hair with a fringe, no beard, light sweatshirt, pink trousers, necklace, white sneakers. The head stays the same.")
                     .Verbe("Mettre", "Wear"),
-                F("look.james", "Toujours cette allure", "Always this look", "Remise au début de la partie et quand le jeu te rhabille. Décoche : tout redevient comme avant.",
-                  "Put back when the game starts and when the game re-dresses you. Untick: everything as before."),
-                F("james.hair", "Coiffure", "Haircut", "Celles qui ressemblent le plus au dessin d'abord.", "Those closest to the drawing first."),
-                F("james.tint", "Teinte des cheveux", "Hair tint", "Les roses d'abord. Les sourcils suivent.", "Pinks first. The eyebrows follow."),
+                F("look.james", "Toujours cette allure", "Always this look", "Remise au début de la partie et quand le jeu te rhabille. Pour tes habits : décoche avant de quitter, et dans le launcher.",
+                  "Put back when the game starts and when it re-dresses you. For your own clothes: untick before you quit, and in the launcher."),
+                F("james.hair", "Coiffure", "Haircut", "Les franges d'abord, comme sur le dessin.", "Fringes first, as in the drawing."),
+                F("james.tint", "Teinte des cheveux", "Hair tint", "Les rouges foncés d'abord, puis les autres rouges et les roses.", "Dark reds first, then the other reds and the pinks."),
                 F("james.top", "Haut", "Top", "Sweats et sweats à capuche. Il remplace la chemise et la veste.", "Sweatshirts and hoodies. Replaces the shirt and the jacket."),
                 F("james.pants", "Pantalon", "Trousers", "Le chino rose d'abord.", "The pink chinos first."),
                 F("james.necklace", "Collier", "Necklace", "Les perles d'abord.", "Pearls first."),
                 F("james.shoes", "Chaussures", "Shoes", "Les baskets blanches d'abord.", "White sneakers first."),
-                F("james.face", "Visage", "Face", "Jason, ou un homme plus jeune. À l'essai : le jeu n'a pas ces visages partout, il attend de les avoir.",
-                  "Jason, or a younger man. On trial: the game does not have these faces everywhere, it waits for them."),
+                F("james.face", "Visage", "Face", "Après le tien, des visages de passants du jeu : aucun n'est James Lee. « Pas ici » : il se met tout seul dès qu'il arrive.",
+                  "After yours, faces of passers-by from the game: none is James Lee. \"Not here\": it goes on by itself once it comes."),
+                F("james.keepface", "Garder ce visage", "Keep this face", "Le bouton « L'allure de James Lee » et la case mettront celui-là. Sinon, ils ne touchent pas à la tête.",
+                  "The \"James Lee's look\" button and the box will use this one. Otherwise they leave the head alone.")
+                    .Verbe("Garder", "Keep"),
+                F("james.brows", "Sourcils", "Eyebrows", "Ceux du visage, ou d'autres. Les plus droits d'abord.", "Those of the face, or others. The straightest first."),
+                F("james.browtint", "Teinte des sourcils", "Eyebrow tint", "Les plus sombres d'abord, comme sur le dessin.", "The darkest first, as in the drawing."),
                 F("james.save", "Garder ce look", "Save this look", "Ce que tu portes maintenant devient le look de « Toujours cette allure ».", "What you wear now becomes the look of \"Always this look\".")
                     .Verbe("Garder", "Save"),
-                F("james.back", "Tout comme avant", "Everything as before", "Te rend ta tête, tes cheveux et tes vêtements.", "Gives you back your own face, hair and clothes.").Verbe("Remettre", "Restore"),
+                F("james.back", "Tout comme avant", "Everything as before", "À faire avant de quitter : rend visage, cheveux et habits. Le teint, lui, ne change qu'au prochain lancement.",
+                  "Do it before you quit: gives back face, hair and clothes. The skin tone only changes at the next launch.")
+                    .Verbe("Remettre", "Restore"),
             }},
             {"Vêtements et coiffure", "Clothes and hair", false, {
                 F("look.part", "Partie", "Part", "Cheveux, haut, pantalon, chaussures… Celles que tu portes sont en premier.",
@@ -508,10 +598,18 @@ inline const std::vector<Volet>& LesVolets() {
                 F("look.item", "Modèle", "Item", "Choisis, puis « Mettre ».", "Pick one, then \"Wear\".").Avec("look.wear", "Mettre", "Wear"),
                 F("look.state", "Variante", "Variant", "Couleur ou motif, quand le modèle en a plusieurs.", "Colour or pattern, when the item has several."),
                 F("look.back", "Cette partie comme avant", "This part as before", "Remet ce que tu portais là.", "Puts back what you had there.").Verbe("Remettre", "Restore"),
-                F("look.allback", "Tout comme avant", "Everything as before", "Annule tous tes changements d'apparence.", "Undoes every change to your looks.")
+                F("look.allback", "Tout comme avant", "Everything as before", "À faire avant de quitter : annule tes changements d'apparence. Le teint, lui, ne change qu'au prochain lancement.",
+                  "Do it before you quit: undoes your look changes. The skin tone only changes at the next launch.")
                     .Verbe("Remettre", "Restore"),
             }},
             {"Corps", "Body", false, {
+                F("corps.muscles", "Muscles", "Muscles", "0 : aucun. 10 : le plus musclé. Le changement se voit tout de suite.", "0: none. 10: the most muscular. You see the change right away.").Direct(),
+                F("corps.graisse", "Graisse", "Fat", "-10 : très maigre. 0 : normal. 10 : très gros.", "-10: very thin. 0: normal. 10: very fat.").Direct(),
+                F("corps.figer", "Figer ce corps", "Freeze this body", "Le jeu n'y touche plus : il revient après un chargement, et d'une partie à l'autre. Jason et Lucia ont chacun le leur.",
+                  "The game no longer changes it: it comes back after a loading, and in the next session. Jason and Lucia each have their own."),
+                F("corps.avant", "Corps d'avant", "Body as before", "Rend le corps que le jeu lui avait donné. À faire avant de quitter si tu ne veux rien garder.",
+                  "Gives back the body the game had given. Do it before you quit if you do not want to keep anything.")
+                    .Verbe("Remettre", "Restore"),
                 F("body.pick", "Carrure", "Build", "Plus ou moins musclé, plus ou moins gros. Les plus proches du tien d'abord.",
                   "More or less muscle, more or less weight. Those closest to yours first.")
                     .Avec("body.wear", "Prendre", "Take").Avec("body.back", "Le mien", "Mine"),
@@ -541,10 +639,11 @@ inline const std::vector<Volet>& LesVolets() {
         }},
         {"reglages", "reglages", "Réglages du menu", "Menu settings", "La taille, la transparence, et tout éteindre.", "Size, transparency, and turning everything off.", {
             {"Tout remettre", "Reset", false, {
-                F("menu.alloff", "Tout éteindre", "Turn everything off", "Éteint toutes les options et remet les valeurs d'avant. Ce que tu as reçu reste : argent, armes, outils.",
-                  "Turns off every option and puts the earlier values back. What you received stays: money, weapons, tools.")
+                F("menu.alloff", "Tout éteindre", "Turn everything off", "Éteint tout et remet les valeurs d'avant. Restent : argent, limites enlevées, armes, outils, déblocages, allure.",
+                  "Turns everything off, earlier values back. What stays: money, lifted money limits, weapons, tools, unlocks, and your look.")
                     .Verbe("Tout éteindre", "Turn all off"),
             }},
+#include "hnh_aides_reglages.inc"
             {"Fenêtre", "Window", false, {
                 F("menu.taille", "Taille", "Size", "100 % : normale.", "100%: normal.").Unite("%").Bornes(70, 150, 5).Direct(),
                 F("menu.opacite", "Opacité du fond", "Background opacity", "100 % : le jeu ne se voit plus derrière.", "100%: the game no longer shows behind.")
@@ -560,8 +659,8 @@ inline const std::vector<Volet>& LesVolets() {
                 F("menu.fonctions", "Écrire la liste des fonctions", "Write the list of functions", "Dans shvi.log, avec ce qui marche dans cette version.",
                   "Into shvi.log, with what works in this version.")
                     .Verbe("Écrire", "Write"),
-                F("item.log", "Écrire ce que je porte", "Write what I carry", "Outils, gilets, soins et munitions, dans shvi.log.",
-                  "Tools, armour, health items and ammo, into shvi.log.")
+                F("item.log", "Écrire ce que je porte", "Write what I carry", "Argent, outils, soins et munitions, dans shvi.log.",
+                  "Money, tools, health items and ammo, into shvi.log.")
                     .Verbe("Écrire", "Write"),
                 F("misc.logpos", "Écrire ma position", "Write my position", "Dans shvi.log.", "Into shvi.log.").Verbe("Écrire", "Write"),
                 F("misc.logmodel", "Écrire mon modèle", "Write my model", "Et celui du véhicule, dans shvi.log.", "And the vehicle's, into shvi.log.").Verbe("Écrire", "Write"),

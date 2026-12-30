@@ -59,7 +59,8 @@ namespace Hnh {
             try {
                 using(var zip=new FileStream(Path.Combine(tmp,"node.zip"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,131072,FileOptions.DeleteOnClose)){
                     suivi.Commencer("Téléchargement de Node.js 24 pour le salon Duo",Taille,0);
-                    using(var limite=CancellationTokenSource.CreateLinkedTokenSource(token)){
+                    suivi.Reseau.Debut(Taille);
+                    try{using(var limite=CancellationTokenSource.CreateLinkedTokenSource(token)){
                         limite.CancelAfter(TimeSpan.FromMinutes(8));
                         using(var r=Http.NodePortable(limite.Token)){
                             if(r.Statut!=200 || (r.Longueur>=0 && r.Longueur!=Taille))throw new IOException("Archive Node.js indisponible.");
@@ -67,10 +68,11 @@ namespace Hnh {
                             while((n=r.Flux.Read(buf,0,buf.Length))>0){
                                 limite.Token.ThrowIfCancellationRequested();
                                 if(zip.Position+n>Taille)throw new IOException("Taille de Node.js incorrecte.");
-                                zip.Write(buf,0,n);suivi.Ajouter(n);
+                                zip.Write(buf,0,n);suivi.Recu(n);
                             }
                         }
                     }
+                    }finally{suivi.Reseau.Fin();}
                     zip.Position=0;suivi.Commencer("Vérification de Node.js",Taille,0);
                     if(zip.Length!=Taille||!String.Equals(Hachage.Flux(zip,Taille,suivi,token),ArchiveSha,StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Archive Node.js non conforme.");
@@ -87,11 +89,14 @@ namespace Hnh {
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                if(GptUpdate.GameActive)throw new IOException("Ferme la partie puis relance la mise à jour.");
-                if(Directory.Exists(Dossier)){
-                    VerifierDossier(Dossier);
-                    foreach(var name in new[]{"LICENSE","node.exe"})GptUpdate.Swap(Path.Combine(tmp,name),Path.Combine(Dossier,name));
-                }else Directory.Move(tmp,Dossier);
+                lock(ComposantsGpt.Pose){
+                    token.ThrowIfCancellationRequested();
+                    if(GptUpdate.GameActive)throw new IOException("Ferme la partie puis relance la mise à jour.");
+                    if(Directory.Exists(Dossier)){
+                        VerifierDossier(Dossier);
+                        foreach(var name in new[]{"LICENSE","node.exe"})GptUpdate.Swap(Path.Combine(tmp,name),Path.Combine(Dossier,name));
+                    }else Directory.Move(tmp,Dossier);
+                }
                 if(!Valide(Local))throw new IOException("Installation de Node.js incomplète.");
             }finally{
                 if(Directory.Exists(tmp)){
@@ -133,9 +138,10 @@ namespace Hnh {
     }
 
     internal static class ComposantsGpt {
+        internal static readonly object Pose=new object();
         internal static string Etat {get{return Path.Combine(Gpt.Root,"modules","paquet-"+Appli.VersionTexte+".ok");}}
         internal static bool Necessaire {
-            get{return !File.Exists(Etat)||!KitMods.Pret||!CoopGpt.Ready||!File.Exists(DuoFiles.Node)||!File.Exists(Gpt.R3Exe)||!File.Exists(Gpt.R4Exe)
+            get{return !File.Exists(Etat)||!KitMods.Pret||!OnlineFichiers.Presents||!CoopGpt.Ready||!File.Exists(DuoFiles.Node)||!File.Exists(Gpt.R3Exe)||!File.Exists(Gpt.R4Exe)
                 ||!File.Exists(Path.Combine(VersionDuo.R3.Base,"online",HistoireR3.Dossier,"salon.cjs"));}
         }
         internal static string Installer(Suivi suivi,CancellationToken token) {
@@ -153,11 +159,20 @@ namespace Hnh {
             };
             etape("Moteur solo PC43 R4 et graphismes",()=>Gpt.InstallR4());
             etape(Langue.L("Kit de mods hors ligne","Offline mod kit"),KitMods.Installer);
+            etape("HNH Online",OnlineFichiers.Installer);
             etape("Moteur PC43 R3 et HNH FG",()=>Gpt.InstallR3());
             etape("Salon Duo et Histoire de l’hôte",()=>HistoireR3.Preparer(PaquetDuo.Entretenir(VersionDuo.R3)));
-            etape("LarpCity 1.2.4 et 4PlayersCoop 1.1.0",()=>CoopGpt.Completer(suivi,token));
-            if(CoopGpt.Ready)etape("Bibliothèques du salon Duo",()=>Gpt.InstallerSupportDuo());
-            etape("Node.js pour le Duo",()=>NodeDuo.Installer(suivi,token));
+            // Node et les deux archives coop sont indépendants. Le remplacement des fichiers reste séquentiel.
+            var node=Task.Run(()=>NodeDuo.Installer(new Suivi(suivi),token));
+            try {
+                etape("LarpCity 1.2.4 et 4PlayersCoop 1.1.0",()=>CoopGpt.Completer(suivi,token));
+                if(CoopGpt.Ready)etape("Bibliothèques du salon Duo",()=>Gpt.InstallerSupportDuo());
+            }finally{
+                if(!node.IsCompleted)suivi.Commencer("Node.js pour le Duo",0,0);
+                try{node.GetAwaiter().GetResult();}
+                catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+                catch(Exception e){Journal.Erreur("Node.js",e);erreurs.Add("Node.js · "+e.Message);}
+            }
             token.ThrowIfCancellationRequested();
             if(erreurs.Count!=0)return String.Join(Environment.NewLine,erreurs);
             Gpt.MakeFolder(Path.GetDirectoryName(Etat));

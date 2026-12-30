@@ -28,6 +28,7 @@ namespace Hnh {
         internal static void CheckEmbedded() {
             CheckR2();
             KitMods.Verifier();
+            OnlineFichiers.VerifierPaquet();
             AssociationLocale.Rendu(null,CancellationToken.None);
             var app=Assembly.GetExecutingAssembly();
             using(var src=app.GetManifestResourceStream("solo-r4.gz"))

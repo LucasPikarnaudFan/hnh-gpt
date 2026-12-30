@@ -5,7 +5,15 @@
 #include "hnh_langue.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <iterator>
+
+#if defined(_WIN32)
+extern "C" {  // celles de Windows : le moteur les lit aussi, alors que `getenv` ne lit qu'une copie a lui
+__declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char* nom, char* texte, unsigned long place);
+__declspec(dllimport) int __stdcall SetEnvironmentVariableA(const char* nom, const char* texte);
+}
+#endif
 
 namespace trainer::hnh {
 
@@ -42,5 +50,38 @@ inline constexpr Temps kTemps[] = {
     {0xA0730CC0u, "Clear autumn sky", "Ciel dégagé d'automne", true},      // am_clear_au
 };
 inline const Temps* TempsAt(int k) { return k >= 0 && k < static_cast<int>(std::size(kTemps)) ? &kTemps[k] : nullptr; }
+
+// Tous les combien le temps change, et la part de la pluie : c'est le moteur qui tient ces deux reglages, les memes que dans F10 et dans le
+// launcher (apps/larp, meteo.rs). Il est dans ce meme programme : on lui demande dans une variable de ce programme, il repond dans une autre.
+// « numero;changements;pluie », en % du jeu. Il fait la derniere demande, une fois le curseur lache, et la garde pour les parties suivantes.
+struct MeteoMoteur {
+    static constexpr const char* kDemande = "LARP_HNH_METEO_F4";
+    static constexpr const char* kReponse = "LARP_HNH_METEO_ETAT";
+    int numero = 0, change = 100, pluie = 100;
+
+    // Ce qui vaut maintenant, d'ou que ca vienne. Faux : ce moteur n'en parle pas, il est plus vieux que ce menu.
+    bool Lire() {
+#if defined(_WIN32)
+        char t[48] = {};
+        const unsigned long l = GetEnvironmentVariableA(kReponse, t, sizeof(t));
+        int n = 0, c = 0, p = 0;
+        if (!l || l >= sizeof(t) || std::sscanf(t, "%d;%d;%d", &n, &c, &p) != 3) return false;
+        if (n < numero) return true;  // notre derniere demande attend encore : garder ce qu'on a demande
+        numero = n;                   // un menu recharge continue la suite
+        change = c;
+        pluie = p;
+        return true;
+#else
+        return false;
+#endif
+    }
+    void Demander() {
+#if defined(_WIN32)
+        char t[48];
+        std::snprintf(t, sizeof(t), "%d;%d;%d", ++numero, change, pluie);
+        SetEnvironmentVariableA(kDemande, t);
+#endif
+    }
+};
 
 }  // namespace trainer::hnh

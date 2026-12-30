@@ -104,6 +104,12 @@ inline std::vector<std::string> NomsDesChoix(std::string_view option, const std:
         for (const Temps& t : kTemps) l.push_back(Dit(t.fr, t.en) + std::string(t.sur ? "" : Dit(" (à l'essai)", " (trial)")));
         return l;
     }
+    if (option == "tool.pick" || option == "care.pick") {  // avec le nombre que le jeu permet d'en porter
+        for (const std::string& c : choix)
+            for (const Entree& e : kCatalogue)
+                if (c == e.en) l.push_back(std::string(Dit(e.fr, e.en)) + " (max. " + std::to_string(e.auPlus) + ")");
+        return l;
+    }
     const char* sansNom = option == "spawn.model"         ? Dit("Sans nom n° ", "Unnamed no. ")
                           : option == "weapon.collection" ? Dit("Lot n° ", "Set no. ")
                           : option == "spawn.character"   ? Dit("Personnage n° ", "Character no. ")

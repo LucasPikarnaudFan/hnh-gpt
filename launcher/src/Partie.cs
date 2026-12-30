@@ -7,6 +7,7 @@ using System.Linq;
 namespace Hnh {
     // Une partie finie, relue dans ses deux petits fichiers.
     sealed class Partie {
+        internal bool EnLigne;
         internal DateTime Date;
         internal double Fps,Affiches,Bas,Minutes;
         internal int Gels;      // avec les mods : les images de plus d’un dixième de seconde, une fois dans la ville
@@ -24,7 +25,7 @@ namespace Hnh {
                 if(!File.Exists(s))return null;
                 var m=Gpt.Read(s);var b=Gpt.Read(Path.Combine(dossier,"bilan.ini"));
                 string date,code;
-                var p=new Partie{Dossier=dossier,Mods=mods,Fps=Nombre(b,"fps"),Affiches=Nombre(b,"fps_aff"),Bas=Nombre(b,"bas"),Minutes=Nombre(b,"minutes"),Gels=mods?(int)Nombre(b,"gels100"):0};
+                var p=new Partie{Dossier=dossier,Mods=mods,EnLigne=mods&&OnlinePartie.Est(dossier),Fps=Nombre(b,"fps"),Affiches=Nombre(b,"fps_aff"),Bas=Nombre(b,"bas"),Minutes=Nombre(b,"minutes"),Gels=mods?(int)Nombre(b,"gels100"):0};
                 // « ? » : une partie avec mods dont personne n’a noté la fin. Le launcher n’en dit pas de mal.
                 p.Normale=m.TryGetValue("code",out code)&&(code=="0"||mods&&code=="?");
                 Int64.TryParse(code,System.Globalization.NumberStyles.Integer,System.Globalization.CultureInfo.InvariantCulture,out p.Code);
@@ -81,8 +82,8 @@ namespace Hnh {
             return f<=0?"":f>=55?Langue.L("très fluide","very smooth"):f>=40?Langue.L("fluide","smooth"):f>=30?Langue.L("correct","fair"):Langue.L("lent","slow");
         }}
         // « , avec les mods », « , avec les mods (rapide, 2K natif) » ; en deux mots dans une liste.
-        internal string Avec {get{return !Mods?"":Langue.L(", avec les mods",", with mods");}}
-        internal string Court {get{return !Mods?"":"mods";}}
+        internal string Avec {get{return !Mods?"":EnLigne?Langue.L(", en ligne",", online"):Langue.L(", avec les mods",", with mods");}}
+        internal string Court {get{return !Mods?"":EnLigne?Langue.L("en ligne","online"):"mods";}}
         internal string Phrase {get{
             string q=Le;q=q.Substring(0,1).ToUpper(Langue.Culture)+q.Substring(1)+Avec;
             return q+(!Normale?Langue.L(" : le jeu s’est fermé tout seul.",": the game closed on its own."):

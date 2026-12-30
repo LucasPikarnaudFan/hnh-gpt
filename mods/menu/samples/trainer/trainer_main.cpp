@@ -10,6 +10,7 @@
 // A feature is offered only when the installed native table binds every native it calls; install
 // nativedb/db/<build>/native_table_full.json as <game>\shvi\natives\<build>.json to get the full set.
 #include "trainer.hpp"
+#include "hnh_appels.hpp"
 #include "hnh_fenetre.hpp"
 #include "hnh_panel.hpp"
 
@@ -44,6 +45,19 @@ void OnKey(std::uint32_t vk, int isDown, void* user) {
     if (vk == 0x10) g_fast = on;  // Shift
     shvi::ui::InputQueue::OnKey(vk, isDown, user);
 }
+
+// HNH : les touches de « Mes armes », menu ferme : le moteur ne nous donne que celles du menu.
+#ifdef _WIN32
+bool ToucheBasse(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool JeuDevant() {
+    DWORD qui = 0;
+    const HWND devant = GetForegroundWindow();
+    return devant && GetWindowThreadProcessId(devant, &qui) && qui == GetCurrentProcessId();
+}
+#else
+bool ToucheBasse(int) { return false; }
+bool JeuDevant() { return false; }
+#endif
 
 // The lines of a text file without their '\n' (like std::getline), or false if it cannot be opened. stdio, not
 // <fstream>: iostreams pull libc++'s whole locale machinery into the PS5 image, which must fit in the few MiB
@@ -104,7 +118,6 @@ void RunStep(trainer::Trainer& t, const std::string& id, const std::string& arg,
         shvi::api()->log(b);
         return;
     }
-    if (id == "settings.pintask") { t.settings.pinTask = arg != "off"; return; }
     if (id == "settings.runblocked") {
         t.settings.runBlocked = arg != "off";
         t.Refresh();
@@ -121,6 +134,7 @@ void RunStep(trainer::Trainer& t, const std::string& id, const std::string& arg,
     if (f->kind == trainer::Kind::Toggle) f->on = arg != "off";
     else if (f->kind != trainer::Kind::Action && !arg.empty()) trainer::Trainer::Fixer(*f, std::atof(arg.c_str()));  // jamais hors bornes
     bool ok = t.Activate(*f);
+    if (!std::strncmp(when, "autorun", 7)) f->duLauncher = f->on;  // HNH : decochee dans l'appli, elle ne doit pas revenir toute seule
     std::snprintf(b, sizeof(b), "trainer: %s %s %s -> %s%s%s", when, id.c_str(), arg.c_str(), ok ? "called" : "refused",
                   f->available ? "" : " missing ", f->available ? "" : f->missing.c_str());
     shvi::api()->log(b);
@@ -197,6 +211,7 @@ void ScriptMain(void*) {
     ui::Style style;
     style.maxVisible = 16;
     vi::EngineBackend backend;
+    trainer::hnh::Envoi rappel;  // HNH : l'arme choisie, un court instant a l'ecran, menu ferme
     trainer::hnh::Envoi envoi;  // HNH : le panneau de notre moteur, quand c'est lui qui nous charge
     std::unique_ptr<trainer::hnh::Fenetre> fenetre;  // et sa fenetre (souris, cases, valeurs), quand il sait la montrer
 
@@ -227,6 +242,10 @@ void ScriptMain(void*) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         t.SetLookNames(lines);
         t.SetJamesFile(shviDir + "hnh_james.txt");
+        t.SetTeteFile(shviDir + "hnh_tete.txt");
+        t.SetCorpsFile(shviDir + "hnh_corps.txt");
+        t.SetArmesFile(shviDir + "hnh_armes.txt");
+        t.SetClavier(&ToucheBasse, &JeuDevant);
     }
 
     std::vector<AutoStep> autorun = LoadAutorun(shviDir);
@@ -240,7 +259,7 @@ void ScriptMain(void*) {
     }
 
     auto menu = std::make_unique<ui::Menu>("VI TRAINER");
-    std::uint32_t lastRefresh = 0;
+    std::uint32_t lastRefresh = 0, relectures = 0;
     bool built = false, lastExperimental = t.settings.allowExperimental;
     int lastUsable = -1, keyLog = 0;
 
@@ -258,15 +277,21 @@ void ScriptMain(void*) {
             const bool listes = t.TakeMenuDirty();
             lastRefresh = now;
             t.Refresh();
-            int usable = 0;
-            for (auto& f : t.Features()) usable += t.Usable(f) ? 1 : 0;
+            int usable = lastUsable;
+            if (!built || t.Relectures() != relectures || lastExperimental != t.settings.allowExperimental) {  // HNH : sinon, rien n'a pu changer
+                relectures = t.Relectures();
+                usable = 0;
+                for (auto& f : t.Features()) usable += t.Usable(f) ? 1 : 0;
+            }
             if (!built || listes || usable != lastUsable || lastExperimental != t.settings.allowExperimental) {
-                bool wasOpen = built && menu->IsOpen();
-                std::vector<int> path = built ? menu->Path() : std::vector<int>{};
-                menu = std::make_unique<ui::Menu>("VI TRAINER");
-                t.BuildMenu(*menu);
-                menu->RestorePath(path);
-                menu->SetOpen(wasOpen);
+                if (!fenetre) {  // HNH : la fenetre du moteur lit les lignes elle-meme ; ce menu-ci ne se montre alors jamais
+                    bool wasOpen = built && menu->IsOpen();
+                    std::vector<int> path = built ? menu->Path() : std::vector<int>{};
+                    menu = std::make_unique<ui::Menu>("VI TRAINER");
+                    t.BuildMenu(*menu);
+                    menu->RestorePath(path);
+                    menu->SetOpen(wasOpen);
+                }
                 if (usable != lastUsable) t.LogAvailability();
                 lastUsable = usable;
                 lastExperimental = t.settings.allowExperimental;
@@ -276,6 +301,7 @@ void ScriptMain(void*) {
 
         t.SetFlight(static_cast<float>(g_forward.load() - g_back.load()), static_cast<float>(g_right.load() - g_left.load()),
                     static_cast<float>(g_up.load() - g_down.load()), g_fast.load() != 0);
+        t.SetMenuOuvert(fenetre ? fenetre->Ouverte() : menu->IsOpen());
         t.Tick();
 
         if (!autorun.empty() && trainer::Valid(t.Context().ped)) {
@@ -309,6 +335,14 @@ void ScriptMain(void*) {
             while (g_input.Pop() != ui::Action::None) {}  // les touches sont a la fenetre
             const std::string texte = fenetre->Suite(now);
             if (!texte.empty()) invoke<void>(sdk::EngineHash("HNH_UI_PANEL"), texte.c_str());
+            // Un message seul (« M »), menu ferme : le moteur le montre s'il le connait, et l'efface quand on se tait ; sinon il le laisse de cote.
+            std::string r = t.Rappel();
+            if (r.empty() && !fenetre->Ouverte()) r = fenetre->LaPageEnLigne().AEcran(now);  // sans partie en ligne : rien
+            if (!r.empty() && !fenetre->Ouverte()) {
+                std::replace(r.begin(), r.end(), '\t', ' ');
+                r = "M\t" + r + "\n";
+                if (rappel.AEnvoyer(r, now)) invoke<void>(sdk::EngineHash("HNH_UI_PANEL"), r.c_str());
+            }
             wait(0);
             continue;
         }
@@ -369,7 +403,7 @@ void ScriptMain(void*) {
 
 extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* a) {
     if (!shvi_api_compatible(a)) return SHVI_E_ABI_MISMATCH;
-    shvi::api() = a;
+    shvi::api() = trainer::hnh::appels::Garder(a);  // HNH : un nombre impossible ne part jamais vers le jeu (hnh_appels.hpp)
     int rc = a->keyboard_register(&OnKey, &g_input);
     if (rc != SHVI_OK) return rc;
     return a->script_register(SHVI_THIS_MODULE, ScriptMain, nullptr);

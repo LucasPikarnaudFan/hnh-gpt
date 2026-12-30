@@ -1,0 +1,9 @@
+{
+  "api": "1.0.0",
+  "id": "hnh.lisibilite",
+  "local": {
+    "palette": { "marqueur": "#ffd400", "marqueur_suivant": "#00e5ff", "texte": "#ffffff", "contour": "#000000" },
+    "tailles": { "marqueur": 1.6, "texte": 1.3 },
+    "textes": { "titre": "Lisibilité", "description": "Des marqueurs plus grands et plus contrastés, chez toi seulement." }
+  }
+}

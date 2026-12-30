@@ -1,0 +1,760 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Le troisieme fil : il tient la `Session`, fait ce qu'elle dit, et traduit tout en lignes pour le jeu (`hnh_online_api.h`).
+
+use crate::api::JOUEURS;
+use crate::copies::Copies;
+use crate::modules::{self, Assemblage, Permis};
+use crate::reseau::salon::{Cote, Nouvelle, Route, court, hote_du_code};
+use crate::reseau::{Partie, Reglages};
+use crate::{identite, ordre, paquets};
+use hnh_apimods::{Observation, Observations};
+use hnh_campagne::{Campagne, FIN, MODULE as CAMPAGNE};
+use hnh_contrat::{Combat, Entree, Fait, Faire, FicheSession, Genre, Id, JoueurId, Ordre, PROTOCOLE, Paquet, Refus, Reponse, Role, ecrire_ligne};
+use hnh_session::{Session, Sortie};
+use hnh_social::{Amis, Blocages, bloquer, repere, squelette};
+use iroh::SecretKey;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::Receiver;
+
+const PAS: Duration = Duration::from_millis(5);
+const BATTRE: u64 = 100;
+/// La liste des joueurs se redit, pour le ping ; et un jeu qui ne lit pas ses lignes ne fait pas tout redire sans fin.
+const REDIRE: u64 = 2_000;
+/// Chez un invite : un hote qui gonfle la partie fait apres fait ne remplit pas ce PC.
+const PESER: u64 = 10_000;
+const SORTIS_MAX: usize = 64;
+/// « Je suis arrive » : cru si l'hote le voit a tant de metres de la.
+const PRES_M: f64 = 40.0;
+/// Le reseau attend la seance un peu plus longtemps (`vider`).
+const DERNIERE_COPIE: u64 = 2_000;
+
+/// Heberge ou rejoint selon l'ordre du launcher : `texte`, ou sinon le fichier nomme par `HNH_ONLINE_ORDRE`, pris puis efface.
+pub fn ouvrir(texte: Option<&str>, permis: Permis) -> Result<Arc<Partie>, Refus> {
+    let fichier = ordre::fichier();
+    let absent = || Refus::nouveau("ordre.absent", "Aucune partie n'est demandée : ouvre-la depuis le launcher.");
+    let o = match texte {
+        Some(t) => Ordre::lire(t, ordre::maintenant())?,
+        None => ordre::prendre(fichier.as_deref().ok_or_else(absent)?, ordre::maintenant())?,
+    };
+    let racine = fichier.as_deref().and_then(|f| ordre::racine(f).ok());
+    // Sans dossier a nous, une identite d'un soir : rien ne s'ecrit ailleurs.
+    let cle = match racine {
+        Some(r) => identite::charger_ou_creer(&r.join("identite"))?.0,
+        None => SecretKey::generate(),
+    };
+    let assemblage = modules::assembler(racine, &o, identite::joueur(&cle), permis)?;
+    executer(o, cle, assemblage, Reglages::lire())
+}
+
+pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> Result<Arc<Partie>, Refus> {
+    // `local` : HNH_ONLINE_LOCAL=1, plus fort que l'accord du joueur.
+    let route = Route::choisir(o.chemin, o.relais.as_deref(), reglages.local)?;
+    let moi = identite::joueur(&cle);
+    let social = a.racine.map(|r| r.join("social"));
+    // Le nom que le joueur a choisi. `o.profil` est celui de ses mods.
+    let nom = if a.nom.is_empty() { "Joueur".to_owned() } else { a.nom };
+    let mut bloques = Vec::new();
+    if let Some(d) = &social {
+        // Une liste illisible n'est pas une liste vide.
+        let b = Blocages::ouvrir(d);
+        b.lisible()?;
+        bloques.extend(b.tous().map(|(q, _)| *q));
+    }
+    let Permis(permis) = a.permis;
+    let x = o.exigences;
+    let (cote, session, premieres) = match o.faire {
+        Faire::Creer => {
+            let fiche = FicheSession {
+                session: Id::tire(),
+                nom: o.nom,
+                hote: nom.clone(),
+                genre: o.genre,
+                places: o.places,
+                presents: 1,
+                regles: o.regles,
+                campagne: a.campagne,
+                exigences: x,
+            };
+            (Cote::Hote { places: o.places, bloques }, Session::heberger(moi, &nom, fiche, a.registre, 0)?, Vec::new())
+        }
+        Faire::Rejoindre => {
+            let code = o.code.unwrap_or_default();
+            let entree = Entree { nom, protocole: PROTOCOLE, jeu: x.jeu, hnh: x.hnh, mods: a.mods };
+            let (session, premieres) = Session::rejoindre(moi, entree, hote_du_code(&code)?, a.registre, 0);
+            (Cote::Invite { code, bloques }, session, premieres)
+        }
+    };
+    let (avatar, copies, vues) = (a.avatar, a.copies, a.vues);
+    Partie::avec_seance(reglages, cote, route, cle, move |p, nouvelles| {
+        let hote = session.hote();
+        p.arbitre().commencer(permis);
+        let mut s = Seance {
+            permis, p, session, hote, social, avatar, copies, vues, assis: [None; JOUEURS], carnet: Vec::new(), roles: true, montres: BTreeMap::new(), a_la_porte: BTreeMap::new(),
+            sortis: Vec::new(), passe: None,
+        };
+        if s.p.est_hote() {
+            // Le jeu apprend les regles, et ou en est la campagne qu'il reprend.
+            s.tout_redire();
+        } else {
+            s.dire_mes_droits();
+        }
+        s.obeir(premieres);
+        s.tenir(nouvelles);
+        Ok(())
+    })
+}
+
+struct Seance<'a> {
+    /// Qui garde ses mods.
+    permis: fn(&JoueurId) -> bool,
+    p: &'a Arc<Partie>,
+    session: Session,
+    /// Celui que le reseau connait ; la session peut en avoir change.
+    hote: JoueurId,
+    /// Le dossier des amis et des blocages, s'il est connu.
+    social: Option<PathBuf>,
+    /// Son apparence, tant qu'elle n'est pas demandee.
+    avatar: Option<Value>,
+    copies: Option<Copies>,
+    /// Chez l'hote : ou il voit chacun, pour les defis des mods.
+    vues: Vec<Observations>,
+    /// Chez l'hote : qui est a quelle place du canal rapide.
+    assis: [Option<JoueurId>; JOUEURS],
+    /// Chez l'hote : ou il voit chacun, tel qu'il l'a dit aux invites.
+    carnet: Vec<(JoueurId, Option<SocketAddr>)>,
+    /// Chez l'hote : les roles sont a relire dans la campagne.
+    roles: bool,
+    /// Ce que le jeu sait deja : les joueurs par place, et la ligne de chacun de ceux qui frappent.
+    montres: BTreeMap<usize, (JoueurId, Value)>,
+    a_la_porte: BTreeMap<JoueurId, Value>,
+    /// Chez l'hote : les noms de ceux qu'il a fait sortir ce soir.
+    sortis: Vec<String>,
+    /// Chez l'hote : a qui passer la main des que sa derniere copie est arrivee, et au plus tard a cet instant.
+    passe: Option<(Option<JoueurId>, u64)>,
+}
+
+/// « Je suis arrive en x, y, z », dit par un invite : ce qui compte, c'est ou l'hote le voit. Pas vu : nulle part.
+fn situer(quoi: &mut Value, vu: Option<[f32; 3]>) {
+    if quoi["k"] != "arrive" {
+        return;
+    }
+    let axes = ["x", "y", "z"];
+    let pres = |(k, axe): (usize, &str)| vu.zip(quoi[axe].as_f64()).is_some_and(|(ici, dit)| (dit - f64::from(ici[k])).abs() <= PRES_M);
+    if !axes.into_iter().enumerate().all(pres) {
+        for (k, axe) in axes.into_iter().enumerate() {
+            quoi[axe] = vu.map_or(i64::MAX, |ici| ici[k].round() as i64).into();
+        }
+    }
+}
+
+/// Au canal rapide, l'hote est toujours a la place 0. S'il en a une autre dans la liste des joueurs, les deux s'echangent.
+fn place_rapide(place: u8, celle_de_l_hote: u8) -> usize {
+    usize::from(match place {
+        p if p == celle_de_l_hote => 0,
+        0 => celle_de_l_hote,
+        p => p,
+    })
+}
+
+impl Seance<'_> {
+    fn tenir(&mut self, mut nouvelles: Receiver<Nouvelle>) {
+        let (mut battu, mut redit, mut tout, mut pese) = (0, 0, 0, 0);
+        while !self.p.finie() {
+            if self.p.figee() {
+                std::thread::sleep(PAS);
+                continue;
+            }
+            for _ in 0..256 {
+                let Ok(n) = nouvelles.try_recv() else { break };
+                self.apprendre(n);
+            }
+            let ms = self.p.ms();
+            if ms >= battu + BATTRE {
+                battu = ms;
+                self.observer(ms);
+                self.avertir();
+                let mut s = self.session.battre(ms);
+                if self.session.participants().iter().any(|p| p.id == self.p.moi())
+                    && let Some(a) = self.avatar.take()
+                {
+                    s.extend(self.session.demander("social", a, ms).1);
+                }
+                self.obeir(s);
+                self.accorder_les_roles(ms);
+                self.tenir_le_carnet();
+                self.annoncer_les_copies();
+                self.passer_la_main(ms);
+            }
+            if ms >= redit + REDIRE {
+                redit = ms;
+                self.montrer_les_joueurs(true);
+                self.qui_se_blesse();
+            }
+            if ms >= pese + PESER {
+                pese = ms;
+                if !self.p.est_hote() && paquets::etat_trop_lourd(&self.session.registre().instantane()) {
+                    self.p.couper(&self.hote, paquets::trop_lourd());
+                }
+            }
+            if ms >= tout + REDIRE && self.p.lignes_perdues() {
+                tout = ms;
+                self.tout_redire();
+            }
+            std::thread::sleep(PAS);
+        }
+        // Le dernier mot de l'hote est peut-etre encore la, et le jeu doit le lire.
+        for _ in 0..256 {
+            let Ok(n) = nouvelles.try_recv() else { break };
+            self.apprendre(n);
+        }
+        self.derniere_copie(&mut nouvelles);
+        let s = self.session.quitter(self.p.ms());
+        self.obeir(s);
+    }
+
+    /// L'hote s'en va : le dernier point s'ecrit d'abord, puis part chez les amis encore la.
+    fn derniere_copie(&mut self, nouvelles: &mut Receiver<Nouvelle>) {
+        if !self.p.est_hote() {
+            return;
+        }
+        // Un dernier battement : celui qui vient de prendre la suite n'est l'hote de la campagne qu'apres lui.
+        let s = self.session.battre(self.p.ms());
+        self.obeir(s);
+        if self.session.hote() != self.p.moi() {
+            // Il a donne la main a un autre : la fin s'ecrira chez lui.
+            return;
+        }
+        self.enregistrer(FIN);
+        self.annoncer_les_copies();
+        let fin = self.p.ms() + DERNIERE_COPIE;
+        while self.p.ms() < fin && self.copies.as_ref().is_some_and(Copies::en_route) {
+            while let Ok(n) = nouvelles.try_recv() {
+                self.apprendre(n);
+            }
+            std::thread::sleep(PAS);
+        }
+    }
+
+    /// La derniere copie est arrivee, ou tarde trop : la main passe.
+    fn passer_la_main(&mut self, ms: u64) {
+        let en_route = self.copies.as_ref().is_some_and(Copies::en_route);
+        if let Some((a, _)) = self.passe.take_if(|(_, fin)| !en_route || ms >= *fin) {
+            let s = self.session.ceder(a, ms);
+            self.obeir(s);
+        }
+    }
+
+    fn apprendre(&mut self, n: Nouvelle) {
+        let ms = self.p.ms();
+        let s = match n {
+            Nouvelle::Relie(qui) => self.session.relie(qui, ms),
+            Nouvelle::Delie(qui) => {
+                self.ne_frappe_plus(&qui);
+                if let Some(c) = &mut self.copies {
+                    c.oublier(&qui);
+                }
+                self.session.delie(qui, ms)
+            }
+            Nouvelle::Paquet(de, Paquet::Campagne(mot)) => return self.copie_recue(de, mot),
+            Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "carnet" => return self.carnet_recu(de, &mot["l"]),
+            Nouvelle::Paquet(de, mut p) => {
+                if let Paquet::Intention(i) = &mut p && i.module == "mission" && self.p.est_hote() && !(self.permis)(&de) {
+                    let place = self.places().find(|(_, q)| *q == de).map(|(place, _)| place as u32);
+                    situer(&mut i.quoi, place.and_then(|n| self.p.ou_est(n)).map(|e| e.pos));
+                }
+                self.session.recevoir(de, p, ms)
+            }
+            Nouvelle::Demande(module, quoi) => self.demande(&module, quoi, ms).unwrap_or_else(|refus| {
+                self.refuser(&refus);
+                Vec::new()
+            }),
+        };
+        self.obeir(s);
+    }
+
+    // ---- l'hote peut changer ----
+
+    /// La session a un autre hote : le reseau suit, avant tout ce qui part vers lui. Vrai : le reste est a ranger.
+    fn suivre_l_hote(&mut self) -> bool {
+        let hote = self.session.hote();
+        if hote == self.hote {
+            return false;
+        }
+        if self.session.participants().is_empty() {
+            // Pas encore entre : chez le neuf, cette invitation ne vaut rien.
+            self.p.couper(&self.hote, Refus::nouveau("hote.change", "L'hôte de cette partie a changé : demande-lui son nouveau code."));
+            return false;
+        }
+        (self.hote, self.assis, self.roles) = (hote, [None; JOUEURS], true);
+        self.carnet.clear();
+        self.p.changer_d_hote(hote);
+        true
+    }
+
+    /// Les invites se relient aussi entre eux : ainsi l'hote peut passer la main sans que personne ne sorte. C'est lui qui dit ou il voit chacun.
+    fn tenir_le_carnet(&mut self) {
+        let l = self.session.participants();
+        let tous: Vec<_> = l.iter().map(|p| p.id).collect();
+        // Il s'en va ou tombe : personne ne le remplace, mais un membre peut continuer de son cote ; sans campagne, tout le monde.
+        let libre = self.session.fiche().is_some_and(|f| f.campagne.is_none());
+        self.p.connaitre(&tous, l.iter().any(|p| p.id == self.p.moi() && (libre || p.role.droits().heberger)));
+        if !self.p.est_hote() {
+            return;
+        }
+        let vus: Vec<_> = self.p.vus().into_iter().filter(|(q, _)| tous.contains(q)).collect();
+        if vus != self.carnet {
+            let mot = Paquet::Releve(json!({"k": "carnet", "l": vus}));
+            for (qui, ou) in &vus {
+                self.p.noter(*qui, *ou);
+                self.p.envoyer(qui, &mot);
+            }
+            self.carnet = vus;
+        }
+    }
+
+    fn carnet_recu(&self, de: JoueurId, l: &Value) {
+        if de != self.hote || self.p.est_hote() {
+            return;
+        }
+        let l: Vec<(JoueurId, Option<SocketAddr>)> = serde_json::from_value(l.clone()).unwrap_or_default();
+        for (qui, ou) in l {
+            if self.session.participants().iter().any(|p| p.id == qui) {
+                self.p.noter(qui, ou);
+            }
+        }
+    }
+
+    /// Dans une campagne, chacun a le role qu'il y a : seul un de ses membres peut en devenir l'hote.
+    fn accorder_les_roles(&mut self, ms: u64) {
+        if !std::mem::take(&mut self.roles) || !self.p.est_hote() {
+            return;
+        }
+        let Some(c) = self.campagne().filter(|c| c.id.is_some()) else { return };
+        // Eux voient la fiche entiere avant d'entrer.
+        self.session.inscrire(c.membres.keys().copied().collect());
+        let faux: Vec<_> = self.session.participants().iter().filter_map(|p| {
+            let role = c.membres.get(&p.id).map_or(Role::Invite, |m| m.role);
+            (role != p.role).then_some((p.id, role))
+        }).collect();
+        for (qui, role) in faux {
+            let s = self.session.repondre_a(qui, true, role, ms);
+            self.obeir(s);
+        }
+    }
+
+    // ---- la campagne, et les mods ----
+
+    fn copie_recue(&mut self, de: JoueurId, mot: Value) {
+        let (hote, ce_soir) = (de == self.session.hote(), self.campagne().and_then(|c| c.id));
+        match self.copies.as_mut().map(|c| c.recevoir(de, hote, ce_soir, mot)) {
+            Some(Ok(Some(reponse))) => self.p.envoyer(&de, &reponse),
+            Some(Err(refus)) => self.annoncer(&refus),
+            _ => {}
+        }
+    }
+
+    fn enregistrer(&mut self, motif: &str) {
+        if let Some(Err(refus)) = self.copies.as_mut().map(|c| c.enregistrer(motif, &self.session.registre().instantane())) {
+            self.annoncer(&refus);
+        }
+    }
+
+    fn annoncer_les_copies(&mut self) {
+        let Some(c) = &mut self.copies else { return };
+        let la: Vec<_> = self.session.participants().iter().filter(|p| p.present).map(|p| p.id).collect();
+        match c.battre().and_then(|()| c.annoncer(&la)) {
+            Ok(annonces) => annonces.iter().for_each(|(ami, p)| self.p.envoyer(ami, p)),
+            Err(refus) => self.annoncer(&refus),
+        }
+        if self.copies.as_mut().is_some_and(Copies::a_choisir) {
+            let dit = "Une autre suite de cette campagne attend ton choix. Après la partie, ouvre « Campagnes » dans le launcher.";
+            self.annoncer(&Refus::nouveau("campagne.a_part", dit));
+        }
+    }
+
+    // ---- les mods, et la garde (`hnh-garde`) ----
+
+    /// Le menu de mods du jeu suit cette ligne.
+    fn dire_mes_droits(&self) {
+        self.ligne("droits", &json!({"k": "moi", "mods": (self.permis)(&self.p.moi())}));
+    }
+
+    /// Chez l'hote : ce qui s'est repete. Il decide.
+    fn avertir(&self) {
+        for a in self.p.arbitre().avis() {
+            let nom = self.session.participants().iter().find(|p| p.id == a.qui).map_or("Un joueur", |p| p.nom.as_str());
+            self.annoncer(&Refus::nouveau("garde.ecart", a.texte(nom)));
+        }
+    }
+
+    fn qui_se_blesse(&self) {
+        if !self.p.est_hote() {
+            return;
+        }
+        let blessures = self.session.fiche().is_some_and(|f| f.regles.combat != Combat::Cooperation);
+        let etat = self.session.registre().module("social").and_then(|m| serde_json::from_value::<hnh_social::Etat>(m.instantane()).ok());
+        let mut l = [false; JOUEURS];
+        self.places().filter(|(p, _)| *p < JOUEURS).for_each(|(p, q)| l[p] = etat.as_ref().is_some_and(|e| blessures && !e.est_passif(&q)));
+        self.p.arbitre().blessables(l);
+    }
+
+    /// Chez l'hote : ou IL voit chacun. Jamais ce qu'une demande pretend.
+    fn observer(&self, ms: u64) {
+        if self.vues.is_empty() || !self.p.est_hote() {
+            return;
+        }
+        let ms = self.session.heure(ms);
+        for (place, qui) in self.places() {
+            let Some(e) = self.p.ou_est(place as u32) else { continue };
+            let [x, y, z] = e.pos.map(f64::from);
+            // Le jeu compte les sieges depuis -1, le volant ; les mods depuis 0.
+            let siege = e.siege.saturating_add(1).clamp(0, 255) as u8;
+            let o = Observation { x, y, z, vehicule: (e.vehicule != 0).then_some(e.vehicule), siege };
+            self.vues.iter().for_each(|v| v.noter(qui, o, ms));
+        }
+    }
+
+    fn campagne(&self) -> Option<Campagne> {
+        let m = self.session.registre().module(CAMPAGNE)?;
+        Campagne::lire(m.version(), &m.instantane()).ok()
+    }
+
+    /// Son groupe, selon « social ».
+    fn groupe_de(&self, qui: &JoueurId) -> Option<u32> {
+        let etat = self.session.registre().module("social")?.instantane();
+        serde_json::from_value::<hnh_social::Etat>(etat).ok()?.groupe_de(qui)
+    }
+    fn ensemble(&self, a: &JoueurId, b: &JoueurId) -> bool {
+        a == b || self.groupe_de(a).is_some_and(|g| self.groupe_de(b) == Some(g))
+    }
+
+    // ---- du jeu vers la session ----
+
+    /// Ce que la bibliotheque lit elle-meme (la liste est dans l'en-tete) ; le reste va au module nomme.
+    fn demande(&mut self, module: &str, quoi: Value, ms: u64) -> Result<Vec<Sortie>, Refus> {
+        let k = quoi["k"].as_str().unwrap_or_default();
+        let texte = quoi["texte"].as_str().unwrap_or_default();
+        let nombre = |cle: &str, defaut: u64, min: u64, max: u64| match &quoi[cle] {
+            Value::Null => Ok(defaut),
+            v => v.as_u64().filter(|n| (min..=max).contains(n)).ok_or_else(|| Refus::nouveau("ligne.fausse", format!("« {cle} » va de {min} à {max}."))),
+        };
+        let personne = || Refus::nouveau("joueur.absent", "Ce joueur n'est plus là.");
+        match (module, k) {
+            ("entree", "oui" | "non") => {
+                let id: Option<JoueurId> = quoi["id"].as_str().and_then(|t| t.parse().ok());
+                let qui = id.filter(|q| self.a_la_porte.contains_key(q)).ok_or_else(personne)?;
+                let role = if quoi["role"] == "membre" { Role::Membre } else { Role::Invite };
+                self.ne_frappe_plus(&qui);
+                Ok(self.session.repondre_a(qui, k == "oui", role, ms))
+            }
+            ("hote", "oui" | "non") => Ok(self.session.repondre_a(self.session.hote(), k == "oui", Role::Membre, ms)),
+            ("hote", "ceder") => {
+                let place = nombre("place", 0, 0, JOUEURS as u64 - 1)?;
+                let a = if place == 0 { None } else { Some(self.a_la_place(place).ok_or_else(personne)?) };
+                let a = a.filter(|q| *q != self.p.moi());
+                if !self.p.est_hote() {
+                    return Ok(self.session.ceder(a, ms));
+                }
+                // D'abord le dernier point, et sa copie : un role change a l'instant doit venir d'ici, pas de celui qui prend la suite.
+                self.enregistrer(FIN);
+                self.annoncer_les_copies();
+                self.passe = Some((a, ms + DERNIERE_COPIE));
+                Ok(Vec::new())
+            }
+            ("hote", "a_part") => Ok(self.session.ceder(Some(self.p.moi()), ms)),
+            ("joueur", "sortir" | "bloquer") => {
+                let qui = self.a_la_place(nombre("place", u64::MAX, 0, JOUEURS as u64 - 1)?).filter(|q| *q != self.p.moi()).ok_or_else(personne)?;
+                let bloque = k == "bloquer";
+                if !bloque && !self.p.est_hote() {
+                    return Err(Refus::nouveau("hote.seul", "Seul l'hôte peut faire sortir quelqu'un."));
+                }
+                let nom = self.session.participants().iter().find(|p| p.id == qui).map(|p| p.nom.clone()).unwrap_or_default();
+                if let Some(d) = self.social.as_deref().filter(|_| bloque) {
+                    bloquer(&mut Blocages::ouvrir(d), &mut Amis::ouvrir(d), qui, &nom)?;
+                }
+                if !self.p.est_hote() {
+                    return Ok(vec![Sortie::Annonce { code: "joueur.bloque".into(), texte: "Ce joueur ne pourra plus frapper à ta porte.".into() }]);
+                }
+                if self.sortis.len() < SORTIS_MAX {
+                    self.sortis.push(nom);
+                }
+                self.p.exclure(&qui, bloque);
+                Ok(self.session.exclure(qui, texte, ms))
+            }
+            ("chat", "dire") => {
+                let groupe = quoi["groupe"] == true;
+                if groupe && self.groupe_de(&self.p.moi()).is_none() {
+                    return Err(Refus::nouveau("groupe.aucun", "Tu n'es dans aucun groupe."));
+                }
+                Ok(self.session.dire(texte, groupe, ms))
+            }
+            ("invitation", "creer") => {
+                let (minutes, usages) = (nombre("minutes", 120, 1, 1440)?, nombre("usages", 1, 1, 32)?);
+                let (numero, code) = self.p.inviter(60 * minutes, usages as u32)?;
+                self.ligne("invitation", &json!({"k": "prete", "numero": numero, "code": code, "minutes": minutes, "usages": usages}));
+                Ok(Vec::new())
+            }
+            ("invitation", "annuler") => {
+                let numero = nombre("numero", 0, 1, u64::from(u32::MAX))? as u32;
+                if !self.p.annuler(numero) {
+                    return Err(Refus::nouveau("invitation.inconnue", "Cette invitation n'existe plus."));
+                }
+                self.ligne("invitation", &json!({"k": "fermee", "numero": numero}));
+                Ok(Vec::new())
+            }
+            ("entree" | "hote" | "joueur" | "chat" | "invitation" | "etat" | "refus" | "annonce", _) => {
+                Err(Refus::nouveau("ligne.inconnue", "Cette demande n'existe pas."))
+            }
+            _ => {
+                if let (CAMPAGNE, "accepter", Some(c), Some(etat)) = (module, k, &self.copies, self.campagne()) {
+                    c.accepter(&etat, &self.p.moi(), self.session.hote())?;
+                }
+                Ok(self.session.demander(module, quoi, ms).1)
+            }
+        }
+    }
+
+    /// Une place du canal rapide, celle que le jeu connait.
+    fn a_la_place(&self, place: u64) -> Option<JoueurId> {
+        self.places().find(|(p, _)| *p as u64 == place).map(|(_, q)| q)
+    }
+
+    fn places(&self) -> impl Iterator<Item = (usize, JoueurId)> + '_ {
+        let (l, hote) = (self.session.participants(), self.session.hote());
+        let celle_de_l_hote = l.iter().find(|p| p.id == hote).map_or(0, |p| p.place);
+        l.iter().map(move |p| (place_rapide(p.place, celle_de_l_hote), p.id))
+    }
+
+    /// Ce que le genre de la partie repond a la place de l'hote ; rien : a lui de dire. Un exclu ou un bloque n'arrive pas jusqu'ici.
+    fn d_office(&self, qui: &JoueurId) -> Option<Result<Role, Refus>> {
+        match self.session.fiche()?.genre {
+            Genre::Code => Some(Ok(Role::Invite)),
+            Genre::Amis if !self.social.as_deref().is_some_and(|d| Amis::ouvrir(d).contient(qui)) => {
+                Some(Err(Refus::nouveau("amis.seulement", "Cette partie est réservée aux amis de l'hôte. Demande-lui de t'ajouter à ses amis.")))
+            }
+            // Il n'y a pas d'annuaire : une partie publique se rejoint comme une invitation.
+            Genre::Amis | Genre::Invitation | Genre::Publique => None,
+        }
+    }
+
+    /// De quoi reconnaitre celui qui frappe : un nom se choisit, une cle non.
+    fn qui_frappe(&self, qui: JoueurId, nom: &str) -> Value {
+        let mut l = json!({"k": "demande", "id": qui, "nom": nom, "repere": repere(&qui)});
+        let (amis, bloques) = (self.social.as_deref().map(Amis::ouvrir), self.social.as_deref().map(Blocages::ouvrir));
+        let membres = self.campagne().map(|c| c.membres).unwrap_or_default();
+        let ami = amis.iter().flat_map(Amis::tous).find(|(q, _)| **q == qui);
+        if let Some((_, nom)) = ami {
+            l["ami"] = nom.into();
+        }
+        if membres.contains_key(&qui) {
+            l["membre"] = true.into();
+        }
+        if ami.is_none() && !membres.contains_key(&qui) {
+            let connus = amis.iter().flat_map(Amis::tous).chain(bloques.iter().flat_map(Blocages::tous)).map(|(_, n)| n);
+            let connus = connus.chain(membres.values().map(|m| m.nom.as_str())).chain(self.sortis.iter().map(String::as_str));
+            let connus = connus.chain(self.session.participants().iter().map(|p| p.nom.as_str()));
+            let sien = squelette(nom);
+            if connus.into_iter().any(|n| squelette(n) == sien) {
+                l["nom_d_ami"] = true.into();
+            }
+        }
+        l
+    }
+
+    // ---- de la session vers les autres PC et vers le jeu ----
+
+    fn obeir(&mut self, sorties: Vec<Sortie>) {
+        let change = self.suivre_l_hote();
+        if sorties.is_empty() {
+            return;
+        }
+        if self.p.est_hote() {
+            // Avant d'envoyer `Admis` : celui qui le recoit demande aussitot sa place.
+            let mut assis = [None; JOUEURS];
+            self.places().filter(|(p, _)| (1..JOUEURS).contains(p)).for_each(|(p, q)| assis[p] = Some(q));
+            self.p.asseoir(&self.assis, &assis);
+            self.assis = assis;
+        }
+        let mut campagne = false;
+        for s in sorties {
+            match s {
+                // Un message de groupe ne part que vers ce groupe : les autres PC ne le recoivent pas.
+                Sortie::Envoyer { vers, paquet: Paquet::Message { de: Some(de), groupe: true, .. } } if !self.ensemble(&de, &vers) => {}
+                Sortie::Message { de, groupe: true, .. } if !self.ensemble(&de, &self.p.moi()) => {}
+                // Rien a attendre : la reponse part avec la demande qui suit.
+                Sortie::Envoyer { vers, paquet: Paquet::Attente } if self.d_office(&vers).is_some() => {}
+                Sortie::Envoyer { vers, paquet } => {
+                    if matches!(paquet, Paquet::Admis { .. }) {
+                        self.p.admettre(&vers);
+                        self.roles = true;
+                        if let Some(c) = &mut self.copies {
+                            c.quelqu_un_arrive();
+                        }
+                    }
+                    self.p.envoyer(&vers, &paquet);
+                }
+                Sortie::Fermer { vers, refus } => {
+                    self.ne_frappe_plus(&vers);
+                    self.p.couper(&vers, court(&refus));
+                }
+                Sortie::Applique(f) => {
+                    if f.module == "mission" && matches!(f.quoi["k"].as_str(), Some("depart" | "reprise" | "echec")) {
+                        self.p.arbitre().deplacement_voulu(self.p.ms());
+                    }
+                    campagne |= f.module == CAMPAGNE || f.effets().is_ok_and(|l| l.iter().any(|(m, _)| *m == CAMPAGNE));
+                    self.montrer_un_fait(&f);
+                    // La campagne sait qu'elle est ici maintenant : son premier point chez ce PC.
+                    if f.module == CAMPAGNE && f.quoi["k"] == "heberger" && self.p.est_hote() {
+                        self.enregistrer("Changement d'hôte");
+                    }
+                }
+                Sortie::EtatNeuf => self.tout_redire(),
+                Sortie::Reponse(Reponse::Refuse { refus, .. }) => self.refuser(&refus),
+                Sortie::Reponse(_) => {}
+                Sortie::Enregistrer { motif, etat } => {
+                    if let Some(Err(refus)) = self.copies.as_mut().map(|c| c.enregistrer(&motif, &etat)) {
+                        self.annoncer(&refus);
+                    }
+                }
+                Sortie::Demande { de, entree } if self.p.est_hote() => match self.d_office(&de) {
+                    None => {
+                        let l = self.qui_frappe(de, &entree.nom);
+                        self.ligne("entree", &l);
+                        self.a_la_porte.insert(de, l);
+                    }
+                    Some(Ok(role)) => {
+                        let s = self.session.repondre_a(de, true, role, self.p.ms());
+                        self.obeir(s);
+                    }
+                    Some(Err(refus)) => {
+                        self.p.envoyer(&de, &Paquet::Ferme(refus.clone()));
+                        self.p.couper(&de, refus);
+                    }
+                },
+                Sortie::Demande { de, entree } => self.ligne("hote", &json!({"k": "propose", "id": de, "nom": entree.nom})),
+                Sortie::Message { de, groupe, texte } => {
+                    let auteur = self.session.participants().iter().find(|p| p.id == de).map(|p| p.nom.clone());
+                    if let (Some(nom), Some((place, _))) = (auteur, self.places().find(|(_, q)| *q == de)) {
+                        self.ligne("chat", &json!({"k": "dit", "place": place, "nom": nom, "texte": texte, "groupe": groupe}));
+                    }
+                }
+                Sortie::Annonce { code, texte } => self.annoncer(&Refus { code, texte }),
+            }
+        }
+        self.roles |= campagne;
+        if change {
+            let ici = self.campagne().and_then(|c| c.id).filter(|_| self.p.est_hote());
+            if let Some(c) = &mut self.copies {
+                c.heberger(ici);
+            }
+        }
+        // Une recompense ne dit pas le nouveau total : la campagne se redit en entier.
+        if let Some(m) = self.session.registre().module(CAMPAGNE).filter(|_| campagne) {
+            self.ligne(CAMPAGNE, &json!({"k": "neuf"}));
+            m.montrer().iter().for_each(|q| self.ligne(CAMPAGNE, q));
+        }
+        self.montrer_les_joueurs(false);
+    }
+
+    fn ne_frappe_plus(&mut self, qui: &JoueurId) {
+        if self.a_la_porte.remove(qui).is_some() {
+            self.ligne("entree", &json!({"k": "partie", "id": qui}));
+        }
+    }
+
+    /// Une ligne que le jeu ne saurait pas lire (un objet dans un objet) ne part pas.
+    fn ligne(&self, module: &str, quoi: &Value) {
+        if let Ok(l) = ecrire_ligne(module, quoi) {
+            self.p.dire_au_jeu(l);
+        }
+    }
+    fn refuser(&self, r: &Refus) {
+        let r = court(r);
+        self.ligne("refus", &json!({"k": r.code, "texte": r.texte}));
+    }
+    fn annoncer(&self, r: &Refus) {
+        let r = court(r);
+        self.ligne("annonce", &json!({"k": r.code, "texte": r.texte}));
+    }
+
+    /// Le fait, puis ce qu'il change dans les autres modules : une ligne chacun.
+    fn montrer_un_fait(&self, f: &Fait) {
+        self.ligne(&f.module, &f.quoi);
+        for (module, effet) in f.effets().unwrap_or_default() {
+            let mut effet = effet.clone();
+            if let Some(o) = effet.as_object_mut() {
+                o.remove("module");
+            }
+            self.ligne(module, &effet);
+        }
+    }
+
+    fn montrer_les_joueurs(&mut self, le_ping_aussi: bool) {
+        let places: BTreeMap<JoueurId, usize> = self.places().map(|(p, q)| (q, p)).collect();
+        let la: BTreeMap<usize, (JoueurId, Value)> = self.session.participants().iter().map(|p| {
+            let place = places[&p.id];
+            (place, (p.id, json!({"k": "la", "place": place, "id": p.id, "nom": p.nom, "role": p.role, "present": p.present})))
+        }).collect();
+        for (place, (qui, _)) in &self.montres {
+            if la.get(place).is_none_or(|(q, _)| q != qui) {
+                self.ligne("joueur", &json!({"k": "parti", "place": place}));
+            }
+        }
+        for (place, joueur) in &la {
+            if le_ping_aussi || self.montres.get(place) != Some(joueur) {
+                let mut quoi = joueur.1.clone();
+                quoi["ping"] = self.p.ping_ms(*place as u32).into();
+                self.ligne("joueur", &quoi);
+            }
+        }
+        self.montres = la;
+    }
+
+    fn tout_redire(&mut self) {
+        self.ligne("etat", &json!({"k": "neuf"}));
+        self.dire_mes_droits();
+        if let Some(Ok(regles)) = self.session.fiche().map(|f| serde_json::to_string(&f.regles)) {
+            self.p.dire_au_jeu(format!("regles\t{regles}"));
+        }
+        for (module, quoi) in self.session.registre().montrer() {
+            self.ligne(module, &quoi);
+        }
+        self.montres.clear();
+        self.montrer_les_joueurs(true);
+        self.a_la_porte.values().for_each(|l| self.ligne("entree", l));
+    }
+}
+
+#[cfg(test)]
+mod essais {
+    use super::*;
+
+    #[test]
+    fn arriver_c_est_etre_vu_la() {
+        let but = json!({"k": "arrive", "partie": "1-0", "essai": 0, "etape": 0, "x": 400, "y": 250, "z": 10});
+        let dit = |vu| {
+            let mut q = but.clone();
+            situer(&mut q, vu);
+            [q["x"].as_i64(), q["y"].as_i64(), q["z"].as_i64()].map(Option::unwrap)
+        };
+        assert_eq!(dit(Some([385.0, 262.0, 12.0])), [400, 250, 10], "la, au retard pres");
+        assert_eq!(dit(Some([-2_000.4, 250.0, 10.0])), [-2_000, 250, 10], "il est encore loin");
+        assert_eq!(dit(None), [i64::MAX; 3], "il ne dit pas ou il est");
+        for autre in [json!({"k": "fait", "action": "colis_1"}), json!("arrive"), json!(null), json!([1]), json!({"k": "arrive", "x": "ici"})] {
+            let mut q = autre.clone();
+            situer(&mut q, Some([1.0; 3]));
+            assert_eq!(q == autre, autre["k"] != "arrive", "{q}");
+        }
+    }
+
+    #[test]
+    fn l_hote_est_toujours_a_la_place_zero() {
+        assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, 0)), [0, 1, 2, 3]);
+        assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, 2)), [2, 1, 0, 3]);
+    }
+}

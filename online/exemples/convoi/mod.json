@@ -1,0 +1,25 @@
+{
+  "id": "hnh.convoi",
+  "nom": "Convoi",
+  "auteur": "HNH",
+  "version": "1.0.0",
+  "api_mods": "1.0.0",
+  "role": "commun",
+  "genre": "declaratif",
+  "description": "Trois points à passer en voiture, un conducteur et un passager.",
+  "licence": "GPL-3.0-or-later",
+  "redistribuable": true,
+  "provenance": "",
+  "dependances": [],
+  "conflits": [],
+  "ressources": [],
+  "parametres": {},
+  "sauvegarde": 1,
+  "fichiers": [
+    {
+      "chemin": "contenu.json",
+      "octets": 607,
+      "empreinte": "192a0807b6bb196551a9bba1e463881555aaee7deaf95adb72f44436554409bd"
+    }
+  ]
+}

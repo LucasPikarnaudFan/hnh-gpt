@@ -27,9 +27,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace trainer {
@@ -59,17 +63,8 @@ inline bool Copy(void* dst, std::uintptr_t src, std::size_t n) {
         return false;
     }
 }
-inline bool Bump16(std::uintptr_t at) {
-    __try {
-        ++*reinterpret_cast<std::uint16_t*>(at);
-        return true;
-    } __except (1) {
-        return false;
-    }
-}
 #else
 inline bool Copy(void*, std::uintptr_t, std::size_t) { return false; }
-inline bool Bump16(std::uintptr_t) { return false; }
 #endif
 }  // namespace guarded
 
@@ -112,6 +107,8 @@ inline bool Same(const Ref& a, const Ref& b) { return a.lo == b.lo && a.hi == b.
 // Headings are radians in GTA VI: seen in game (3.8 for a forward vector at 219 degrees) and in the code of both natives.
 inline constexpr float kRadToDeg = 57.29578f, kDegToRad = 0.017453292f;
 inline Vec3 V(float x, float y, float z) { return Vec3{x, y, z, 0.0f}; }
+// HNH : une position ou une vitesse lue dans le jeu, avec laquelle on peut calculer : ni infinie, ni « pas un nombre ».
+inline bool Fini(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 inline Vec3 Add(const Vec3& a, const Vec3& b) { return V(a.x + b.x, a.y + b.y, a.z + b.z); }
 inline Vec3 Mul(const Vec3& a, float s) { return V(a.x * s, a.y * s, a.z * s); }
 inline float Dist2(const Vec3& a, const Vec3& b) {
@@ -159,7 +156,6 @@ inline bool ModelQuery(std::string_view native, ModelKey m) {
 // So these calls need a real instantiated Task<T> from a loaded program. The way to get one is to call the
 // game's own script wrappers (module "native": func_018247 creates a ped, func_01BE38 an object) through
 // the VM instead of the native. Until the hook can call script functions, the features are blocked.
-inline constexpr std::int32_t kTaskTypeToken = static_cast<std::int32_t>(0x8000002Eu);
 // Argument forms: where a native takes flags whose meaning is not known, the trainer passes the form shipped
 // scripts use most (tally of literal call sites, 2026-11-25). SET_WEATHER_TYPE only worked in game in that form.
 inline constexpr const char* kAsyncBlocked = "needs a script-side Task<T>: crashed the game in runs 8 and 9";
@@ -168,17 +164,25 @@ inline constexpr const char* kAsyncBlocked = "needs a script-side Task<T>: crash
 // faults in the allocator (0x1406728F0), because the per-thread table it registers objects in (script
 // heap +0x17D8) is not valid on the worker thread at tick time. Entering the engine's script scope first
 // is the likely fix; that path crashed on its first try and is now only fail-safe, not working.
-inline constexpr const char* kSpawnBlocked = "the ped is not created (flags zero) or the engine faults (script flags): runs 10-15";
 // What unblocked it (2026-11-26): the native registers its task under a weak GC handle, so the task was reclaimed
 // and the request died with it; ABI 1.7 script_object_pin holds a strong one. And the model must be the full
 // 64-bit key: with the 32-bit hash the creation fails its model check and completes at once with no entity.
 inline constexpr const char* kSpawnChecked = "2026-11-26: ped and object creation through the script wrappers completes with the new entity once the task is pinned (ABI 1.7) and the model is the full 64-bit key";
 
 }  // namespace trainer
+#include "hnh_police.hpp"
 #include "hnh_look.hpp"
+#include "hnh_vehicules.hpp"
 #include "hnh_james.hpp"
+#include "hnh_corps.hpp"
 #include "hnh_meteo.hpp"
-#include "hnh_objets.hpp"
+#include "hnh_portefeuille.hpp"
+#include "hnh_buckme.hpp"
+#include "hnh_gilet.hpp"
+#include "hnh_degats.hpp"
+#include "hnh_armes.hpp"
+#include "hnh_garage.hpp"
+#include "hnh_traqueur.hpp"
 namespace trainer {
 
 enum class Category { Player, Body, Look, Money, Weapons, Vehicle, Spawn, Teleport, Time, Weather, World, Misc, Count };
@@ -214,6 +218,7 @@ struct Feature {
                                      // lifts "experimental" whatever the names' confidence
     bool fresh = false;              // HNH : ecrit par nous, jamais essaye en jeu. Pas verrouille : le menu ne tourne que sur une copie
     bool mirror = false;             // HNH : `on` montre l'etat du jeu (un outil debloque) : « tout eteindre » n'y touche pas
+    bool duLauncher = false;         // HNH : allumee par une case de l'appli, qui la redonne a chaque partie : « Retrouver mes réglages » ne la garde pas
     bool cachee = false;             // HNH : sans objet pour le personnage joue (les lignes « James Lee » quand ce n'est pas Jason)
     // state
     bool on = false;
@@ -239,24 +244,28 @@ struct Feature {
     // HNH : pour rendre au jeu ce qu'une option a change
     Sur sur = Sur::Rien;
     bool depart = false;                       // la valeur de depart n'est pas connue d'avance : `read` la prend juste avant le premier changement
+    bool garde = false;                        // un reglage du joueur, pas un etat du vehicule : il ne change pas en changeant de vehicule
     std::function<void(Ctx&, Feature&)> rendre;  // comment rendre la main au jeu, quand une valeur ne le dit pas
     bool change = false;                       // le menu a change cette valeur
     bool perdue = false;                       // celle d'avant n'a pas pu etre lue
     bool due = false;                          // demande pendant un chargement : part des que le personnage est la
+    bool arretee = false;                      // une fonction du jeu dont elle a besoin a fait une faute : plus jusqu'a la fermeture du jeu
+    bool suivre = false;                       // cette valeur attend d'etre redite au heros qu'on vient de prendre
+    int iMis = 0;                              // la derniere valeur envoyee au jeu
+    float fMis = 0;
 };
 
 struct Settings {
     bool allowExperimental = false;  // run features whose natives are not corroborated
     int reapplyMs = 750;             // Hold::Interval period
     bool showStatus = true;
-    bool pinTask = false;            // run-22 experiment, autorun step settings.pintask
     bool runBlocked = false;         // run features marked blocked anyway: for tests and for retrying them in a run, not in the menu
     bool requireSpawnTaskResult = false;
 };
 
 class Trainer {
 public:
-    bool SpawnPending() const { return watch_.active || retry_.active; }
+    bool SpawnPending() const { return EnTrain() || !file_.empty(); }
     bool SpawnUncertain() const { return uncertain_; }
     bool SpawnPinLost() const { return uncertain_ && !watch_.pin; }
     Ref ConfirmedSpawn() const { return confirmedSpawn_; }
@@ -276,11 +285,13 @@ public:
             return static_cast<std::uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
         };
         Register();
+        AidesDuJeu();
         Marquer();
         for (auto& f : features_) {
             f.i0 = f.i;
             f.f0 = f.f;
         }
+        for (std::size_t k = 0; k < features_.size(); ++k) rangees_.emplace(features_[k].id, k);  // plus rien ne s'ajoute ensuite
     }
     // Test seams: replace how natives are probed and how time is read.
     void SetExists(Exists e) { exists_ = std::move(e); }
@@ -293,14 +304,20 @@ public:
 
     Settings settings;
     std::vector<Feature>& Features() { return features_; }
-    Feature* Find(const std::string& id) {
+    // HNH : une ligne par son identifiant. Une fois toutes enregistrees, une table les range : une option tenue en cherche une a chaque image,
+    // et la fenetre en cherche plusieurs par rangee.
+    Feature* Find(std::string_view id) {
+        if (!rangees_.empty() && rangees_.size() == features_.size()) {
+            const auto it = rangees_.find(id);
+            return it == rangees_.end() ? nullptr : &features_[it->second];
+        }
         for (auto& f : features_)
             if (f.id == id) return &f;
         return nullptr;
     }
     const Ctx& Context() const { return ctx_; }
     bool HasNotice() const { return !notice_.empty() && ctx_.nowMs - noticeTime_ < 5000; }
-    const std::string& Status() const { return HasNotice() ? notice_ : status_; }
+    const std::string& Status() { return HasNotice() ? notice_ : Place(); }
     void Notify(const std::string& message) {
         notice_ = message;
         noticeTime_ = ctx_.nowMs;
@@ -310,6 +327,7 @@ public:
     // HNH : pour la fenetre du menu
     std::uint32_t Notices() const { return notices_; }  // combien de messages depuis le debut
     bool WeatherTaken() const { return weatherTaken_; }  // le menu tient le temps qu'il fait : « Tout eteindre » le rend au jeu
+    bool AllureChangee() const { return look_.Lu(ctx_.ped) && (look_.EnCours() ? look_.Arrive() : look_.Touche(ctx_.ped)); }  // il porte, ou va porter, ce que le menu lui met : « Tout eteindre » le laisse
     // Une valeur venue d'une ligne ecrite a la main : ramenee dans ses bornes. Faux : ce n'est pas un nombre, rien ne change.
     static bool Fixer(Feature& f, double v) {
         if (!std::isfinite(v)) return false;
@@ -324,7 +342,11 @@ public:
         f.i = f.i0;
         f.f = f.f0;
         f.change = false;
-        if (!Usable(f)) return true;
+        if (f.suivre) {  // ce heros n'a encore rien recu
+            f.suivre = false;
+            return true;
+        }
+        if (!Usable(f)) return !f.arretee;
         if (Valid(ctx_.ped)) return Envoyer(f);
         return f.due = true;
     }
@@ -334,19 +356,50 @@ public:
         scan_.active = false;
         return on;
     }
+    // Oublie les apparitions en attente. `toutes` : celle en cours aussi, quand le monde change. Rend combien.
+    int AnnulerApparitions(bool toutes = false) {
+        const bool encours = toutes ? EnTrain() : retry_.active;  // celle que le jeu a deja prise finit, et le dit
+        const int n = static_cast<int>(file_.size()) + (encours ? 1 : 0);
+        file_.clear();
+        if (encours) {
+            retry_.active = false;
+            arrivee_ = {};
+            EndWatch();
+        }
+        return n;
+    }
     const std::string& Notice() const { return notice_; }
-    const std::string& Place() const { return status_; }
+    // Ou l'on est : lu dans le jeu quand quelqu'un le montre, une fois par image au plus, et plus a chaque image menu ferme.
+    const std::string& Place() {
+        if (settings.showStatus && placeAFaire_) {
+            placeAFaire_ = false;
+            UpdateStatus();
+        }
+        return status_;
+    }
     // Relit dans le jeu ce que montrent les lignes qui savent le faire. Une valeur qu'on vient de demander attend un peu : le jeu
     // met un instant a la prendre.
     void ReadValues() {
         if (!Valid(ctx_.ped)) return;
         for (auto& f : features_)
-            if (f.readable && (!f.lastApply || ctx_.nowMs - f.lastApply >= 1500)) f.read(ctx_, f);
+            if (f.readable && !f.suivre && (!f.lastApply || ctx_.nowMs - f.lastApply >= 1500)) Relire(f);
+    }
+    // Ce que le jeu rend peut ne pas etre un nombre (un personnage qu'il refait) : la ligne garde alors le sien.
+    void Relire(Feature& f) {
+        const float avant = f.f;
+        f.read(ctx_, f);
+        if (!std::isfinite(f.f)) f.f = avant;
     }
     // Ce qui s'est eteint tout seul, parce que le jeu le refusait.
     std::vector<std::string> TakeGivenUp() {
         std::vector<std::string> l;
         l.swap(givenUp_);
+        return l;
+    }
+    // Ce qui vient de s'arreter parce qu'une fonction du jeu a fait une faute.
+    std::vector<std::string> TakeStopped() {
+        std::vector<std::string> l;
+        l.swap(arretees_);
         return l;
     }
     // La langue des textes que le menu fabrique lui-meme (corps, habits).
@@ -359,8 +412,14 @@ public:
     // Which features can run in this build. Call once the host has bound its native table, and again
     // whenever that may have changed (cheap: one lookup per needed native).
     void Refresh() {
+        if (!PresencesChangees()) return;
+        ++relectures_;
         haveCore_ = exists_("PLAYER_PED_ID");
+        const bool savait = ditLesFautes_;
+        ditLesFautes_ = exists_("HNH_CALL_FAULTS");
+        if (ditLesFautes_ && !savait) fautesVues_ = Fautes();
         for (auto& f : features_) {
+            const bool avant = f.available;
             f.missing.clear();
             f.weakest = Conf::Verified;
             for (const char* n : f.needs) {
@@ -375,12 +434,29 @@ public:
                 if (!f.missing.empty()) f.missing += ", ";
                 f.missing += "script_function_call (host ABI 1.6)";
             }
-            f.available = f.missing.empty() && haveCore_ && f.weakest != Conf::Denied && (!f.blocked || settings.runBlocked);
+            // une fonction qui etait la et n'y est plus : le noyau l'a arretee apres une faute
+            if (ditLesFautes_ && avant && (!f.missing.empty() || !haveCore_)) {
+                f.arretee = true;
+                if (f.kind == Kind::Toggle && !f.mirror && f.on) {  // plus rien ne la tient : elle s'eteint, et le dit
+                    f.on = f.due = false;
+                    if (arretees_.size() < 32) arretees_.push_back(f.id);
+                }
+            }
+            f.available = !f.arretee && f.missing.empty() && haveCore_ && f.weakest != Conf::Denied && (!f.blocked || settings.runBlocked);
             f.experimental = !f.checked && !f.fresh && (f.guess || f.scriptCall || static_cast<int>(f.weakest) > static_cast<int>(Conf::Inferred));
             f.readable = f.read && haveCore_ && std::all_of(f.reads.begin(), f.reads.end(), [this](const char* n) { return exists_(n); });
         }
+        MontrerTraqueur();
     }
+    // HNH : combien de fois les lignes ont ete refaites. Tant que ce nombre ne bouge pas, ce qui est utilisable n'a pas change non plus.
+    std::uint32_t Relectures() const { return relectures_; }
     bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental); }
+    // Pendant une partie en ligne, selon ce qu'elle permet (hnh_online_page.hpp) : plus rien ne s'allume ni ne part, d'ou que vienne la demande, sauf
+    // ce qui ne donne aucun avantage. Eteindre reste toujours possible.
+    void Fermer(bool oui) { ferme_ = oui; }
+    bool Ferme() const { return ferme_; }
+    static bool SansAvantage(const std::string& id) { return id == "misc.tcstrength" || id == "misc.clearfx" || id == "misc.radionext"; }
+    bool Fermee(const Feature& f) const { return ferme_ && !SansAvantage(f.id); }
 
     // The label a menu shows: availability and confidence are visible, never silent.
     std::string Label(const Feature& f) const {
@@ -395,7 +471,14 @@ public:
         std::uint32_t now = clock_();
         ctx_.dt = lastTick_ ? (now - lastTick_) / 1000.0f : 0.0f;
         ctx_.nowMs = now;
+        placeAFaire_ = false;  // sans personnage, la ligne d'etat garde ce qu'elle disait
         lastTick_ = now;
+        if (const std::uint32_t n = Fautes(); n > fautesVues_) {  // hors d'une ligne du menu : une relecture, une suite qui attendait
+            fautesVues_ = n;
+            Refresh();
+            Notify(hnh::Dit("Le jeu a fait une faute dans une de ses fonctions : elle est arrêtée jusqu'à la fermeture du jeu. Le reste du menu marche.",
+                            "The game hit an error in one of its functions: it stays off until you close the game. The rest of the menu works."));
+        }
         if (!haveCore_) return;
         ctx_.ped = A::PLAYER_PED_ID();
         ctx_.veh = Ref{};
@@ -405,21 +488,27 @@ public:
             ctx_.inVehicle = Valid(ctx_.veh);
         }
         if (Valid(registrationVehicle_)) StepRegistration();
+        GuetterChargement();
         if (!Valid(ctx_.ped)) return;
         if (!Same(ctx_.ped, dernierPed_)) {
+            if (Valid(dernierPed_) && ctx_.nowMs - pedVuA_ >= 5000) items_.Oublier();  // cinq secondes sans personnage, puis un autre : une partie s'est chargee
             Defaire(Sur::Personnage, dernierPed_);
             dernierPed_ = ctx_.ped;
         }
+        pedVuA_ = ctx_.nowMs;
         if (ctx_.inVehicle && !Same(ctx_.veh, dernierVeh_)) {
             Defaire(Sur::Vehicule, dernierVeh_);
             dernierVeh_ = ctx_.veh;
         }
+        bool attend = false, reglee = false;  // HNH : pour StepSuivre ; une seule traversee des 250 lignes par image
         for (auto& f : features_) {
+            attend = attend || f.suivre;
+            reglee = reglee || (f.change && f.sur == Sur::Personnage && f.kind != Kind::Toggle);
             if (f.due) {
                 f.due = false;
                 if (Usable(f) && !(f.kind == Kind::Toggle && f.on)) Envoyer(f);
             }
-            if (f.kind != Kind::Toggle || !f.on || !Usable(f)) continue;
+            if (f.kind != Kind::Toggle || !f.on || !Usable(f) || Fermee(f)) continue;
             if (f.hold == Hold::Frame) {
                 Call(f, f.tick ? f.tick : f.run);
             } else if (f.hold == Hold::Interval && now - f.lastApply >= static_cast<std::uint32_t>(settings.reapplyMs)) {
@@ -428,19 +517,31 @@ public:
             }
             if (f.refusals >= 3 && now - f.refusedSince >= 2000) GiveUp(f);
         }
-        if (settings.showStatus) UpdateStatus();
+        StepSuivre(attend, reglee);
+        placeAFaire_ = true;
         StepGround();
         StepMoney();
+        garage_.Suite(ctx_.veh, ctx_.inVehicle, ctx_.nowMs, settings.allowExperimental);
+        traqueur_.Suite(ctx_.veh, ctx_.inVehicle, ctx_.nowMs, settings.allowExperimental);
+        MontrerTraqueur();
         StepWeather();
         StepLook();
         CheckSpawnWatch();
         StepRetry();
         StepArrivee();
+        StepFile();
+        StepVehicules();
         StepCollectionScan();
+        StepAussi();
+        StepArmes();
     }
 
     // Runs an action, or applies a toggle/value that the menu just changed.
     bool Activate(Feature& f) {
+        if (Fermee(f) && (f.kind != Kind::Toggle || f.on)) {
+            if (f.kind == Kind::Toggle) f.on = false;
+            return false;
+        }
         if (!Usable(f)) {
             Log(f.blocked ? "blocked: " + f.label + " (" + f.blocked + ")"
                 : f.available ? "locked (experimental natives are off): " + f.label
@@ -452,6 +553,13 @@ public:
             f.due = f.kind == Kind::Toggle ? !f.on : f.id == "weather.clear";
             return false;
         }
+        if ((f.sur == Sur::Vehicule || f.id == "veh.speed") && f.kind != Kind::Toggle && !ctx_.inVehicle) {  // le panneau en texte laisse choisir a pied : rien a regler
+            f.i = f.change ? f.iMis : f.i0;  // la ligne continue de montrer ce que le vehicule a vraiment
+            f.f = f.change ? f.fMis : f.f0;
+            Notify(hnh::Dit("Monte d'abord dans un véhicule.", "Get in a vehicle first."));
+            return false;
+        }
+        f.suivre = false;  // il l'a maintenant
         Retenir(f);
         const bool taken = Envoyer(f);
         if (!taken && f.kind == Kind::Toggle && f.hold == Hold::None) f.on = false;  // rien ne la redemandera : ne pas mentir
@@ -461,9 +569,15 @@ public:
         Feature* f = Find(id);
         return f && Activate(*f);
     }
+    // HNH : une valeur retrouvee au lancement, pour une ligne qui reste d'un vehicule a l'autre (`garde`) : elle se note a pied aussi.
+    bool Garder(Feature& f) {
+        if (!f.garde || !Usable(f) || Fermee(f) || !Valid(ctx_.ped)) return false;
+        Retenir(f);
+        return Envoyer(f);
+    }
     bool Set(const std::string& id, bool on) {
         Feature* f = Find(id);
-        if (!f || f->kind != Kind::Toggle) return false;
+        if (!f || f->kind != Kind::Toggle || (on && Fermee(*f))) return false;
         f->on = on;
         return Activate(*f);
     }
@@ -485,23 +599,28 @@ public:
                                      "player.nogravity", "player.entitygravity", "player.nocollision"}},
             {C::Player, "Appearance", {"player.invisible", "player.alpha", "player.model", "player.sweat", "player.clean", "player.extinguish"}},
             {C::Player, "Story", {"player.bringsecond", "player.stoptasks"}},
+            {C::Body, "Muscles and fat", {"corps.muscles", "corps.graisse", "corps.figer", "corps.avant"}},
             {C::Body, "Build", {"body.pick", "body.wear", "body.back", "body.read"}},
             {C::Body, "Way of being", {"body.walk", "body.mood", "body.drunk", "body.wet", "body.dirt", "body.wash", "body.voice"}},
             {C::Body, "Endurance", {"body.staminaup", "body.staminadown"}},
             {C::Look, "James Lee", {"james.wear", "look.james", "james.hair", "james.tint", "james.top", "james.pants", "james.necklace", "james.shoes", "james.face",
-                                    "james.save", "james.back"}},
+                                    "james.keepface", "james.brows", "james.browtint", "james.save", "james.back"}},
             {C::Look, "One part", {"look.part", "look.item", "look.state", "look.wear", "look.off", "look.back"}},
             {C::Look, "Everything", {"look.allback", "look.read"}},
-            {C::Money, "Money", {"money.show", "money.amount", "money.add", "money.remove", "money.set", "money.1k", "money.10k", "money.100k", "money.1m", "money.passer"}},
-            {C::Money, "Tools", {"tool.all", "tool.cloner", "tool.snapgun", "tool.slimjim", "tool.cutoff", "tool.jammer", "tool.carry", "tool.give", "tool.items"}},
-            {C::Money, "Protection, care and ammo", {"care.armor", "care.health", "ammo.all"}},
+            {C::Money, "Wallet", {"money.nolimit", "money.full"}},
+            {C::Money, "Money", {"money.show", "money.ou", "money.amount", "money.add", "money.remove", "money.set", "money.1k", "money.10k", "money.100k", "money.1m", "money.passer"}},
+            {C::Money, "Tools", {"tool.all", "tool.cloner", "tool.snapgun", "tool.slimjim", "tool.cutoff", "tool.jammer", "tool.carry", "tool.give", "tool.pick", "tool.take", "tool.items"}},
+            {C::Money, "Protection, care and ammo", {"care.armor", "care.armoroff", "care.pick", "care.take", "care.health", "ammo.all"}},
             {C::Money, "Unlocks", {"unlock.cheats", "unlock.races", "unlock.undo", "item.log"}},
+            {C::Weapons, "My weapons", {"arme.gta", "arme.case", "arme.choix", "arme.ranger", "arme.pour", "arme.toutcase", "arme.munitions", "arme.suivante", "arme.precedente", "arme.casesuivante",
+                                        "arme.chiffres"}},
             {C::Weapons, "Ammo", {"weapon.infclip", "weapon.refill", "weapon.autorefill", "weapon.fillclip", "weapon.ammotype",
                                   "weapon.setammo", "weapon.removeammo"}},
             {C::Weapons, "Weapons", {"weapon.collection", "weapon.bestcollection", "weapon.equip", "weapon.givecount", "weapon.give",
-                                     "weapon.giveall", "weapon.drop", "weapon.hide", "weapon.keepdrop"}},
+                                     "weapon.giveall", "arme.avant", "weapon.drop", "weapon.hide", "weapon.keepdrop"}},
             {C::Vehicle, "Condition", {"veh.repair", "veh.autorepair", "veh.god", "veh.clean", "veh.fixtyres", "veh.bursttyres",
                                        "veh.extinguish", "veh.explode", "veh.delete"}},
+            {C::Vehicle, "Damage", {"veh.damage", "veh.damageforce", "veh.damagebody", "veh.damageengine", "veh.damagewheels", "veh.damagenear"}},
             {C::Vehicle, "Driving", {"veh.engine", "veh.speed", "veh.boostspeed", "veh.boost", "veh.stop", "veh.power", "veh.maxspeed", "veh.steerbias",
                                      "veh.handbrake", "veh.burnout", "veh.flip", "veh.launch", "veh.nogravity", "veh.seatbelt"}},
             {C::Vehicle, "Lights and doors", {"veh.lights", "veh.fullbeam", "veh.hazards", "veh.interiorlight", "veh.alarm", "veh.locks",
@@ -509,7 +628,7 @@ public:
             {C::Vehicle, "Personal vehicle", {"veh.jasonpersonal"}},
             {C::Spawn, "Story characters", {"spawn.character", "spawn.charspawn", "spawn.charlist", "spawn.charinfo", "spawn.charbring",
                                             "spawn.chardespawn"}},
-            {C::Spawn, "Models", {"spawn.model", "spawn.distance", "spawn.vehicle", "spawn.vehiclecopy", "spawn.collectvehicles", "spawn.ped", "spawn.pedcopy",
+            {C::Spawn, "Models", {"spawn.category", "spawn.model", "spawn.special", "spawn.distance", "spawn.vehicle", "spawn.vehiclecopy", "spawn.notracker", "spawn.notrackertaken", "spawn.collectvehicles", "spawn.ped", "spawn.pedcopy",
                                   "spawn.clone", "spawn.object", "spawn.objectcopy"}},
             {C::Spawn, "Clean up", {"spawn.deletepeds", "spawn.deletevehicles"}},
             {C::Teleport, "Quick", {"teleport.tosecond", "tp.waypoint", "tp.clearwaypoint", "tp.step", "tp.forward", "tp.up", "tp.down",
@@ -568,6 +687,7 @@ public:
     // The footer line for a feature: why it is unavailable, or what to expect.
     std::string Hint(const Feature& f) const {
         if (f.blocked && !settings.runBlocked) return std::string("Blocked: ") + f.blocked;
+        if (f.arretee) return "Off until you close the game: the game hit an error with it";
         if (!f.available) return f.missing.empty() ? "Not available in this build" : "Needs " + f.missing;
         if (f.experimental && !settings.allowExperimental) return "Experimental: allow it in Settings";
         if (f.experimental) return std::string("Experimental: ") + (f.guess ? "an argument is assumed" : "native names are unconfirmed");
@@ -653,6 +773,39 @@ public:
     }
 
 private:
+    // HNH : Refresh passe toutes les deux secondes, et presque toujours pour rien. On demande alors chaque fonction une seule fois, au lieu
+    // de refaire les 250 lignes. Vrai : une fonction est arrivee ou partie, ou un reglage dont les lignes dependent a change.
+    struct Presence {
+        const char* nom;
+        bool la;
+    };
+    bool PresencesChangees() {
+        if (presences_.empty()) {
+            std::unordered_set<std::string_view> vus;
+            const auto noter = [&](const char* n) { if (vus.insert(n).second) presences_.push_back({n, false}); };
+            noter("PLAYER_PED_ID");
+            noter("HNH_CALL_FAULTS");
+            for (const Feature& f : features_) {
+                for (const char* n : f.needs) noter(n);
+                for (const char* n : f.reads) noter(n);
+            }
+        }
+        const std::array<bool, 2> regles{canScriptCall_(), settings.runBlocked};
+        bool change = !relectures_ || arretVu_ || regles != regles_;
+        arretVu_ = false;
+        regles_ = regles;
+        for (Presence& p : presences_) {
+            const bool la = exists_(p.nom);
+            change = change || la != p.la;
+            p.la = la;
+        }
+        return change;
+    }
+    std::vector<Presence> presences_;
+    std::array<bool, 2> regles_{};
+    std::uint32_t relectures_ = 0;
+    bool arretVu_ = false;  // une ligne vient d'etre arretee : a refaire, meme si aucune fonction n'est partie
+    std::unordered_map<std::string_view, std::size_t> rangees_;  // la place d'une ligne dans `features_`, par identifiant (Find)
     // HNH : appelle, puis demande au noyau si le jeu a pris l'appel. Un refus s'ecrit une fois dans shvi.log, pas a chaque essai ;
     // une option gardee allumee que le jeu refuse trois fois de suite, sur deux secondes au moins, s'eteint toute seule au lieu
     // d'etre redemandee sans fin.
@@ -660,11 +813,16 @@ private:
         if (!what) return true;
         const shvi_api* a = shvi::api();
         const bool knows = a && SHVI_API_HAS(a, native_call_succeeded) && a->native_call_succeeded;
+        const std::uint32_t fautes = Fautes();
         if (knows && !a->native_call_succeeded()) A::PLAYER_PED_ID();  // le dernier appel etait refuse : repartir d'un bon
         Ctx c = Vers(f);
         what(c, f);
         const bool before = f.refused;
         f.refused = knows && !a->native_call_succeeded();
+        if (const std::uint32_t n = Fautes(); n > fautes) {
+            fautesVues_ += n - fautes;
+            return Arreter(f);
+        }
         if (!f.refused) {
             f.refusals = 0;
             return true;
@@ -673,8 +831,32 @@ private:
         if (!before) Log("trainer: " + f.id + ": refused by the game");
         return false;
     }
+    // Combien de fois le noyau a rattrape une faute du jeu depuis le lancement ; 0 s'il ne sait pas le dire.
+    std::uint32_t Fautes() const { return ditLesFautes_ ? shvi::invoke<std::uint32_t>(shvi::sdk::EngineHash("HNH_CALL_FAULTS")) : 0; }
+    // Une fonction du jeu appelee par cette ligne a fait une faute. Le noyau a rendu ce qu'elle tenait et ne l'appellera plus : la ligne
+    // s'eteint, le dit une fois, et ne revient qu'au prochain lancement du jeu.
+    bool Arreter(Feature& f) {
+        const bool allumee = f.kind == Kind::Toggle && f.on;
+        f.arretee = f.refused = true;
+        f.on = f.due = false;
+        f.refusals = 0;
+        if (allumee && f.run) {  // ce qu'elle avait deja change se remet ; la fonction en faute, elle, n'est plus appelee
+            Ctx c = Vers(f);
+            f.run(c, f);
+        }
+        const std::uint32_t n = Fautes();
+        fautesVues_ = std::max(fautesVues_, n);
+        arretVu_ = true;
+        Refresh();
+        if (arretees_.size() < 32) arretees_.push_back(f.id);
+        Notify(f.label + hnh::Dit(" : le jeu a fait une faute. Cette ligne est arrêtée jusqu'à la fermeture du jeu ; le reste marche.",
+                                  ": the game hit an error. This line stays off until you close the game; everything else works."));
+        return false;
+    }
     bool Envoyer(Feature& f) {
         f.lastApply = ctx_.nowMs;
+        f.iMis = f.i;
+        f.fMis = f.f;
         return Call(f, f.rendre && !f.change ? f.rendre : f.run);
     }
     bool Existe(const Ref& r) const { return Valid(r) && exists_("DOES_ENTITY_EXIST") && A::DOES_ENTITY_EXIST(r); }
@@ -696,14 +878,15 @@ private:
         if (f.perdue) return;
         const int i = f.i;
         const float v = f.f;
-        f.read(ctx_, f);
+        Relire(f);
         f.i0 = f.i;
         f.f0 = f.f;
         f.i = i;
         f.f = v;
     }
     // Le personnage ou le vehicule vient de changer : ce que les options avaient change sur l'ancien lui est remis, s'il existe encore. Celles
-    // que le menu tient passent au nouveau ; les autres, et les valeurs, redeviennent normales : le nouveau n'a rien recu.
+    // que le menu tient passent au nouveau. Une valeur (ivresse, demarche, voix…) n'est envoyee qu'une fois : le nouveau heros la recevra quand
+    // il sera pret (StepSuivre) ; un autre vehicule, lui, reste comme il est.
     void Defaire(Sur quoi, const Ref& ancien) {
         if (!Valid(ancien)) return;
         const bool la = Existe(ancien);
@@ -714,7 +897,9 @@ private:
         int n = 0;
         for (auto& f : features_) {
             const bool bascule = f.kind == Kind::Toggle;
-            if (f.sur != quoi || !(bascule ? f.on : f.change)) continue;
+            if (f.sur != quoi || f.garde || !(bascule ? f.on : f.change)) continue;
+            const int i = f.i;
+            const float v = f.f;
             f.on = false;
             f.i = f.i0;
             f.f = f.f0;
@@ -725,9 +910,43 @@ private:
             f.on = bascule && f.hold != Hold::None;
             f.lastApply = ctx_.nowMs - static_cast<std::uint32_t>(settings.reapplyMs);  // au nouveau, tout de suite
             f.change = f.perdue = false;
+            if (!bascule && quoi == Sur::Personnage && (i != f.i0 || v != f.f0)) {
+                f.i = i;
+                f.f = v;
+                f.suivre = true;
+            }
         }
+        if (quoi == Sur::Personnage) nouveauA_ = ctx_.nowMs;
         if (n) Log(std::string("trainer: ") + (quoi == Sur::Personnage ? "personnage" : "vehicule") + " change : " + std::to_string(n) + " options remises sur l'ancien");
     }
+    // Les valeurs qui suivent le joueur d'un heros a l'autre : dites une fois au nouveau, quand il est pret. Ni pendant un chargement ou une
+    // scene, ni mort, ni dans la seconde ou il arrive. Une valeur remise a la normale entre-temps ne part pas. `attend` : une ligne au moins
+    // attend d'etre redite ; `reglee` : le joueur a change une valeur du personnage.
+    void StepSuivre(bool attend, bool reglee) {
+        if (reglee && (!gameCamera_ || !vivant_) && ctx_.nowMs - vueA_ >= 500) {  // reconnaitre une scene demande d'avoir vu, avant, la camera du jeu
+            vueA_ = ctx_.nowMs;
+            Occupe();
+            Mort();
+        }
+        if (!attend || ctx_.nowMs - nouveauA_ < 1000 || Occupe() || Mort()) return;
+        int n = 0;
+        for (auto& f : features_) {
+            if (!f.suivre) continue;
+            f.suivre = false;
+            if (!Usable(f)) continue;
+            Retenir(f);  // ce qu'avait le nouveau, pour pouvoir le lui rendre
+            Envoyer(f);
+            ++n;
+        }
+        Log("trainer: personnage change : " + std::to_string(n) + " valeurs redites au nouveau");
+    }
+    // Mort ? Cru seulement si le jeu a deja dit une fois « vivant » : s'il repondait toujours oui, les valeurs ne partiraient jamais.
+    bool Mort() {
+        const bool m = exists_("IS_PED_DEAD_OR_DYING") && A::IS_PED_DEAD_OR_DYING(ctx_.ped, true);
+        vivant_ = vivant_ || !m;
+        return m && vivant_;
+    }
+    bool vivant_ = false;
     void GiveUp(Feature& f) {
         f.on = false;
         f.refusals = 0;
@@ -771,7 +990,7 @@ private:
         // un metre au-dessus du sol ; en mer, a la surface plutot qu'au fond
         if (same) MoveTo(ctx_, V(at.x, at.y, found ? std::max(floor[0], 0.0f) + 1.0f : at.z));
         ground_.active = false;
-        if (!Find("tp.noclip")->on && !Find("player.freeze")->on) A::FREEZE_ENTITY_POSITION(ground_.who, false);
+        if (!Find("tp.noclip")->on && !Find("player.freeze")->on && (same || Existe(ground_.who))) A::FREEZE_ENTITY_POSITION(ground_.who, false);
         if (same && !found) Notify(hnh::Dit("Point GPS : le sol n'a pas été trouvé.", "GPS point: the ground was not found."));
     }
 
@@ -878,14 +1097,80 @@ private:
         Vide(l, kind, metres, true);
         return l;
     }
-    // Une creation : demandee, puis vue, ou pas.
-    void DireCreation(std::uint32_t kind, const char* fr, const char* en) {
+    // Les apparitions demandees, une a la fois. Une deuxieme demande faisait oublier la premiere : plus personne ne gardait sa tache, et le jeu
+    // la jetait. Quatre au plus attendent leur tour ; chacune a dix secondes, et sa reponse. « Tout eteindre » et un chargement les oublient.
+    struct Demande {
+        std::uint32_t kind = 0;
+        ModelKey model = 0;
+        std::uint32_t histoire = 0;  // quelqu'un de l'histoire, par son nom : il n'a pas de modele a donner
+    };
+    static constexpr std::size_t kEnAttente = 4;
+    static constexpr std::uint32_t kDelai = 10000, kLire = 800;  // le temps de lire une reponse avant la suivante
+    std::deque<Demande> file_;
+    std::uint32_t demandeA_ = 0, reponduA_ = 0;  // quand celle en cours a ete demandee au jeu, et la derniere reponse
+    bool chargeait_ = false, enCours_ = false;
+    bool EnTrain() const { return watch_.active || retry_.active || arrivee_.actif; }
+    static std::string Sorte(std::uint32_t kind) {
         using hnh::Dit;
-        Notify(std::string(kind == SHVI_ENTITY_VEHICLE ? Dit("Véhicule", "Vehicle") : kind == SHVI_ENTITY_PED ? Dit("Personnage", "Person") : Dit("Objet", "Object")) + Dit(fr, en));
+        return kind == SHVI_ENTITY_VEHICLE ? Dit("Véhicule", "Vehicle") : kind == SHVI_ENTITY_PED ? Dit("Personnage", "Person") : Dit("Objet", "Object");
     }
-    void DireArrivee(bool la) {
-        if (la) DireCreation(watch_.kind, " : il est là, devant toi.", ": it is there, in front of you.");
-        else DireCreation(watch_.kind, " : rien n'est apparu. Réessaie, ou prends un autre modèle.", ": nothing appeared. Try again, or pick another model.");
+    std::string EnAttente() const { return file_.empty() ? std::string() : hnh::Dit(" En attente : ", " Waiting: ") + std::to_string(file_.size()) + "."; }
+    void Creer(const Demande& d) {
+        using hnh::Dit;
+        if (!d.model && !d.histoire) return SansModele();
+        if (settings.requireSpawnTaskResult) return Lancer(d);
+        if (!EnTrain() && file_.empty()) {
+            chargeait_ = Charge();
+            return Lancer(d);
+        }
+        if (file_.size() >= kEnAttente)
+            return Notify(Dit("Quatre attendent déjà : celui-ci n'est pas demandé. Laisse-les d'abord apparaître.", "Four are already waiting: this one is not requested. Let them appear first."));
+        file_.push_back(d);
+        Notify(Sorte(d.kind) + Dit(" : noté, il vient juste après…", ": noted, it comes right after…") + EnAttente());
+    }
+    void Lancer(const Demande& d) {
+        demandeA_ = reponduA_ = ctx_.nowMs;
+        if (d.histoire) FaireVenir(d.histoire);
+        else if (d.kind == SHVI_ENTITY_VEHICLE) SpawnVehicle(ctx_, d.model);
+        else if (d.kind == SHVI_ENTITY_PED) SpawnPed(ctx_, d.model);
+        else SpawnObject(ctx_, d.model);
+        enCours_ = EnTrain();  // refusee tout de suite : sa reponse est deja dite
+    }
+    void StepFile() {
+        const bool train = EnTrain();
+        if (train || enCours_) reponduA_ = ctx_.nowMs;  // en cours, ou sa reponse vient d'etre dite
+        enCours_ = train;
+        if (file_.empty() || ctx_.nowMs - reponduA_ < kLire) return;
+        const Demande d = file_.front();
+        file_.pop_front();
+        encore_ = true;  // deja annoncee : c'est sa reponse qu'on attend
+        Lancer(d);
+        encore_ = false;
+    }
+    // Un chargement change le monde : ce qui devait y apparaitre n'a plus d'endroit ou aller. De « je charge », seul le debut compte : ce que
+    // le jeu repond la n'a pas encore ete verifie, et s'il disait toujours oui, rien n'apparaitrait plus.
+    void GuetterChargement() {
+        if (file_.empty() && !EnTrain()) return;
+        const bool charge = Charge();
+        if ((!Valid(ctx_.ped) || (charge && !chargeait_)) && AnnulerApparitions(true))
+            Notify(hnh::Dit("Apparitions annulées : le jeu charge.", "Spawns cancelled: the game is loading."));
+        chargeait_ = charge;
+    }
+    enum class Reponse { Apparu, Refuse, Faute, Rien };
+    // Une reponse par demande, et combien attendent encore. `ou` : l'endroit ou il est apparu.
+    void Repondre(Reponse r, const Vec3& ou = {}) {
+        using hnh::Dit;
+        retry_.active = false;
+        std::string m;
+        if (r == Reponse::Apparu) {
+            const float loin = std::sqrt(Dist2(ou, A::GET_ENTITY_COORDS(ctx_.ped, true)));
+            if (loin > std::max(Find("spawn.distance")->f, watch_.loin) + 40.0f)  // il a roule entre-temps
+                m = Dit(" : trop loin, il est apparu à ", ": too far, it appeared ") + hnh::Mesure(std::round(loin), 0, "m") + Dit(" de toi. Arrête-toi, puis recommence.", " from you. Stop, then try again.");
+            else m = Dit(" : il est là, devant toi.", ": it is there, in front of you.");
+        } else if (r == Reponse::Faute) m = Dit(" : le jeu a fait une faute en le créant. Ça ne marchera plus avant de relancer le jeu.", ": the game hit an error while creating it. It will not work again until you restart the game.");
+        else if (r == Reponse::Refuse) m = Dit(" : le jeu a refusé. Réessaie, ou prends un autre modèle.", ": the game refused. Try again, or pick another model.");
+        else m = Dit(" : rien n'est apparu. Réessaie, ou prends un autre modèle.", ": nothing appeared. Try again, or pick another model.");
+        Notify(Sorte(watch_.kind) + m + EnAttente());
     }
     void SansModele() {
         Log("trainer: no model selected");
@@ -897,6 +1182,35 @@ private:
 
     // HNH : l'autre heros, s'il est la ; Nearby n'ecarte que le joueur et son vehicule.
     Ref AutreHeros() const { return exists_("VI_GET_SECONDARY_PLAYER_PED") ? A::VI_GET_SECONDARY_PLAYER_PED() : Ref{}; }
+    // HNH : « Pour qui : Jason et Lucia ». Celui qu'on joue, par son nom (0 : le jeu ne le dit pas) ; et l'autre, a servir aussi (0 : non).
+    std::uint32_t QuiJoue() const { return exists_("VI_GET_PLAYER_CHARACTER_HASH") && exists_("GET_PLAYER_INDEX") ? static_cast<std::uint32_t>(A::VI_GET_PLAYER_CHARACTER_HASH(A::GET_PLAYER_INDEX())) : 0; }
+    std::uint32_t LAutre() const { return arsenal_.LAutre(QuiJoue()); }
+    // L'autre heros, s'il est vraiment a cote, pour le soigner : le jeu dit son nom, lu au meme endroit que celui du joueur (0x6AFCB0, 0x20F4D80),
+    // il est vivant, et a moins de 30 metres. Sans ce nom, rien : jamais un soin a un passant. Ses armes, elles, attendent qu'on le joue.
+    Ref HerosAupres(std::uint32_t qui) const {
+        for (const char* n : {"_GET_PERSCHAR_INDEX_FROM_PED_INDEX", "VI_GET_PERSCHAR_CHARACTER_HASH", "IS_PED_DEAD_OR_DYING", "GET_ENTITY_COORDS"}) if (!exists_(n)) return {};
+        const Ref r = qui ? AutreHeros() : Ref{};
+        if (Same(r, ctx_.ped) || !Existe(r) || A::IS_PED_DEAD_OR_DYING(r, true)) return {};
+        const Ref fiche = A::_GET_PERSCHAR_INDEX_FROM_PED_INDEX(r);
+        if (!Valid(fiche) || static_cast<std::uint32_t>(A::VI_GET_PERSCHAR_CHARACTER_HASH(fiche)) != qui) return {};
+        return Dist2(A::GET_ENTITY_COORDS(r, false), A::GET_ENTITY_COORDS(ctx_.ped, true)) <= 30.0f * 30.0f ? r : Ref{};
+    }
+    void EtAussi(const std::string& suite) { Notify(notice_ + " " + suite); }  // une phrase de plus au message qui vient d'etre dit
+    // « Soigner » et « Remplir le gilet », pour l'autre heros s'il est a cote. Hors de leur ligne : les fonctions qui disent son nom n'ont jamais
+    // servi en jeu, et une faute de l'une d'elles arreterait la ligne entiere, donc le soin du joueur aussi.
+    void StepAussi() {
+        const int quoi = std::exchange(aussi_, 0);
+        const Ref r = quoi ? HerosAupres(LAutre()) : Ref{};
+        if (!Valid(r)) return;
+        if ((quoi & 1) && exists_("SET_ENTITY_HEALTH")) {
+            A::SET_ENTITY_HEALTH(r, A::GET_ENTITY_MAX_HEALTH(r, false), Ref{}, false, false);
+            Notify(hnh::Dit("Jason et Lucia : soignés.", "Jason and Lucia: healed."));
+        }
+        if ((quoi & 6) && exists_("VI_SET_PED_VITAL") && RestoreVitals(r))
+            Notify(quoi & 2 ? std::string(hnh::Dit("Jason et Lucia : gilets remplis.", "Jason and Lucia: body armour refilled."))
+                            : hnh::armes::Lequel(LAutre()).nom + std::string(hnh::Dit(" : gilet rempli. Toi, tu n'en portes pas : « Gilet pare-balles » t'en met un.",
+                                                                                      ": body armour refilled. You have none on: \"Body armour\" puts one on.")));
+    }
     // HNH : sa vitesse et sa direction du moment, dans le repere du monde. La bibliotheque y met un vecteur a la place de la reference : lu
     // dans 0x3C0A880, c'est une reference de 16 octets, puis « vrai » pour l'avoir dans son repere a lui.
     static Vec3 Elan(const Ref& r) { return shvi::invoke<Vec3>(shvi::sdk::EngineHash("GET_ENTITY_SPEED_VECTOR"), r.lo, r.hi, false); }
@@ -915,13 +1229,16 @@ private:
         Log("trainer: no second character ped");
         Notify(hnh::Dit("L'autre héros n'est pas là en ce moment. Réessaie plus loin dans l'histoire.", "The other hero is not there right now. Try again further into the story."));
     }
+    void SansPosition() {
+        Notify(hnh::Dit("Le jeu n'a pas donné ta position. Réessaie dans un instant.", "The game did not give your position. Try again in a moment."));
+    }
     void SansPersonnage() {
         Notify(arrivee_.actif ? hnh::Dit("Personnage : demandé, il arrive…", "Character: asked, on the way…")
                               : hnh::Dit("Fais-le d'abord apparaître : bouton « Apparaître ».", "Spawn them first: \"Spawn\" button."));
     }
 
-    static constexpr int kVitals = 6;  // the engine accepts index 0..5
-    static bool RestoreVitals(const Ref& ped) {  // faux : il n'a aucune jauge (vu sur le personnage du debut)
+    static constexpr int kVitals = 6;  // the engine accepts index 0..5 : des protections (tete, torse, bras, jambes), jamais la sante
+    static bool RestoreVitals(const Ref& ped) {  // faux : il n'a aucune jauge, donc pas de gilet
         bool une = false;
         for (int i = 0; i < kVitals; ++i) {
             float mx = A::VI_GET_PED_VITAL_MAX(ped, i);
@@ -932,13 +1249,163 @@ private:
     // HNH : l'argent, les outils et les deblocages (hnh_objets.hpp). Leur etat vient du jeu : on le relit, une mission peut le changer.
     void StepMoney() {
         if (!exists_("HNH_ITEM_ADD") || !exists_("_INVENTORY_GET_INVENTORY_ID_FROM_PED")) return;  // le noyau branche ses huit fonctions ensemble
+        if (exists_("HNH_WALLET_LIMIT") && exists_("HNH_WALLET_MAX") && wallet_.Suite(ctx_.ped, ctx_.nowMs)) Find("money.nolimit")->on = wallet_.Sans();
+        if (buckme_.Existe()) buckme_.Suite(ctx_.ped, ctx_.nowMs, wallet_.Sans());
         if (!items_.Suite(ctx_.ped, ctx_.nowMs)) return;
         for (std::size_t n = 0; n < std::size(kToolIds); ++n) Find(kToolIds[n])->on = items_.Ouvert(n);
+    }
+    // HNH : « Mes armes » (hnh_armes.hpp) : ses lignes, ses touches menu ferme, et un pas du changement en cours a chaque image. La case
+    // eteinte, rien n'est lu ni demande au jeu.
+    void RegisterArmes() {
+        using C = Category;
+        using G = hnh::Arsenal;
+        const std::vector<const char*> kPorter = {"HNH_GIVE_ITEM", "HAS_PED_GOT_WEAPON", "GET_CURRENT_PED_WEAPON", "SET_CURRENT_PED_WEAPON"};
+        arsenal_.dire = [this](const std::string& m) { Rappeler(m); };
+        arsenal_.noter = [](const std::string& m) { Log("trainer: armes : " + m); };
+        arsenal_.existe = [this](const char* n) { return exists_(n); };
+        arsenal_.donner = [this] { items_.Armes(ctx_.ped, ctx_.nowMs, weapons_, 1); };  // l'autre heros est joue : ses armes promises
+        Toggle(C::Weapons, "arme.gta", "GTA-style inventory", kPorter, Hold::None, [this](Ctx&, Feature& f) {
+            if (f.on) arsenal_.Allumer(LeMonde(true));
+            else arsenal_.Eteindre(LeMonde(true));
+        }).fresh = true;
+        ChoiceList(C::Weapons, "arme.case", "Weapon slot", {}, arsenal_.LesCases(), [this](Ctx&, Feature& f) { arsenal_.Montrer(f.i); });
+        ChoiceList(C::Weapons, "arme.choix", "Weapon of this slot", kPorter, arsenal_.LesArmes(), [this](Ctx&, Feature& f) {
+            if (ArmesPretes()) arsenal_.Prendre(f.i);
+        }).fresh = true;
+        Action(C::Weapons, "arme.ranger", "Put the weapon away", {"_HIDE_PED_WEAPONS"}, [this](Ctx&, Feature&) { if (ArmesPretes()) arsenal_.Ranger(); }).fresh = true;
+        ChoiceList(C::Weapons, "arme.pour", "For whom", {}, hnh::armes::PourQui(), [this](Ctx&, Feature& f) { arsenal_.Pour(f.i); });
+        Action(C::Weapons, "arme.toutcase", "Add every weapon of this slot", {}, [this](Ctx&, Feature&) { if (ArmesPretes()) arsenal_.ToutAjouter(arsenal_.Montree()); });
+        Action(C::Weapons, "arme.munitions", "Fill the ammo of this slot", {"GET_PED_AMMO_TYPE_FROM_WEAPON", "GET_PED_AMMO_BY_TYPE", "SET_PED_AMMO_BY_TYPE"},
+               [this](Ctx&, Feature&) { if (ArmesPretes()) arsenal_.Remplir(arsenal_.Montree()); });
+        std::vector<std::string> touches;
+        for (const auto& t : hnh::armes::kTouches) touches.emplace_back(hnh::Dit(t.fr, t.en));
+        const auto touche = [&](const char* id, const char* label, G::Geste g) {
+            ChoiceList(C::Weapons, id, label, {}, touches, [this, g](Ctx&, Feature& f) { arsenal_.Touche(g, hnh::armes::kTouches[f.i].vk); SyncArmes(); });
+        };
+        touche("arme.suivante", "Key: next weapon", G::kSuivante);
+        touche("arme.precedente", "Key: previous weapon", G::kPrecedente);
+        touche("arme.casesuivante", "Key: next slot", G::kCaseSuivante);
+        Toggle(C::Weapons, "arme.chiffres", "Number keys 1 to 8", {}, Hold::None, [this](Ctx&, Feature& f) { arsenal_.Chiffres(f.on); }).mirror = true;  // un reglage : « Tout eteindre » le laisse
+        SyncArmes();
+        arsenal_.TakeDirty();
+        menuDirty_ = false;  // la premiere fois : rien n'a encore change
+    }
+    void SyncArmes() {
+        const auto liste = [this](const char* id, std::vector<std::string> textes, int rang) {
+            Feature* f = Find(id);
+            f->options = std::move(textes);
+            f->i = std::clamp(rang, 0, static_cast<int>(f->options.size()) - 1);
+        };
+        liste("arme.case", arsenal_.LesCases(), arsenal_.Montree());
+        // Menu ouvert, il a deja designe une autre arme de la liste : elle le reste, meme si un changement finit a cet instant.
+        std::vector<std::uint32_t> cles = arsenal_.Cles();
+        int rang = arsenal_.RangChoisi();
+        if (const auto vu = static_cast<std::size_t>(Find("arme.choix")->i); menuOuvert_ && static_cast<int>(vu) != choixMis_ && vu < clesChoix_.size())
+            if (const auto it = std::find(cles.begin(), cles.end(), clesChoix_[vu]); it != cles.end()) rang = static_cast<int>(it - cles.begin());
+        liste("arme.choix", arsenal_.LesArmes(), rang);
+        choixMis_ = arsenal_.RangChoisi();
+        clesChoix_ = std::move(cles);
+        liste("arme.pour", hnh::armes::PourQui(), arsenal_.Pour());
+        std::vector<std::string> touches;
+        for (const auto& t : hnh::armes::kTouches) touches.emplace_back(hnh::Dit(t.fr, t.en));
+        const char* const ids[] = {"arme.suivante", "arme.precedente", "arme.casesuivante"};
+        for (std::size_t g = 0; g < std::size(ids); ++g) liste(ids[g], touches, hnh::armes::RangDeTouche(arsenal_.Touches()[g]));
+        Find("arme.chiffres")->on = arsenal_.Chiffres();
+        menuDirty_ = true;
+    }
+    // Arrete, ou les menottes. Cru seulement si le jeu a deja dit une fois « libre ».
+    bool Arrete() {
+        const bool a = (exists_("IS_PED_BEING_ARRESTED") && A::IS_PED_BEING_ARRESTED(ctx_.ped) != 0) || (exists_("IS_PED_CUFFED") && A::IS_PED_CUFFED(ctx_.ped));
+        libre_ = libre_ || !a;
+        return a && libre_;
+    }
+    hnh::Arsenal::Monde LeMonde(bool maintenant) {  // lu dix fois par seconde au plus ; le sac de mission, une fois par seconde
+        if (maintenant || ctx_.nowMs - mondeA_ >= 100 || !Same(monde_.ped, ctx_.ped)) {
+            mondeA_ = ctx_.nowMs;
+            if (maintenant || ctx_.nowMs - sacA_ >= 1000 || !Same(monde_.ped, ctx_.ped)) {
+                sacA_ = ctx_.nowMs;
+                sacPrete_ = exists_("HNH_MONEY_POCKETS") && hnh::armes::SacDeMission(ctx_.ped);
+            }
+            monde_.ped = ctx_.ped;
+            monde_.qui = QuiJoue();
+            nomme_ = nomme_ || monde_.qui;
+            if (!nomme_) {  // le jeu ne dit jamais son nom : son modele
+                const auto m = ModelOf(ctx_.ped);
+                monde_.qui = static_cast<std::uint32_t>(m ^ (m >> 32));
+            }
+            monde_.pret = monde_.qui && !Occupe() && !Mort() && !Arrete() && !sacPrete_;
+        }
+        monde_.now = ctx_.nowMs;
+        monde_.vehicule = ctx_.inVehicle;
+        return monde_;
+    }
+    // Peut-on toucher aux armes maintenant ? Sinon, une ligne du menu dit pourquoi ; une touche ne le dit que pour une mission.
+    bool ArmesPretes(bool touche = false) {
+        using hnh::Dit;
+        if (!Find("arme.gta")->on) {
+            if (!touche) Notify(Dit("Allume d'abord « Inventaire à la GTA », juste au-dessus.", "Turn on \"GTA-style inventory\" first, just above."));
+            return false;
+        }
+        if (LeMonde(true).pret) {
+            if (!arsenal_.Pret() && !touche) Notify(Dit("Tes armes ne sont pas encore lues : recommence dans un instant.", "Your weapons are not read yet: try again in a moment."));
+            return arsenal_.Pret();
+        }
+        if (sacPrete_) Rappeler(Dit("Cette mission impose ses armes, ce n'est pas le moment : recommence quand elle est finie.", "This mission imposes its weapons, so not now: try again when it is over."));
+        else if (!touche) Notify(Dit("Ce n'est pas le moment (chargement, scène, arrestation ou mort) : attends un peu.", "This is not the moment (loading, scene, arrest or death): wait a little."));
+        return false;
+    }
+    // L'inventaire a la GTA coupe : toutes les armes pour l'autre heros aussi, promises a son tour. Rien ne lui est donne avant, meme a cote : un
+    // don a celui qu'on ne joue pas n'a jamais ete vu en jeu, et il pourrait deplacer les armes qu'il porte dans l'histoire.
+    void ArmesAussi() {
+        const std::uint32_t autre = LAutre();
+        if (!autre) return;
+        arsenal_.Promettre(autre);
+        EtAussi(hnh::armes::PlusTard(autre));
+    }
+    void ToucheArmes() {
+        if (!touche_ || !devant_) return;
+        int geste = -1;
+        const auto appui = [this](int vk) {  // vient d'etre enfoncee ; suivie meme quand elle ne compte pas
+            bool& avant = tenues_[static_cast<std::size_t>(vk & 0xFF)];
+            const bool ici = touche_(vk), neuve = ici && !avant;
+            avant = ici;
+            return neuve;
+        };
+        for (int g = 0; g < hnh::Arsenal::kGestes; ++g)
+            if (const int vk = arsenal_.Touches()[static_cast<std::size_t>(g)]; vk && appui(vk)) geste = g;
+        for (int c = 0; arsenal_.Chiffres() && c < hnh::armes::kRoue; ++c) if (appui('1' + c)) geste = hnh::Arsenal::kGestes + c;
+        if (geste < 0 || menuOuvert_ || !devant_() || touche_(0x12) || !ArmesPretes(true)) return;  // 0x12 : Alt, le launcher s'en sert avec les chiffres
+        if (geste == hnh::Arsenal::kSuivante || geste == hnh::Arsenal::kPrecedente) arsenal_.Voisine(geste == hnh::Arsenal::kSuivante ? 1 : -1);
+        else if (geste == hnh::Arsenal::kCaseSuivante) arsenal_.CaseVoisine();
+        else arsenal_.Chiffre(geste - hnh::Arsenal::kGestes);
+    }
+    void StepArmes() {
+        const Feature& gta = *Find("arme.gta");
+        if (arsenal_.TakeDirty()) SyncArmes();
+        arsenal_.Garder(ctx_.nowMs);
+        if ((!gta.on && !arsenal_.EnAttente()) || !Usable(gta)) return;
+        if (gta.on) ToucheArmes();
+        if (arsenal_.EnCours()) {  // au milieu d'un changement, l'etat du monde se relit a chaque image, le sac prete par une mission aussi
+            mondeA_ = ctx_.nowMs - 100;
+            sacA_ = ctx_.nowMs - 1000;
+        }
+        arsenal_.Suite(LeMonde(false));
+        if (Feature* range = Find("weapon.hide"); gta.on && arsenal_.EnCours() && range->on) {
+            range->on = false;
+            Log("trainer: armes : « Ranger mes armes » eteint : il aurait range l'arme demandee");
+        }
+    }
+    void Rappeler(const std::string& m) {
+        rappel_ = m;
+        rappelA_ = ctx_.nowMs;
+        Notify(m);
     }
     // Les outils a debloquer, dans l'ordre du catalogue ; les armes et les munitions, telles que les listes du menu les montrent.
     static constexpr const char* kToolIds[] = {"tool.cloner", "tool.snapgun", "tool.slimjim", "tool.cutoff", "tool.jammer"};
     const std::vector<const hnh::Entree*> unlockTools_ = hnh::Choix(hnh::Rang::kOutils, hnh::Voie::kDeblocage);
     const std::vector<const hnh::Entree*> carryTools_ = hnh::Choix(hnh::Rang::kOutils, hnh::Voie::kArme);
+    const std::vector<const hnh::Entree*> bagTools_ = hnh::Choix(hnh::Rang::kOutils, hnh::Voie::kObjet);
+    const std::vector<const hnh::Entree*> care_ = hnh::Choix(hnh::Rang::kSoins, hnh::Voie::kObjet);
     const std::vector<const hnh::Entree*> weapons_ = hnh::Choix(hnh::Rang::kArmes, hnh::Voie::kArme);
     const std::vector<const hnh::Entree*> ammo_ = hnh::Choix(hnh::Rang::kMunitions, hnh::Voie::kMunitions);
     static std::vector<std::string> Names(const std::vector<const hnh::Entree*>& list) {
@@ -950,6 +1417,7 @@ private:
         const Feature* f = Find(id);
         return f && f->i >= 0 && f->i < static_cast<int>(list.size()) ? list[static_cast<std::size_t>(f->i)] : nullptr;
     }
+    hnh::MeteoMoteur meteo_;  // HNH : ce que le moteur dit du temps qui change tout seul
     // HNH : un temps choisi. (hash, bool, bool, bool, transition seconds, bool, bool). (h, 1, 1, 0, 0, 0, 1) is the form scripts use
     // most (34 of 55 literal call sites); the earlier (1, 0, 1, 0, 0, 0) had no readable effect in game (run 33).
     void SetWeather(int k) {
@@ -998,10 +1466,21 @@ private:
     void StepLook() {
         if (!exists_("HNH_LOOK_WORN") || !exists_("HNH_LOOK_ITEMS")) return;
         if (look_.EnCours() && Occupe()) return;  // un changement deja demande attend la fin de la cinematique
+        const auto debut = std::chrono::steady_clock::now();
         look_.Suite(ctx_.ped, ctx_.nowMs);
+        gilet_.Suite(look_, ctx_.ped, ctx_.nowMs);
         SyncLook();
         StepJames();
+        StepCorps();
+        // Relire la garde-robe peut prendre une bonne part d'une image : les vingt premieres longues se lisent dans shvi.log.
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - debut).count();
+        if (ms < 4.0 || lentes_ >= 20) return;
+        ++lentes_;
+        char b[80];
+        std::snprintf(b, sizeof(b), "trainer: garde-robe : %.1f ms sur cette image", ms);
+        Log(b);
     }
+    int lentes_ = 0;
     // HNH : les lignes « James Lee » (hnh_james.hpp), et la case qui se decoche avec « Tout comme avant ».
     void StepJames() {
         james_.Suite(look_, ctx_.ped, ctx_.nowMs);
@@ -1018,13 +1497,22 @@ private:
             if (f.id == "look.james" || f.id.rfind("james.", 0) == 0) f.cachee = james_.Cachee();
         menuDirty_ = true;
     }
+    // HNH : « Muscles », « Graisse » et « Figer ce corps » (hnh_corps.hpp) : les lignes suivent le heros joue.
+    void StepCorps() {
+        corps_.Suite(look_, ctx_.ped, ctx_.nowMs);
+        if (!corps_.TakeDirty()) return;
+        Find("corps.muscles")->i = corps_.Montre(hnh::Silhouette::Muscles);
+        Find("corps.graisse")->i = corps_.Montre(hnh::Silhouette::Graisse);
+        Find("corps.figer")->on = corps_.Fige();
+        menuDirty_ = true;
+    }
     // HNH : un chargement ou une cinematique ? La camera n'est crue que si elle a deja dit une fois « camera de jeu » : ce que rend
     // cette fonction n'a pas encore ete verifie en jeu, et elle ne doit pas tout bloquer pour toujours.
+    bool Oui(const char* n, bool (*f)()) const { return exists_(n) && f(); }
+    // Le monde change : une partie qui se charge, ou le passage d'un heros a l'autre.
+    bool Charge() const { return Oui("GET_IS_LOADING_SCREEN_ACTIVE", &A::GET_IS_LOADING_SCREEN_ACTIVE) || Oui("IS_PLAYER_SWITCH_IN_PROGRESS", &A::IS_PLAYER_SWITCH_IN_PROGRESS); }
     bool Occupe() {
-        const auto dit = [this](const char* n, bool (*f)()) { return exists_(n) && f(); };
-        if (dit("GET_IS_LOADING_SCREEN_ACTIVE", &A::GET_IS_LOADING_SCREEN_ACTIVE) || dit("IS_SCREEN_FADED_OUT", &A::IS_SCREEN_FADED_OUT) ||
-            dit("IS_SCREEN_FADING_OUT", &A::IS_SCREEN_FADING_OUT) || dit("IS_PLAYER_SWITCH_IN_PROGRESS", &A::IS_PLAYER_SWITCH_IN_PROGRESS))
-            return true;
+        if (Charge() || Oui("IS_SCREEN_FADED_OUT", &A::IS_SCREEN_FADED_OUT) || Oui("IS_SCREEN_FADING_OUT", &A::IS_SCREEN_FADING_OUT)) return true;
         if (!exists_("IS_GAMEPLAY_CAM_RENDERING")) return false;
         if (!A::IS_GAMEPLAY_CAM_RENDERING()) return gameCamera_;
         gameCamera_ = true;
@@ -1044,8 +1532,76 @@ private:
         menuDirty_ = true;
     }
 
+    // Un endroit que le jeu n'a pas su dire : rien n'y apparait, et la demande n'est pas refaite en boucle.
+    bool Illisible(const Vec3& p) {
+        if (Fini(p)) return false;
+        retry_.active = false;
+        SansPosition();
+        return true;
+    }
+    static float Cap(const Ref& r) {
+        const float h = A::GET_ENTITY_HEADING(r);
+        return std::isfinite(h) ? h : 0.0f;
+    }
     Vec3 Ahead(const Ctx& c) {
         return Add(A::GET_ENTITY_COORDS(c.ped, true), Mul(A::GET_ENTITY_FORWARD_VECTOR(c.ped), Find("spawn.distance")->f));
+    }
+    // HNH : la place ou faire apparaitre : devant, sauf si quelque chose de la meme sorte y est deja (deux vehicules au meme endroit se
+    // rentrent dedans). Un pas a droite, un a gauche, puis deux. Tout est pris : devant quand meme.
+    Vec3 Place(const Ctx& c, std::uint32_t kind) { return Place(c, kind, Find("spawn.distance")->f, kind == SHVI_ENTITY_VEHICLE ? 3.5f : 1.5f); }
+    Vec3 Place(const Ctx& c, std::uint32_t kind, float distance, float pas) {
+        const Vec3 f = A::GET_ENTITY_FORWARD_VECTOR(c.ped), devant = Add(A::GET_ENTITY_COORDS(c.ped, true), Mul(f, distance));
+        const std::vector<Vec3> pris = PlacesPrises(c, kind, distance + std::max(15.0f, 3 * pas));
+        for (const float k : {0.0f, 1.0f, -1.0f, 2.0f, -2.0f}) {
+            const Vec3 p = Add(devant, V(f.y * k * pas, -f.x * k * pas, 0));
+            if (std::none_of(pris.begin(), pris.end(), [&](const Vec3& q) { return Dist2(p, q) < pas * pas * 0.64f; })) return p;
+        }
+        return devant;
+    }
+    std::vector<Vec3> PlacesPrises(const Ctx& c, std::uint32_t kind, float rayon) {
+        std::vector<Vec3> l;
+        for (const Ref& r : Nearby(c, kind, rayon, false)) l.push_back(A::GET_ENTITY_COORDS(r, false));
+        return l;
+    }
+    // HNH : `p`, la place d'une voiture, corrigee pour un engin qui demande plus : un avion et un helicoptere plus loin, poses sur le sol ; un
+    // bateau sur l'eau. Faux : pas d'eau devant, et le joueur le sait.
+    bool PlaceDuVehicule(const Ctx& c, ModelKey model, Vec3& p) {
+        namespace v = hnh::vehicules;
+        using v::Milieu;
+        const Milieu ou = v::LeMilieu(model, exists_);
+        const float distance = Find("spawn.distance")->f;
+        if (ou == Milieu::kEau && exists_("GET_WATER_HEIGHT_NO_WAVES")) {
+            if (v::SurLEau(A::GET_ENTITY_COORDS(c.ped, true), A::GET_ENTITY_FORWARD_VECTOR(c.ped), distance, PlacesPrises(c, SHVI_ENTITY_VEHICLE, 60.0f), p)) return true;
+            Notify(hnh::Dit("Cherche de l'eau pour ce bateau : mets-toi d'abord au bord, face à l'eau, puis recommence.",
+                            "Find some water for this boat: stand at the edge first, facing the water, then try again.") + EnAttente());
+            return false;
+        }
+        const bool piste = ou == Milieu::kPiste;
+        if (!piste && ou != Milieu::kAir) return true;
+        const Vec3 loin = Place(c, SHVI_ENTITY_VEHICLE, std::max(distance, piste ? 40.0f : 15.0f), piste ? 30.0f : 14.0f);
+        const Vec3 pose = exists_("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD") ? v::AuDessusDuSol(loin) : loin;
+        if (piste || pose.z > loin.z - 8.0f) p = pose;  // plus bas que ca : le joueur est sur un toit, l'helicoptere y reste avec lui
+        return true;
+    }
+    // HNH : les vehicules par categorie (hnh_vehicules.hpp). La ligne « Vehicule », et `models_` dans le meme ordre, n'ont que ceux de la
+    // categorie choisie ; `parc_` les a tous.
+    static constexpr int kVehiculesParImage = 16;
+    hnh::vehicules::Parc parc_;
+    void MontrerVehicules() {
+        Feature *c = Find("spawn.category"), *m = Find("spawn.model");
+        c->options = parc_.NomsDesCategories();
+        m->options = parc_.Lignes();
+        models_ = parc_.Cles();
+        if (c->options.empty()) c->options.emplace_back(hnh::Dit("(liste vide)", "(empty list)"));
+        if (m->options.empty()) m->options.emplace_back("(list is empty)");
+        c->i = parc_.RangCategorie();
+        m->i = parc_.RangModele();
+        menuDirty_ = true;
+    }
+    void StepVehicules() {
+        if (parc_.Avancer(kVehiculesParImage, exists_))
+            for (const std::string& l : parc_.Rapport()) Log(l);
+        if (parc_.Suivre(Find("spawn.category")->i, Find("spawn.model")->i, Find("spawn.special")->on)) MontrerVehicules();
     }
     ModelKey SelectedModel() {
         Feature* m = Find("spawn.model");
@@ -1056,13 +1612,15 @@ private:
     // model +0x00, -1 +0x1C, position +0x20, heading +0x30, byte +0x3A = 1, byte +0x45 = 1, -1.0f +0x54.
     void SpawnVehicle(const Ctx& c, ModelKey model) {
         if (!model) return SansModele();
-        Vec3 p = Ahead(c);
+        Vec3 p = Place(c, SHVI_ENTITY_VEHICLE);
+        if (Illisible(p)) return;
         std::uint64_t b[12] = {};
+        if (!PlaceDuVehicule(c, model, p)) return;
         b[0] = model;
         b[3] = 0xFFFFFFFFull << 32;
         b[4] = PackXY(p);
         b[5] = shvi_f2u(p.z);
-        b[6] = shvi_f2u(A::GET_ENTITY_HEADING(c.ped));
+        b[6] = shvi_f2u(Cap(c.ped));
         b[7] = 1ull << 16;
         b[8] = 1ull << 40;
         b[10] = static_cast<std::uint64_t>(shvi_f2u(-1.0f)) << 32;
@@ -1082,12 +1640,12 @@ private:
         const int rc = callScript_(0x48391B87u, 0xFFFFFF01u, args, 13, &task, 1);
         LogScriptCall("experimental vehicle creation", model, rc, task);
         watch_.task = rc == SHVI_OK ? task : 0;
-        if (!watch_.task) { EndWatch(); DireArrivee(false); return; }
+        if (!watch_.task) { EndWatch(); Repondre(rc == SHVI_E_INVALID_ARG ? Reponse::Faute : Reponse::Refuse); return; }  // la fonction a plante : le noyau ne l'appelle plus
         PinWatchedTask();
         if (!watch_.pin) {
             Log("trainer: vehicle task could not be pinned; no further attempt will be made");
             EndWatch();
-            DireArrivee(false);
+            Repondre(Reponse::Refuse);
         }
     }
     // Peds and objects are created through the game's own script wrappers in module "native"
@@ -1102,7 +1660,6 @@ private:
         Log(m);
         if (!settings.requireSpawnTaskResult && rc == SHVI_OK && task) DumpTask(task, "at return");
     }
-    static void BumpWord(std::uint64_t at) { guarded::Bump16(static_cast<std::uintptr_t>(at)); }
     static bool ReadWordsAt(std::uint64_t at, std::uint64_t* q, int n) {
         return guarded::Copy(q, static_cast<std::uintptr_t>(at), static_cast<std::size_t>(n) * 8);
     }
@@ -1163,16 +1720,15 @@ private:
         std::uint32_t until = 0, next = 0;
         Vec3 pos{};
         int before = 0;
+        float loin = 0;          // HNH : du joueur a l'endroit demande, a ce moment-la
         std::uint64_t task = 0;  // the Task the wrapper returned; scripts read its result at +0x28 (native.func_00F428)
         std::uint64_t pin = 0;   // ABI 1.7 pin that keeps the task alive while it is watched
-        std::vector<Ref> known;  // every entity of that kind that existed before the request
+        std::vector<Ref> known;  // every entity of that kind that existed before the request, sorted (Range)
+        std::vector<Ref> monde;  // HNH : celles de cette image
         int newLogged = 0;
         int dumps = 0, changes = 0;
         std::uint64_t last[12] = {};
     };
-    static bool ReadTaskWords(std::uint64_t task, std::uint64_t* q) {
-        return guarded::Copy(q, static_cast<std::uintptr_t>(task), 64);
-    }
     // The task is a script object we do not own; it may be gone. Read it under SEH.
     static bool ReadTaskResult(std::uint64_t task, Ref* out) {
         return guarded::Copy(out, static_cast<std::uintptr_t>(task) + 0x28, sizeof(Ref));
@@ -1196,25 +1752,27 @@ private:
     }
     void StartSpawnWatch(std::uint32_t kind, ModelKey model, const Vec3& pos) {
         if (watch_.active) EndWatch();
-        if (!encore_) DireCreation(kind, " : demandé au jeu…", ": asked the game…");
-        watch_ = SpawnWatch{true, kind, model, ctx_.nowMs + 90000, ctx_.nowMs + 1000, pos, CountModelNear(kind, model, pos, 30.0f)};
+        if (!encore_) Notify(Sorte(kind) + hnh::Dit(" : demandé au jeu…", ": asked the game…"));
+        watch_ = SpawnWatch{true, kind, model, demandeA_ + kDelai, ctx_.nowMs + 1000, pos, CountModelNear(kind, model, pos, 30.0f)};
+        watch_.loin = std::sqrt(Dist2(pos, A::GET_ENTITY_COORDS(ctx_.ped, true)));
         watch_.known.resize(1024);
         int n = shvi::world_get_all(kind, watch_.known.data(), 1024);
         watch_.known.resize(static_cast<std::size_t>(n < 0 ? 0 : (n > 1024 ? 1024 : n)));
+        std::sort(watch_.known.begin(), watch_.known.end(), Range);  // chaque image y cherche tout le monde
     }
+    static bool Range(const Ref& a, const Ref& b) { return a.lo != b.lo ? a.lo < b.lo : a.hi < b.hi; }
     // Any entity of the watched kind that did not exist before the request, wherever it is.
     void LogNewEntities() {
         if (!watch_.active || watch_.newLogged >= 12) return;
-        std::vector<Ref> all(1024);
+        std::vector<Ref>& all = watch_.monde;  // garde d'une image a l'autre
+        all.resize(1024);
         int n = shvi::world_get_all(watch_.kind, all.data(), static_cast<int>(all.size()));
         for (int i = 0; i < n && i < static_cast<int>(all.size()); ++i) {
             const Ref& r = all[static_cast<std::size_t>(i)];
             if (!Valid(r)) continue;
-            bool old = false;
-            for (const Ref& k : watch_.known)
-                if (k.lo == r.lo && k.hi == r.hi) { old = true; break; }
-            if (old) continue;
-            watch_.known.push_back(r);
+            const auto place = std::lower_bound(watch_.known.begin(), watch_.known.end(), r, Range);
+            if (place != watch_.known.end() && Same(*place, r)) continue;
+            watch_.known.insert(place, r);
             ModelKey mdl = ModelOf(r);
             if (mdl != watch_.model) continue;  // ambient entities come and go; only our model matters
             Vec3 at = A::GET_ENTITY_COORDS(r, true);
@@ -1223,6 +1781,7 @@ private:
                           (unsigned long long)r.lo, (unsigned long long)r.hi, at.x, at.y, at.z, std::sqrt(Dist2(at, watch_.pos)));
             Log(b);
             lastSpawned_ = r;
+            if (watch_.kind == SHVI_ENTITY_VEHICLE && Dist2(at, watch_.pos) <= 15.0f * 15.0f) traqueur_.Suivre(r, false);  // la sienne, pas une pareille qui passe
             ++watch_.newLogged;
         }
     }
@@ -1253,6 +1812,7 @@ private:
         }
         if (exists) {
             confirmedSpawn_ = lastSpawned_ = made;
+            if (watch_.kind == SHVI_ENTITY_VEHICLE) traqueur_.Suivre(made, false);
             Log("trainer: spawn confirmed by pinned task");
         } else if (!terminal) {
             return; // Neither elapsed time nor nearby actors establish failure.
@@ -1281,7 +1841,7 @@ private:
                 }
             }
         }
-        if (!watch_.active || ctx_.nowMs < watch_.next) return;
+        if (!watch_.active || (ctx_.nowMs < watch_.next && ctx_.nowMs < watch_.until)) return;
         watch_.next = ctx_.nowMs + 1000;
         int now = CountModelNear(watch_.kind, watch_.model, watch_.pos, 30.0f);
         char m[200];
@@ -1294,8 +1854,9 @@ private:
             Log(m);
             lastSpawned_ = made;
             confirmedSpawn_ = made;
+            if (watch_.kind == SHVI_ENTITY_VEHICLE) traqueur_.Suivre(made, false);
             EndWatch();
-            DireArrivee(true);
+            Repondre(Reponse::Apparu, at);
             return;
         }
         if (watch_.task && (watch_.dumps < 3 || watch_.dumps % 10 == 0)) {
@@ -1311,12 +1872,12 @@ private:
                           static_cast<unsigned long long>(watch_.model), watch_.before);
             Log(m);
             EndWatch();
-            DireArrivee(true);
-        } else if (ctx_.nowMs >= watch_.until) {
-            std::snprintf(m, sizeof(m), "trainer: spawn not seen after 90 s: %d of model 0x%llX near the spawn point (was %d)", now, static_cast<unsigned long long>(watch_.model), watch_.before);
+            Repondre(Reponse::Apparu, watch_.pos);
+        } else if (static_cast<std::int32_t>(ctx_.nowMs - watch_.until) >= 0) {
+            std::snprintf(m, sizeof(m), "trainer: spawn not seen after 10 s: %d of model 0x%llX near the spawn point (was %d)", now, static_cast<unsigned long long>(watch_.model), watch_.before);
             Log(m);
             EndWatch();
-            DireArrivee(false);
+            Repondre(Reponse::Rien);
         }
     }
     void SpawnPed(const Ctx& c, ModelKey model) {
@@ -1326,13 +1887,14 @@ private:
             uncertain_ = false;
         }
         if (!model) return SansModele();
-        Vec3 p = Ahead(c);
+        Vec3 p = Place(c, SHVI_ENTITY_PED);
+        if (Illisible(p)) return;
         StartSpawnWatch(SHVI_ENTITY_PED, model, p);
         std::uint64_t a[13] = {};
         a[0] = model;
         a[1] = PackXY(p);
         a[2] = shvi_f2u(p.z);
-        a[3] = shvi_f2u(A::GET_ENTITY_HEADING(c.ped));
+        a[3] = shvi_f2u(Cap(c.ped));
         a[6] = 1;   // the third flag and the one after the int are 1 where a shipped script calls the native
         a[10] = 1;  // directly (lib_C3607FD5 func_06F906); the two cells and the int between them stay 0
         std::uint64_t task = 0;
@@ -1364,8 +1926,16 @@ private:
             }
             return;
         }
-        if (FailedAtOnce(watch_.task)) { ScheduleRetry(true, model); return; }
+        SuivreCreation(true, model, rc);
+    }
+    // Une personne ou un objet : refuse pour l'instant (redemande), refuse pour de bon, ou garde jusqu'a ce qu'il soit la.
+    void SuivreCreation(bool ped, ModelKey model, int rc) {
+        if (rc == SHVI_E_NOT_READY || FailedAtOnce(watch_.task)) return ScheduleRetry(ped, model);
         retry_.active = false;
+        if (rc != SHVI_OK) {
+            EndWatch();
+            return Repondre(rc == SHVI_E_INVALID_ARG ? Reponse::Faute : Reponse::Refuse);
+        }
         PinWatchedTask();
     }
     // A creation that fails one of the engine's gates (0x14115B2F0: no script instance that may own entities on
@@ -1388,11 +1958,11 @@ private:
     bool encore_ = false;  // HNH : la meme demande, refaite : deja dite
     void ScheduleRetry(bool ped, ModelKey model) {
         if (!retry_.active || retry_.model != model || retry_.ped != ped) retry_ = Retry{true, ped, model, 0, 0};
-        if (++retry_.attempts > 30) {
-            Log("trainer: creation still refused after 30 tries (model, position or no owning script on any thread)");
+        if (++retry_.attempts > 30 || (!settings.requireSpawnTaskResult && ctx_.nowMs - demandeA_ >= kDelai)) {
+            Log("trainer: creation still refused after " + std::to_string(retry_.attempts - 1) + " tries (model, position or no owning script on any thread)");
             retry_.active = false;
             EndWatch();
-            DireArrivee(false);
+            Repondre(Reponse::Refuse);
             return;
         }
         retry_.next = ctx_.nowMs + 100;
@@ -1417,7 +1987,7 @@ private:
         Log(s);
     }
     // HNH : quand un personnage de l'histoire n'est pas deja la, _FORCE_SPAWN_PERSCHAR (0x16C3EC0) ne fait qu'envoyer la demande : il
-    // arrive apres coup, a sa place a lui. Le guetter quinze secondes, puis l'amener devant le joueur.
+    // arrive apres coup, a sa place a lui. Le guetter dix secondes, puis l'amener devant le joueur.
     struct Arrivee {
         bool actif = false;
         std::uint32_t depuis = 0, vu = 0;
@@ -1431,11 +2001,37 @@ private:
             arrivee_.actif = false;
             A::SET_ENTITY_COORDS(ped, Ahead(ctx_), false, false, false, false, -1.0f);
             lastSpawned_ = ped;
-            Notify(hnh::Dit("Personnage : le voilà.", "Character: here they are."));
-        } else if (ctx_.nowMs - arrivee_.depuis > 15000) {
+            Notify(hnh::Dit("Personnage : le voilà.", "Character: here they are.") + EnAttente());
+        } else if (ctx_.nowMs - arrivee_.depuis > kDelai) {
             arrivee_.actif = false;
-            Notify(hnh::Dit("Personnage : le jeu ne l'a pas fait venir ici.", "Character: the game did not bring them here."));
+            Notify(hnh::Dit("Personnage : le jeu ne l'a pas fait venir ici.", "Character: the game did not bring them here.") + EnAttente());
         }
+    }
+    void FaireVenir(std::uint32_t h) {
+        char b[220];
+        Ref pc = A::_CREATE_PERSISTENT_CHARACTER(h);
+        bool valid = Valid(pc) && A::_IS_PERSISTENT_CHARACTER_VALID(pc);
+        std::snprintf(b, sizeof(b), "trainer: character 0x%08X -> handle %llX:%llX, valid %d", h, (unsigned long long)pc.lo,
+                      (unsigned long long)pc.hi, valid ? 1 : 0);
+        Log(b);
+        if (!valid)
+            return Notify(hnh::Dit("Le jeu n'a pas ce personnage à cet endroit de l'histoire. Essaie quelqu'un d'autre.", "The game does not have this character at this point of the story. Try someone else.") + EnAttente());
+        Ref before = A::_GET_PERSCHAR_PED_INDEX(pc);
+        A::_FORCE_SPAWN_PERSCHAR(pc);
+        Ref ped = A::_GET_PERSCHAR_PED_INDEX(pc);
+        std::snprintf(b, sizeof(b), "trainer: character ped before the spawn %llX:%llX, after %llX:%llX", (unsigned long long)before.lo,
+                      (unsigned long long)before.hi, (unsigned long long)ped.lo, (unsigned long long)ped.hi);
+        Log(b);
+        lastCharacter_ = pc;
+        arrivee_ = {};
+        if (!Valid(ped)) {
+            arrivee_ = Arrivee{true, ctx_.nowMs, ctx_.nowMs};
+            if (!encore_) Notify(hnh::Dit("Personnage : demandé, il arrive…", "Character: asked, on the way…"));
+            return;
+        }
+        Notify(hnh::Dit("Personnage : il est là, devant toi.", "Character: right there, in front of you.") + EnAttente());
+        A::SET_ENTITY_COORDS(ped, Ahead(ctx_), false, false, false, false, -1.0f);
+        lastSpawned_ = ped;
     }
     void StepRetry() {
         if (!retry_.active || ctx_.nowMs < retry_.next || !Valid(ctx_.ped)) return;
@@ -1468,7 +2064,8 @@ private:
     }
     void SpawnObject(const Ctx& c, ModelKey model) {
         if (!model) return SansModele();
-        Vec3 p = Ahead(c);
+        Vec3 p = Place(c, SHVI_ENTITY_OBJECT);
+        if (Illisible(p)) return;
         StartSpawnWatch(SHVI_ENTITY_OBJECT, model, p);
         std::uint64_t a[10] = {};
         a[0] = model;
@@ -1478,9 +2075,7 @@ private:
         int rc = callScript_(kNativeModule, kCreateObjectWrapper, a, 10, &task, 1);
         LogScriptCall("object creation", model, rc, task);
         watch_.task = rc == SHVI_OK ? task : 0;
-        if (FailedAtOnce(watch_.task)) { ScheduleRetry(false, model); return; }
-        retry_.active = false;
-        PinWatchedTask();
+        SuivreCreation(false, model, rc);
     }
 
     void FinishRegistration(const char* message) {
@@ -1613,14 +2208,19 @@ private:
     // HNH : ce que chaque option change. Le personnage et le vehicule du moment ne sont pas toujours ceux d'avant : voir Defaire.
     void Marquer() {
         for (const char* id : {"player.god", "player.invisible", "player.noragdoll", "player.nodamage", "player.proofs", "player.onlyplayerdamage", "player.freeze",
-                               "player.nogravity", "player.entitygravity", "player.nocollision", "player.breath", "player.wantedoff", "player.ignored",
+                               "player.nogravity", "player.entitygravity", "player.nocollision", "player.breath", "player.neverwanted", "player.wantedoff", "player.ignored",
                                "player.policeignore", "player.abilityoff", "player.alpha", "player.maxhealth", "player.accuracy", "player.sweat", "body.walk", "body.mood",
                                "body.drunk", "body.wet", "body.dirt", "body.voice", "body.staminaup", "body.staminadown", "veh.seatbelt", "weapon.infclip",
                                "weapon.keepdrop"})
             Find(id)->sur = Sur::Personnage;
         for (const char* id : {"veh.god", "veh.nogravity", "veh.invisible", "veh.handbrake", "veh.burnout", "veh.interiorlight", "veh.fullbeam", "veh.hazards",
-                               "veh.alarm", "veh.engine", "veh.power", "veh.maxspeed", "veh.steerbias", "veh.lights", "veh.locks"})
+                               "veh.alarm", "veh.engine", "veh.power", "veh.maxspeed", "veh.steerbias", "veh.lights", "veh.locks", "veh.damage"})
             Find(id)->sur = Sur::Vehicule;
+        for (const char* id : {"veh.damageforce", "veh.damagebody", "veh.damageengine", "veh.damagewheels"}) {
+            Feature* f = Find(id);
+            f->sur = Sur::Vehicule;
+            f->garde = true;
+        }
         for (const char* id : {"player.maxhealth", "player.accuracy", "veh.locks"}) Find(id)->depart = true;
         // Un nombre negatif rend la main au jeu : lu dans le programme pour le vent (0x3E950C0), pour sa direction (0xD74BF0) et pour les trois
         // reglages ranges a cote de la pluie (0xAB46404) ; pour la pluie, c'est tres probable, pas prouve.
@@ -1637,6 +2237,23 @@ private:
         items_.dire = [this](const std::string& m) { Notify(m); };
         items_.noter = [](const std::string& m) { Log(m); };
         items_.existe = [this](const char* n) { return exists_(n); };
+        wallet_.dire = items_.dire;
+        wallet_.noter = items_.noter;
+        buckme_.dire = items_.dire;
+        buckme_.noter = items_.noter;
+        buckme_.existe = items_.existe;
+        wallet_.enTrop = [this](const Ref& ped) { return buckme_.EnTrop(ped); };
+        garage_.dire = items_.dire;
+        garage_.noter = items_.noter;
+        garage_.existe = items_.existe;
+        garage_.occupe = [this] { return Occupe(); };
+        garage_.vivante = [this](const Ref& r) { return Existe(r); };
+        traqueur_.dire = items_.dire;
+        traqueur_.noter = items_.noter;
+        traqueur_.existe = items_.existe;
+        traqueur_.occupe = garage_.occupe;
+        traqueur_.vivante = garage_.vivante;
+        traqueur_.mission = [this] { return !garage_.Pret() || garage_.PeutEtreEnMission(); };  // sans la page Garage, personne ne lit ce drapeau
         // Les personnes a cote, la plus proche d'abord : la deuxieme facon de donner de l'argent. Vivantes et humaines ; ni l'autre heros,
         // ni quelqu'un dont une mission se sert.
         items_.autour = [this] {
@@ -1651,14 +2268,25 @@ private:
         auto cash = [this, &kCashRead](const char* id, const char* label, const char* native, Geste what, std::int32_t n) {  // n 0 : le montant choisi
             std::vector<const char*> needs = kCashRead;
             needs.push_back(native);
-            Action(C::Money, id, label, needs, [this, what, n](Ctx& c, Feature&) { items_.Argent(c.ped, c.nowMs, what, n ? n : Find("money.amount")->i); }).fresh = true;
+            Action(C::Money, id, label, needs, [this, what, n](Ctx& c, Feature&) {
+                const std::int32_t combien = n ? n : Find("money.amount")->i;
+                if (Find("money.ou")->i == 0 && buckme_.Repond(c.ped)) buckme_.Argent(c.ped, c.nowMs, what, combien);
+                else items_.Argent(c.ped, c.nowMs, what, combien);
+            }).fresh = true;
         };
         Feature& shown = Action(C::Money, "money.show", "Show current cash", kCashRead, [this](Ctx& c, Feature&) {
-            Notify(hnh::Dit("Argent : ", "Cash: ") + hnh::objets::Dollars(hnh::objets::Somme(c.ped)) + ".");
+            const std::int64_t compte = buckme_.Solde(c.ped);
+            Notify(hnh::Dit("Argent : ", "Cash: ") + hnh::objets::Dollars(hnh::objets::Somme(c.ped)) + (compte < 0 ? "" : ", BuckMe " + hnh::objets::Dollars(compte)) + ".");
         });
         shown.checked = "2026-12-28: read 1,000 in the running game";
         shown.i = -1;  // pas encore lu ; la fenetre montre la somme, relue pendant qu'elle est ouverte
-        Reads(shown, kCashRead, [](Ctx& c, Feature& f) { f.i = static_cast<int>(std::clamp<std::int64_t>(hnh::objets::Somme(c.ped), 0, 2'000'000'000)); });
+        Reads(shown, kCashRead, [this](Ctx& c, Feature& f) {
+            f.i = static_cast<int>(std::clamp<std::int64_t>(hnh::objets::Somme(c.ped), 0, 2'000'000'000));
+            compte_ = buckme_.Solde(c.ped);
+        });
+        // Ou vont les boutons d'en dessous : le compte BuckMe, commun aux deux heros, ou la poche de celui qu'il joue (hnh_buckme.hpp).
+        // Le noyau branche ses deux fonctions ensemble ou pas du tout ; choisir n'appelle rien, ce sont les boutons qui donnent.
+        ChoiceList(C::Money, "money.ou", "Where the money goes", {"HNH_BUCKME_STATE"}, {"BuckMe", "My pocket"}, [](Ctx&, Feature&) {}).fresh = true;
         // Une ligne de valeur lance son action a chaque pas : le montant n'en a pas, les boutons s'en servent.
         Int(C::Money, "money.amount", "Amount", {}, 10000, 0, 1000000000, 10000, {});
         cash("money.add", "Add this amount", "HNH_ITEM_ADD", Geste::kAjouter, 0);
@@ -1668,6 +2296,26 @@ private:
         cash("money.10k", "Give 10,000", "HNH_ITEM_ADD", Geste::kAjouter, 10000);
         cash("money.100k", "Give 100,000", "HNH_ITEM_ADD", Geste::kAjouter, 100000);
         cash("money.1m", "Give 1,000,000", "HNH_ITEM_ADD", Geste::kAjouter, 1000000);
+        // La limite de 20 000 $ (hnh_portefeuille.hpp). La case montre ce que dit le jeu : « tout eteindre » la laisse, l'enlever ferait perdre
+        // l'argent au prochain chargement.
+        std::vector<const char*> wallet = kCashRead;
+        for (const char* n : {"HNH_WALLET_LIMIT", "HNH_WALLET_MAX", "HNH_ITEM_SET"}) wallet.push_back(n);
+        Feature& nolimit = Toggle(C::Money, "money.nolimit", "No money limit", wallet, Hold::None, [this](Ctx& c, Feature& t) {
+            t.on = wallet_.Choisir(c.ped, t.on);
+            if (!t.on) buckme_.Oublier();
+        });
+        nolimit.fresh = nolimit.mirror = true;
+        std::vector<const char*> full = kCashRead;
+        for (const char* n : {"HNH_WALLET_MAX", "HNH_ITEM_ADD"}) full.push_back(n);
+        Toggle(C::Money, "money.full", "Money always full", full, Hold::Interval, [this](Ctx& c, Feature& t) {
+            if (!t.on) {
+                wallet_.Lacher();
+                buckme_.Lacher();
+                return;
+            }
+            if (!items_.ArgentEnCours()) wallet_.Remplir(c.ped, c.nowMs);
+            if (buckme_.Existe()) buckme_.Remplir(c.ped, c.nowMs);
+        }).fresh = true;
         const std::vector<const char*> kPasser(std::begin(hnh::objets::kVoieDuPassant), std::end(hnh::objets::kVoieDuPassant));
         Action(C::Money, "money.passer", "Put this amount on the nearest person", kPasser, [this](Ctx& c, Feature&) {
             items_.ArgentDuPassant(c.ped, c.nowMs, Find("money.amount")->i);
@@ -1686,21 +2334,33 @@ private:
         Action(C::Money, "tool.give", "Take this object with me", kWeapon, [this](Ctx& c, Feature&) {
             if (const hnh::Entree* e = Picked(carryTools_, "tool.carry")) items_.Armes(c.ped, c.nowMs, {e}, 1);
         }).fresh = true;
-        // Des sortes entieres : le jeu donne leur liste, leurs noms ne sont pas connus.
-        const std::vector<const char*> kSort = {"HNH_ITEM_LIST", "HNH_ITEM_ADD", "HNH_ITEM_COUNT"};
-        Action(C::Money, "tool.items", "Take one of every tool the game has", kSort,
-               [this](Ctx& c, Feature&) { items_.Prendre(c.ped, c.nowMs, hnh::Dit("Outils du jeu", "Game tools"), hnh::objets::kSorteOutils, 1); }).fresh = true;
-        Action(C::Money, "care.armor", "Take every armor", kSort,
-               [this](Ctx& c, Feature&) { items_.Prendre(c.ped, c.nowMs, hnh::Dit("Protections", "Armor"), hnh::objets::kSorteProtection, 9999); }).fresh = true;
-        Action(C::Money, "care.health", "Take every health item", kSort,
-               [this](Ctx& c, Feature&) { items_.Prendre(c.ped, c.nowMs, hnh::Dit("Soins", "Health items"), hnh::objets::kSorteSante, 9999); }).fresh = true;
-        Action(C::Money, "ammo.all", "Fill every kind of ammo", {"SET_PED_AMMO_BY_TYPE"}, [this](Ctx& c, Feature&) { items_.Munitions(c.ped); })
+        // Les objets du sac : un seul, choisi dans la liste, ou tous ceux qu'on sait nommer ; jusqu'au maximum du jeu.
+        auto sac = [this](const std::vector<const char*>& needs, const char* liste, const char* choisir, const char* un, const char* prendre, const char* tous,
+                          const char* toutPrendre, const std::vector<const hnh::Entree*>& quoi, hnh::Rang rang, const char* fr, const char* en) {
+            ChoiceList(C::Money, liste, choisir, {}, Names(quoi), {});
+            Action(C::Money, un, prendre, needs, [this, liste, &quoi](Ctx& c, Feature&) {
+                if (const hnh::Entree* e = Picked(quoi, liste)) items_.Prendre(c.ped, c.nowMs, hnh::Nom(*e), {e});
+            }).fresh = true;
+            Action(C::Money, tous, toutPrendre, needs, [this, rang, fr, en](Ctx& c, Feature&) {
+                items_.Prendre(c.ped, c.nowMs, hnh::Dit(fr, en), hnh::Surs(rang, hnh::Voie::kObjet));
+            }).fresh = true;
+        };
+        sac(kTool, "tool.pick", "Tool to take", "tool.take", "Take this tool", "tool.items", "Take all of these tools", bagTools_, hnh::Rang::kOutils, "Outils", "Tools");
+        sac({"HNH_ITEM_ADD", "HNH_ITEM_COUNT"}, "care.pick", "Health item to take", "care.take", "Take this health item", "care.health", "Take every health item", care_,
+            hnh::Rang::kSoins, "Soins", "Health items");
+        Action(C::Money, "ammo.all", "Fill every kind of ammo", {"SET_PED_AMMO_BY_TYPE"}, [this](Ctx& c, Feature&) {
+            items_.Munitions(c.ped);
+            if (const std::uint32_t autre = LAutre()) {  // notees, et donnees quand il le joue
+                arsenal_.NoterPlein(autre);
+                EtAussi(hnh::armes::PlusTard(autre));
+            }
+        })
             .checked = "2026-11-26: the same native, one kind at a time (weapon.setammo)";
         Action(C::Money, "unlock.cheats", "Unlock the game's own cheat codes", kUnlock,
                [this](Ctx&, Feature&) { items_.Groupe(hnh::Dit("Codes de triche", "Cheat codes"), hnh::kTriches); }).fresh = true;
         Action(C::Money, "unlock.races", "Unlock the races", kUnlock,
                [this](Ctx&, Feature&) { items_.Groupe(hnh::Dit("Courses", "Races"), hnh::kCourses); }).fresh = true;
-        Action(C::Money, "unlock.undo", "Put the unlocks back as they were", kTool, [this](Ctx&, Feature&) { items_.ToutRemettre(); }).fresh = true;
+        Action(C::Money, "unlock.undo", "Put back as before", kTool, [this](Ctx&, Feature&) { items_.ToutRemettre(); }).fresh = true;
         Action(C::Money, "item.log", "Write what I carry to the log", {"HNH_ITEM_LIST", "HNH_ITEM_COUNT"}, [this](Ctx& c, Feature&) { items_.Ecrire(c.ped); }).fresh = true;
 
         // ============================================================ BODY, LOOK (HNH)
@@ -1713,16 +2373,17 @@ private:
             kChange.push_back(n);
         ChoiceList(C::Body, "body.pick", "Body", kRead, look_.corps, [](Ctx&, Feature&) {}).fresh = true;
         Action(C::Body, "body.wear", "Take this body", kChange,
-               [this](Ctx& c, Feature&) { look_.Mettre(c.ped, c.nowMs, true, Find("body.pick")->i, -1); }).fresh = true;
+               [this](Ctx& c, Feature&) { look_.Mettre(c.ped, c.nowMs, true, Find("body.pick")->i, -1); corps_.NouvelleCarrure(look_); }).fresh = true;
         Action(C::Body, "body.back", "My own body back", kChange,
-               [this](Ctx& c, Feature&) { look_.Remettre(c.ped, c.nowMs, hnh::kCorps); }).fresh = true;
+               [this](Ctx& c, Feature&) { look_.Remettre(c.ped, c.nowMs, hnh::kCorps); corps_.NouvelleCarrure(look_); }).fresh = true;
         const auto relire = [this](Ctx& c, Feature&) {
-            if (!look_.Lire(c.ped)) { Notify("Apparence : pas encore lisible, réessaie dans le monde."); return; }
+            if (!look_.Lire(c.ped)) { Notify(hnh::Dit("Apparence : pas encore lisible, réessaie dans le monde.", "Looks: not readable yet, try again in the world.")); return; }
             look_.Noter();
             SyncLook();
             char b[160];
             const float h = exists_("_GET_PED_HEIGHT") ? A::_GET_PED_HEIGHT(c.ped) : 0.0f;
-            std::snprintf(b, sizeof(b), "Apparence : %zu corps possibles, %zu parties. Taille : %.2f m.", look_.LesCorps().size(), look_.LesParties().size(), h);
+            std::snprintf(b, sizeof(b), hnh::Dit("Apparence : %zu corps possibles, %zu parties. Taille : %.2f m.", "Looks: %zu possible bodies, %zu parts. Height: %.2f m."),
+                          look_.LesCorps().size(), look_.LesParties().size(), h);
             Notify(b);
         };
         Action(C::Body, "body.read", "Read my body again", kRead, relire).fresh = true;
@@ -1742,28 +2403,52 @@ private:
                [this](Ctx& c, Feature&) { look_.Mettre(c.ped, c.nowMs, false, Find("look.item")->i, Find("look.state")->i); }).fresh = true;
         Action(C::Look, "look.off", "Take this part off", kChange, [this](Ctx& c, Feature&) { look_.Enlever(c.ped, c.nowMs); }).fresh = true;
         Action(C::Look, "look.back", "This part as before", kChange, [this](Ctx& c, Feature&) { look_.RemettrePartie(c.ped, c.nowMs); }).fresh = true;
-        Action(C::Look, "look.allback", "Everything as before", kChange, [this](Ctx& c, Feature&) { look_.Remettre(c.ped, c.nowMs, 0); }).fresh = true;
+        Action(C::Look, "look.allback", "Everything as before", kChange, [this](Ctx& c, Feature&) { james_.ToutRendre(look_, c.ped, c.nowMs); }).fresh = true;
         Action(C::Look, "look.read", "Read again what I wear", kRead, relire).fresh = true;
+        // Le gilet : un vetement, et la jauge qu'il ouvre (hnh_gilet.hpp).
+        gilet_.dire = look_.dire;
+        gilet_.noter = look_.noter;
+        gilet_.existe = items_.existe;
+        std::vector<const char*> kVest = kChange;
+        for (const char* n : {"HNH_LOOK_PART_TAGS", "VI_GET_PED_VITAL_MAX", "VI_GET_PED_VITAL", "VI_SET_PED_VITAL"}) kVest.push_back(n);
+        Action(C::Money, "care.armor", "Wear body armor", kVest, [this](Ctx& c, Feature&) { gilet_.Mettre(look_, c.ped, c.nowMs); }).fresh = true;
+        Action(C::Money, "care.armoroff", "Take the body armor off", kChange, [this](Ctx& c, Feature&) { gilet_.Enlever(look_, c.ped, c.nowMs); }).fresh = true;
         // James Lee : un bouton, une case, une ligne par partie (hnh_james.hpp).
         james_.dire = look_.dire;
         james_.noter = look_.noter;
         james_.occupe = [this] { return Occupe(); };
+        james_.sure = [this] { return gameCamera_; };
         james_.quiJoue = [this]() -> std::uint32_t {
             if (!exists_("VI_GET_PLAYER_CHARACTER_HASH") || !exists_("GET_PLAYER_INDEX")) return 0;
             return static_cast<std::uint32_t>(A::VI_GET_PLAYER_CHARACTER_HASH(A::GET_PLAYER_INDEX()));
         };
         Action(C::Look, "james.wear", "Look like James Lee", kChange, [this](Ctx& c, Feature&) { james_.Mettre(look_, c.ped, c.nowMs); }).fresh = true;
-        Toggle(C::Look, "look.james", "Always look like James Lee", kChange, Hold::None,
+        Toggle(C::Look, "look.james", "Always this look", kChange, Hold::None,
                [this](Ctx& c, Feature& f) { james_.Tenir(look_, c.ped, f.on, fromLauncher_); }).fresh = true;
         static constexpr const char* kLignes[][2] = {{"james.hair", "Haircut"}, {"james.tint", "Hair tint"}, {"james.top", "Top"}, {"james.pants", "Trousers"},
-                                                     {"james.necklace", "Necklace"}, {"james.shoes", "Shoes"}, {"james.face", "Face"}};
+                                                     {"james.necklace", "Necklace"}, {"james.shoes", "Shoes"}, {"james.face", "Face"},
+                                                     {"james.brows", "Eyebrows"}, {"james.browtint", "Eyebrow tint"}};
         for (const auto& l : kLignes) {
             int g = 0;
             while (std::strcmp(hnh::James::Sortes()[static_cast<std::size_t>(g)].option, l[0]) != 0) ++g;
             ChoiceList(C::Look, l[0], l[1], kChange, james_.LaLigne(g).textes, [this, g](Ctx& c, Feature& f) { james_.Choisir(look_, c.ped, g, f.i, c.nowMs); }).fresh = true;
         }
+        Action(C::Look, "james.keepface", "Keep this face", kChange, [this](Ctx& c, Feature&) { james_.GarderCeVisage(look_, c.ped); }).fresh = true;
         Action(C::Look, "james.save", "Save this look", kChange, [this](Ctx& c, Feature&) { james_.GarderCeLook(look_, c.ped); }).fresh = true;
-        Action(C::Look, "james.back", "Everything as before", kChange, [this](Ctx& c, Feature&) { look_.Remettre(c.ped, c.nowMs, 0); }).fresh = true;
+        Action(C::Look, "james.back", "Everything as before", kChange, [this](Ctx& c, Feature&) { james_.ToutRendre(look_, c.ped, c.nowMs); }).fresh = true;
+        // Muscles et graisse : deux curseurs, une case pour que le jeu n'y touche plus (hnh_corps.hpp).
+        corps_.dire = look_.dire;
+        corps_.noter = look_.noter;
+        corps_.occupe = james_.occupe;
+        corps_.quiJoue = james_.quiJoue;
+        corps_.prevenir = [this] { james_.Ignorer(); };
+        using S = hnh::Silhouette;
+        Int(C::Body, "corps.muscles", "Muscles (0 to 10)", kChange, 0, S::Bas(S::Muscles), S::Haut(S::Muscles), 1,
+            [this](Ctx& c, Feature& f) { corps_.Choisir(look_, c.ped, S::Muscles, f.i); }).fresh = true;
+        Int(C::Body, "corps.graisse", "Fat (-10 to 10)", kChange, 0, S::Bas(S::Graisse), S::Haut(S::Graisse), 1,
+            [this](Ctx& c, Feature& f) { corps_.Choisir(look_, c.ped, S::Graisse, f.i); }).fresh = true;
+        Toggle(C::Body, "corps.figer", "Freeze this body", kChange, Hold::None, [this](Ctx& c, Feature& f) { corps_.Figer(look_, c.ped, f.on); }).fresh = true;
+        Action(C::Body, "corps.avant", "Body as before", kChange, [this](Ctx& c, Feature&) { corps_.CommeAvant(look_, c.ped, c.nowMs); }).fresh = true;
         // Les mots viennent des scripts du jeu, qui les passent a ces memes fonctions.
         static constexpr const char* kWalks[] = {"normal", "angry", "sad", "nervous", "scared", "injured"};
         ChoiceList(C::Body, "body.walk", "Way of walking", {"_SET_PED_DESIRED_LOCO_MOTION_TYPE", "_CLEAR_PED_DESIRED_LOCO_MOTION_TYPE"},
@@ -1822,8 +2507,9 @@ private:
                    }
                    A::SET_ENTITY_COORDS(c.Target(), Vec3{q.x + 1.0f, q.y, q.z}, false, false, false, false, -1.0f);
                });
-        Action(C::Player, "player.heal", "Heal", {"SET_ENTITY_HEALTH", "GET_ENTITY_MAX_HEALTH"}, [none](Ctx& c, Feature&) {
+        Action(C::Player, "player.heal", "Heal", {"SET_ENTITY_HEALTH", "GET_ENTITY_MAX_HEALTH"}, [this, none](Ctx& c, Feature&) {
             A::SET_ENTITY_HEALTH(c.ped, A::GET_ENTITY_MAX_HEALTH(c.ped, false), none, false, false);
+            aussi_ |= 1;  // HNH : l'autre heros, a la fin de cette image (StepAussi)
         });
         Reads(Int(C::Player, "player.health", "Health", {"SET_ENTITY_HEALTH"}, 200, 1, 200, 5,
                   [none](Ctx& c, Feature& f) { A::SET_ENTITY_HEALTH(c.ped, std::max(f.i, 1), none, false, false); }),
@@ -1838,12 +2524,14 @@ private:
                    int mx = A::GET_ENTITY_MAX_HEALTH(c.ped, false);
                    if (A::GET_ENTITY_HEALTH(c.ped) < mx) A::SET_ENTITY_HEALTH(c.ped, mx, none, false, false);
                });
-        Action(C::Player, "player.vitals", "Restore all vitals (health, armour, ...)", {"VI_SET_PED_VITAL", "VI_GET_PED_VITAL_MAX"},
+        Action(C::Player, "player.vitals", "Refill the body armor", {"VI_SET_PED_VITAL", "VI_GET_PED_VITAL_MAX"},
                [this](Ctx& c, Feature&) {
-                   if (!RestoreVitals(c.ped))
-                       Notify(hnh::Dit("Ton personnage n'a pas de jauge à remplir en ce moment. Pour la santé : « Soigner ».", "Your character does not have a meter to fill right now. For health: \"Heal\"."));
+                   const bool moi = RestoreVitals(c.ped);
+                   aussi_ |= moi ? 2 : 4;  // HNH : l'autre heros, a la fin de cette image (StepAussi)
+                   if (!moi)
+                       Notify(hnh::Dit("Tu ne portes pas de gilet : il n'y a rien à remplir. « Gilet pare-balles » t'en met un.", "You are not wearing body armour: there is nothing to refill. \"Body armour\" puts one on."));
                });
-        Toggle(C::Player, "player.keepvitals", "Keep all vitals full", {"VI_SET_PED_VITAL", "VI_GET_PED_VITAL_MAX", "VI_GET_PED_VITAL"}, Hold::Interval,
+        Toggle(C::Player, "player.keepvitals", "Keep the body armor full", {"VI_SET_PED_VITAL", "VI_GET_PED_VITAL_MAX", "VI_GET_PED_VITAL"}, Hold::Interval,
                [](Ctx& c, Feature& f) {
                    if (!f.on) return;
                    for (int i = 0; i < kVitals; ++i) {
@@ -1851,13 +2539,13 @@ private:
                        if (mx > 0.0f && A::VI_GET_PED_VITAL(c.ped, i) < mx) A::VI_SET_PED_VITAL(c.ped, mx, i);
                    }
                });
-        Int(C::Player, "player.vitalindex", "Vital index", {}, 0, 0, kVitals - 1, 1, [](Ctx&, Feature&) {});
-        Float(C::Player, "player.vitalvalue", "Set that vital (fraction of max)", {"VI_SET_PED_VITAL", "VI_GET_PED_VITAL_MAX"}, 1.0f, 0.0f, 1.0f, 0.1f,
+        Int(C::Player, "player.vitalindex", "Which protection", {}, 0, 0, kVitals - 1, 1, [](Ctx&, Feature&) {});
+        Float(C::Player, "player.vitalvalue", "Level of that protection (fraction of max)", {"VI_SET_PED_VITAL", "VI_GET_PED_VITAL_MAX"}, 1.0f, 0.0f, 1.0f, 0.1f,
               [this](Ctx& c, Feature& f) {
                   int i = Find("player.vitalindex")->i;
                   float mx = A::VI_GET_PED_VITAL_MAX(c.ped, i);
                   if (mx > 0.0f) A::VI_SET_PED_VITAL(c.ped, mx * f.f, i);
-                  else Notify(hnh::Dit("Ton personnage n'a pas cette jauge. Essaie un autre numéro.", "Your character does not have that meter. Try another number."));
+                  else Notify(hnh::Dit("Ton personnage n'a pas cette protection en ce moment. Le gilet, c'est le numéro 1.", "You do not have that protection right now. Body armour is number 1."));
               });
         Reads(Int(C::Player, "player.maxhealth", "Max health", {"SET_PED_MAX_HEALTH", "SET_ENTITY_HEALTH"}, 200, 100, 10000, 100,
             [none](Ctx& c, Feature& f) {
@@ -1870,33 +2558,43 @@ private:
               [](Ctx&, Feature& f) { A::SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER(A::GET_PLAYER_INDEX(), f.f); });
         Action(C::Player, "player.clearwanted", "Clear wanted level", {"CLEAR_PLAYER_WANTED_LEVEL"},
                [](Ctx& c, Feature&) { A::CLEAR_PLAYER_WANTED_LEVEL(c.ped); });
+        // HNH : tenu a chaque image par hnh_police.hpp. Cochee, cette case passe devant « Étoiles », « Étoiles au maximum », « Couper les
+        // recherches » et « La police m'ignore » ; decochee, elle rend ce que ces lignes disent.
+        police_.Brancher([this](const char* n) { return exists_(n); },
+                         [this] {
+                             const Feature& m = *Find("player.maxwanted");
+                             return hnh::Police::Voeux{m.i, m.change, Find("player.wantedoff")->on, Find("player.policeignore")->on};
+                         },
+                         [this](const std::string& m) { Notify(m); }, [](const std::string& m) { Log(m); });
         Toggle(C::Player, "player.neverwanted", "Never wanted", {"CLEAR_PLAYER_WANTED_LEVEL", "SET_MAX_WANTED_LEVEL", "GET_PLAYER_WANTED_LEVEL"},
-               Hold::Interval, [this](Ctx& c, Feature& f) {
-                   if (f.on) {
-                       if (maxWanted_ < 0 && exists_("GET_MAX_WANTED_LEVEL")) maxWanted_ = A::GET_MAX_WANTED_LEVEL();  // celui du jeu, lu avant d'y toucher
-                       A::SET_MAX_WANTED_LEVEL(0);
-                       if (A::GET_PLAYER_WANTED_LEVEL(c.ped) > 0) A::CLEAR_PLAYER_WANTED_LEVEL(c.ped);
-                   } else {
-                       const Feature* choisi = Find("player.maxwanted");  // HNH : le maximum choisi, sinon celui du jeu (lu : 6 au debut)
-                       A::SET_MAX_WANTED_LEVEL(choisi->change || maxWanted_ <= 0 ? choisi->i : maxWanted_);
-                       maxWanted_ = -1;
-                   }
+               Hold::Frame, [this](Ctx& c, Feature& f) {
+                   if (f.on) police_.Tenir(c.ped, c.nowMs);
+                   else police_.Rendre(c.ped, c.nowMs);
                });
         Reads(Int(C::Player, "player.setwanted", "Set wanted level", {"VI_RAISE_PLAYER_WANTED_LEVEL", "CLEAR_PLAYER_WANTED_LEVEL"}, 0, 0, 5, 1,
-            [](Ctx& c, Feature& f) {
+            [this](Ctx& c, Feature& f) {
+                if (police_.Cochee()) {
+                    f.i = 0;
+                    return Notify(hnh::Dit("Étoiles : elles n'ont pas d'effet tant que « Jamais recherché » est allumé. Décoche-le d'abord.",
+                                           "Stars: they do nothing while \"Never wanted\" is on. Turn it off first."));
+                }
                 // the raise native never lowers, so clear first
                 A::CLEAR_PLAYER_WANTED_LEVEL(c.ped);
                 if (f.i > 0) A::VI_RAISE_PLAYER_WANTED_LEVEL(c.ped, f.i);
             }),
               {"GET_PLAYER_WANTED_LEVEL"}, [](Ctx& c, Feature& f) { f.i = std::clamp(A::GET_PLAYER_WANTED_LEVEL(c.ped), f.imin, f.imax); });
-        Int(C::Player, "player.maxwanted", "Max wanted level", {"SET_MAX_WANTED_LEVEL"}, 5, 0, 6, 1,
-            [](Ctx&, Feature& f) { A::SET_MAX_WANTED_LEVEL(f.i); });
+        Int(C::Player, "player.maxwanted", "Max wanted level", {"SET_MAX_WANTED_LEVEL"}, 6, 0, 6, 1,  // HNH : 6, comme le jeu au depart (lu en jeu)
+            [this](Ctx&, Feature& f) {
+                if (!police_.Cochee()) return A::SET_MAX_WANTED_LEVEL(f.i);
+                Notify(hnh::Dit("Étoiles au maximum : ", "Most stars: ") + std::to_string(f.i) +
+                       hnh::Dit(". Noté : ça comptera quand « Jamais recherché » sera décoché…", ". Noted: it will count once \"Never wanted\" is off…"));
+            });
         Toggle(C::Player, "player.wantedoff", "Disable wanted system", {"_SET_DISABLE_PLAYER_WANTED_LEVEL"}, Hold::Interval,
-               [](Ctx& c, Feature& f) { A::_SET_DISABLE_PLAYER_WANTED_LEVEL(c.ped, f.on); });
+               [this](Ctx& c, Feature& f) { A::_SET_DISABLE_PLAYER_WANTED_LEVEL(c.ped, f.on || police_.Tient(c.ped)); });
         Toggle(C::Player, "player.ignored", "Everyone ignores player", {"SET_EVERYONE_IGNORE_PLAYER"}, Hold::Interval,
                [](Ctx& c, Feature& f) { A::SET_EVERYONE_IGNORE_PLAYER(c.ped, f.on); });
         Toggle(C::Player, "player.policeignore", "Police ignore player", {"SET_POLICE_IGNORE_PLAYER"}, Hold::Interval,
-               [](Ctx& c, Feature& f) { A::SET_POLICE_IGNORE_PLAYER(c.ped, f.on); });
+               [this](Ctx& c, Feature& f) { A::SET_POLICE_IGNORE_PLAYER(c.ped, f.on || police_.Tient(c.ped)); });
         Toggle(C::Player, "player.invisible", "Invisible", {"SET_ENTITY_VISIBLE"}, Hold::Interval,
                [](Ctx& c, Feature& f) { A::SET_ENTITY_VISIBLE(c.ped, !f.on); });
         Int(C::Player, "player.alpha", "Opacity", {"SET_ENTITY_ALPHA"}, 255, 0, 255, 15,
@@ -1929,7 +2627,7 @@ private:
                    if (allure == 0.0f) return;
                    const Vec3 d = A::GET_ENTITY_FORWARD_VECTOR(c.ped), v = Elan(c.ped);
                    const float avance = d.x * v.x + d.y * v.y;
-                   if (avance < 1.0f) return;  // contre un mur, ou de cote en visant : il n'avance pas, ne pas l'y pousser
+                   if (!(avance >= 1.0f) || !Fini(v)) return;  // contre un mur, ou de cote en visant : il n'avance pas, ne pas l'y pousser
                    A::SET_ENTITY_VELOCITY(c.ped, V(d.x * allure * fois, d.y * allure * fois, v.z));  // v.z : la pente, ou le debut d'un saut
                    if (++course_ == 1 || course_ == 60)  // a la soixantieme, « il allait a » dit si la poussee tient d'une image a l'autre
                        NoterPoussee("trainer: course : poussee %.0f, demande %.1f m/s, il allait a %.1f", static_cast<float>(course_), allure * fois, avance);
@@ -1953,6 +2651,7 @@ private:
                    saut_.haut = std::max(saut_.haut, z);
                    if (!saut_.pousse && !A::IS_ENTITY_IN_AIR(c.ped) && t - saut_.depuis < 250) return;
                    const Vec3 v = Elan(c.ped);
+                   if (!Fini(v)) return;
                    if (saut_.pousse && (t - saut_.pousse > 250 || v.z > 0.55f * montee)) return;  // en un quart de seconde, le poids en laisse 0,6 a un saut de 2 m
                    if (!saut_.pousse) saut_.pousse = t;
                    A::SET_ENTITY_VELOCITY(c.ped, V(v.x, v.y, montee));
@@ -2043,6 +2742,7 @@ private:
                });
 
         // ============================================================ WEAPONS
+        RegisterArmes();  // HNH
         Toggle(C::Weapons, "weapon.infclip", "Infinite ammo (no reload)", {"SET_PED_INFINITE_AMMO_CLIP"}, Hold::Interval,
                [](Ctx& c, Feature& f) { A::SET_PED_INFINITE_AMMO_CLIP(c.ped, f.on); });
         Action(C::Weapons, "weapon.refill", "Refill current weapon", {"_REFILL_AMMO_IN_CURRENT_PED_WEAPON"},
@@ -2088,6 +2788,10 @@ private:
         ChoiceList(C::Weapons, "weapon.equip", "Equip weapon", {"SET_CURRENT_PED_WEAPON"}, Names(weapons_), [this](Ctx& c, Feature&) {
             const hnh::Entree* w = Picked(weapons_, "weapon.equip");
             if (!w) return;
+            if (arsenal_.Actif() && arsenal_.Possede(w->cle)) {  // HNH : elle est dans « Mes armes »
+                if (ArmesPretes()) arsenal_.Vouloir(w->cle);
+                return;
+            }
             if (exists_("HAS_PED_GOT_WEAPON") && !A::HAS_PED_GOT_WEAPON(c.ped, w->cle, 0, false))
                 Notify(std::string(hnh::Nom(*w)) + hnh::Dit(" : appuie sur « Donner » pour l'avoir…", ": press \"Give\" to get it…"));
             A::SET_CURRENT_PED_WEAPON(c.ped, w->cle, true, 0, false, false, 4);
@@ -2095,9 +2799,19 @@ private:
         Int(C::Weapons, "weapon.givecount", "Give: count", {}, 1, 1, 10, 1, [](Ctx&, Feature&) {});
         // HNH : par le don direct du noyau. La forme d'origine (VI_GIVE_ITEM_TO_PED_ASYNC) attendait une tache de script et faisait planter le jeu.
         Action(C::Weapons, "weapon.give", "Give the weapon selected above", kWeapon, [this](Ctx& c, Feature&) {
-            if (const hnh::Entree* w = Picked(weapons_, "weapon.equip")) items_.Armes(c.ped, c.nowMs, {w}, Find("weapon.givecount")->i);
+            const hnh::Entree* w = Picked(weapons_, "weapon.equip");
+            if (!w) return;
+            if (!arsenal_.Actif()) return items_.Armes(c.ped, c.nowMs, {w}, Find("weapon.givecount")->i);
+            if (ArmesPretes()) arsenal_.Vouloir(w->cle);  // HNH : elle entre dans « Mes armes », et vient en main
         }).fresh = true;
-        Action(C::Weapons, "weapon.giveall", "Give every listed weapon", kWeapon, [this](Ctx& c, Feature&) { items_.Armes(c.ped, c.nowMs, weapons_, 1); }).fresh = true;
+        Action(C::Weapons, "weapon.giveall", "Give every listed weapon", kWeapon, [this](Ctx& c, Feature&) {
+            if (!arsenal_.Actif()) {
+                items_.Armes(c.ped, c.nowMs, weapons_, 1);
+                return ArmesAussi();
+            }
+            if (ArmesPretes()) arsenal_.Tout();  // HNH : dans l'inventaire du jeu, et dans « Mes armes »
+        }).fresh = true;
+        Action(C::Weapons, "arme.avant", "Back to my earlier weapons", {"HAS_PED_GOT_WEAPON", "_REMOVE_WEAPON_FROM_PED_BY_GUID"}, [this](Ctx&, Feature&) { if (ArmesPretes()) arsenal_.Revenir(); }).fresh = true;
         ChoiceList(C::Weapons, "weapon.ammotype", "Ammo type", {}, Names(ammo_), [](Ctx&, Feature&) {});
         // In game the native only raises the count and stops at the type's maximum: 0 -> 37 -> 60 took, 60 -> 10
         // did not, 250 gave 100. To lower, remove all ammo first.
@@ -2149,6 +2863,34 @@ private:
                    // HNH : de 0 a 1 dans ce jeu (voir veh.repair) ; avec le seuil de GTA V (900) il reparait sans arret.
                    if (A::GET_VEHICLE_ENGINE_HEALTH(c.veh) < 0.9f || A::GET_VEHICLE_BODY_HEALTH(c.veh) < 0.9f) A::SET_VEHICLE_FIXED(c.veh);
                });
+        // HNH : les degats realistes (hnh_degats.hpp). Une case, sa force, et la part de chaque zone ; aussi pour les voitures proches.
+        {
+            degats_.dire = [this](const std::string& m) { Notify(m); };
+            degats_.noter = [](const std::string& m) { Log(m); };
+            degats_.existe = [this](const char* n) { return exists_(n); };
+            const std::vector<const char*> faut = {"_0x127FAA37E18754BC", "_0x3AF90116C7183177", "_0xE328B8CEB1FC19FA", "DOES_ENTITY_EXIST", "IS_ENTITY_A_MISSION_ENTITY"};
+            Toggle(C::Vehicle, "veh.damage", "Realistic damage", faut, Hold::Interval, [this](Ctx& c, Feature& f) {
+                if (!f.on) return degats_.Laisser();
+                if (c.inVehicle && degats_.Suivre(c.veh) && (Find("veh.god")->on || Find("veh.autorepair")->on))
+                    Notify(hnh::Dit("Dégâts réalistes : éteins aussi « Véhicule indestructible » et « Réparation automatique » pour les voir.",
+                                    "Realistic damage: also turn off \"Indestructible vehicle\" and \"Automatic repair\" to see it."));
+            }).fresh = true;
+            struct Ligne { const char* id; const char* nom; int hnh::degats::Reglage::* quoi; int mn, mx; };
+            for (const Ligne& l : {Ligne{"veh.damageforce", "Damage strength (%)", &hnh::degats::Reglage::force, 100, hnh::degats::kForceMax},
+                                   Ligne{"veh.damagebody", "Share of the body (%)", &hnh::degats::Reglage::tole, 0, 100},
+                                   Ligne{"veh.damageengine", "Share of the engine (%)", &hnh::degats::Reglage::moteur, 0, 100},
+                                   Ligne{"veh.damagewheels", "Share of the wheels (%)", &hnh::degats::Reglage::roues, 0, 100}})
+                Int(C::Vehicle, l.id, l.nom, faut, degats_.reglage.*l.quoi, l.mn, l.mx, 10, [this, quoi = l.quoi](Ctx& c, Feature& f) {
+                    degats_.reglage.*quoi = f.i;
+                    if (c.inVehicle && Find("veh.damage")->on) degats_.Suivre(c.veh);
+                }).fresh = true;
+            std::vector<const char*> autour = faut;
+            autour.push_back("GET_ENTITY_COORDS");
+            Toggle(C::Vehicle, "veh.damagenear", "Nearby cars too", autour, Hold::Frame, [this](Ctx& c, Feature& f) {
+                if (f.on) degats_.Voisines(c.ped, c.veh, c.nowMs);
+                else degats_.LaisserVoisines();
+            }).fresh = true;
+        }
         Toggle(C::Vehicle, "veh.engine", "Engine off", {"SET_VEHICLE_ENGINE_ON"}, Hold::None, [](Ctx& c, Feature& f) {
             if (c.inVehicle) A::SET_VEHICLE_ENGINE_ON(c.veh, !f.on, true, f.on);
         });
@@ -2302,15 +3044,17 @@ private:
         // ============================================================ SPAWN
         // Creation is asynchronous in GTA VI (docs/NATIVEDB.md, section 7): the natives return a task, and
         // the entity shows up in its pool some frames later. Nothing here reads the task.
-        Feature& model = ChoiceList(C::Spawn, "spawn.model", "Model (shvi\\trainer_models.txt)", {}, {"(list is empty)"}, [](Ctx&, Feature&) {});
-        (void)model;
+        ChoiceList(C::Spawn, "spawn.category", "Vehicle category", {}, {"(list is empty)"}, [this](Ctx&, Feature&) { RegarderVehicules(); StepVehicules(); });
+        ChoiceList(C::Spawn, "spawn.model", "Model (shvi\\trainer_models.txt)", {}, {"(list is empty)"}, [](Ctx&, Feature&) {});
+        // ce n'est qu'un choix d'affichage : « tout eteindre » n'y touche pas
+        Toggle(C::Spawn, "spawn.special", "Also list special models", {}, Hold::None, [this](Ctx&, Feature&) { StepVehicules(); }).mirror = true;
         Float(C::Spawn, "spawn.distance", "Distance ahead (m)", {}, 6.0f, 1.0f, 50.0f, 1.0f, [](Ctx&, Feature&) {});
         const char* vehicleExperiment = std::getenv("SHVI_EXPERIMENTAL_VEHICLE");
         const bool experimentalVehicle = vehicleExperiment && !std::strcmp(vehicleExperiment, "1");
         { Feature& vf = Action(C::Spawn, "spawn.vehicle", "Spawn vehicle: listed model", {"VI_CREATE_VEHICLE_ASYNC", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_HEADING"},
-               [this](Ctx& c, Feature&) {
+               [this](Ctx&, Feature&) {
                    if (EstUn("IS_MODEL_A_PED", SelectedModel())) return Notify(hnh::Dit("Ce modèle n'est pas un véhicule. Prends-en un autre dans la liste.", "This model is not a vehicle. Pick another one in the list."));
-                   SpawnVehicle(c, SelectedModel());
+                   Creer({SHVI_ENTITY_VEHICLE, SelectedModel()});
                });
           vf.blocked = experimentalVehicle ? nullptr : kAsyncBlocked; vf.scriptCall = true; vf.guess = true; }
         { Feature& vf = Action(C::Spawn, "spawn.vehiclecopy", "Spawn vehicle: same model as mine or nearest",
@@ -2321,24 +3065,37 @@ private:
                        auto v = Nearby(c, SHVI_ENTITY_VEHICLE, 100.0f, true);
                        if (!v.empty()) src = v.front();
                    }
-                   if (Valid(src)) SpawnVehicle(c, ModelOf(src));
+                   if (Valid(src)) Creer({SHVI_ENTITY_VEHICLE, ModelOf(src)});
                    else Vide({}, SHVI_ENTITY_VEHICLE, 100.0f);
                });
           vf.blocked = experimentalVehicle ? nullptr : kAsyncBlocked; vf.scriptCall = true; vf.guess = true; }
+        // HNH : hnh_traqueur.hpp. Des reglages, pas des triches allumees : « Tout eteindre » les laisse, et ils ont leur propre fichier.
+        const std::vector<const char*> pieces = {hnh::garage::kLireLaPiece, hnh::garage::kEnlever, hnh::garage::kMonter};
+        const auto traqueur = [this](const char* id, const char* label, std::vector<const char*> needs, std::function<void(bool)> regler) {
+            Feature& f = Toggle(C::Spawn, id, label, std::move(needs), Hold::None, [this, regler = std::move(regler)](Ctx&, Feature& x) {
+                regler(x.on);
+                MontrerTraqueur();
+            });
+            f.fresh = f.mirror = true;
+        };
+        traqueur("spawn.notracker", "Cars without a tracker", pieces, [this](bool on) { traqueur_.Regler(on, on && traqueur_.Partout()); });
+        std::vector<const char*> prises = pieces;
+        prises.push_back("HNH_GARAGE_MISSION");
+        traqueur("spawn.notrackertaken", "Also the ones I take in the street", std::move(prises), [this](bool on) { traqueur_.Regler(on || traqueur_.Actif(), on); });
         Action(C::Spawn, "spawn.collectvehicles", "Add nearby vehicle models to the list", {"GET_ENTITY_MODEL", "GET_ENTITY_COORDS"},
                [this](Ctx& c, Feature&) { CollectVehicleModels(c); });
         { Feature& sf = Action(C::Spawn, "spawn.ped", "Spawn ped: listed model", {"GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_HEADING"},
-               [this](Ctx& c, Feature&) {
+               [this](Ctx&, Feature&) {
                    if (EstUn("IS_MODEL_A_VEHICLE", SelectedModel()))
                        return Notify(hnh::Dit("Ce modèle n'est pas un personnage, c'est un véhicule. Essaie plutôt « Un passant comme le plus proche ».",
                                               "This model is not a person, it is a vehicle. Try \"Someone like the nearest person\" instead."));
-                   SpawnPed(c, SelectedModel());
+                   Creer({SHVI_ENTITY_PED, SelectedModel()});
                }); sf.scriptCall = true; sf.checked = kSpawnChecked; }
         { Feature& sf = Action(C::Spawn, "spawn.pedcopy", "Spawn ped: same model as nearest",
                {"GET_ENTITY_MODEL", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_HEADING"},
                [this](Ctx& c, Feature&) {
                    auto v = Nearby(c, SHVI_ENTITY_PED, 100.0f, true);
-                   if (!Vide(v, SHVI_ENTITY_PED, 100.0f)) SpawnPed(c, ModelOf(v.front()));
+                   if (!Vide(v, SHVI_ENTITY_PED, 100.0f)) Creer({SHVI_ENTITY_PED, ModelOf(v.front())});
                }); sf.scriptCall = true; sf.checked = kSpawnChecked; }
         // Story characters ("persistent characters") have synchronous natives: no Task, so none of the async
         // spawn problems. Flow as in shipped scripts: handle by character hash, force the spawn, take the ped.
@@ -2347,35 +3104,10 @@ private:
         Action(C::Spawn, "spawn.charspawn", "Spawn that story character here",
                {"_CREATE_PERSISTENT_CHARACTER", "_FORCE_SPAWN_PERSCHAR", "_GET_PERSCHAR_PED_INDEX", "_IS_PERSISTENT_CHARACTER_VALID",
                 "SET_ENTITY_COORDS", "GET_ENTITY_COORDS"},
-               [this](Ctx& c, Feature&) {
+               [this](Ctx&, Feature&) {
                    std::uint32_t h = HashAt(kCharacters, Find("spawn.character")->i);
                    if (!h) return Notify(hnh::Dit("Choisis d'abord quelqu'un dans la liste.", "Pick someone in the list first."));
-                   char b[220];
-                   Ref pc = A::_CREATE_PERSISTENT_CHARACTER(h);
-                   bool valid = Valid(pc) && A::_IS_PERSISTENT_CHARACTER_VALID(pc);
-                   std::snprintf(b, sizeof(b), "trainer: character 0x%08X -> handle %llX:%llX, valid %d", h, (unsigned long long)pc.lo,
-                                 (unsigned long long)pc.hi, valid ? 1 : 0);
-                   Log(b);
-                   if (!valid) {
-                       Notify(hnh::Dit("Le jeu n'a pas ce personnage à cet endroit de l'histoire. Essaie quelqu'un d'autre.", "The game does not have this character at this point of the story. Try someone else."));
-                       return;
-                   }
-                   Ref before = A::_GET_PERSCHAR_PED_INDEX(pc);
-                   A::_FORCE_SPAWN_PERSCHAR(pc);
-                   Ref ped = A::_GET_PERSCHAR_PED_INDEX(pc);
-                   std::snprintf(b, sizeof(b), "trainer: character ped before the spawn %llX:%llX, after %llX:%llX", (unsigned long long)before.lo,
-                                 (unsigned long long)before.hi, (unsigned long long)ped.lo, (unsigned long long)ped.hi);
-                   Log(b);
-                   lastCharacter_ = pc;
-                   arrivee_ = {};
-                   if (!Valid(ped)) {
-                       arrivee_ = Arrivee{true, c.nowMs, c.nowMs};
-                       Notify(hnh::Dit("Personnage : demandé, il arrive…", "Character: asked, on the way…"));
-                       return;
-                   }
-                   Notify(hnh::Dit("Personnage : il est là, devant toi.", "Character: right there, in front of you."));
-                   A::SET_ENTITY_COORDS(ped, Ahead(c), false, false, false, false, -1.0f);
-                   lastSpawned_ = ped;
+                   Creer({SHVI_ENTITY_PED, 0, h});
                });
         // A handle comes back only for characters whose definition is registered at that point of the game
         // (0x144FCD1C0); the others return zero. This lists which ones are, and whether they have a ped.
@@ -2421,17 +3153,17 @@ private:
             else SansPersonnage();
         });
         { Feature& sf = Action(C::Spawn, "spawn.clone", "Spawn ped: same model as player", {"GET_ENTITY_MODEL", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_HEADING"},
-               [this](Ctx& c, Feature&) { SpawnPed(c, ModelOf(c.ped)); }); sf.scriptCall = true; sf.checked = kSpawnChecked; }
+               [this](Ctx& c, Feature&) { Creer({SHVI_ENTITY_PED, ModelOf(c.ped)}); }); sf.scriptCall = true; sf.checked = kSpawnChecked; }
         { Feature& sf = Action(C::Spawn, "spawn.object", "Spawn object: listed model", {"GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"},
-               [this](Ctx& c, Feature&) {
+               [this](Ctx&, Feature&) {
                    if (EstUn("IS_MODEL_A_VEHICLE", SelectedModel()) || EstUn("IS_MODEL_A_PED", SelectedModel()))
                        return Notify(hnh::Dit("Ce modèle n'est pas un objet. Essaie plutôt « Un objet comme le plus proche ».", "This model is not an object. Try \"An object like the nearest one\" instead."));
-                   SpawnObject(c, SelectedModel());
+                   Creer({SHVI_ENTITY_OBJECT, SelectedModel()});
                }); sf.scriptCall = true; sf.checked = kSpawnChecked; }
         { Feature& sf = Action(C::Spawn, "spawn.objectcopy", "Spawn object: same model as nearest", {"GET_ENTITY_MODEL", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"},
                [this](Ctx& c, Feature&) {
                    auto v = Nearby(c, SHVI_ENTITY_OBJECT, 60.0f, true);
-                   if (!Vide(v, SHVI_ENTITY_OBJECT, 60.0f)) SpawnObject(c, ModelOf(v.front()));
+                   if (!Vide(v, SHVI_ENTITY_OBJECT, 60.0f)) Creer({SHVI_ENTITY_OBJECT, ModelOf(v.front())});
                }); sf.scriptCall = true; sf.checked = kSpawnChecked; }
         {
             Feature& df = Action(C::Spawn, "spawn.deletepeds", "Delete nearby peds", {"DELETE_PED", "SET_ENTITY_AS_MISSION_ENTITY", "GET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
@@ -2477,10 +3209,12 @@ private:
         });
         Int(C::Teleport, "tp.slot", "Slot", {}, 1, 1, kSlots, 1, [](Ctx&, Feature&) {});
         Action(C::Teleport, "tp.save", "Save position to slot", {"GET_ENTITY_COORDS", "GET_ENTITY_HEADING"}, [this](Ctx& c, Feature&) {
+            const Vec3 ici = A::GET_ENTITY_COORDS(c.Target(), true);
+            if (!Fini(ici)) return SansPosition();
             Slot& s = slots_[Find("tp.slot")->i - 1];
-            s.pos = A::GET_ENTITY_COORDS(c.Target(), true);
+            s.pos = ici;
             if (c.inVehicle) s.pos.z += 0.5f;  // HNH : le milieu d'une voiture est plus bas que celui d'un homme ; repris a pied, il aurait les pieds dans le sol
-            s.heading = A::GET_ENTITY_HEADING(c.Target());
+            s.heading = Cap(c.Target());
             s.used = true;
             SaveSlots();
         });
@@ -2498,6 +3232,7 @@ private:
         });
         Action(C::Teleport, "tp.fill", "Copy current position to X Y Z", {"GET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             Vec3 p = A::GET_ENTITY_COORDS(c.Target(), true);
+            if (!Fini(p)) return SansPosition();
             Find("tp.x")->f = p.x; Find("tp.y")->f = p.y; Find("tp.z")->f = p.z;
         });
         Action(C::Teleport, "tp.streamed", "Go to X Y Z (engine teleport, loads the area)", {"START_PLAYER_TELEPORT", "GET_PLAYER_INDEX", "GET_ENTITY_HEADING"},
@@ -2512,7 +3247,7 @@ private:
         Toggle(C::Teleport, "tp.noclip", "No-clip (walk direction, frozen)", {"FREEZE_ENTITY_POSITION", "SET_ENTITY_COORDS_NO_OFFSET", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT"},
                Hold::Frame, [this](Ctx& c, Feature& f) {
                    Ref t = c.Target();
-                   if (Valid(flying_) && !Same(flying_, t)) A::FREEZE_ENTITY_POSITION(flying_, false);  // monte ou descendu en route
+                   if (!Same(flying_, t) && Existe(flying_)) A::FREEZE_ENTITY_POSITION(flying_, false);  // monte ou descendu en route
                    flying_ = f.on ? t : Ref{};
                    A::FREEZE_ENTITY_POSITION(t, f.on);
                    if (!f.on || (flight_.ahead == 0.0f && flight_.side == 0.0f && flight_.up == 0.0f)) return;
@@ -2621,6 +3356,21 @@ private:
             A::CLEAR_OVERRIDE_WEATHER();
             A::CLEAR_WEATHER_TYPE_PERSIST();
         });
+        // HNH : le temps qui change tout seul (hnh_meteo.hpp, MeteoMoteur). Un moteur qui n'en parle pas : ces deux lignes restent cachees.
+        for (const bool pluie : {false, true}) {
+            Feature& f = Int(C::Weather, pluie ? "weather.wet" : "weather.rhythm", pluie ? "Rain and storms (%)" : "Weather changes (%)", {}, 100, pluie ? 50 : 100,
+                             1000, 50, [this, pluie](Ctx&, Feature& x) {
+                                 meteo_.Lire();  // l'autre des deux a pu changer dans F10
+                                 (pluie ? meteo_.pluie : meteo_.change) = x.i;
+                                 meteo_.Demander();
+                                 Log("trainer: meteo : demande au moteur : changements " + std::to_string(meteo_.change) + " %, pluie " + std::to_string(meteo_.pluie) + " %");
+                             });
+            f.fresh = f.depart = f.cachee = true;
+            Reads(f, {}, [this, pluie](Ctx&, Feature& x) {
+                x.cachee = !meteo_.Lire();
+                if (!x.cachee) x.i = std::clamp(pluie ? meteo_.pluie : meteo_.change, x.imin, x.imax);
+            });
+        }
         Float(C::Weather, "weather.rain", "Rain level", {"SET_RAIN"}, 0.0f, 0.0f, 1.0f, 0.1f, [](Ctx&, Feature& f) { A::SET_RAIN(f.f); }).guess = true;  // no readable effect in game: GET_RAIN_LEVEL stayed 0 for 36 s (runs 33, 52)
         Float(C::Weather, "weather.wind", "Wind speed", {"SET_WIND_SPEED"}, 0.0f, 0.0f, 12.0f, 0.5f, [](Ctx&, Feature& f) { A::SET_WIND_SPEED(f.f); }).guess = true;  // no readable effect in game: GET_WIND_SPEED kept its own slow drift (runs 33, 52)
         Float(C::Weather, "weather.winddir", "Wind direction", {"SET_WIND_DIRECTION"}, 0.0f, 0.0f, 6.28f, 0.2f, [](Ctx&, Feature& f) { A::SET_WIND_DIRECTION(f.f); });
@@ -2714,7 +3464,9 @@ private:
         ChoiceList(C::World, "world.gravity", "Gravity level", {"SET_GRAVITY_LEVEL"}, {"Normal", "Low", "Very low", "None"},
                    [](Ctx&, Feature& f) { A::SET_GRAVITY_LEVEL(f.i); })
             .blocked = "the game stores this setting (0x98F8044) and never reads it";  // HNH
-        Toggle(C::World, "world.pause", "Pause game", {"SET_GAME_PAUSED"}, Hold::None, [](Ctx&, Feature& f) { A::SET_GAME_PAUSED(f.on); });
+        // HNH : en pause, le jeu arrete ses scripts, et ce menu tourne dans l'un d'eux : plus rien ne pouvait enlever la pause.
+        Toggle(C::World, "world.pause", "Pause game", {"SET_GAME_PAUSED"}, Hold::None, [](Ctx&, Feature& f) { A::SET_GAME_PAUSED(f.on); })
+            .blocked = "a paused game also stops this menu, so nothing could end the pause (0x29D5E60)";
 
         Action(C::World, "world.stopfires", "Put out fires nearby", {"STOP_FIRE_IN_RANGE", "GET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             A::STOP_FIRE_IN_RANGE(A::GET_ENTITY_COORDS(c.ped, true), Find("world.radius")->f);
@@ -2953,25 +3705,20 @@ private:
     // and to shvi	rainer_models.txt when SetModelFile was called. Names cannot be used: they only give
     // the low half of the key.
     void CollectVehicleModels(const Ctx& c) {
-        Feature* m = Find("spawn.model");
-        if (models_.empty()) m->options.clear();
         int added = 0;
         const std::vector<Ref> autour = Nearby(c, SHVI_ENTITY_VEHICLE, 150.0f, false);
         for (const Ref& v : autour) {
             ModelKey key = ModelOf(v);
-            if (!key || std::find(models_.begin(), models_.end(), key) != models_.end()) continue;
             char e[24];
             std::snprintf(e, sizeof(e), "0x%016llX", static_cast<unsigned long long>(key));
-            models_.push_back(key);
-            m->options.emplace_back(e);
+            if (!key || !parc_.Ajouter(e, key)) continue;
             if (!modelFile_.empty())
                 if (std::FILE* f = std::fopen(modelFile_.c_str(), "a")) { std::fprintf(f, "%s\n", e); std::fclose(f); }
             ++added;
         }
-        if (m->options.empty()) m->options.emplace_back("(list is empty)");
-        if (m->i < 0 || m->i >= static_cast<int>(m->options.size())) m->i = 0;
+        StepVehicules();
         char b[96];
-        std::snprintf(b, sizeof(b), "trainer: %d new vehicle model(s) listed, %zu in total", added, models_.size());
+        std::snprintf(b, sizeof(b), "trainer: %d new vehicle model(s) listed, %zu in total", added, parc_.Tous().size());
         Log(b);
         if (!Vide(autour, SHVI_ENTITY_VEHICLE, 150.0f))
             Notify(hnh::Dit("Véhicules ajoutés à la liste : ", "Vehicles added to the list: ") + std::to_string(added) + (added ? "." : hnh::Dit(", ils y étaient tous déjà.", ", they were all there already.")));
@@ -2982,17 +3729,15 @@ public:
     void SetModelFile(std::string path) { modelFile_ = std::move(path); }
     // Model list for the spawner: "name" (hashed) or "0xHEX" per entry. Call before BuildMenu().
     void SetModelList(const std::vector<std::string>& entries) {
-        models_.clear();
-        Feature* m = Find("spawn.model");
-        m->options.clear();
-        for (const auto& e : entries) {
-            if (e.empty() || e[0] == '#' || e[0] == ';') continue;
-            models_.push_back(ParseHashEntry(e));
-            m->options.push_back(e);
-        }
-        if (m->options.empty()) m->options.emplace_back("(list is empty)");
-        m->i = 0;
+        parc_.Vider();
+        for (const auto& e : entries)
+            if (!e.empty() && e[0] != '#' && e[0] != ';') parc_.Ajouter(e, ParseHashEntry(e));
+        parc_.Suivre(-1, -1, Find("spawn.special")->on);
+        MontrerVehicules();
     }
+    // HNH : le joueur a la page sous les yeux ; et ses noms, dans l'ordre de la ligne « Vehicule ».
+    void RegarderVehicules() { parc_.Regarder(); }
+    const hnh::vehicules::Parc& LeParc() const { return parc_; }
 
     // HNH : le menu est a refaire (une liste a change en jeu).
     bool MenuDirty() const { return menuDirty_; }
@@ -3007,13 +3752,42 @@ public:
         }
     }
     const hnh::Look& TheLook() const { return look_; }
+    // HNH : les deux cases « sans traqueur » montrent ce que retient hnh_traqueur.hpp ; la premiere est cochee au depart. Et leur fichier.
+    void MontrerTraqueur() {
+        if (Feature* f = Find("spawn.notracker")) f->on = f->available && traqueur_.Actif();
+        if (Feature* f = Find("spawn.notrackertaken")) f->on = f->available && traqueur_.Partout();
+    }
+    void SetTraqueurFile(std::string path) {
+        traqueur_.Fichier(std::move(path));
+        MontrerTraqueur();
+    }
+    const hnh::Traqueur& LeTraqueur() const { return traqueur_; }
+    hnh::Garage& LeGarage() { return garage_; }  // la page « Garage » de la fenetre (hnh_garage.hpp)
     // HNH : le look James Lee garde (shvi\\hnh_james.txt) ; la case y etait-elle cochee ? Et : l'ordre qui suit vient-il du launcher ?
     void SetJamesFile(std::string path) {
         if (!james_.Ouvrir(std::move(path))) return;
         Find("look.james")->on = true;
         james_.Tenir(look_, Ref{}, true);
     }
+    // HNH : la vraie tete de James Lee est la, dit le launcher (shvi\\hnh_tete.txt, « 1 »). Apres SetJamesFile. Pas de fichier : rien ne change.
+    void SetTeteFile(const std::string& path) {
+        if (!hnh::James::Annoncee(path)) return;
+        james_.LaVraieTete(true);
+        Log("trainer: james : la vraie tete est la : sans barbe en relief, cheveux en frange, la tete ne change pas");
+    }
+    void SetCorpsFile(std::string path) { corps_.Ouvrir(std::move(path)); }  // HNH : le corps regle de chaque heros (shvi\\hnh_corps.txt)
     void FromLauncher(bool yes) { fromLauncher_ = yes; }
+    // HNH : « Mes armes » : son fichier (shvi\\hnh_armes.txt), le clavier (une touche est-elle enfoncee, le jeu est-il devant), le menu
+    // ouvert ou non, et ce qui se lit un court instant a l'ecran, menu ferme.
+    void SetArmesFile(std::string path) {
+        const bool on = arsenal_.Ouvrir(std::move(path));
+        Find("arme.gta")->on = on;
+        SyncArmes();
+    }
+    void SetClavier(std::function<bool(int)> touche, std::function<bool()> devant) { touche_ = std::move(touche); devant_ = std::move(devant); }
+    void SetMenuOuvert(bool o) { menuOuvert_ = o; }
+    std::string Rappel() const { return menuOuvert_ || rappel_.empty() || ctx_.nowMs - rappelA_ >= 2500 ? std::string() : rappel_; }
+    const hnh::Arsenal& MesArmes() const { return arsenal_; }
 
     // No-clip input: -1 to 1 forward, to the right and up, and four times faster. Set from the plugin's input handling.
     void SetFlight(float ahead, float side, float up, bool fast) { flight_ = Flight{ahead, side, up, fast}; }
@@ -3021,6 +3795,9 @@ public:
     // HNH : les positions gardees restent d'une partie a l'autre : une ligne « numero x y z cap » chacune. Une ligne absurde est
     // laissee de cote.
     static constexpr int kSlots = 9;
+    void SetWalletFile(std::string path) { wallet_.Fichier(std::move(path)); }  // HNH : le choix « Argent sans limite »
+    void SetBuckmeFile(std::string path) { buckme_.Fichier(std::move(path)); }
+    std::int64_t CompteBuckme() const { return compte_; }  // le solde lu la derniere fois ; -1 : pas de compte
     void SetSlotFile(std::string path) {
         slotFile_ = std::move(path);
         std::FILE* f = std::fopen(slotFile_.c_str(), "rb");
@@ -3038,7 +3815,25 @@ public:
     }
     const Vec3* SlotAt(int k) const { return k >= 0 && k < kSlots && slots_[k].used ? &slots_[k].pos : nullptr; }
 
+    // HNH : les petites aides de la page « Favoris » (hnh_aides_jeu.hpp)
+    struct Endroit { Vec3 ou{}; float cap = 0; bool su = false; };
+    struct {
+        ModelKey preferee = 0, dernier = 0;  // le modele garde par le joueur ; celui du dernier vehicule pris
+        Ref vu{};                            // ce dernier vehicule
+        Endroit depart, avant;               // d'ou l'on s'est teleporte ; ou l'on etait en demandant la derniere teleportation
+        bool guette = false;
+        std::uint32_t guetteA = 0, figeA = 0;
+        Ref fige{};  // tenu en place le temps que l'endroit arrive
+    } aides;
+    bool Tranquille() { return Valid(ctx_.ped) && !Occupe(); }  // dans la partie, ni chargement ni cinematique
+    void SuivreAides();
+    void NoterDepart(const std::string& id);
+    std::string NomDuModele(ModelKey m);
+    float Loin(const Vec3& p) const;
+    Endroit Ici() const;
+
 private:
+    void AidesDuJeu();
     void SaveSlots() const {
         if (slotFile_.empty()) return;
         std::FILE* f = std::fopen(slotFile_.c_str(), "wb");
@@ -3058,11 +3853,16 @@ private:
     Flight flight_;
     Ref flying_{};        // ce que le vol libre tient fige
     Ref dernierPed_{}, dernierVeh_{};  // le personnage et le dernier vehicule pris : ce que les options ont pu changer
+    std::uint32_t pedVuA_ = 0;  // la derniere image ou il y avait un personnage
+    std::uint32_t nouveauA_ = 0, vueA_ = 0;  // quand ce personnage est arrive ; quand on a cherche la camera du jeu
     Ground ground_;
-    int maxWanted_ = -1;  // le maximum d'etoiles du jeu, avant « Jamais recherche »
+    hnh::Police police_;  // « Jamais recherche »
     int minuteMs_ = 0;    // la duree d'une minute du jeu, avant qu'on y touche
     std::uint32_t notices_ = 0;
     std::vector<std::string> givenUp_;
+    std::vector<std::string> arretees_;
+    bool ditLesFautes_ = false;      // le noyau sait dire combien de fautes il a rattrapees
+    std::uint32_t fautesVues_ = 0;   // celles deja dites au joueur
     std::string slotFile_;
     Slot slots_[kSlots]{};
     Ctx ctx_;
@@ -3073,14 +3873,35 @@ private:
     PinFn pinScript_;
     UnpinFn unpinScript_;
     std::string status_;
+    bool placeAFaire_ = false;
     std::string notice_;
     std::uint32_t noticeTime_ = 0;
     hnh::Objets items_;
+    hnh::Portefeuille wallet_;
+    hnh::Buckme buckme_;
+    std::int64_t compte_ = -1;
+    hnh::Arsenal arsenal_;
+    hnh::Arsenal::Monde monde_;
+    std::function<bool(int)> touche_;
+    std::function<bool()> devant_;
+    std::array<bool, 256> tenues_{};
+    int aussi_ = 0;                         // a faire pour l'autre heros : 1 le soigner, 2 remplir son gilet, 4 de meme quand le joueur n'en porte pas
+    std::vector<std::uint32_t> clesChoix_;  // la liste « Arme de cette case » telle qu'elle est montree, et la ligne qui y etait choisie
+    int choixMis_ = 0;
+    std::string rappel_;
+    std::uint32_t rappelA_ = 0, mondeA_ = 0, sacA_ = 0;
+    bool menuOuvert_ = false, sacPrete_ = false, libre_ = false, nomme_ = false;
+    hnh::Garage garage_;
+    hnh::Traqueur traqueur_;
     std::uint32_t askedWeather_ = 0, takenWeather_ = 0, weatherSince_ = 0, chance_ = 0;  // HNH : le temps demande, le dernier pris ; le hasard
     std::array<std::uint32_t, 2> weatherBefore_{};
+    bool ferme_ = false;  // une partie en ligne tient le menu ferme
     bool weatherTaken_ = false, heldWeather_ = false;
     hnh::Look look_;
+    hnh::Gilet gilet_;
     hnh::James james_;
+    hnh::Silhouette corps_;
+    hnh::Degats degats_;
     bool fromLauncher_ = false, gameCamera_ = false;
     bool menuDirty_ = false;
     Ref registrationVehicle_{};
@@ -3092,3 +3913,5 @@ private:
 };
 
 }  // namespace trainer
+
+#include "hnh_aides_jeu.hpp"

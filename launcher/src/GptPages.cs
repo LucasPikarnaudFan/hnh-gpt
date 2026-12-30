@@ -22,6 +22,18 @@ namespace Hnh {
             if(Page!=1 || barreMaj==null || suiviMaj==null)return;
             if(composantsEnCours && E.Suivi!=null){
                 var travail=E.Suivi;
+                var flux=travail.Reseau;
+                int actifs=Volatile.Read(ref flux.Actifs);
+                if(actifs>0){
+                    long taille=Math.Max(1L,Interlocked.Read(ref flux.Total));
+                    long fait=Interlocked.Read(ref flux.Recus);
+                    barreMaj.Style=(Style)Ui.Theme[typeof(ProgressBar)];
+                    barreMaj.IsIndeterminate=false;
+                    barreMaj.Value=Math.Min(100.0,100.0*fait/taille);
+                    detailMaj.Text=(actifs>1?L("Téléchargements simultanés","Parallel downloads")+" ×"+actifs:L("Téléchargement","Downloading"))+
+                        "   ·   "+Math.Floor(barreMaj.Value)+" %   ·   "+Texte.Taille(fait)+" / "+Texte.Taille(taille);
+                    return;
+                }
                 bool connu=travail.SansOctets?Interlocked.Read(ref travail.UnitesTotal)>0:travail.OctetsTotal>0;
                 barreMaj.Style=connu?(Style)Ui.Theme[typeof(ProgressBar)]:null;
                 barreMaj.IsIndeterminate=!connu;
@@ -79,7 +91,7 @@ namespace Hnh {
                     composantsEtat=(message??"Installation interrompue.")+(annulation?"":L(" Nouvelle tentative automatique."," Retrying automatically."));
                     Dire(composantsEtat,"Alerte");return false;
                 }
-                composantsEtat="PC43 R4, PC43 R3, Mods, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
+                composantsEtat="PC43 R4, PC43 R3, Mods, HNH Online, Histoire de l’hôte, LarpCity 1.2.4, 4PlayersCoop 1.1.0 et Node.js sont prêts.";
                 Dire(composantsEtat,"Bon");return true;
             }finally{composantsEnCours=false;}
         }

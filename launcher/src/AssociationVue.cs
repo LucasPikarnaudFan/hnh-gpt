@@ -85,8 +85,12 @@ namespace Hnh {
                         string chemin=dir;
                         contenu.Children.Add(Ui.Bouton(chemin,()=>{choixJeuLocal=chemin;Agir(()=>AssocierLocalement(null,true));},null,ok));
                     }
-                }else if(r.Jeu==null)contenu.Children.Add(Ui.Note(L("Jeu local non détecté. Branche son disque et relance la détection. Si nécessaire, sélectionne game_scarlett_master.exe (Xbox Series 1.0.2.1).",
-                    "Game not detected. Connect the drive and scan again, or select game_scarlett_master.exe (Xbox Series 1.0.2.1).")));
+                }else if(r.Jeu==null){
+                    contenu.Children.Add(Ui.Note(L("Le jeu Xbox Series 1.0.2.1 manque sur ce PC. Branche le disque contenant ta copie locale. Le launcher reprend la recherche automatiquement. La boutique Xbox concerne la console.",
+                        "Xbox Series 1.0.2.1 was not found on this PC. Connect the drive with your local copy. The launcher will scan again automatically. The Xbox store is for the console.")));
+                    contenu.Children.Add(Ui.Rangee(Ui.Bouton(L("Fiche officielle Xbox","View on Xbox"),()=>Ouvrir(
+                        "https://www.xbox.com/"+L("fr-FR","en-US")+"/games/store/grand-theft-auto-vi/9nl3wwnzlzzn"))));
+                }
                 else contenu.Children.Add(Ui.Champ(L("Jeu détecté","Game found"),r.Jeu));
                 if(r.Base==null && r.Bases.Count>1){
                     contenu.Children.Add(Ui.Note(L("Choisis la base HNH à utiliser pour les nouveaux profils.","Choose the HNH installation to use for new profiles.")));

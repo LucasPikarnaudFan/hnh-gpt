@@ -17,11 +17,12 @@ namespace Hnh {
     sealed partial class VuePrincipale {
         static string L(string fr,string en){return Langue.L(fr,en);}
         internal const int PageCommandesNo=12, PageParametresNo=13, PageAideNo=14, PagePlusieursNo=15, PageAvisNo=16;
-        static readonly int[] Capsule={0,5,2,11,1,PageParametresNo};
+        static readonly int[] Capsule={0,5,2,11,PageOnlineNo,1,PageParametresNo};
         static readonly int[] Haut={0,5,PageCommandesNo,11,2,8,1}, Bas={PageParametresNo,PageAideNo};
         static readonly Dictionary<int,int> Parents=new Dictionary<int,int>{
             {4,PageParametresNo},{9,PageParametresNo},{10,PageParametresNo},
-            {3,PageAideNo},{6,PageAideNo},{7,PageAideNo},{PagePlusieursNo,0},{PageAvisNo,0}};
+            {3,PageAideNo},{6,PageAideNo},{7,PageAideNo},{PagePlusieursNo,0},{PageAvisNo,0},
+            {PageCreerNo,PageOnlineNo},{PageRejoindreNo,PageOnlineNo},{PageReprendreNo,PageOnlineNo},{PagePersoNo,PageOnlineNo},{PageAmisNo,PageOnlineNo},{PageProfilsNo,PageOnlineNo}};
         static int EntreeDe(int page){int p;return Parents.TryGetValue(page,out p)?p:page;}
         // Le nom de la version choisie, celui de ses boutons.
         string NomVersion {get{
@@ -49,6 +50,13 @@ namespace Hnh {
                 case PageParametresNo:return L("Paramètres","Settings");
                 case PagePlusieursNo:return L("Plus de choix","More options");
                 case PageAvisNo:return L("À savoir avant de jouer","Before you play");
+                case PageOnlineNo:return "HNH Online";
+                case PageCreerNo:return L("Créer","Create");
+                case PageRejoindreNo:return L("Rejoindre","Join");
+                case PageReprendreNo:return L("Reprendre une campagne","Resume a campaign");
+                case PagePersoNo:return L("Personnage","Character");
+                case PageAmisNo:return L("Amis","Friends");
+                case PageProfilsNo:return L("Mods et profils","Mods and profiles");
                 default:return L("Aide","Help");
             }
         }
@@ -72,10 +80,17 @@ namespace Hnh {
                 case PageParametresNo:return Icones.Engrenage;
                 case PagePlusieursNo:return Icones.Tuiles;
                 case PageAvisNo:return Icones.Attention;
+                case PageOnlineNo:return Icones.Monde;
+                case PageCreerNo:return Icones.Jouer;
+                case PageRejoindreNo:return Icones.Droite;
+                case PageReprendreNo:return Icones.Parties;
+                case PagePersoNo:return Icones.Groupe;
+                case PageAmisNo:return Icones.Groupe;
+                case PageProfilsNo:return Icones.Mods;
                 default:return Icones.Aide;
             }
         }
-        Button rond;
+        Button rond,solo;
         // La capsule, et le rond dessous. Trop peu de hauteur (une copie en cours, une petite fenêtre) : l’ensemble se réduit.
         Border Colonne(){
             var liste=new StackPanel{Margin=new Thickness(7,25,7,25)};
@@ -83,6 +98,8 @@ namespace Hnh {
                 if(i==PageParametresNo)liste.Children.Add(new Border{Height=1.4,Width=36,Background=Ui.B("Bord"),Margin=new Thickness(0,12,0,17)});
                 var o=Entree(i);
                 o.Margin=new Thickness(0,0,0,i==PageParametresNo?0:13);
+                // HNH Online : « Essai », montre seulement si le joueur l'a allume.
+                if(i==PageOnlineNo&&!Online.Allume)o.Visibility=Visibility.Collapsed;
                 liste.Children.Add(o);
             }
             KeyboardNavigation.SetDirectionalNavigation(liste,KeyboardNavigationMode.Cycle);
@@ -92,11 +109,15 @@ namespace Hnh {
             rond=new Button{Style=Ui.S("Rond"),Content=Icones.Voir(Icones.Points,25,Ui.B("Texte")),Margin=new Thickness(0,17,0,0)};
             rond.Nomme("menu-plus",L("Plus : commandes, sauvegardes, aide, langue","More: controls, saves, help, language"));
             rond.Click+=(s,e)=>MenuPlus();
+            // Le retour au solo, en un clic, tant qu'une page HNH Online est affichee.
+            solo=new Button{Content="Solo",Width=68,Padding=new Thickness(0,4,0,5),Margin=new Thickness(0,12,0,0)};
+            solo.Nomme("solo",L("Revenir au solo","Back to solo"));
+            solo.Click+=(s,e)=>Aller(0);
             // Une page sans icône à elle partage celle de sa page mère ; celles du rond n’en ont pas.
             foreach(var kv in Parents)onglets[kv.Key]=onglets[kv.Value];
             Cocher(Page);
             var tout=new Viewbox{StretchDirection=StretchDirection.DownOnly,Stretch=Stretch.Uniform,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left,
-                Margin=new Thickness(24,20,0,14),Child=Ui.Pile(capsule,rond)};
+                Margin=new Thickness(24,20,0,14),Child=Ui.Pile(capsule,rond,solo)};
             var b=new Border{Child=tout,HorizontalAlignment=HorizontalAlignment.Left};
             Grid.SetRow(b,1);Grid.SetRowSpan(b,2);
             return b;
@@ -146,11 +167,12 @@ namespace Hnh {
                 // Une page du rond : c’est lui qui s’éclaire.
                 rond.Background=Ui.B(Array.IndexOf(DansLeRond,EntreeDe(page))>=0?"OngletChoisi":"CapsuleFond");
             }finally{navMuette=false;}
+            solo.Visibility=EnLigne(page)?Visibility.Visible:Visibility.Collapsed;
         }
         void ActiverNavigation(){
             bool ferme=E.Assistant>0||unClic!=null;
             foreach(int i in Capsule)onglets[i].IsEnabled=!demandeMaj&&!ferme;
-            rond.IsEnabled=!demandeMaj;
+            rond.IsEnabled=!demandeMaj;solo.IsEnabled=!demandeMaj&&!ferme;
         }
         // Au-dessus du titre d’une page de « Paramètres », d’« Aide » ou de l’accueil.
         FrameworkElement Retour(int page){

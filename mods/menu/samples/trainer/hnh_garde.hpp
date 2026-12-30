@@ -127,6 +127,13 @@ inline constexpr Style kStyles[] = {
     {"hair", "mohawk", "Crête", "Mohawk", Genre::Rien},
     {"hair", "hightop", "Coupe haute", "High top", Genre::Rien},
     {"hair", "curtains", "Coiffure rideau", "Curtains haircut", Genre::Rien},
+    {"hair", "lob", "Carré long", "Long bob", Genre::Rien},
+    {"hair", "boxbraid", "Tresses libres", "Box braids", Genre::Rien},
+    {"hair", "halfbun", "Demi-chignon", "Half bun", Genre::Rien},
+    {"hair", "fingerwave", "Cheveux crantés", "Finger waves", Genre::Rien},
+    {"brows", "flat", "Sourcils droits", "Straight eyebrows", Genre::Rien},
+    {"brows", "round", "Sourcils arrondis", "Rounded eyebrows", Genre::Rien},
+    {"brows", "angle", "Sourcils en angle", "Angled eyebrows", Genre::Rien},
     {"hair", "combover", "Mèche sur le côté", "Comb-over", Genre::Rien},
     {"hair", "flattop", "Coupe plate", "Flat top", Genre::Rien},
     {"beard", "full", "Barbe pleine", "Full beard", Genre::Rien},
@@ -339,13 +346,19 @@ inline std::uint32_t Teinte(std::uint32_t partie, const Dites& d) {
         if (x.first == kTeinte && std::find(std::begin(choses), std::end(choses), x.second) == std::end(choses)) return x.second;
     return 0;
 }
-// Les roses d'abord, comme sur le dessin ; 99 : une autre teinte.
-inline int RangRose(std::uint32_t teinte) {
-    static constexpr std::string_view kRoses[] = {"rose", "pink", "platinum_rose", "blonde_pink", "pink_rose", "blonde_rose"};
+// L'ordre des lignes de teinte. Les cheveux : les rouges sombres du dessin, les autres rouges, puis les roses. Les sourcils : les plus
+// sombres. 99 : une autre teinte.
+inline int RangDeTeinte(std::uint32_t partie, std::uint32_t teinte) {
+    static constexpr std::string_view kCheveux[] = {"red_dark", "red_burgundy", "red", "red_brown", "red_auburn", "red_light", "neon_red",
+                                                    "rose", "pink", "platinum_rose", "blonde_pink", "pink_rose", "blonde_rose"};
+    static constexpr std::string_view kSourcils[] = {"black_jet", "black_natural", "black_light", "brown_dark", "brown_medium"};
     const UneTeinte* t = LaTeinte(teinte);
-    for (std::size_t k = 0; t && k < std::size(kRoses); ++k)
-        if (kRoses[k] == kFamilles[t->famille].mot) return static_cast<int>(k);
-    return 99;
+    if (!t) return 99;
+    const auto rang = [mot = std::string_view(kFamilles[t->famille].mot)](const auto& l) {
+        const auto* k = std::find(std::begin(l), std::end(l), mot);
+        return k == std::end(l) ? 99 : static_cast<int>(k - std::begin(l));
+    };
+    return partie == 0xBC5D1108u ? rang(kSourcils) : rang(kCheveux);
 }
 // Le nom court d'une piece, ou vide : le style (ou, sans style, le nom de la teinte), puis la couleur accordee, puis le motif.
 inline std::string Nom(std::uint32_t partie, const Dites& d) {

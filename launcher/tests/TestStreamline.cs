@@ -90,7 +90,9 @@ class TestStreamline {
             Func<bool> complete=()=>!(bool)pack.GetProperty("Necessaire",S).GetValue(null);
             Check(!complete(),"Le profil de test doit être vierge.");
             Set(g,"MaxCard",new Lazy<int>(()=>0));
+            var chrono=System.Diagnostics.Stopwatch.StartNew();
             auto();
+            Console.WriteLine("Installation initiale des composants en "+chrono.Elapsed.TotalSeconds.ToString("F1")+" s");
             Console.WriteLine(info());
             Check(!Directory.Exists(dir),"Installation sur GPU non concerné");
             Check(complete() && File.Exists(mod) && File.Exists(Path.Combine(visit,"salon.cjs")),"Installation auto "+info());
@@ -98,6 +100,12 @@ class TestStreamline {
             string trainer=Path.Combine(root,"Mods","menu","shvi","plugins","trainer.asi");
             Check((bool)kitMods.GetProperty("Pret",S).GetValue(null)&&File.Exists(trainer),"Installation du kit de mods");
             var avantMods=File.ReadAllBytes(trainer);
+            var enLigne=a.GetType("Hnh.OnlineFichiers",true);
+            var outil=(string)enLigne.GetProperty("Programme",S).GetValue(null);
+            var module=(string)enLigne.GetProperty("Bibliotheque",S).GetValue(null);
+            Check(outil.StartsWith(root+"\\")&&module.StartsWith(root+"\\")&&File.Exists(outil)&&File.Exists(module),"Installation HNH Online");
+            var avantOutil=File.ReadAllBytes(outil);
+            var avantModule=File.ReadAllBytes(module);
             var support=(string)g.GetProperty("SupportDuo",S).GetValue(null);
             Check(Directory.GetFiles(support).Length==3,"Bibliothèques du relais");
             var runtime=(string)node.GetProperty("Chemin",S).GetValue(null);
@@ -161,6 +169,8 @@ class TestStreamline {
             foreach(var temoin in temoins)File.Delete(temoin);
             var avantCoop=File.ReadAllBytes(mod);
             File.WriteAllText(trainer,"incomplet");
+            File.WriteAllText(outil,"incorrect");
+            File.Delete(module);
             File.WriteAllText(mod,"corrompu");
             Set(g,"MaxCard",new Lazy<int>(()=>2));
             demarrer();
@@ -169,7 +179,16 @@ class TestStreamline {
             Check(File.ReadAllText(sauvegarde)=="partie" && File.ReadAllBytes(touches).SequenceEqual(clavier),"Préservation du profil");
             Check(avantCoop.SequenceEqual(File.ReadAllBytes(mod)),"Réparation de la coop");
             Console.WriteLine("Réparation automatique au redémarrage, sauvegarde et commandes préservées.");
+            File.Delete(mod);
+            var mesure=Activator.CreateInstance(a.GetType("Hnh.Suivi",true));
+            a.GetType("Hnh.CoopGpt",true).GetMethod("Completer",S).Invoke(null,new object[]{mesure,CancellationToken.None});
+            var flux=mesure.GetType().GetField("Reseau",I).GetValue(mesure);
+            long octets=(long)flux.GetType().GetField("Recus",I).GetValue(flux);
+            Check(octets>0 && octets<16*1024*1024 && avantCoop.SequenceEqual(File.ReadAllBytes(mod)),"Réparation ciblée du mod sans télécharger LarpCity");
+            Console.WriteLine("Réparation de la coop seule en "+octets+" octets.");
             view.GetMethod("Aller",I).Invoke(grid,new object[]{1});
+            Check(avantOutil.SequenceEqual(File.ReadAllBytes(outil))&&avantModule.SequenceEqual(File.ReadAllBytes(module)),"Réparation HNH Online");
+            Console.WriteLine("HNH Online installé et réparé sans lancement du jeu.");
             Check(avantMods.SequenceEqual(File.ReadAllBytes(trainer)),"Réparation du kit de mods");
             Check(complete() && File.Exists(mod) && File.ReadAllText(ini)==texte,"Réparation de la coop sans perte de réglages");
             Check(modes().Contains("dlss-2x") && !modes().Contains("dlss-3x"),"Modes RTX 40");

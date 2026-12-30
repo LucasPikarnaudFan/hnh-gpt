@@ -11,8 +11,9 @@ namespace garde = trainer::hnh::garde;
 std::uint32_t M(const char* mot) { return trainer::HashName32(mot); }
 constexpr std::uint32_t kTete = 0x1FFA54DCu, kYeux = 0x90355D25u, kSourcils = 0x025F155Au, kCils = 0x5D08BCE5u, kBarbe = 0x1F9F4954u, kCheveux = 0xE2E1E38Bu,
                         kChemise = 0x27B29C32u, kPantalon = 0xA6FB1D31u, kSouliers = 0xF2180BBEu, kTeinteDuSien = 0xBDBFEF4Du, kPeau = 0x3D95302Fu;
-constexpr std::uint32_t kRideau = 0xE77F53FCu, kMieux = 0x9109CE55u, kRose = 0x48A1C06Fu, kSourcilsRoses = 0x388E78B9u, kSweat = 0xE9FBD290u, kChino = 0xEF1F4807u,
-                        kPerles = 0x5A5DABECu, kBaskets = 0x0A233319u, kJeune = 0x014D4878u, kFemme = 0x00F0F0F0u;
+constexpr std::uint32_t kRideau = 0x9109CE55u, kMieux = 0xE77F53FCu, kRouge = 0x504B5756u, kSourcilsNoirs = 0x103632D5u, kRose = 0x48A1C06Fu, kSourcilsRoses = 0x388E78B9u,
+                        kSweat = 0xE9FBD290u, kChino = 0xEF1F4807u, kPerles = 0x5A5DABECu, kBaskets = 0x0A233319u, kJeune = 0x014D4878u, kFemme = 0x00F0F0F0u;
+constexpr std::uint32_t kRougeFonce = 0x8C24FF97u, kNoirDeJais = 0x2F94D443u, kRoseVif = 0x246A51F9u;  // les etiquettes de ces teintes
 
 // La garde-robe de Jason en petit : ce qu'il porte, les pieces du look, une piece de femme. Le jeu n'a pas encore la meilleure coiffure
 // ni la tete jeune : les essais les ajoutent (Ajoute) ou les retirent (Retire) en route, comme lui.
@@ -54,9 +55,11 @@ struct Penderie : FauxJeu {
         Porte(kSouliers, M("shoes"), {{style, M("sneakers")}, {couleur, M("black")}});
         Ajoute(kRideau, M("hair"), {{style, M("curtains")}, {qui, garde::kHomme}});
         Ajoute(kFemme, M("hair"), {{style, M("ponytail")}, {qui, garde::kFemme}});
-        Ajoute(kRose, M("haircolor"), {{teinte, M("hair")}, {teinte, 0x246A51F9u}});
+        Ajoute(kRose, M("haircolor"), {{teinte, M("hair")}, {teinte, kRoseVif}});
         Ajoute(0x00000BBBu, M("haircolor"), {{teinte, M("hair")}, {teinte, 0x12345678u}});
-        Ajoute(kSourcilsRoses, trainer::hnh::kTeinteSourcils, {{teinte, M("brows")}, {teinte, 0x246A51F9u}});
+        Ajoute(kRouge, M("haircolor"), {{teinte, M("hair")}, {teinte, kRougeFonce}});
+        Ajoute(kSourcilsRoses, trainer::hnh::kTeinteSourcils, {{teinte, M("brows")}, {teinte, kRoseVif}});
+        Ajoute(kSourcilsNoirs, trainer::hnh::kTeinteSourcils, {{teinte, M("brows")}, {teinte, kNoirDeJais}});
         Ajoute(kSweat, M("sweatshirts"), {{style, M("crewneck")}, {couleur, M("cream")}, {qui, garde::kHomme}});
         Ajoute(kChino, M("pants"), {{style, M("chinos")}, {couleur, M("pink")}, {qui, garde::kHomme}});
         Ajoute(kPerles, M("necklaces"), {{style, M("bead")}});
@@ -102,7 +105,7 @@ struct Penderie : FauxJeu {
         };
     }
     bool Allure() const {  // tout le look est mis
-        return Element(M("beard")) == 0 && Element(M("hair")) == kRideau && Element(M("haircolor")) == kRose && Element(trainer::hnh::kTeinteSourcils) == kSourcilsRoses &&
+        return Element(M("beard")) == 0 && Element(M("hair")) == kRideau && Element(M("haircolor")) == kRouge && Element(trainer::hnh::kTeinteSourcils) == kSourcilsNoirs &&
                Element(M("shirts")) == 0 && Element(M("sweatshirts")) == kSweat && Element(M("pants")) == kChino && Element(M("necklaces")) == kPerles &&
                Element(M("shoes")) == kBaskets;
     }
@@ -114,12 +117,31 @@ struct Penderie : FauxJeu {
     bool Jeune() const {
         return Element(M("heads")) == kJeune && Element(M("eyes")) == 0x672ED8CEu && Element(M("brows")) == 0x6894377Cu && Element(M("lashes")) == 0x4A5DE794u;
     }
+    bool SaTete() const {  // la tete de Jason, avec ses yeux, ses sourcils et ses cils
+        return Element(M("heads")) == kTete && Element(M("eyes")) == kYeux && Element(M("brows")) == kSourcils && Element(M("lashes")) == kCils;
+    }
 };
+// Ce que le jeu lui laisse d'une partie finie avec le premier visage de passant : ses quatre pieces, et pas de barbe.
+void AvecLeJeune(std::vector<Look::Piece>& porte) {
+    const std::map<std::uint32_t, std::uint32_t> jeune{{kTete, kJeune}, {kYeux, 0x672ED8CEu}, {kSourcils, 0x6894377Cu}, {kCils, 0x4A5DE794u}};
+    for (auto& w : porte)
+        if (const auto k = jeune.find(w.item); k != jeune.end()) w.item = k->second;
+    porte.erase(std::remove_if(porte.begin(), porte.end(), [](const auto& w) { return w.item == kBarbe; }), porte.end());
+}
 
 struct Partie {
     Fixture fx;
     Penderie j;
-    Partie() { Images(13, 250); Images(14); }  // la premiere lecture, puis une liste par image
+    Partie() { Commencer(); }
+    // Lancee avec ce que le jeu lui a laisse de la partie d'avant (vide : comme au debut), et les fichiers du menu lus avant la premiere image,
+    // comme dans le vrai.
+    Partie(const std::string& dossier, const std::vector<Look::Piece>& porte) {
+        if (!porte.empty()) j.porte = porte;
+        fx.t.SetJamesFile(dossier + "hnh_james.txt");
+        fx.t.SetTeteFile(dossier + "hnh_tete.txt");
+        Commencer();
+    }
+    void Commencer() { Images(13, 250); Images(14); }  // la premiere lecture, puis une liste par image
     void Images(int combien, std::uint32_t ms = 16) { for (int k = 0; k < combien; ++k) fx.Frame(ms); }
     void Poser() { fx.Frame(); fx.Frame(600); fx.Frame(); }
     trainer::Feature& O(const char* id) { return *fx.t.Find(id); }
@@ -165,7 +187,19 @@ void Noms() {
     CHECK(nom("pants", "mot inconnu", "pink").empty() && nom("hair", "chinos", "pink").empty() && garde::Nom(M("pants"), {}).empty());
     const garde::Dites rose{{garde::kTeinte, M("hair")}, {garde::kTeinte, 0x246A51F9u}};
     CHECK(garde::Nom(M("haircolor"), rose) == "Teinte rose 1" && garde::Teinte(M("haircolor"), rose) == 0x246A51F9u && garde::Teinte(M("hair"), rose) == 0);
-    CHECK(garde::RangRose(0x246A51F9u) == 0 && garde::RangRose(0x568C1BFBu) == 1 && garde::RangRose(0x799A6C85u) == 2 && garde::RangRose(0x12345678u) == 99);
+    // les teintes, comme sur le dessin : rouge fonce, bordeaux, rouge, puis les roses ; les sourcils : noir de jais, noir, brun fonce
+    const auto rangees = [](std::uint32_t partie, std::initializer_list<std::uint32_t> l) {
+        int avant = -1;
+        for (std::uint32_t t : l) {
+            const int r = garde::RangDeTeinte(partie, t);
+            if (r <= avant) return false;
+            avant = r;
+        }
+        return true;
+    };
+    CHECK(rangees(M("haircolor"), {kRougeFonce, 0xB0F3EB99u, 0xC0517957u, 0x98275927u, kRoseVif, 0x568C1BFBu, 0x12345678u}));
+    CHECK(rangees(trainer::hnh::kTeinteSourcils, {kNoirDeJais, 0xBABFF20Au, 0xCBD47BDBu, kRoseVif}));
+    CHECK(garde::RangDeTeinte(M("haircolor"), 0x16AF14ADu) == garde::RangDeTeinte(M("haircolor"), kRougeFonce) && garde::RangDeTeinte(M("haircolor"), 0x12345678u) == 99);
     trainer::hnh::anglais = true;
     CHECK(nom("pants", "chinos", "pink") == "Pink chinos" && nom("shoes", "sneakers", "white") == "White sneakers" && nom("tshirts", "crewneck", "black") == "Black T-shirt");
     CHECK(nom("shirts", "casual", "green", "striped") == "Green shirt, striped" && garde::Nom(M("haircolor"), rose) == "Tint: rose 1");
@@ -181,11 +215,28 @@ void Filtre() {
     CHECK(p.O("look.item").options == (std::vector<std::string>{"Coupe en brosse (le tien)", "Coiffure rideau"}));
     CHECK(p.Choisir("look.part", "Chaussures"));
     CHECK(p.O("look.item").options == (std::vector<std::string>{"Baskets noires (le tien)", "Baskets blanches"}));
-    // les lignes James Lee : « comme avant », puis les candidats, puis le reste ; les roses d'abord
+    // les lignes James Lee : « comme avant », puis les candidats, puis le reste ; les rouges fonces et les sourcils sombres d'abord
     CHECK(p.O("james.hair").options == (std::vector<std::string>{"Coupe en brosse (comme avant)", "Coiffure rideau", "Coupe en brosse"}));
-    CHECK(p.O("james.tint").options == (std::vector<std::string>{"Rien (comme avant)", "Teinte rose 1", "n° 2 sur 2"}));
-    CHECK(p.O("james.face").options == (std::vector<std::string>{"Jason", "Jeune 1 (à l'essai)", "Jeune 2 (à l'essai)"}) && p.O("james.face").i == 0);
+    CHECK(p.O("james.tint").options == (std::vector<std::string>{"Rien (comme avant)", "Teinte rouge foncée 1", "Teinte rose 1", "n° 3 sur 3"}));
+    CHECK(p.O("james.browtint").options == (std::vector<std::string>{"Teinte des sourcils (comme avant)", "Teinte noire de jais 1", "Teinte rose 1", "n° 3 sur 3"}));
+    CHECK(p.O("james.face").options.size() == trainer::hnh::kVisages.size() + 1 && p.O("james.face").options[0] == "Jason" && p.O("james.face").i == 0);
     CHECK(p.O("james.shoes").i == 2 && !p.O("james.wear").cachee && !p.O("look.james").on);
+    // d'autres teintes arrivent, dans le desordre : elles se rangent, les roses apres les rouges, l'inconnue a la fin
+    const auto arrive = [&](std::uint32_t h, std::uint32_t partie, const char* chose, std::uint32_t teinte) {
+        p.j.Ajoute(h, partie, {{garde::kTeinte, M(chose)}, {garde::kTeinte, teinte}});
+    };
+    arrive(0x00000B01u, M("haircolor"), "hair", 0xC765F108u);
+    arrive(0x00000B02u, M("haircolor"), "hair", 0xDE61E59Fu);
+    arrive(0x00000B03u, M("haircolor"), "hair", 0xC0517957u);
+    arrive(0x00000B04u, M("haircolor"), "hair", 0xB0F3EB99u);
+    arrive(0x00000B05u, trainer::hnh::kTeinteSourcils, "brows", 0xCBD47BDBu);
+    arrive(0x00000B06u, trainer::hnh::kTeinteSourcils, "brows", 0xBABFF20Au);
+    CHECK(p.Choisir("james.hair", "Coiffure rideau"));  // un changement relit la garde-robe
+    p.Images(20, 500);
+    CHECK(p.O("james.tint").options == (std::vector<std::string>{"Rien (comme avant)", "Teinte rouge foncée 1", "Teinte bordeaux 1", "Teinte rouge 1", "Teinte auburn 2",
+                                                                 "Teinte rose 1", "Teinte rose mêlée 1", "n° 7 sur 7"}));
+    CHECK(p.O("james.browtint").options == (std::vector<std::string>{"Teinte des sourcils (comme avant)", "Teinte noire de jais 1", "Teinte noire naturelle 2", "Teinte brune foncée 1",
+                                                                     "Teinte rose 1", "n° 5 sur 5"}));
 }
 
 // Le bouton : la liste des echanges, en une seule demande ; le visage ne bouge pas ; puis tout revient.
@@ -198,19 +249,19 @@ void Bouton() {
         if (c.hash == H("_0x702229C7017811F7")) { mis.insert(c.args[1] & 0xFFFFFFFFu); CHECK(c.args[1] >> 32 == Look::kBase); }
     }
     CHECK(otes == (std::set<std::uint64_t>{kBarbe, kCheveux, kTeinteDuSien, kChemise, kPantalon, kSouliers}));
-    CHECK(mis == (std::set<std::uint64_t>{kRideau, kRose, kSourcilsRoses, kSweat, kChino, kPerles, kBaskets}));
+    CHECK(mis == (std::set<std::uint64_t>{kRideau, kRouge, kSourcilsNoirs, kSweat, kChino, kPerles, kBaskets}));
     p.Poser();
-    CHECK(p.j.Allure() && p.j.Element(M("heads")) == kTete && p.j.poses == 1 && p.j.ouvertes == 0 && p.Dit("c'est mis"));
+    CHECK(p.j.Allure() && p.j.SaTete() && p.j.poses == 1 && p.j.ouvertes == 0 && p.Dit("c'est mis"));
     CHECK(p.O("james.hair").i == 1 && p.O("james.pants").options[static_cast<std::size_t>(p.O("james.pants").i)] == "Chino rose");
     CHECK(p.fx.t.Activate("james.wear") && p.Dit("déjà mis") && p.j.poses == 1);
     CHECK(p.fx.t.Activate("james.back"));
     p.Poser();
     CHECK(p.j.Comme() && p.Dit("remis comme avant") && p.j.ouvertes == 0);
-    // une ligne : le dernier clic seulement, un instant apres ; la teinte des sourcils suit celle des cheveux
-    CHECK(p.Choisir("james.tint", "n° 2") && p.Choisir("james.tint", "Teinte rose 1") && p.j.poses == 2);
+    // une ligne : le dernier clic seulement, un instant apres ; les sourcils ne deviennent plus roses avec les cheveux
+    CHECK(p.Choisir("james.tint", "n° 3") && p.Choisir("james.tint", "Teinte rose 1") && p.j.poses == 2);
     p.fx.Frame(400);
     p.Poser();
-    CHECK(p.j.poses == 3 && p.j.Element(M("haircolor")) == kRose && p.j.Element(trainer::hnh::kTeinteSourcils) == kSourcilsRoses && p.j.Element(M("hair")) == kCheveux);
+    CHECK(p.j.poses == 3 && p.j.Element(M("haircolor")) == kRose && p.j.Element(trainer::hnh::kTeinteSourcils) == kTeinteDuSien && p.j.Element(M("hair")) == kCheveux);
 }
 
 // Une piece refusee n'empeche pas les autres, et la phrase la nomme.
@@ -220,7 +271,7 @@ void Refus() {
     CHECK(p.fx.t.Activate("james.wear"));
     p.Poser();
     CHECK(p.j.Element(M("shoes")) == kSouliers && p.j.Element(M("pants")) == kChino && p.j.Element(M("sweatshirts")) == kSweat && p.j.Element(M("beard")) == 0);
-    CHECK(p.fx.t.Notice() == "James Lee : c'est mis, mais le jeu refuse : chaussures (Baskets blanches)." && p.j.ouvertes == 0);
+    CHECK(p.fx.t.Notice() == "James Lee : c'est mis, mais le jeu refuse : chaussures (Baskets blanches, il n'en veut pas)." && p.j.ouvertes == 0);
     p.j.refuse = 0;
     CHECK(p.fx.t.Activate("james.back"));
     p.Poser();
@@ -261,7 +312,7 @@ void Retour() {
         p.j.Ajoute(kJeune, M("heads"));
         CHECK(p.fx.t.Activate("james.wear"));
         p.Poser();
-        CHECK(p.Choisir("james.face", "Jeune 1"));
+        CHECK(p.Choisir("james.face", "Passant 1 ("));
         p.Images(40, 100);
         CHECK(p.j.Allure() && p.j.Jeune());
         p.j.pose = false;
@@ -310,13 +361,26 @@ void Oubliees() {
         habille(p);
         p.j.Retire(kSweat);
         p.j.Ajoute(0x488790C6u, M("sweatshirts"), {{garde::kStyle, M("crewneck")}, {garde::kQui, garde::kHomme}});
-        p.Images(40, 500);
+        p.Images(70, 500);
         CHECK(p.j.Element(M("sweatshirts")) == 0x488790C6u && p.j.Element(M("shirts")) == 0);
+    }
+    {  // le jeu oublie le sweat cinq secondes et le reprend (dans sa partie du 29 decembre, il a change deux fois pour cela) : rien ne bouge
+        Partie p;
+        habille(p);
+        p.j.Ajoute(0x488790C6u, M("sweatshirts"), {{garde::kStyle, M("crewneck")}, {garde::kQui, garde::kHomme}});
+        const int poses = p.j.poses;
+        for (int fois = 0; fois < 3; ++fois) {
+            p.j.Retire(kSweat);
+            p.Images(50, 100);
+            p.j.Ajoute(kSweat, M("sweatshirts"), {{garde::kStyle, M("crewneck")}, {garde::kQui, garde::kHomme}});
+            p.Images(100, 100);
+        }
+        CHECK(p.j.Element(M("sweatshirts")) == kSweat && p.j.poses == poses);
     }
     {  // le visage jeune est oublie, et les cheveux changent au meme moment : celui de Jason revient, une seule tete
         Partie p;
         p.j.Ajoute(kJeune, M("heads"));
-        CHECK(p.Choisir("james.face", "Jeune 1"));
+        CHECK(p.Choisir("james.face", "Passant 1 ("));
         p.Images(40, 100);
         CHECK(p.j.Jeune() && p.j.Element(M("beard")) == 0);
         p.j.Retire(kJeune);
@@ -343,7 +407,7 @@ void Oubliees() {
     {  // une piece oubliee un court instant seulement : la liste du jeu se refait, le visage reste
         Partie p;
         p.j.Ajoute(kJeune, M("heads"));
-        CHECK(p.Choisir("james.face", "Jeune 1"));
+        CHECK(p.Choisir("james.face", "Passant 1 ("));
         p.Images(40, 100);
         CHECK(p.j.Jeune());
         const int poses = p.j.poses;
@@ -365,18 +429,179 @@ void Suivante() {
         p.j.refuse = kMieux;
         CHECK(p.fx.t.Activate("james.wear"));
         p.Images(40, 100);
-        CHECK(p.j.Allure() && p.fx.t.Notice() == "James Lee : c'est mis." && p.j.poses == 2);
+        CHECK(p.j.Allure() && p.fx.t.Notice() == "James Lee : c'est mis. Pour revenir à tes habits : « Tout comme avant », avant de quitter le jeu." && p.j.poses == 2);
         p.Images(40, 500);
         CHECK(p.j.Allure() && p.j.poses == 2);
     }
-    {  // la tete de « Jeune 1 » est refusee : l'autre version de la meme personne
+    {  // la tete de « Passant 1 » est refusee : l'autre version de la meme personne
         Partie p;
         p.j.Ajoute(kJeune, M("heads"));
         p.j.Ajoute(0xB4072DEDu, M("heads"));
         p.j.refuse = kJeune;
-        CHECK(p.Choisir("james.face", "Jeune 1"));
+        CHECK(p.Choisir("james.face", "Passant 1 ("));
         p.Images(80, 100);
         CHECK(p.j.Element(M("heads")) == 0xB4072DEDu && p.j.Element(M("eyes")) == 0x672ED8CEu && p.O("james.face").i == 1 && p.j.Element(M("beard")) == 0);
+    }
+}
+
+// Le vrai jeu : une demande n'est prete que quand toutes ses pieces sont arrivees du disque, et une pose demandee avant est refusee. C'est
+// ce qui a tout refuse dans la premiere partie. Le noyau sait aussi dire pourquoi, et il a deux autres façons de poser (hnh_tenue.h).
+struct Disque : Partie {
+    static constexpr std::uint32_t kJamais = 0xFFFFFFFFu;
+    std::map<std::uint32_t, std::uint32_t> duree;  // par piece, en millisecondes ; les autres : `partout`
+    std::uint32_t partout = 0, depuis = 0;
+    std::vector<std::set<std::uint32_t>> lots;     // ce que chaque demande apportait de neuf
+    std::int32_t reponse = 1;                      // ce que dit la pose, une fois tout arrive
+    bool trois = false;                            // trois niveaux de detail sur quatre sont la : la façon 3 peut poser
+    bool sourd = false, parLaFile = true;          // la façon 1 dit oui et ne change rien ; la façon 2 marche
+    int demandees = 0, tropTot = 0, moins = 0;
+    std::vector<int> facons;                       // celles qu'on a essayees, une fois tout arrive
+    std::uint32_t Reste() const {
+        std::uint32_t n = 0;
+        for (const Look::Piece& d : j.demande) {
+            if (std::any_of(j.porte.begin(), j.porte.end(), [&](const Look::Piece& w) { return w.item == d.item; })) continue;
+            const auto k = duree.find(d.item);
+            n = std::max(n, k == duree.end() ? partout : k->second);
+        }
+        return n;
+    }
+    bool Arrive() const { return Reste() != kJamais && fx.now - depuis >= Reste(); }
+    Disque() {
+        using V = std::vector<std::uint64_t>;
+        const auto poser = g_faux[H("HNH_LOOK_PLACE")];
+        g_bound.insert(H("HNH_LOOK_PLACE_BY"));
+        g_faux[H("HNH_LOOK_LOAD")] = [this](const V&) -> std::uint64_t {
+            ++j.chargements;
+            depuis = fx.now;
+            std::set<std::uint32_t> neuf;
+            for (const Look::Piece& d : j.demande)
+                if (std::none_of(j.porte.begin(), j.porte.end(), [&](const Look::Piece& w) { return w.item == d.item; })) neuf.insert(d.item);
+            lots.push_back(neuf);
+            return 1;
+        };
+        g_faux[H("HNH_LOOK_READY")] = [this](const V&) -> std::uint64_t { return Arrive() ? 1 : 0; };
+        g_faux[H("HNH_LOOK_PLACE")] = [this, poser](const V& a) -> std::uint64_t {
+            ++demandees;
+            if (!Arrive()) { ++tropTot; return static_cast<std::uint32_t>(-19); }
+            facons.push_back(1);
+            return sourd ? 1 : reponse == 1 ? poser(a) : static_cast<std::uint32_t>(reponse);
+        };
+        g_faux[H("HNH_LOOK_PLACE_BY")] = [this, poser](const V& a) -> std::uint64_t {
+            CHECK(j.ouvertes == 1 && (a[3] == 2 || a[3] == 3));  // la demande sert encore
+            if (a[3] == 3) {
+                ++moins;
+                return trois ? poser(a) : static_cast<std::uint32_t>(-19);
+            }
+            facons.push_back(2);
+            return parLaFile ? poser(a) : static_cast<std::uint32_t>(-22);
+        };
+    }
+};
+void Chargement() {
+    const std::set<std::uint32_t> teinte{kRouge}, coupe{kRideau}, bas{kChino}, reste{kSourcilsNoirs, kSweat, kPerles, kBaskets};
+    {  // tout met une seconde a arriver : on attend, puis du plus petit au plus grand ; ensuite, une seule demande suffit
+        Disque p;
+        p.partout = 1000;
+        CHECK(p.fx.t.Activate("james.wear") && p.Dit("un instant") && p.j.ouvertes == 1);
+        p.Images(9, 100);
+        CHECK(p.j.poses == 0 && p.demandees == 0 && p.j.ouvertes == 1);
+        p.Images(80, 100);
+        CHECK(p.j.Allure() && p.Dit("c'est mis") && p.j.ouvertes == 0 && p.tropTot == 0 && p.moins == 0);
+        CHECK(p.lots == (std::vector<std::set<std::uint32_t>>{teinte, coupe, bas, reste}));
+        CHECK(p.fx.t.Activate("james.back"));
+        p.Images(30, 100);
+        CHECK(p.j.Comme() && p.j.ouvertes == 0);
+        p.lots.clear();
+        CHECK(p.fx.t.Activate("james.wear"));
+        p.Images(30, 100);
+        CHECK(p.j.Allure() && p.lots.size() == 1 && p.tropTot == 0);
+    }
+    {  // une seule piece n'arrive jamais : tout le reste est mis, et la phrase dit laquelle manque et pourquoi
+        Disque p;
+        p.partout = 300;
+        p.duree[kBaskets] = Disque::kJamais;
+        CHECK(p.fx.t.Activate("james.wear"));
+        p.Images(300, 250);
+        CHECK(p.j.Element(M("shoes")) == kSouliers && p.j.Element(M("hair")) == kRideau && p.j.Element(M("pants")) == kChino && p.j.Element(M("sweatshirts")) == kSweat &&
+              p.j.Element(M("necklaces")) == kPerles && p.j.Element(M("beard")) == 0 && p.j.ouvertes == 0 && p.tropTot == 0);
+        CHECK(p.fx.t.Notice() == "James Lee : c'est mis, mais le jeu refuse : chaussures (Baskets blanches, pas chargé à temps).");
+    }
+    for (const bool english : {false, true}) {  // rien n'arrive : deux essais, une phrase, et on n'essaie pas toute la liste
+        Disque p;
+        p.fx.t.SetEnglish(english);
+        p.Images(20);
+        p.partout = Disque::kJamais;
+        CHECK(p.fx.t.Activate("james.wear"));
+        p.Images(140, 250);
+        CHECK(p.fx.t.Notice() == (english ? "Looks: nothing could be put on (not loaded in time). Try again in a moment."
+                                          : "Apparence : rien n'a pu être mis (pas chargé à temps). Réessaie dans un instant."));
+        CHECK(p.j.chargements == 2 && p.moins == 2 && p.j.poses == 0 && p.j.Comme() && p.j.ouvertes == 0);
+        p.Images(200, 250);
+        CHECK(p.j.chargements == 2 && !p.fx.t.TheLook().EnCours());
+        p.fx.t.SetEnglish(false);
+    }
+    {  // une raison qui passe (trop de changements sur lui) : redemandee quatre fois par seconde au plus, puis mise ; personne n'en parle
+        Disque p;
+        p.reponse = -21;
+        CHECK(p.Choisir("james.pants", "Chino rose"));
+        p.Images(150, 16);
+        CHECK(p.j.poses == 0 && p.j.ouvertes == 1 && p.demandees >= 5 && p.demandees <= 10);
+        p.reponse = 1;
+        p.Images(60, 16);
+        CHECK(p.j.Element(M("pants")) == kChino && p.Dit("c'est mis") && p.j.ouvertes == 0);
+        // une raison qui ne passe pas : dite tout de suite
+        p.reponse = -11;
+        CHECK(p.Choisir("james.necklace", "Collier"));
+        p.Images(40, 16);
+        CHECK(p.j.Element(M("necklaces")) == 0 && p.j.ouvertes == 0 && p.fx.t.Notice().find("la demande s'est perdue") != std::string::npos);
+    }
+    {  // le dernier niveau de detail n'arrive pas : a la fin de l'attente, la tenue part sans lui ; la suivante l'attend moins longtemps
+        Disque p;
+        p.partout = Disque::kJamais;
+        p.trois = true;
+        CHECK(p.Choisir("james.pants", "Chino rose"));
+        p.Images(56, 250);
+        CHECK(p.j.Element(M("pants")) == kPantalon && p.moins == 0);
+        p.Images(12, 250);
+        CHECK(p.j.Element(M("pants")) == kChino && p.moins == 1 && p.Dit("c'est mis") && p.j.ouvertes == 0);
+        CHECK(p.Choisir("james.necklace", "Collier"));
+        p.Images(28, 250);
+        CHECK(p.j.Element(M("necklaces")) == kPerles && p.moins == 2 && p.j.ouvertes == 0 && p.facons.empty());
+    }
+    const auto journal = [](const char* mots) { return std::any_of(g_log.begin(), g_log.end(), [mots](const std::string& s) { return s.find(mots) != std::string::npos; }); };
+    {  // le jeu dit oui et ne change rien : la meme tenue repart par la file, le journal le dit, et la suivante commence par la
+        Disque p;
+        p.sourd = true;
+        g_log.clear();
+        CHECK(p.Choisir("james.pants", "Chino rose"));
+        p.Images(50, 100);
+        CHECK(p.j.Element(M("pants")) == kChino && p.facons == (std::vector<int>{1, 2}) && p.Dit("c'est mis") && p.j.ouvertes == 0 && p.j.chargements == 1);
+        CHECK(journal("il la porte, façon 2") && !journal("il la porte, façon 1"));
+        p.facons.clear();
+        CHECK(p.Choisir("james.necklace", "Collier"));
+        p.Images(20, 100);
+        CHECK(p.j.Element(M("necklaces")) == kPerles && p.facons == (std::vector<int>{2}) && p.j.ouvertes == 0);
+        // ni l'une ni l'autre ne change rien : c'est dit, et la demande est rendue
+        p.j.garde = true;
+        CHECK(p.Choisir("james.shoes", "Baskets blanches"));
+        p.Images(80, 100);
+        CHECK(p.j.Element(M("shoes")) == kSouliers && p.Dit("chaussures (Baskets blanches, il garde l'ancien)") && p.j.ouvertes == 0);
+    }
+    {  // un refus que rien n'explique : par la file aussitot
+        Disque p;
+        p.reponse = -22;
+        g_log.clear();
+        CHECK(p.Choisir("james.pants", "Chino rose"));
+        p.Images(90, 16);
+        CHECK(p.j.Element(M("pants")) == kChino && p.facons == (std::vector<int>{1, 2}) && p.Dit("c'est mis") && journal("façon 2"));
+    }
+    {  // la file n'en veut pas non plus : redemande jusqu'a la fin de l'attente, puis dit
+        Disque p;
+        p.reponse = -22;
+        p.parLaFile = false;
+        CHECK(p.Choisir("james.pants", "Chino rose"));
+        p.Images(70, 250);
+        CHECK(p.j.Element(M("pants")) == kPantalon && p.Dit("pantalon (Chino rose, refus sans raison connue)") && p.j.ouvertes == 0);
     }
 }
 
@@ -392,7 +617,7 @@ void Refait() {
         p.j.Ajoute(kJeune, M("heads"));
         CHECK(p.fx.t.Activate("james.wear"));
         p.Poser();
-        CHECK(p.Choisir("james.face", "Jeune 1"));
+        CHECK(p.Choisir("james.face", "Passant 1 ("));
         p.Images(40, 100);
         CHECK(p.j.Allure() && p.j.Jeune());
         refaire(p);
@@ -402,22 +627,51 @@ void Refait() {
         p.Images(80, 100);
         CHECK(p.j.Element(M("heads")) == kTete && p.j.Element(M("eyes")) == kYeux && (parLaGarde ? p.j.Allure() : p.j.Comme()));
     }
-    for (const bool parLaGarde : {false, true}) {  // une autre partie : le jeu l'a charge avec ce visage, on ne sait plus rien d'avant
+    for (const bool parLaGarde : {false, true}) {  // une autre partie : le jeu l'a charge avec un visage que le joueur a choisi, on ne sait plus rien d'avant
+        fen::Dossier d;
+        d.Ecrire("hnh_james.txt", "case 0\nchoix 0 1FFA54DC\nclic 1\n");
         Partie p;
+        p.fx.t.SetJamesFile(d.Nom() + "hnh_james.txt");
         p.j.Ajoute(kJeune, M("heads"));
-        const std::map<std::uint32_t, std::uint32_t> jeune{{kTete, kJeune}, {kYeux, 0x672ED8CEu}, {kSourcils, 0x6894377Cu}, {kCils, 0x4A5DE794u}};
-        for (auto& w : p.j.porte)
-            if (const auto k = jeune.find(w.item); k != jeune.end()) w.item = k->second;
-        p.j.porte.erase(std::remove_if(p.j.porte.begin(), p.j.porte.end(), [](const auto& w) { return w.item == kBarbe; }), p.j.porte.end());
+        AvecLeJeune(p.j.porte);
         refaire(p);
         CHECK(p.j.Jeune() && p.O("james.face").i == 1);
         if (parLaGarde) p.j.Retire(kJeune);
         else CHECK(p.Choisir("james.face", "Jason"));
         p.Images(80, 100);
-        CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.O("james.face").i == 0);
+        CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.O("james.face").i == (parLaGarde ? 1 : 0));
         CHECK(p.fx.t.Activate("james.back"));  // et rien ne ramene le visage jeune
         p.Images(40, 100);
         CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux);
+    }
+    // il n'a jamais rien choisi : ce visage-la, l'ancien bouton l'avait mis tout seul, et le jeu l'a garde. Celui de Jason revient, avec sa barbe
+    for (const char* fichier : {"", "case 0\n44D2709F 0 0\n864B03AE 0 0\n", "case 0\nchoix 0 1FFA54DC\n"}) {
+        fen::Dossier d;
+        if (fichier[0]) d.Ecrire("hnh_james.txt", fichier);
+        g_log.clear();
+        std::vector<Look::Piece> porte = Penderie().porte;
+        AvecLeJeune(porte);
+        Partie p(d.Nom(), porte);
+        p.j.Ajoute(kJeune, M("heads"));
+        p.Images(60, 100);
+        CHECK(p.j.Comme() && p.j.SaTete() && p.O("james.face").i == 0 && AuJournal("tete 014D4878, mise par l'ancien bouton"));
+        const int poses = p.j.poses;
+        p.Images(100, 500);
+        CHECK(p.j.Comme() && p.j.SaTete() && p.j.poses == poses);
+    }
+    {  // la case du launcher arrive juste quand ce visage s'en va : la barbe partie avec lui n'est pas un choix du joueur, l'allure se met
+        fen::Dossier d;
+        Partie p;
+        p.fx.t.SetJamesFile(d.Nom() + "hnh_james.txt");
+        p.j.Ajoute(kJeune, M("heads"));
+        AvecLeJeune(p.j.porte);
+        g_results[H("PLAYER_PED_ID")] = {0x9999, 0x8888};
+        for (int k = 0; k < 200 && !AuJournal("mise par l'ancien bouton"); ++k) p.Images(1, 50);
+        p.fx.t.FromLauncher(true);
+        CHECK(AuJournal("mise par l'ancien bouton") && p.fx.t.Set("look.james", true));
+        p.fx.t.FromLauncher(false);
+        p.Images(80, 500);
+        CHECK(p.j.Allure() && p.j.SaTete());
     }
     for (const bool barbu : {false, true}) {  // une autre partie : le jeu n'avait plus cette tete, il l'a charge sans. La sienne revient seule
         Partie p;
@@ -425,7 +679,8 @@ void Refait() {
         refaire(p);
         p.Images(40, 100);
         CHECK(p.j.Element(M("heads")) == kTete && p.j.Element(M("eyes")) == kYeux && p.j.Element(M("hair")) == kCheveux && p.j.Element(M("shirts")) == kChemise);
-        CHECK(p.j.poses == 1 && p.j.ouvertes == 0);
+        // la tete d'abord ; sa barbe, si elle etait partie avec, une seconde apres et toute seule : la tete n'est jamais reposee
+        CHECK(p.j.Element(M("beard")) == kBarbe && p.j.poses == (barbu ? 1 : 2) && p.j.ouvertes == 0);
     }
 }
 
@@ -484,10 +739,10 @@ void Case() {
 // Le visage : on attend que le jeu l'ait, il se met avec ses yeux, ses sourcils et ses cils, et celui de Jason revient s'il disparait.
 void Visage() {
     Partie p;
-    CHECK(p.Choisir("james.face", "Jeune 1"));
+    CHECK(p.Choisir("james.face", "Passant 1 ("));
     p.Images(20, 500);
     int phrases = 0;
-    for (const std::string& s : g_log) phrases += s.find("pas encore chargé ce visage") != std::string::npos ? 1 : 0;
+    for (const std::string& s : g_log) phrases += s.find("le visage arrive") != std::string::npos ? 1 : 0;
     CHECK(phrases == 1 && p.j.ouvertes == 0 && p.j.poses == 0 && p.j.Comme() && p.O("james.face").i == 1);
     p.j.Ajoute(kJeune, M("heads"));
     p.Images(10, 500);
@@ -497,13 +752,13 @@ void Visage() {
     p.j.Retire(kJeune);  // le jeu le decharge
     p.Images(20, 500);
     CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.j.Element(M("brows")) == kSourcils && p.j.Element(M("lashes")) == kCils && p.j.poses == 2);
-    CHECK(p.O("james.face").i == 0);
+    CHECK(p.O("james.face").i == 1);  // toujours voulu : il reviendra avec lui
     // refuse par le jeu : rien ne bouge, la barbe non plus
     p.j.Ajoute(kJeune, M("heads"));
     p.j.refuse = kJeune;
-    CHECK(p.Choisir("james.face", "Jeune 1"));
+    CHECK(p.Choisir("james.face", "Passant 1 ("));
     p.Images(20, 500);
-    CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.O("james.face").i == 0 && p.j.poses == 2 && p.fx.t.Notice() == "James Lee : le jeu refuse : visage.");
+    CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.O("james.face").i == 0 && p.j.poses == 2 && p.fx.t.Notice() == "James Lee : le jeu refuse : visage (il n'en veut pas).");
 }
 
 // Deux visages jeunes de suite, et ce que devient la barbe ; un visage refuse, ou un retour refuse, ne laisse jamais une tete sans garde.
@@ -514,30 +769,30 @@ void DeuxVisages() {
         p.j.Ajoute(kAutre, M("heads"));
         p.j.Ajoute(0x177C4114u, M("eyes"));
         p.j.Ajoute(0x794DBB4Eu, M("brows"));
-        CHECK(p.Choisir("james.face", "Jeune 1"));
+        CHECK(p.Choisir("james.face", "Passant 1 ("));
         p.Images(40, 100);
         CHECK(p.j.Jeune() && p.j.Element(M("beard")) == 0);
     };
-    {  // Jeune 1, Jeune 2, puis Jason : sa barbe revient avec lui
+    {  // Passant 1, Passant 2, puis Jason : sa barbe revient avec lui
         Partie p;
         pret(p);
-        CHECK(p.Choisir("james.face", "Jeune 2"));
+        CHECK(p.Choisir("james.face", "Passant 2 ("));
         p.Images(40, 100);
         CHECK(p.j.Element(M("heads")) == kAutre && p.j.Element(M("eyes")) == 0x177C4114u && p.j.poses == 2 && p.O("james.face").i == 2);
         CHECK(p.Choisir("james.face", "Jason"));
         p.Images(40, 100);
         CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.j.poses == 3 && p.O("james.face").i == 0);
     }
-    {  // Jeune 2 refuse : Jeune 1 reste, et reste garde a l'oeil ; ses yeux disparaissent, tout Jason revient
+    {  // Passant 2 refuse : Passant 1 reste, et reste garde a l'oeil ; ses yeux disparaissent, tout Jason revient
         Partie p;
         pret(p);
         p.j.refuse = kAutre;
-        CHECK(p.Choisir("james.face", "Jeune 2"));
+        CHECK(p.Choisir("james.face", "Passant 2 ("));
         p.Images(40, 100);
-        CHECK(p.j.Jeune() && p.j.poses == 1 && p.O("james.face").i == 1 && p.fx.t.Notice() == "James Lee : le jeu refuse : visage.");
+        CHECK(p.j.Jeune() && p.j.poses == 1 && p.O("james.face").i == 1 && p.fx.t.Notice() == "James Lee : le jeu refuse : visage (il n'en veut pas).");
         p.j.Retire(0x672ED8CEu);
         p.Images(40, 100);
-        CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.O("james.face").i == 0 && p.Dit("celui de Jason revient"));
+        CHECK(p.j.Comme() && p.j.Element(M("eyes")) == kYeux && p.O("james.face").i == 1 && p.Dit("celui de Jason revient"));
     }
     {  // le jeu refuse d'abord de rendre celui de Jason : redemande jusqu'a ce qu'il revienne, puis la barbe
         Partie p;
@@ -564,7 +819,7 @@ void DeuxVisages() {
     }
 }
 
-// Une meilleure piece arrive : on change, sauf si le joueur a choisi lui-meme, ou si le jeu l'a rhabille entre-temps.
+// Une meilleure piece arrive et reste : on change, sauf si le joueur a choisi lui-meme, ou si le jeu l'a rhabille entre-temps.
 void Mieux() {
     {
         Partie p;
@@ -574,7 +829,7 @@ void Mieux() {
         for (auto& w : p.j.porte)
             if (w.item == kRideau) w = {kCheveux, Look::kBase, M("hair"), 1};
         p.j.Ajoute(kMieux, M("hair"), {{garde::kStyle, M("curtains")}, {garde::kQui, garde::kHomme}});
-        p.Images(40, 500);
+        p.Images(80, 500);
         CHECK(p.j.Element(M("hair")) == kCheveux && p.j.poses == 1);
     }
     for (const bool choisie : {false, true}) {
@@ -583,7 +838,9 @@ void Mieux() {
         p.Images(6, 500);
         CHECK(p.j.Element(M("hair")) == kRideau);
         p.j.Ajoute(kMieux, M("hair"), {{garde::kStyle, M("curtains")}, {garde::kQui, garde::kHomme}});
-        p.Images(40, 500);
+        p.Images(24, 500);
+        CHECK(p.j.Element(M("hair")) == kRideau);  // pas a chaque coin de rue : quinze secondes d'abord
+        p.Images(60, 500);
         CHECK(p.j.Element(M("hair")) == (choisie ? kRideau : kMieux));
     }
 }
@@ -626,7 +883,7 @@ void Attendre() {
     CHECK(p.j.Comme());
 }
 
-// Le look garde sur le disque revient au chargement suivant ; la case du launcher essaie aussi le visage.
+// Le look garde sur le disque revient au chargement suivant ; la case du launcher laisse la tete de Jason.
 void Fichier() {
     fen::Dossier d;
     {
@@ -639,8 +896,10 @@ void Fichier() {
         p.Poser();
         CHECK(p.j.Element(M("shoes")) == kSouliers && p.fx.t.Set("look.james", true) && p.fx.t.Activate("james.save") && p.Dit("look gardé"));
         const std::string t = d.Texte("hnh_james.txt");
-        CHECK(t.rfind("case 1\nvisage 0\n", 0) == 0 && t.find("44D2709F 0 0\n") != std::string::npos && t.find("D7C6BADD F2180BBE 44E21C90\n") != std::string::npos);
+        CHECK(t.rfind("case 1\nchoix 0 1FFA54DC\nvisage 0 1FFA54DC\n44D2709F 0 0\n", 0) == 0 && t.find("D7C6BADD F2180BBE 44E21C90\n") != std::string::npos);
     }
+    CHECK(d.Texte("hnh_james.txt.neuf").empty());
+    std::filesystem::rename(d.ou / "hnh_james.txt", d.ou / "hnh_james.txt.neuf");  // coupe entre les deux gestes de l'ecriture : le neuf sert
     {
         Partie p;
         p.fx.t.SetJamesFile(d.Nom() + "hnh_james.txt");
@@ -649,7 +908,7 @@ void Fichier() {
         CHECK(p.j.Element(M("hair")) == kRideau && p.j.Element(M("shoes")) == kSouliers && p.j.Element(M("beard")) == 0 && p.j.Element(M("heads")) == kTete);
         CHECK(p.fx.t.Set("look.james", false) && d.Texte("hnh_james.txt").rfind("case 0\n", 0) == 0);
     }
-    {  // la case du launcher : le look, sans toucher au visage, et rien d'ecrit (il la redonne lui-meme)
+    {  // la case du launcher : le look, pas la tete, et rien d'ecrit (il la redonne lui-meme)
         fen::Dossier e;
         Partie p;
         p.fx.t.SetJamesFile(e.Nom() + "hnh_james.txt");
@@ -657,8 +916,8 @@ void Fichier() {
         p.fx.t.FromLauncher(true);
         CHECK(p.fx.t.Set("look.james", true));
         p.fx.t.FromLauncher(false);
-        p.Images(40, 500);
-        CHECK(p.j.Allure() && p.j.Element(M("heads")) == kTete && p.j.Element(M("eyes")) == kYeux && e.Texte("hnh_james.txt").empty());
+        p.Images(80, 500);
+        CHECK(p.j.Allure() && p.j.SaTete() && e.Texte("hnh_james.txt").empty());
         CHECK(p.fx.t.Activate("james.save") && p.Dit("il reviendra tout seul"));  // et la decocher dans le launcher suffira
         CHECK(e.Texte("hnh_james.txt").rfind("case 0\n", 0) == 0);
         CHECK(p.fx.t.Set("look.james", false));
@@ -681,7 +940,7 @@ void Fichier() {
         p.fx.t.SetJamesFile(e.Nom() + "hnh_james.txt");
         CHECK(p.O("look.james").on);
         p.Images(40, 500);
-        CHECK(p.j.Element(M("haircolor")) == kRose && p.j.Element(trainer::hnh::kTeinteSourcils) == kSourcilsRoses && p.j.Element(M("hair")) == kCheveux &&
+        CHECK(p.j.Element(M("haircolor")) == kRose && p.j.Element(trainer::hnh::kTeinteSourcils) == kTeinteDuSien && p.j.Element(M("hair")) == kCheveux &&
               p.j.Element(M("shirts")) == kChemise && p.j.Element(M("beard")) == kBarbe);
     }
     {  // le bouton, puis la case : les pieces du bouton, la meilleure que le jeu connait ce jour-la
@@ -691,7 +950,7 @@ void Fichier() {
             p.fx.t.SetJamesFile(b.Nom() + "hnh_james.txt");
             CHECK(p.fx.t.Activate("james.wear"));
             p.Poser();
-            CHECK(p.fx.t.Set("look.james", true) && b.Texte("hnh_james.txt").find("E77F53FC") == std::string::npos);
+            CHECK(p.fx.t.Set("look.james", true) && b.Texte("hnh_james.txt").find("9109CE55") == std::string::npos);
         }
         Partie p;
         p.j.Ajoute(kMieux, M("hair"), {{garde::kStyle, M("curtains")}, {garde::kQui, garde::kHomme}});
@@ -721,7 +980,7 @@ void Fichier() {
         p.Poser();
         CHECK(p.j.Element(M("hair")) == kMieux && p.fx.t.Activate("james.save") && p.Dit("Coche « Toujours cette allure »") && p.fx.t.Set("look.james", true));
         const std::string t = g.Texte("hnh_james.txt");
-        CHECK(t.rfind("case 1\n", 0) == 0 && t.find("9109CE55") != std::string::npos);
+        CHECK(t.rfind("case 1\n", 0) == 0 && t.find("E77F53FC") != std::string::npos);
     }
     Partie p;
     p.fx.t.SetJamesFile(g.Nom() + "hnh_james.txt");
@@ -733,6 +992,104 @@ void Fichier() {
     CHECK(p.j.Element(M("hair")) == kMieux);
 }
 
+// « Tout eteindre » laisse l'allure mise par le menu, et dit comment la rendre ; la case, elle, se decoche et rend tout.
+void Eteindre() {
+    for (const bool anglais : {false, true}) {
+        fen::Banc b(true, anglais);
+        Penderie j;
+        const auto images = [&](int combien, std::uint32_t ms) { for (int k = 0; k < combien; ++k) b.Image(ms); };
+        const std::string rien = anglais ? "Nothing was on." : "Rien n'était allumé.", eteint = anglais ? "Everything is off. Settings put back: 1." : "Tout est éteint. Réglages remis : 1.";
+        const std::string reste = anglais ? " The look you put on stays. To get your own clothes back: \"Everything as before\"."
+                                          : " L'allure que tu as mise reste. Pour retrouver tes habits : « Tout comme avant ».";
+        images(13, 250);
+        images(14, 16);
+        b.Dire("agir\tmenu.alloff");
+        CHECK(b.Message() == rien);
+        b.Dire("agir\tjames.wear");
+        images(4, 600);
+        CHECK(j.Allure());
+        b.Dire("agir\tmenu.alloff");
+        CHECK(b.Message() == rien + reste && b.Ton() == "info");
+        b.Dire("regler\tplayer.god\t1");
+        b.Dire("agir\tmenu.alloff");
+        CHECK(b.Message() == eteint + reste && b.Ton() == "ok");
+        images(20, 600);
+        CHECK(j.Allure());  // il n'a rien change
+        b.Dire("agir\tlook.allback");
+        images(4, 600);
+        CHECK(j.Comme());
+        b.Dire("agir\tmenu.alloff");
+        CHECK(b.Message() == rien);
+        // la case cochee : elle est une des options eteintes, et tout revient
+        b.Dire("regler\tlook.james\t1");
+        images(40, 500);
+        CHECK(j.Allure());
+        b.Dire("agir\tmenu.alloff");
+        CHECK(b.Message() == eteint);
+        images(6, 600);
+        CHECK(j.Comme() && !b.O("look.james").on);
+    }
+}
+
+// « Tout eteindre » pendant qu'une allure se charge : elle va arriver, c'est dit ; pendant un retour aux habits, non.
+void EteindrePendant() {
+    fen::Banc b;
+    Penderie j;
+    const auto images = [&](int combien, std::uint32_t ms) { for (int k = 0; k < combien; ++k) b.Image(ms); };
+    images(13, 250);
+    images(14, 16);
+    j.prete = false;
+    b.Dire("agir\tjames.wear");
+    b.Dire("agir\tmenu.alloff");
+    CHECK(b.Message() == "Rien n'était allumé. L'allure que tu as mise reste. Pour retrouver tes habits : « Tout comme avant ».");
+    j.prete = true;
+    images(4, 600);
+    CHECK(j.Allure());
+    j.prete = false;
+    b.Dire("agir\tlook.allback");
+    b.Dire("agir\tmenu.alloff");
+    CHECK(b.Message() == "Rien n'était allumé.");
+    j.prete = true;
+    images(4, 600);
+    CHECK(j.Comme());
+}
+
+// Une longue attente : « un instant » revient toutes les dix secondes tant que le jeu charge, et se tait des que c'est fini.
+void LongueAttente() {
+    Partie p;
+    p.j.prete = false;
+    CHECK(p.fx.t.Activate("james.wear") && p.Dit("un instant"));
+    const std::uint32_t dites = p.fx.t.Notices();
+    p.Images(19, 500);
+    CHECK(p.fx.t.Notices() == dites);
+    p.Images(1, 500);
+    CHECK(p.fx.t.Notices() == dites + 1 && p.Dit("un instant"));
+    p.Images(20, 500);
+    CHECK(p.fx.t.Notices() == dites + 2 && p.Dit("un instant"));
+    p.j.prete = true;
+    p.Images(60, 250);
+    CHECK(!p.Dit("un instant") && !p.fx.t.TheLook().EnCours());
+    const std::uint32_t fini = p.fx.t.Notices();
+    p.Images(60, 500);
+    CHECK(p.fx.t.Notices() == fini);
+}
+
+// Comment revenir a ses habits : dit a la premiere piece mise et a chaque « Mettre », pas a chaque essai d'une ligne ; et en cochant la case.
+void Rappel() {
+    Partie p;
+    const auto dit = [&] { return p.Dit("Pour revenir à tes habits"); };
+    CHECK(p.Choisir("james.pants", "Chino rose"));
+    p.Images(4, 600);
+    CHECK(p.j.Element(M("pants")) == kChino && dit());
+    CHECK(p.Choisir("james.hair", "Coiffure rideau"));
+    p.Images(4, 600);
+    CHECK(p.j.Element(M("hair")) == kRideau && p.fx.t.Notice() == "James Lee : c'est mis.");
+    CHECK(p.fx.t.Activate("james.wear"));
+    p.Images(4, 600);
+    CHECK(p.j.Allure() && dit());
+    CHECK(p.fx.t.Set("look.james", true) && p.Dit("décoche avant de quitter le jeu"));
+}
+
 void Tout() {
     Noms();
     Filtre();
@@ -741,6 +1098,7 @@ void Tout() {
     Retour();
     Oubliees();
     Suivante();
+    Chargement();
     Refait();
     Case();
     Visage();
@@ -748,6 +1106,10 @@ void Tout() {
     Mieux();
     Attendre();
     Fichier();
+    Eteindre();
+    EteindrePendant();
+    LongueAttente();
+    Rappel();
 }
 
 }  // namespace jam

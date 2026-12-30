@@ -62,7 +62,7 @@ namespace Hnh {
                 Ui.Note(L("Les anciennes restent là pour comparer, ou si la plus récente pose problème.","The older ones stay here to compare, or in case the newest one causes trouble.")),
                 ChoixMoteur(libre).Marge(0,2,0,6)));
             page.Children.Add(Ui.Carte(Ui.Section(L("Console imitée","Console to imitate")),
-                Ui.Note(L("Series X : la plus belle image. Series S : plus légère, pour les petites cartes graphiques. Chacune demande sa propre copie du jeu.","Series X: the best picture. Series S: lighter, for smaller graphics cards. Each one needs its own copy of the game.")),
+                Ui.Note(L("Series X : la plus belle image. Series S : plus légère, pour les petites cartes graphiques. Une seule copie compatible suffit pour les deux profils. Les sauvegardes restent séparées.","Series X: the best picture. Series S: lighter, for smaller graphics cards. One compatible copy works for both profiles. Saves stay separate.")),
                 Ui.Rangee(Console(false,libre),Console(true,libre)).Marge(0,2,0,6)));
             if(!EnEssai)page.Children.Add(Repli("lancement",L("Réglages de lancement","Launch settings"),L("Pour la version habituelle.","For the usual version."),PageLancementVodka));
             return page;
@@ -89,6 +89,10 @@ namespace Hnh {
             Gpt.Atomic(Path.Combine(Gpt.Root,"animations.txt"),System.Text.Encoding.ASCII.GetBytes(oui?"1":"0"));
             Motion43.Enabled=oui;Ambiance.AnimationLocale=oui;Ambiance.Evaluer();
         }
+        void ChoisirOnline(bool oui){
+            try{Online.Allume=oui;}catch(Exception e){if(!(e is IOException||e is UnauthorizedAccessException))throw;Dire(e.Message,"Alerte");}
+            Relire();
+        }
         // Une grande case qui mene a une page.
         Button TuilePage(int n,string aide){
             var b=Briques.Tuile("aller-"+n,IconeDe(n),NomPage(n),aide,()=>Aller(n));
@@ -101,7 +105,8 @@ namespace Hnh {
             return Ui.Pile(Ui.Titre(L("Paramètres","Settings")),
                 Briques.Groupe(L("Le launcher","The launcher"),
                     Briques.LigneReglage(L("Langue","Language"),L("Tout le launcher change de langue. Le jeu garde la sienne.","The whole launcher switches. The game keeps its own language."),langue).Marge(0,8,0,0),
-                    Briques.Interrupteur("animations",L("Animations","Animations"),L("Elles s’arrêtent toutes seules pendant que tu joues.","They stop on their own while you play."),Ambiance.AnimationLocale,true,ChoisirAnimations)),
+                    Briques.Interrupteur("animations",L("Animations","Animations"),L("Elles s’arrêtent toutes seules pendant que tu joues.","They stop on their own while you play."),Ambiance.AnimationLocale,true,ChoisirAnimations),
+                    Briques.Interrupteur("online",L("HNH Online (essai)","HNH Online (trial)"),L("Jouer à plusieurs, chacun sur son PC. Éteint, rien ne change.","Play together, each on their own PC. Off, nothing changes."),Online.Allume,true,ChoisirOnline)),
                 Briques.Grille(300,2,
                     TuilePage(PageCommandesNo,L("La souris, la caméra et toutes les touches.","Mouse, camera and every key.")),
                     TuilePage(8,L("Revenir à une copie de ta partie.","Go back to a copy of your save.")),

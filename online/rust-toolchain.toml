@@ -1,0 +1,6 @@
+# La meme version que le moteur. iroh 1.7.0 demande 1.91 ou plus.
+[toolchain]
+channel = "1.98.1"
+targets = ["x86_64-pc-windows-msvc"]
+components = ["rustfmt", "clippy"]
+profile = "minimal"

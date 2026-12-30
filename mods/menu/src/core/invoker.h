@@ -18,10 +18,12 @@
 #include "denylist.h"
 #include "native_context.h"
 
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 
 #pragma warning(disable : 4324)  // padding from alignas buffers is intended
 
@@ -42,6 +44,22 @@ struct NativeTarget {
     bool Valid() const { return handler != nullptr || (thunk != nullptr && fn != nullptr); }
 };
 
+// HNH : une fonction du jeu arretee par une faute est quittee en plein milieu. Ce qu'elle tenait (le verrou des scripts) ou avait change
+// pour ce fil reste tel quel, et peut figer le jeu. Le profil du jeu le note avant chaque appel et le remet apres une faute.
+struct CallGuard {
+    static constexpr std::size_t kMots = 24;
+    void (*note)(std::uint64_t* mots) = nullptr;
+    std::uint32_t (*remet)(const std::uint64_t* mots) = nullptr;  // rend ce qui a ete remis, pour le journal
+};
+// Combien de fonctions du jeu ont fait une faute rattrapee depuis le lancement : appelees d'ici, ou par le profil (un appel de script).
+inline std::atomic<std::uint32_t> g_fautes{0};
+// Ou et pourquoi.
+struct Faute {
+    std::uint32_t code = 0;     // le code de Windows (C0000005 : une adresse interdite)
+    std::uintptr_t ou = 0;      // l'instruction
+    std::uintptr_t adresse = 0; // ce qu'elle voulait lire ou ecrire
+};
+
 class Invoker {
 public:
     using Resolver = std::function<NativeTarget(std::uint64_t hash)>;
@@ -54,6 +72,7 @@ public:
     void SetGate(Gate g) { gate_ = std::move(g); }
     void SetCrossmap(const Crossmap* m) { crossmap_ = m; }
     void SetDenylist(const Denylist* d) { denylist_ = d; }  // gated path only
+    void SetGuard(CallGuard g) { guard_ = g.note && g.remet ? g : CallGuard{}; }
 
     // --- SHV-style API -------------------------------------------------
     void Begin(std::uint64_t hash);
@@ -71,9 +90,13 @@ public:
     std::size_t FaultCount() const { return faults_; }
     std::size_t DeniedCount() const { return denied_; }
     bool Has(std::uint64_t hash) { return Lookup(hash).Valid(); }
+    // HNH : celles qui ont fait une faute ne sont plus appelees jusqu'a la fermeture du jeu (chemin garde seulement).
+    bool Stopped(std::uint64_t hash) const { return stopped_.count(crossmap_ ? crossmap_->Map(hash) : hash) != 0; }
+    std::uint32_t LastRestored() const { return remis_; }  // ce que la garde a remis apres la derniere faute
     // As Begin() resolves it: through the crossmap first. Quiet (no "not registered" log line).
     bool HasMapped(std::uint64_t hash) {
         std::uint64_t h = crossmap_ ? crossmap_->Map(hash) : hash;
+        if (!stopped_.empty() && stopped_.count(h)) return false;
         if (auto it = cache_.find(h); it != cache_.end()) return it->second.Valid();
         return resolver_ ? resolver_(h).Valid() : false;
     }
@@ -119,6 +142,9 @@ private:
     Gate gate_;
     const Crossmap* crossmap_ = nullptr;
     const Denylist* denylist_ = nullptr;
+    CallGuard guard_;
+    std::unordered_set<std::uint64_t> stopped_;
+    std::uint32_t remis_ = 0;
     std::unordered_map<std::uint64_t, NativeTarget> cache_;
 
     std::uint64_t hash_ = 0, requestedHash_ = 0;

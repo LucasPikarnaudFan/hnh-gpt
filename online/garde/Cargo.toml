@@ -1,0 +1,19 @@
+[package]
+name = "hnh-garde"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Chez l'hote : ce qu'un invite dit de lui est-il possible ? Aucune horloge, aucun reseau, aucune exclusion."
+
+[dependencies]
+hnh-contrat = { path = "../contrat" }
+
+[dev-dependencies]
+hnh-simu = { path = "../simu" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 2

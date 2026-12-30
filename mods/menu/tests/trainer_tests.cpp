@@ -3,6 +3,7 @@
 #include "../samples/trainer/trainer.hpp"
 #include "../samples/trainer/hnh_panel.hpp"
 #include "../src/games/gta6/hnh_objets.h"
+#include "../src/games/gta6/hnh_portefeuille.h"
 
 #include <cstdio>
 #include <functional>
@@ -29,7 +30,7 @@ std::set<std::uint64_t> g_bound;
 std::map<std::uint64_t, std::vector<std::uint64_t>> g_results;
 std::map<std::uint64_t, std::function<std::uint64_t(const std::vector<std::uint64_t>&)>> g_faux;  // HNH : une fonction du jeu imitee
 std::vector<std::string> g_log;
-std::vector<shvi_entity_ref> g_vehicles, g_peds;
+std::vector<shvi_entity_ref> g_vehicles, g_peds, g_objets;
 
 std::uint64_t H(const char* n) { return shvi::sdk::EngineHash(n); }
 void Init(std::uint64_t h) { g_hash = h; g_args.clear(); }
@@ -45,7 +46,7 @@ std::uint64_t* CallFn() {
 int Exists(std::uint64_t h) { return g_bound.count(h) ? 1 : 0; }
 void LogFn(const char* m) { g_log.emplace_back(m); }
 int WorldGetAll(std::uint32_t kind, shvi_entity_ref* out, int max) {
-    const auto& v = kind == SHVI_ENTITY_VEHICLE ? g_vehicles : g_peds;
+    const auto& v = kind == SHVI_ENTITY_VEHICLE ? g_vehicles : kind == SHVI_ENTITY_OBJECT && !g_objets.empty() ? g_objets : g_peds;
     if (!out) return static_cast<int>(v.size());
     for (int i = 0; i < max && i < static_cast<int>(v.size()); ++i) out[i] = v[static_cast<std::size_t>(i)];
     return static_cast<int>(v.size());
@@ -82,11 +83,13 @@ int Count(const char* name) {
 }
 
 // HNH : ce que notre noyau branche par nom, et les fonctions sans nom du jeu dont le menu se sert.
-const char* const kHnh[] = {"HNH_GIVE_ITEM", "HNH_LOOK_WORN", "HNH_LOOK_ITEMS", "HNH_LOOK_TAGS", "HNH_LOOK_STATES", "HNH_LOOK_LOAD", "HNH_LOOK_READY",
+const char* const kHnh[] = {"HNH_BUCKME_CHANGE", "HNH_BUCKME_STATE", "HNH_WALLET_LIMIT", "HNH_WALLET_MAX", "HNH_GIVE_ITEM", "HNH_LOOK_WORN", "HNH_LOOK_ITEMS", "HNH_LOOK_TAGS", "HNH_LOOK_STATES", "HNH_LOOK_LOAD", "HNH_LOOK_READY",
                             "HNH_LOOK_PLACE", "_0xF3C87E2F9F2FF6B1", "_0xB50C7619AE6B8700", "_0x015459341C6A1F83", "_0x702229C7017811F7",
-                            "_0x8D7FC24751107432", "_0xB9548C32BD16DC09",
+                            "_0x8D7FC24751107432", "_0xB9548C32BD16DC09", "HNH_LOOK_PART_TAGS", "_0x3A50383585BB93AA",
                             "HNH_ITEM_ADD", "HNH_ITEM_REMOVE", "HNH_ITEM_SET", "HNH_ITEM_COUNT", "HNH_ITEM_TYPE", "HNH_ITEM_LIST", "HNH_UNLOCK_STATE", "HNH_UNLOCK_SET",
-                            "HNH_MONEY_POCKETS", "HNH_PED_MONEY_PUT", "_0xFAEE8DE190FD4A1A", "_0x5500241FDEFFE663", "_0xC4AD19D8F7614287"};
+                            "HNH_LOOK_PART_TAGS", "_0x3A50383585BB93AA", "HNH_MONEY_POCKETS", "HNH_PED_MONEY_PUT", "HNH_WALLET_LIMIT", "HNH_WALLET_MAX", "_0xFAEE8DE190FD4A1A", "_0x5500241FDEFFE663", "_0xC4AD19D8F7614287",
+                            "_0x127FAA37E18754BC", "_0x3AF90116C7183177", "_0xE328B8CEB1FC19FA", "_0xDDDB538E4C474272",
+                            "_0x5F92584040AFFA8B", "_0xF8D9720AB9633C40", "_0xBAF45734DD937C4E", "HNH_GARAGE_MISSION"};
 bool EstHnh(const std::string& n) {
     for (const char* k : kHnh) if (n == k) return true;
     return false;
@@ -100,6 +103,7 @@ void Reset(bool bindAll) {
     g_log.clear();
     g_vehicles.clear();
     g_peds.clear();
+    g_objets.clear();
     g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
     if (bindAll) {
         for (const auto& m : trainer::kNativeMeta) g_bound.insert(H(m.name));
@@ -123,6 +127,9 @@ struct Fixture {
 };
 
 // ------------------------------------------------------------------ tests
+}  // namespace
+namespace propre { void Tout(); }  // hnh_propre_tests.hpp, inclus tout en bas
+namespace {
 void TestMetaTable() {
     // sorted by name, so the binary search is valid
     for (std::size_t i = 1; i < sizeof(trainer::kNativeMeta) / sizeof(trainer::kNativeMeta[0]); ++i)
@@ -224,7 +231,7 @@ void TestNeverWanted() {
     fx.Frame(1000);
     CHECK(Count("CLEAR_PLAYER_WANTED_LEVEL") == 1);  // nothing to clear
     fx.t.Set("player.neverwanted", false);
-    CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 5);
+    CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 6);  // HNH : le jeu part de 6
     // celui du jeu, lu avant d'y toucher, est rendu tant que le joueur n'en a pas choisi un
     g_results[H("GET_MAX_WANTED_LEVEL")] = {6};
     fx.t.Set("player.neverwanted", true);
@@ -248,6 +255,30 @@ void TestVehicleFeaturesNeedAVehicle() {
     CHECK(Last("SET_VEHICLE_FORWARD_SPEED")->args == (std::vector<std::uint64_t>{kVeh.lo, kVeh.hi, F(60.0f), 0}));
     fx.t.Activate("veh.opendoors");
     CHECK(Count("SET_VEHICLE_DOOR_OPEN") == 6);
+}
+
+// HNH : dans le panneau en texte, une valeur de vehicule choisie a pied : rien ne part, elle revient, et la voiture quittee n'est pas touchee.
+void TestHnhVehicleValueOnFoot() {
+    Fixture fx;
+    auto* verrou = fx.t.Find("veh.locks");
+    const int normal = verrou->i, avant = Count("SET_VEHICLE_DOORS_LOCKED");
+    verrou->i = normal + 1;
+    CHECK(!fx.t.Activate("veh.locks") && verrou->i == normal && !verrou->change && Count("SET_VEHICLE_DOORS_LOCKED") == avant);
+    CHECK(fx.t.Status() == "Monte d'abord dans un véhicule.");
+    auto* vitesse = fx.t.Find("veh.maxspeed");
+    const float depart = vitesse->f;
+    vitesse->f = 50.0f;
+    CHECK(!fx.t.Activate("veh.maxspeed") && vitesse->f == depart && !vitesse->change && Count("SET_ENTITY_MAX_SPEED") == 0);
+    // au volant, la meme valeur part
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    fx.Frame();
+    vitesse->f = 50.0f;
+    CHECK(fx.t.Activate("veh.maxspeed") && vitesse->change && Count("SET_ENTITY_MAX_SPEED") == 1);
+    // descendu : la ligne garde ce que la voiture a vraiment
+    g_results.erase(H("GET_VEHICLE_PED_IS_USING"));
+    fx.Frame();
+    vitesse->f = 80.0f;
+    CHECK(!fx.t.Activate("veh.maxspeed") && vitesse->f == 50.0f && vitesse->change && Count("SET_ENTITY_MAX_SPEED") == 1);
 }
 
 void TestTeleportMovesTheVehicleWhenDriving() {
@@ -438,13 +469,18 @@ void TestSpawnThroughScriptWrappers() {
     CHECK(calls[0].args[1] == PackXY(16.0f, 20.0f) && calls[0].args[2] == F(30.0f) && calls[0].args[3] == F(1.5f));
     for (std::size_t i = 4; i < 13; ++i) CHECK(calls[0].args[i] == ((i == 6 || i == 10) ? 1u : 0u));  // the flags a shipped script sets
     fx.t.SetModelList({"0x1234ABCD"});
-    CHECK(fx.t.Activate("spawn.object"));
-    CHECK(calls.size() == 2 && calls[1].off == 0x1BE38u && calls[1].args.size() == 10 && calls[1].args[0] == 0x1234ABCDu);
-    CHECK(unpinned.size() == 1 && unpinned[0] == 7 && pinned.size() == 2);  // a new watch releases the previous pin
-    // HNH : demande, puis vu, ou pas : c'est dit
-    CHECK(fx.t.Status() == "Objet : demandé au jeu…");
-    fx.Frame(91000);
-    CHECK(fx.t.Status() == "Objet : rien n'est apparu. Réessaie, ou prends un autre modèle.");
+    // HNH : la deuxieme attend que la premiere ait eu sa reponse ; la premiere reste gardee (avant, elle etait lachee)
+    CHECK(fx.t.Activate("spawn.object") && fx.t.Status() == "Objet : noté, il vient juste après… En attente : 1.");
+    CHECK(calls.size() == 1 && unpinned.empty() && pinned.size() == 1);
+    fx.Frame(10000);
+    CHECK(fx.t.Status() == "Personnage : rien n'est apparu. Réessaie, ou prends un autre modèle. En attente : 1.");
+    CHECK(unpinned.size() == 1 && unpinned[0] == 7 && calls.size() == 1);
+    fx.Frame(900);
+    CHECK(calls.size() == 2 && calls[1].off == 0x1BE38u && calls[1].args.size() == 10 && calls[1].args[0] == 0x1234ABCDu && pinned.size() == 2);
+    fx.Frame(10000);
+    CHECK(fx.t.Status() == "Objet : rien n'est apparu. Réessaie, ou prends un autre modèle." && unpinned.size() == 2);
+    fx.Frame(20000);
+    CHECK(calls.size() == 2);
     CHECK(fx.t.Activate("spawn.clone") && fx.t.Status() == "Personnage : demandé au jeu…");
     g_peds = {shvi_entity_ref{0x61, 1}};
     fx.Frame(1100);
@@ -789,7 +825,7 @@ void TestHnhMoney() {
     CHECK(AuJournal("argent : voie 1, le sac du jeu : elle a marche, de 1500 a 11500"));
     CHECK(fx.t.Activate("money.1m"));
     j.enRoute.clear();
-    fx.Frame(2900);
+    for (int k = 0; k < 29; ++k) fx.Frame(100);
     CHECK(fx.t.Status() == Somme("Argent : demandé, + 1 000 000 $…"));
     fx.Frame(200);
     CHECK(fx.t.Status() == rate + seul && Count("HNH_ITEM_ADD") == partis + 1 && Count("HNH_PED_MONEY_PUT") == 0);
@@ -797,7 +833,7 @@ void TestHnhMoney() {
     // enlever, ou mettre plus bas : l'autre voie ne sait que donner
     CHECK(fx.t.Activate("money.remove"));
     j.enRoute.clear();
-    fx.Frame(3100);
+    for (int k = 0; k < 31; ++k) fx.Frame(100);
     CHECK(fx.t.Status() == Somme("Argent : rien n'a changé (2 500 $) ; réessaie dans un instant."));
     // un autre personnage pendant l'attente : sa somme ne repond pas pour le premier
     CHECK(fx.t.Activate("money.1k"));
@@ -939,8 +975,10 @@ void TestHnhMoneyEdges() {
     CHECK(j.sac[FauxSac::kArgent] == 2300 && j.surLui == -1);
     images(4000);
     CHECK(fx.t.Status() == mission);  // plus rien n'est attendu, rien ne revient tout seul
-    j.sortes[0x31u] = noyau::kSorteProtection;
-    CHECK(fx.t.Activate("care.armor") && fx.t.Status() == "Protections : 0 demandé, 1 non : cette mission te prête un autre sac, recommence quand elle est finie.");
+    for (const trainer::hnh::Entree& e : trainer::hnh::kCatalogue)
+        if (e.rang == trainer::hnh::Rang::kSoins) j.sortes[e.cle] = noyau::kSorteConsommable;
+    CHECK(fx.t.Activate("care.health") && fx.t.Status() == "Soins : 0 demandé, 7 non : cette mission te prête un autre sac, recommence quand elle est finie.");
+    CHECK(fx.t.Activate("care.take") && fx.t.Status() == mission);
     j.numero = 0xC0000001u;
     CHECK(fx.t.Activate("money.1k"));
     images(300);
@@ -949,6 +987,226 @@ void TestHnhMoneyEdges() {
     g_bound.erase(H("HNH_MONEY_POCKETS"));
     g_log.clear();
     CHECK(fx.t.Activate("money.1k") && !AuJournal("poches"));
+}
+
+// Le portefeuille tel que le noyau le montre : 20 000 $ au plus, sauf quand la limite est enlevee. Le jeu ne range que ce qui tient, et
+// refuse tout quand il est plein.
+struct FauxPortefeuille : FauxSac {
+    static constexpr std::int64_t kSans = shvi::gta6::portefeuille::kSansLimite;
+    std::int64_t max = 20000;
+    std::int32_t refusLimite = 0;
+    std::uint32_t celui = 77;  // le sac qu'il porte
+    std::int64_t& Moi() { return sac[kArgent]; }
+    std::uint64_t Range(std::int64_t n) {
+        const std::int64_t reste = max - Moi();
+        if (n > 0 && reste <= 0) return Rend(noyau::kPasEnvoye);
+        return Rend(Change(kArgent, n > 0 ? std::min(n, reste) : n));
+    }
+    FauxPortefeuille() {
+        g_faux[H("HNH_ITEM_ADD")] = [this](const V& a) { return Range(static_cast<std::int32_t>(a[3])); };
+        g_faux[H("HNH_ITEM_SET")] = [this](const V& a) {
+            const std::int64_t n = static_cast<std::int32_t>(a[3]) - Moi();
+            return n ? Range(n) : Rend(noyau::kDeja);
+        };
+        g_faux[H("HNH_WALLET_MAX")] = [this](const V&) { return Rend(max); };
+        g_faux[H("HNH_WALLET_LIMIT")] = [this](const V& a) {
+            if (refusLimite) return Rend(refusLimite);
+            const std::int64_t voulu = a[0] ? kSans : 20000;
+            if (voulu == max) return Rend(noyau::kDeja);
+            max = voulu;
+            return Rend(noyau::kFait);
+        };
+        g_faux[H("_INVENTORY_GET_INVENTORY_ID_FROM_PED")] = [this](const V&) { return std::uint64_t{celui}; };
+        g_faux[H("_INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID")] = [this](const V& a) { return Rend(a[0] == celui ? sac[static_cast<std::uint32_t>(a[1])] : 0); };
+    }
+};
+
+// « Argent sans limite » : un million passe en entier. Avec la limite : ce qui tient, et la phrase dit pourquoi.
+void TestHnhWallet() {
+    Fixture fx(true, false);
+    FauxPortefeuille j;
+    using V = FauxSac::V;
+    auto images = [&](int ms) { for (int k = 0; k < ms / 100; ++k) fx.Frame(100); };
+    auto& moi = j.Moi();
+    auto* sans = fx.t.Find("money.nolimit");
+    CHECK(sans && fx.t.Usable(*sans) && sans->mirror && !sans->on && fx.t.Tag(*sans) == "NEW");
+    static_assert(trainer::hnh::objets::kSansLimite == FauxPortefeuille::kSans && trainer::hnh::objets::kLimiteDuJeu == shvi::gta6::portefeuille::kDuJeu);  // les memes nombres des deux cotes
+    const std::string coche = " Coche « Argent sans limite ».", plein = "Ton portefeuille est plein : 20 000 $ au plus";
+    // un million, le portefeuille presque vide : une seule demande, entiere ; ce qui tient arrive, le reste est dit
+    CHECK(fx.t.Activate("money.1m") && Last("HNH_ITEM_ADD")->args == (V{kPed.lo, kPed.hi, FauxSac::kArgent, 1000000}));
+    images(300);
+    CHECK(fx.t.Status() == Somme("Argent : 20 000 $ (avant : 1 500 $). Ton portefeuille est plein : 981 500 $ n'ont pas pu entrer." + coche));
+    CHECK(AuJournal("elle a marche, de 1500 a 20000, 1000000 demandes"));
+    // plein : rien ne part, ni vers le jeu ni vers un passant
+    const shvi_entity_ref pres{0x52, 1};
+    g_peds = {kPed, pres};
+    g_results[H("IS_PED_HUMAN")] = {1};
+    const int dons = Count("HNH_ITEM_ADD");
+    fx.t.Find("money.amount")->i = 1000000;
+    for (const char* id : {"money.1k", "money.1m", "money.add", "money.set"}) CHECK(fx.t.Activate(id) && fx.t.Status() == Somme(plein + ". Rien n'a été ajouté." + coche));
+    CHECK(fx.t.Activate("money.passer") && fx.t.Status() == Somme(plein + ". Tu ne pourrais pas prendre cette somme." + coche));
+    images(4000);
+    CHECK(Count("HNH_ITEM_ADD") == dons && Count("HNH_ITEM_SET") == 0 && Count("HNH_PED_MONEY_PUT") == 0 && moi == 20000);
+    trainer::hnh::anglais = true;
+    CHECK(fx.t.Activate("money.1k") && fx.t.Status() == "Your wallet is full: $20,000 at most. Nothing was added. Tick \"No money limit\".");
+    CHECK(fx.t.Activate("money.passer") && fx.t.Status() == "Your wallet is full: $20,000 at most. You could not take that money. Tick \"No money limit\".");
+    trainer::hnh::anglais = false;
+    // enlever marche toujours ; « mettre a » plus bas aussi
+    fx.t.Find("money.amount")->i = 5000;
+    CHECK(fx.t.Activate("money.remove"));
+    images(300);
+    CHECK(fx.t.Status() == Somme("Argent : 15 000 $ (avant : 20 000 $)."));
+    // rempli pendant que le jeu etait occupe : la phrase juste, personne n'est cherche
+    moi = 19500;
+    j.refus = noyau::kPasEnvoye;
+    CHECK(fx.t.Activate("money.1k") && fx.t.Status() == "Argent : le jeu est occupé, je réessaie…");
+    moi = 20000;
+    images(4000);
+    CHECK(fx.t.Status() == Somme(plein + "." + coche) && Count("HNH_PED_MONEY_PUT") == 0);
+    // le jeu refuse, il reste 500 $ de place : un passant n'en recoit pas plus
+    moi = 19500;
+    CHECK(fx.t.Activate("money.1k"));
+    images(4000);
+    CHECK(Count("HNH_PED_MONEY_PUT") == 1 && Last("HNH_PED_MONEY_PUT")->args[4] == 500 && fx.t.Status().find(Somme("j'ai mis 500 $")) != std::string::npos);
+    j.refus = 0;
+    moi = 15000;
+    images(300);
+    // cochee : un million d'un coup
+    CHECK(fx.t.Set("money.nolimit", true) && sans->on && Last("HNH_WALLET_LIMIT")->args == V{1} && moi == 15000);
+    CHECK(fx.t.Status() == Somme("Argent sans limite : jusqu'à 999 999 999 $. Garde-la cochée, sinon le jeu ramène ton argent à 20 000 $ en rechargeant."));
+    const int avant = Count("HNH_ITEM_ADD");
+    CHECK(fx.t.Activate("money.1m") && Count("HNH_ITEM_ADD") == avant + 1 && Last("HNH_ITEM_ADD")->args[3] == 1000000);
+    images(300);
+    CHECK(fx.t.Status() == Somme("Argent : 1 015 000 $ (avant : 15 000 $).") && moi == 1015000 && Count("HNH_ITEM_ADD") == avant + 1);
+    // decocher avec plus que la limite du jeu : prevenu d'abord, rien ne change ; la deuxieme fois le fait
+    CHECK(fx.t.Set("money.nolimit", false) && sans->on && j.max == FauxPortefeuille::kSans && moi == 1015000);
+    CHECK(fx.t.Status() == Somme("Un de tes héros a 1 015 000 $. Sans cette case, le jeu n'en gardera que 20 000 $ en rechargeant. Décoche encore une fois pour le faire quand même…"));
+    // decochee : l'argent reste, et ce que le jeu en fera est dit
+    CHECK(fx.t.Set("money.nolimit", false) && !sans->on && j.max == 20000 && moi == 1015000);
+    CHECK(fx.t.Status() == Somme("Limite remise : 20 000 $. Tes 1 015 000 $ restent, mais le jeu les ramènera à 20 000 $ au prochain chargement : dépense-les, ou recoche."));
+    CHECK(fx.t.Activate("money.1k") && fx.t.Status() == Somme(plein + ". Rien n'a été ajouté." + coche) && moi == 1015000);
+    trainer::hnh::anglais = true;
+    CHECK(fx.t.Set("money.nolimit", true) && fx.t.Status() == "No money limit: up to $999,999,999. Keep it ticked, or the game cuts your cash to $20,000 when it loads.");
+    CHECK(fx.t.Set("money.nolimit", false) && sans->on &&
+          fx.t.Status() == "One of your heroes has $1,015,000. Without this box, the game will keep only $20,000 when it loads. Untick it again to do it anyway…");
+    CHECK(fx.t.Set("money.nolimit", false) && !sans->on &&
+          fx.t.Status() == "Limit back: $20,000. Your $1,015,000 stay, but the game will cut them to $20,000 at the next load: spend them, or tick again.");
+    trainer::hnh::anglais = false;
+    moi = 700;
+    CHECK(fx.t.Set("money.nolimit", true) && fx.t.Set("money.nolimit", false) && fx.t.Status() == Somme("Limite remise : 20 000 $ au plus dans ton portefeuille."));
+    // tout en haut : le plus grand nombre permis, et plus rien a cocher
+    j.max = FauxPortefeuille::kSans;
+    moi = FauxPortefeuille::kSans;
+    CHECK(fx.t.Activate("money.1k") && fx.t.Status() == Somme("Ton portefeuille est plein : 999 999 999 $ au plus. Rien n'a été ajouté."));
+    moi = 700;
+    // la case suit le jeu, pas le contraire : sans choix garde, elle ne demande rien
+    const int choix = Count("HNH_WALLET_LIMIT");
+    images(2200);
+    CHECK(sans->on);
+    j.max = 20000;
+    images(2200);
+    CHECK(!sans->on && Count("HNH_WALLET_LIMIT") == choix);
+    // le jeu ne veut pas : la case reste comme elle etait, et c'est dit
+    j.refusLimite = noyau::kPasPret;
+    CHECK(fx.t.Set("money.nolimit", true) && !sans->on && fx.t.Status() == std::string("Portefeuille : ") + trainer::hnh::objets::Raison(noyau::kPasPret) + ".");
+    j.refusLimite = noyau::kPasEnvoye;
+    CHECK(fx.t.Set("money.nolimit", true) && !sans->on && fx.t.Status() == "Portefeuille : le jeu ne veut pas, sa limite n'a pas changé.");
+    // un noyau, ou un jeu, sans cette limite : les deux cases n'existent pas, l'argent marche comme avant
+    for (const char* n : {"HNH_WALLET_LIMIT", "HNH_WALLET_MAX"}) g_bound.erase(H(n));
+    fx.t.Refresh();
+    CHECK(!fx.t.Activate("money.nolimit") && !fx.t.Activate("money.full"));
+    moi = 19900;
+    CHECK(fx.t.Activate("money.1k"));
+    images(3300);
+    CHECK(fx.t.Status() == Somme("Argent : 20 000 $ (avant : 19 900 $) : le jeu n'a pris que 100 $ sur les 1 000 $ demandés."));
+}
+
+// « Argent toujours plein » : la somme remonte d'elle-meme, une demande a la fois.
+void TestHnhWalletFull() {
+    Fixture fx(true, false);
+    FauxPortefeuille j;
+    auto images = [&](int ms) { for (int k = 0; k < ms / 100; ++k) fx.Frame(100); };
+    auto& moi = j.Moi();
+    auto* plein = fx.t.Find("money.full");
+    CHECK(plein && fx.t.Usable(*plein) && !plein->mirror && fx.t.Tag(*plein) == "NEW");
+    images(3000);
+    CHECK(Count("HNH_ITEM_ADD") == 0);  // decochee : rien ne part tout seul
+    CHECK(fx.t.Set("money.full", true) && Last("HNH_ITEM_ADD")->args[3] == 18500 && moi == 20000);
+    images(3000);
+    CHECK(Count("HNH_ITEM_ADD") == 1);  // plein : rien a demander
+    moi -= 4000;  // il achete
+    images(1000);
+    CHECK(moi == 20000 && Count("HNH_ITEM_ADD") == 2 && Last("HNH_ITEM_ADD")->args[3] == 4000 && AuJournal("argent toujours plein : de 16000 a 20000, code 1"));
+    // un jeu lent : une seule demande en route
+    j.lent = true;
+    moi = 12000;
+    images(1000);
+    CHECK(Count("HNH_ITEM_ADD") == 3 && Last("HNH_ITEM_ADD")->args[3] == 8000);
+    images(1500);
+    CHECK(Count("HNH_ITEM_ADD") == 3);
+    fx.Frame(60000);  // une minute de pause : le don arrive encore, on n'en demande pas un deuxieme
+    images(300);
+    CHECK(Count("HNH_ITEM_ADD") == 3);
+    j.Arrive();
+    images(1000);
+    CHECK(moi == 20000 && Count("HNH_ITEM_ADD") == 3);
+    moi = 15000;
+    images(1000);
+    CHECK(Count("HNH_ITEM_ADD") == 4);
+    j.enRoute.clear();  // celle-ci s'est perdue : une autre, trois secondes plus tard
+    images(4000);
+    CHECK(Count("HNH_ITEM_ADD") == 5);
+    j.Arrive();
+    images(1000);
+    CHECK(moi == 20000 && Count("HNH_ITEM_ADD") == 5);
+    j.lent = false;
+    // le jeu est occupe : pas plus d'un essai toutes les trois secondes
+    j.refus = noyau::kPasEnvoye;
+    moi = 10000;
+    images(1000);
+    const int essais = Count("HNH_ITEM_ADD");
+    images(1500);
+    CHECK(essais == 6 && Count("HNH_ITEM_ADD") == essais);
+    j.refus = 0;
+    images(3000);
+    CHECK(moi == 20000);
+    // le sac d'une mission : on n'y touche pas
+    int dons = Count("HNH_ITEM_ADD");
+    j.celui = 0xC0000007u;
+    moi = 0;
+    images(4000);
+    CHECK(Count("HNH_ITEM_ADD") == dons);
+    j.celui = 77;
+    images(1000);
+    CHECK(moi == 20000);
+    // sans limite : jusqu'a la plus grosse somme vue depuis que la case est cochee
+    CHECK(fx.t.Set("money.nolimit", true));
+    moi = 1015000;
+    images(1000);
+    moi = 900000;
+    images(1000);
+    CHECK(moi == 1015000 && Last("HNH_ITEM_ADD")->args[3] == 115000);
+    // l'autre heros a son sac : ses 20 000 $, pas le million du premier
+    j.celui = 78;
+    moi = 300;
+    images(1000);
+    CHECK(moi == 20000);
+    // un don demande a la main attend sa reponse : la case ne s'en mele pas
+    j.lent = true;
+    fx.t.Find("money.amount")->i = 5000;
+    CHECK(fx.t.Activate("money.remove"));
+    dons = Count("HNH_ITEM_ADD");
+    images(200);
+    CHECK(Count("HNH_ITEM_ADD") == dons);
+    j.enRoute.clear();
+    images(4000);
+    j.lent = false;
+    // decochee : plus rien ne part
+    CHECK(fx.t.Set("money.full", false));
+    dons = Count("HNH_ITEM_ADD");
+    moi = 100;
+    images(4000);
+    CHECK(moi == 100 && Count("HNH_ITEM_ADD") == dons);
 }
 
 // Le don d'argent ne passe pas : la somme va d'elle-meme sur la personne la plus proche, et on dit quand elle est prise.
@@ -969,8 +1227,11 @@ void TestHnhMoneyOtherWay() {
     CHECK(fx.t.Activate("money.10k") && Last("HNH_PED_MONEY_PUT")->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, pres.lo, pres.hi, 10000}));
     CHECK(fx.t.Status() == Somme("Argent : le don n'est pas passé, tu as toujours 1 500 $ ; j'ai mis 10 000 $ sur la personne la plus proche : dépouille-la."));
     CHECK(AuJournal("argent : voie 2, sur un passant : 10000 poses"));
-    j.sac[FauxSac::kArgent] = 1200;  // il depense, puis il depouille
+    j.sac[FauxSac::kArgent] = 1200;  // il depense, puis il ramasse 18 $ sur quelqu'un d'autre : ce n'est pas la somme (sa partie du 29 decembre)
     fx.Frame(600);
+    j.sac[FauxSac::kArgent] = 1218;
+    fx.Frame(600);
+    CHECK(!AuJournal("poses, prise") && fx.t.Status().find("dépouille-la") != std::string::npos);
     j.sac[FauxSac::kArgent] = 11200;  // le jeu laisse la somme ecrite sur la fiche du passant
     fx.Frame(600);
     CHECK(fx.t.Status() == Somme("Argent : 11 200 $ (avant : 1 200 $).") && AuJournal("voie 2, sur un passant : 10000 poses, prise (sur lui maintenant : 10000), de 1200 a 11200"));
@@ -1005,7 +1266,42 @@ void TestHnhMoneyOtherWay() {
     // le noyau ne connait pas cette voie : aucune promesse
     g_bound.erase(H("HNH_PED_MONEY_PUT"));
     CHECK(fx.t.Activate("money.1k") && fx.t.Status() == Somme("Argent : le don n'est pas passé, tu as toujours 12 200 $ ; réessaie dans un instant."));
+    // la limite du jeu revient entre-temps : son portefeuille est plein avant la fin, et c'est bien la somme
+    g_bound.insert(H("HNH_PED_MONEY_PUT"));
+    j.refusPassant = 0;
+    std::int64_t maximum = 1000000;
+    g_faux[H("HNH_WALLET_MAX")] = [&maximum](const FauxSac::V&) { return static_cast<std::uint64_t>(maximum); };
+    CHECK(fx.t.Activate("money.10k") && Last("HNH_PED_MONEY_PUT")->args[4] == 10000);
+    maximum = 20000;
+    j.sac[FauxSac::kArgent] = 20000;
+    fx.Frame(600);
+    CHECK(AuJournal("10000 poses, prise (sur lui maintenant : 10000), de 12200 a 20000"));
     CHECK(Count("SET_PED_MONEY") == 0 && Count("GET_PED_MONEY") == 0);
+}
+
+// Une pause du jeu juste apres la demande : ce temps-la ne compte pas. La deuxieme facon ne part pas pendant que la premiere arrive encore,
+// sinon la somme compterait deux fois.
+void TestHnhMoneyPause() {
+    Fixture fx(true, false);
+    FauxSac j;
+    g_peds = {kPed, {0x52, 1}};
+    g_results[H("IS_PED_HUMAN")] = {1};
+    g_results[H("DOES_ENTITY_EXIST")] = {1};
+    j.lent = true;
+    CHECK(fx.t.Activate("money.1k") && Count("HNH_ITEM_ADD") == 1);
+    fx.Frame(100);
+    fx.Frame(60000);  // une minute dans le menu pause du jeu
+    for (int k = 0; k < 28; ++k) fx.Frame(100);
+    CHECK(Count("HNH_PED_MONEY_PUT") == 0);
+    j.Arrive();
+    fx.Frame(100);
+    CHECK(fx.t.Status() == Somme("Argent : 2 500 $ (avant : 1 500 $).") && Count("HNH_PED_MONEY_PUT") == 0 && Count("HNH_ITEM_ADD") == 1);
+    // sans pause : trois secondes de jeu, puis la deuxieme facon
+    CHECK(fx.t.Activate("money.1k"));
+    for (int k = 0; k < 29; ++k) fx.Frame(100);
+    CHECK(Count("HNH_PED_MONEY_PUT") == 0);
+    fx.Frame(100);
+    CHECK(Count("HNH_PED_MONEY_PUT") == 1);
 }
 
 void TestHnhTools() {
@@ -1195,16 +1491,37 @@ void TestHnhWeapons() {
     CHECK(fx.t.Activate("weapon.setammo") && Last("SET_PED_AMMO_BY_TYPE")->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, sortes[3]->cle, 120, 0}));
 }
 
+// Une autre sauvegarde chargee sans fermer le jeu : ce que le menu avait note ne vaut plus, et les deblocages de cette partie-la restent ouverts.
+void TestHnhAutrePartie() {
+    using namespace trainer::hnh;
+    Fixture fx(true, false);
+    FauxSac j;
+    j.cree = true;
+    fx.Frame();
+    CHECK(fx.t.Activate("unlock.races"));
+    for (const std::uint32_t c : kCourses) CHECK(j.etats[c] == 6);
+    g_results[H("PLAYER_PED_ID")] = {0, 0};
+    for (int k = 0; k < 12; ++k) fx.Frame(500);
+    g_results[H("PLAYER_PED_ID")] = {0x7777, 0x8888};
+    fx.Frame();
+    CHECK(fx.t.Activate("unlock.undo") && fx.t.Status().rfind("Rien à remettre", 0) == 0);
+    for (const std::uint32_t c : kCourses) CHECK(j.etats[c] == 6);
+    g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
+}
+
 void TestHnhUnlocks() {
     using namespace trainer::hnh;
     Fixture fx(true, false);
     FauxSac j;
     j.cree = false;  // le jeu ne les a pas, et ne les cree pas : rien n'est fait, et c'est dit
     CHECK(fx.t.Activate("unlock.cheats") && fx.t.Status() == "Codes de triche : 0 débloqué, 61 non : le jeu ne connaît pas ce déblocage.");
-    CHECK(fx.t.Activate("unlock.undo") && fx.t.Status().rfind("Rien à remettre", 0) == 0);
+    CHECK(fx.t.Activate("unlock.undo") && fx.t.Status().rfind("Rien à remettre", 0) == 0 && fx.t.Status().find("il ne sait plus le refermer") != std::string::npos);
     j.cree = true;  // absents de sa table au debut de l'histoire : il les cree, et « comme avant » les referme
-    CHECK(fx.t.Activate("unlock.cheats") && fx.t.Status() == "Codes de triche : 61 débloqués.");
-    CHECK(fx.t.Activate("unlock.races") && fx.t.Status() == "Courses : 17 débloqués.");
+    // le retour en arriere ne vaut que jusqu'a la fermeture du jeu : la reponse le dit, meme la ou les aides ne se voient pas
+    const std::string rappel = " Pour les refermer : « Remettre comme avant », avant de quitter le jeu.";
+    CHECK(fx.t.Activate("unlock.cheats") && fx.t.Status() == "Codes de triche : 61 débloqués." + rappel);
+    CHECK(fx.t.Activate("unlock.races") && fx.t.Status() == "Courses : 17 débloqués." + rappel);
+    CHECK(fx.t.Activate("unlock.races") && fx.t.Status() == "Courses : 0 débloqué, 17 l'étaient déjà.");
     for (const std::uint32_t c : kTriches) CHECK(j.etats[c] == 6);
     for (const std::uint32_t c : kCourses) CHECK(j.etats[c] == 6);
     CHECK(fx.t.Activate("unlock.undo") && fx.t.Status() == "Remis comme avant : 78 sur 78.");
@@ -1213,8 +1530,8 @@ void TestHnhUnlocks() {
     for (const std::uint32_t c : kTriches) j.etats[c] = 4;
     for (const std::uint32_t c : kCourses) j.etats[c] = 0;
     j.etats[kTriches[0]] = 6;
-    CHECK(fx.t.Activate("unlock.cheats") && fx.t.Status() == "Codes de triche : 60 débloqués, 1 l'était déjà.");
-    CHECK(fx.t.Activate("unlock.races") && fx.t.Status() == "Courses : 17 débloqués.");
+    CHECK(fx.t.Activate("unlock.cheats") && fx.t.Status() == "Codes de triche : 60 débloqués, 1 l'était déjà." + rappel);
+    CHECK(fx.t.Activate("unlock.races") && fx.t.Status() == "Courses : 17 débloqués." + rappel);
     for (const std::uint32_t c : kTriches) CHECK(j.etats[c] == 6);
     j.refus = noyau::kPasPret;  // le jeu charge : rien n'est oublie, on recommence plus tard
     CHECK(fx.t.Activate("unlock.undo") && fx.t.Status() == "Remis comme avant : 0 sur 77 ; le reste : le jeu n'a pas fini de charger.");
@@ -1222,42 +1539,100 @@ void TestHnhUnlocks() {
     CHECK(fx.t.Activate("unlock.undo") && fx.t.Status() == "Remis comme avant : 77 sur 77." && j.etats[kTriches[0]] == 6);
     for (std::size_t n = 1; n < std::size(kTriches); ++n) CHECK(j.etats[kTriches[n]] == 4);
     for (const std::uint32_t c : kCourses) CHECK(j.etats[c] == 0);
-    // des sortes entieres, sans connaitre un seul nom : un outil de chaque, des gilets jusqu'au maximum
-    CHECK(fx.t.Activate("tool.items") && fx.t.Status() == "Outils du jeu : le jeu n'en connaît pas." && Count("HNH_ITEM_ADD") == 0);
-    j.sortes[0x21u] = j.sortes[0x22u] = j.sortes[0x23u] = noyau::kSorteOutils;
-    j.sac[0x22u] = 1;
-    CHECK(fx.t.Activate("tool.items") && fx.t.Status() == "Outils du jeu : 2 demandés, 1 déjà dans le sac." && j.sac[0x21u] == 1 && j.sac[0x22u] == 1 && j.sac[0x23u] == 1);
-    CHECK(fx.t.Activate("unlock.undo") && fx.t.Status() == "Remis comme avant : 2 sur 2." && j.sac[0x21u] == 0 && j.sac[0x22u] == 1 && j.sac[0x23u] == 0);
-    // l'autre heros joue maintenant : ce que le premier a recu se reprend chez le premier
-    CHECK(fx.t.Activate("tool.items"));
+}
+
+// Les outils et les soins du sac : jusqu'au maximum que le jeu permet, jamais plus, et ce qu'il avait deja reste a lui.
+void TestHnhBagItems() {
+    using namespace trainer::hnh;
+    using Args = std::vector<std::uint64_t>;
+    Fixture fx(true, false);
+    FauxSac j;
+    const auto outils = Choix(Rang::kOutils, Voie::kObjet), soins = Choix(Rang::kSoins, Voie::kObjet);
+    const std::uint32_t parachute = 0x02874CE7u, tournevis = 0xC7B2D735u, scanner = 0xCBBC1170u, sansNom = 0xE065DBFBu, trousse = 0x5D2BDB2Eu;
+    const auto choisir = [&](const char* liste, const std::vector<const Entree*>& l, std::uint32_t cle) {
+        for (std::size_t k = 0; k < l.size(); ++k) if (l[k]->cle == cle) fx.t.Find(liste)->i = static_cast<int>(k);
+    };
+    CHECK(fx.t.Find("tool.pick")->options.size() == outils.size() && fx.t.Find("care.pick")->options.size() == soins.size());
+    // un jeu qui ne les connait pas : rien ne part, et la raison est dite
+    CHECK(fx.t.Activate("tool.items") && fx.t.Status() == "Outils : 0 demandé, 18 non : le jeu ne connaît pas cet objet." && Count("HNH_ITEM_ADD") == 0);
+    CHECK(fx.t.Activate("care.take") && fx.t.Status() == "Trousse de soin : le jeu ne connaît pas cet objet.");
+    for (const Entree* e : outils) j.sortes[e->cle] = noyau::kSorteOutils;
+    for (const Entree* e : soins) j.sortes[e->cle] = noyau::kSorteConsommable;
+    // tous : ce qui manque seulement ; l'outil sans nom n'est jamais pris avec les autres ; le deblocage ferme s'ouvre avec
+    j.sac[tournevis] = j.sac[parachute] = 1;
+    j.etats[scanner] = 0;
+    CHECK(fx.t.Activate("tool.items") && fx.t.Status() == "Outils : 17 demandés, 1 déjà au maximum.");
+    for (const Entree* e : outils) CHECK(j.sac[e->cle] == (e->sur ? e->auPlus : 0));
+    CHECK(j.sac[parachute] == 3 && j.sac[0xAD4C3FAFu] == 10 && j.etats[scanner] == 6);
     fx.Frame(600);
-    CHECK(fx.t.Status() == "Outils du jeu : 2 dans le sac sur 2.");
+    CHECK(fx.t.Status() == "Outils : 17 dans le sac sur 17.");
+    CHECK(fx.t.Activate("tool.items") && fx.t.Status() == "Outils : 0 demandé, 18 déjà au maximum.");
+    CHECK(fx.t.Activate("unlock.undo") && fx.t.Status() == "Remis comme avant : 17 sur 17.");
+    for (const Entree* e : outils) CHECK(j.sac[e->cle] == (e->cle == tournevis || e->cle == parachute ? 1 : 0));
+    CHECK(j.etats[scanner] == 0);
+    // un seul, meme sans nom : le joueur l'a choisi
+    choisir("tool.pick", outils, sansNom);
+    CHECK(fx.t.Activate("tool.take") && fx.t.Status() == "Outil E065DBFB : demandé…" && j.sac[sansNom] == 1);
+    fx.Frame(600);
+    CHECK(fx.t.Status() == "Outil E065DBFB : tu en as 1, c'est le maximum.");
+    // l'autre heros joue maintenant : ce que le premier a recu se reprend chez le premier
     g_results[H("PLAYER_PED_ID")] = {0x7777, 0x8888};
     fx.Frame();
-    CHECK(fx.t.Activate("unlock.undo") && Last("HNH_ITEM_REMOVE")->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 0x23, 1}) && j.sac[0x21u] == 0);
+    CHECK(fx.t.Activate("unlock.undo") && Last("HNH_ITEM_REMOVE")->args == (Args{kPed.lo, kPed.hi, sansNom, 1}) && j.sac[sansNom] == 0);
     g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
     fx.Frame();
-    j.sortes[0x31u] = noyau::kSorteProtection;
-    CHECK(fx.t.Activate("care.armor") && Last("HNH_ITEM_ADD")->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 0x31, 9999}) && fx.t.Status() == "Protections : 1 demandé.");
+    // un soin : complete, puis dit combien il en a
+    choisir("care.pick", soins, trousse);
+    j.sac[trousse] = 3;
+    CHECK(fx.t.Activate("care.take") && Last("HNH_ITEM_ADD")->args == (Args{kPed.lo, kPed.hi, trousse, 7}) && fx.t.Status() == "Trousse de soin : demandé…");
+    fx.Frame(600);
+    CHECK(fx.t.Status() == "Trousse de soin : tu en as 10, c'est le maximum.");
+    CHECK(fx.t.Activate("care.take") && fx.t.Status() == "Trousse de soin : tu en as déjà 10, c'est le maximum.");
+    // il s'en est servi : on ne reprend que ce qui reste de ce qu'on a donne, et jamais les siennes
+    j.sac[trousse] = 5;
+    CHECK(fx.t.Activate("unlock.undo") && Last("HNH_ITEM_REMOVE")->args == (Args{kPed.lo, kPed.hi, trousse, 2}) && j.sac[trousse] == 3);
+    CHECK(fx.t.Activate("care.take") && j.sac[trousse] == 10);
+    j.sac[trousse] = 1;
+    const int retraits = Count("HNH_ITEM_REMOVE");
+    CHECK(fx.t.Activate("unlock.undo") && fx.t.Status() == "Remis comme avant : 1 sur 1." && Count("HNH_ITEM_REMOVE") == retraits && j.sac[trousse] == 1);
+    // le jeu n'en prend qu'une partie, puis aucune : le vrai nombre est dit
+    j.place = 4;
+    CHECK(fx.t.Activate("care.take"));
+    fx.Frame(600);
+    CHECK(fx.t.Status() == "Trousse de soin : tu en as 5 sur 10.");
+    j.place = -1;
+    j.lent = true;
+    CHECK(fx.t.Activate("care.take"));
+    fx.Frame(600);
+    CHECK(fx.t.Status() == "Trousse de soin : demandé…");
+    fx.Frame(4500);
+    CHECK(fx.t.Status() == "Trousse de soin : demandé, mais rien n'est arrivé dans le sac.");
+    j.lent = false;
+    j.enRoute.clear();
+    j.sac[trousse] = 0;
+    CHECK(fx.t.Activate("care.health") && fx.t.Status() == "Soins : 7 demandés.");
+    for (const Entree* e : soins) CHECK(j.sac[e->cle] == e->auPlus);
+    CHECK(fx.t.Activate("unlock.undo"));
     j.refus = noyau::kPasEnvoye;
-    CHECK(fx.t.Activate("care.armor") && fx.t.Status() == "Protections : 0 demandé, 1 non : plus de place, ou le jeu est occupé.");
+    CHECK(fx.t.Activate("care.take") && fx.t.Status() == "Trousse de soin : plus de place, ou le jeu est occupé.");
+    CHECK(fx.t.Activate("care.health") && fx.t.Status() == "Soins : 0 demandé, 7 non : plus de place, ou le jeu est occupé.");
     j.refus = 0;
-    for (std::uint32_t k = 0; k < 200; ++k) j.sortes[0x1000u + k] = noyau::kSorteSante;
-    const int avant = Count("HNH_ITEM_ADD");
-    CHECK(fx.t.Activate("care.health") && Count("HNH_ITEM_ADD") == avant + 64 && fx.t.Status() == "Soins : 64 demandés.");  // jamais des centaines d'un coup
+    // la meme chose en anglais
+    trainer::hnh::anglais = true;
+    CHECK(fx.t.Activate("care.take") && fx.t.Status() == "Health kit: asked…" && fx.t.Activate("care.take") && fx.t.Status() == "Health kit: you already have 10, the maximum.");
+    CHECK(fx.t.Activate("tool.items") && fx.t.Status() == "Tools: 17 asked, 1 already at the maximum.");
+    trainer::hnh::anglais = false;
+    // ce qu'il porte, dans le journal, avec les codes que ce menu ne nomme pas
     j.sortes.clear();
     j.sac.clear();
     j.sortes[FauxSac::kArgent] = noyau::kSorteMonnaie;
     j.sac[FauxSac::kArgent] = 1500;
-    g_faux[H("HNH_ITEM_LIST")] = [liste = g_faux[H("HNH_ITEM_LIST")]](const FauxSac::V& a) { return a[0] == noyau::kSorteSante ? FauxSac::Rend(noyau::kPasPret) : liste(a); };
-    CHECK(fx.t.Activate("care.health") && fx.t.Status() == "Soins : le jeu n'a pas fini de charger.");
-    // ce qu'il porte, dans le journal, avec les codes que personne ne connait encore
-    j.sortes[0x11u] = noyau::kSorteProtection;
+    j.sortes[0x11u] = noyau::kSorteOutils;
     j.sac[0x11u] = 3;
-    j.sortes[0x12u] = noyau::kSorteSante;
+    j.sortes[0x12u] = noyau::kSorteConsommable;
     g_log.clear();
     CHECK(fx.t.Activate("item.log") && fx.t.Status() == "Objets : 2 portés, écrits dans shvi.log.");
-    CHECK(AuJournal("00000011 x 3") && AuJournal("7C407083 x 1500  Argent") && !AuJournal("00000012") && AuJournal("sorte protection : 1 connus du jeu"));
+    CHECK(AuJournal("00000011 x 3") && AuJournal("7C407083 x 1500  Argent") && !AuJournal("00000012") && AuJournal("sorte outils : 1 connus du jeu"));
 }
 
 // Une fois par partie, sans que le joueur fasse rien : ce que le jeu dit de l'argent et des outils. Que des lectures.
@@ -1291,7 +1666,7 @@ void TestHnhProof() {
 PAREIL(kFait); PAREIL(kDeja); PAREIL(kAutreJeu); PAREIL(kPasDePersonnage); PAREIL(kPasDInventaire); PAREIL(kObjetInconnu);
 PAREIL(kHorsBornes); PAREIL(kRienARetirer); PAREIL(kPasEnvoye); PAREIL(kDeblocageInconnu); PAREIL(kPasPret);
 PAREIL(kPasParIci); PAREIL(kSacPrete); PAREIL(kRefermer); PAREIL(kOuvrir); PAREIL(kRemettre);
-PAREIL(kSorteOutils); PAREIL(kSorteProtection); PAREIL(kSorteSante); PAREIL(kArgent);
+PAREIL(kSorteOutils); PAREIL(kSorteConsommable); PAREIL(kArgent);
 static_assert(noyau::kOuvert == trainer::hnh::objets::kBitOuvert && noyau::SeDonne(0, noyau::kArgent));
 static_assert(std::size(trainer::hnh::kTriches) == 61 && std::size(trainer::hnh::kCourses) == 17);
 
@@ -1306,7 +1681,11 @@ void TestHnhCatalogue() {
         CHECK(static_cast<int>(e.rang) >= rang);  // range : argent, outils, munitions, armes
         rang = static_cast<int>(e.rang);
         for (const char* n : {e.en, e.fr}) CHECK(std::strlen(n) && std::strlen(n) <= 56 && !std::strpbrk(n, "\t\r\n"));
+        // un objet du sac dit combien on peut en porter ; celui qu'on ne sait pas nommer montre son numero
+        CHECK((e.voie == Voie::kObjet && e.rang != Rang::kArgent) == (e.auPlus > 0));
+        for (const char* n : {e.en, e.fr}) CHECK(e.sur || std::string(n).find(Code(e.cle)) != std::string::npos);
     }
+    CHECK(Surs(Rang::kOutils, Voie::kObjet).size() == 18 && Surs(Rang::kSoins, Voie::kObjet).size() == 7);
     const std::vector<std::pair<std::uint32_t, const char*>> noms = {{0x7C407083u, "currency_cash"}, {0x80718941u, "tool_key_cloner"},
         {0xA6023444u, "weaponspec_tool_camera_default"}, {0xA120AF7Bu, "weaponspec_tool_binoculars_hightech"}, {0xEBA4BBDEu, "weaponspec_tool_flashlight_default"},
         {0xD39BACD9u, "weaponspec_melee_crowbar_01a"}, {0x743D4F54u, "ammo_pistol"}, {0x5875B5DCu, "weaponspec_pistol_polymer_default"}};
@@ -1433,6 +1812,8 @@ void TestHnhLook() {
     fx.Frame(3000);
     CHECK(fx.t.Find("body.pick")->options.size() == 1 && !fx.t.MenuDirty());
     CHECK(fx.t.Activate("body.read") && fx.t.Status().find("pas encore lisible") != std::string::npos);
+    // pas encore lu : « Tout comme avant » ne compare a rien, et le dit
+    for (const char* id : {"look.allback", "james.back", "body.back"}) CHECK(fx.t.Activate(id) && fx.t.Status().find("pas encore prêt") != std::string::npos && j.ouvertes == 0);
     j.lisible = true;
     fx.Frame(3000);
     CHECK(fx.t.MenuDirty() && fx.t.TakeMenuDirty() && !fx.t.MenuDirty());
@@ -1443,6 +1824,13 @@ void TestHnhLook() {
     // les parties : portees d'abord, puis celles dont on sait le nom ; ni le corps, ni les inconnues non portees
     CHECK(fx.t.TheLook().LesParties() == (std::vector<std::uint32_t>{cheveux, haut, barbe}));
     CHECK(fx.t.Find("look.part")->options == (std::vector<std::string>{"Cheveux", "Haut", "Barbe (rien)"}));
+    // la meme phrase dans les deux langues, et le meme nom dans les deux menus
+    fx.t.SetEnglish(true);
+    CHECK(fx.t.Activate("body.read") && fx.t.Status().rfind("Looks: 3 possible bodies, 3 parts. Height: ", 0) == 0);
+    fx.t.SetEnglish(false);
+    CHECK(fx.t.Activate("body.read") && fx.t.Status().rfind("Apparence : 3 corps possibles, 3 parties. Taille : ", 0) == 0);
+    CHECK(trainer::hnh::Fr(fx.t.Find("look.james")->label) == "Toujours cette allure" && trainer::hnh::Fr(fx.t.Find("look.allback")->label) == "Tout comme avant" &&
+          trainer::hnh::Fr(fx.t.Find("unlock.undo")->label) == "Remettre comme avant");
     const int lectures = Count("HNH_LOOK_WORN");
     fx.Frame(5000);
     CHECK(Count("HNH_LOOK_WORN") == lectures);  // une seule fois par personnage
@@ -1509,10 +1897,10 @@ void TestHnhLookRefusals() {
     FauxJeu j;
     fx.Frame(3000);
     auto essaie = [&] { fx.t.Find("body.pick")->i = 1; return fx.t.Activate("body.wear"); };
-    // jamais prete : rendue apres dix secondes, rien ne bouge
+    // jamais prete : rendue apres trente secondes, sans avoir demande une seule pose, et rien ne bouge
     j.prete = false;
     CHECK(essaie() && j.ouvertes == 1);
-    fx.Frame(9000);
+    fx.Frame(trainer::hnh::Look::kAttente - 1000);
     CHECK(j.ouvertes == 1);
     fx.Frame(1100);
     CHECK(j.ouvertes == 0 && j.poses == 0 && fx.t.Status().find("pas pu charger") != std::string::npos && j.Element(kCorps) == 0x100);
@@ -1617,7 +2005,10 @@ void TestHnhPanelText() {
     menu.SetOpen(true);
     std::string s = trainer::hnh::PanelText(menu, style, "");
     CHECK(s.rfind("T\tMODS SOLO\t\t1\t13\n", 0) == 0);
-    CHECK(s.find("R\tp\t1\t0\tJoueur\t>\t") != std::string::npos && s.find("R\tp\t0\t0\tArgent et objets\t>\t26/26\n") != std::string::npos);
+    // toutes les lignes de la page repondent ; leur nombre est compte, une nouveaute ne change pas cet essai
+    const auto& toutes = fx.t.Features();
+    const std::string argent = std::to_string(std::count_if(toutes.begin(), toutes.end(), [](const trainer::Feature& f) { return f.cat == trainer::Category::Money; }));
+    CHECK(s.find("R\tp\t1\t0\tJoueur\t>\t") != std::string::npos && s.find("R\tp\t0\t0\tArgent et objets\t>\t" + argent + "/" + argent + "\n") != std::string::npos);
     CHECK(s.find("\nH\tSanté, étoiles de police") != std::string::npos);
     menu.RestorePath({0, 0});
     s = trainer::hnh::PanelText(menu, style, "Argent : 5.");
@@ -1650,13 +2041,29 @@ int Lister() {
     return 0;
 }
 
+#include "hnh_vehicules_tests.hpp"
 #include "hnh_fenetre_tests.hpp"
+#include "hnh_police_tests.hpp"
 #include "hnh_james_tests.hpp"
+#include "hnh_gilet_tests.hpp"
+#include "hnh_corps_tests.hpp"
+#include "hnh_degats_tests.hpp"
+#include "hnh_aides_tests.hpp"
+#include "hnh_armes_tests.hpp"
+#include "hnh_garage_tests.hpp"
+#include "hnh_voitures_tests.hpp"
+#include "hnh_visage_tests.hpp"
+#include "hnh_buckme_tests.hpp"
+#include "hnh_online_lignes_tests.hpp"
+#include "hnh_online_page_tests.hpp"
+#include "hnh_online_quatre_tests.hpp"
 
 int main(int n, char** mots) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // si un essai plante, ce qu'il a dit avant n'est pas perdu
     if (n == 2 && std::string(mots[1]) == "--liste") return Lister();
     if (n >= 3 && std::string(mots[1]) == "--textes") return fen::Ecrire(mots[2], n > 3 ? mots[3] : nullptr);
     TestMetaTable();
+    propre::Tout();
     TestEveryNeedIsANamedNative();
     TestNothingBoundMeansNothingCalled();
     TestMissingNativeDisablesOnlyItsFeatures();
@@ -1665,11 +2072,13 @@ int main(int n, char** mots) {
     TestHeal();
     TestNeverWanted();
     TestVehicleFeaturesNeedAVehicle();
+    TestHnhVehicleValueOnFoot();
     TestTeleportMovesTheVehicleWhenDriving();
     TestWaypoint();
     TestTimeAndWeather();
     TestWorldUsesNearbyEntitiesOnly();
     TestMenuBuilds();
+    veh::Tout();
     TestQuaternionNativeCells();
     TestStatusLine();
     TestJasonVehicleRegistration();
@@ -1679,11 +2088,16 @@ int main(int n, char** mots) {
     TestExperimentalVehicleUsesScriptAndPinOnly();
     TestHnhMoney();
     TestHnhMoneyEdges();
+    TestHnhWallet();
+    TestHnhWalletFull();
     TestHnhMoneyOtherWay();
+    TestHnhMoneyPause();
     TestHnhTools();
     TestHnhToolsReadBack();
     TestHnhWeapons();
     TestHnhUnlocks();
+    TestHnhBagItems();
+    TestHnhAutrePartie();
     TestHnhProof();
     TestHnhCatalogue();
     TestHnhLook();
@@ -1692,7 +2106,22 @@ int main(int n, char** mots) {
     TestHnhFrench();
     TestHnhPanelText();
     fen::Tout();
+    pol::Tout();
     jam::Tout();
+    gil::Tout();
+    cor::Tout();
+    deg::Tout();
+    aid::Tout();
+    arm::Tout();
+    gar::Tout();
+    voi::Tout();
+    vis::Tout();
+    buc::Tout();
+    lig::Tout();
+    enl::Tout();
+    quatre::Tout();
     std::printf("trainer tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
+
+#include "hnh_propre_tests.hpp"

@@ -53,6 +53,10 @@ namespace Hnh {
         // Le script écrit « fin, code N ; journaux dans <dossier> » dans ce que le launcher garde de chaque lancement.
         internal static long? CodeDe(string dossier){
             try{
+                string code=Path.Combine(dossier,"sortie.txt");
+                long valeur;
+                if(File.Exists(code)&&DetectionLocale.Local(code)&&new FileInfo(code).Length<=16&&
+                    Int64.TryParse(File.ReadAllText(code),NumberStyles.Integer,CultureInfo.InvariantCulture,out valeur))return valeur;
                 string la=Path.Combine(Chemins.DonneesAppli,"parties"), nom=Path.GetFileName(dossier);
                 if(!Directory.Exists(la))return null;
                 var debut=Copies.Date(dossier);
@@ -258,6 +262,7 @@ namespace Hnh {
             f=FinMods.Lire(d);
             if(f==null||f.Quoi==FinMods.Sorte.Normale)return null;
             string vue=d;
+            if(OnlinePartie.Est(d))return CarteFinEnLigne(f,vue);
             var sauvee=Copies.DerniereDans(ModsGpt.Progression);
             var rejouer=Ui.Bouton(L("Rejouer","Play again"),()=>Agir(()=>RejouerMods()),"Principal",libre);
             AutomationProperties.SetAutomationId(rejouer,"fin-rejouer");

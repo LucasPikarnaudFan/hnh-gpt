@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// HNH en ligne : les autres joueurs dans mon monde. Un personnage du jeu par joueur present, neutre, qui ne decide rien seul et suit
+// l'etat recu. Rien ne tourne sans partie en ligne (Contexte::api nul).
+//
+// Deux moities. Le haut decide (quelle tache, quand corriger, quand remettre en place) : des fonctions pures, essayees sans le jeu
+// (tests/hnh_online_pantins_tests.hpp). Le bas parle au jeu, par les memes appels que le reste du menu.
+//
+// JAMAIS ESSAYE EN JEU. Les fonctions du jeu viennent de la table (nativedb, 1794606036) ; celles de confiance faible ou absentes sont
+// laissees de cote, voir kPasSu.
+#pragma once
+#include "hnh_online_contexte.hpp"
+
+#include <shvi/natives_full.hpp>
+#include <shvi/shvi.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+namespace hnh_online::pantins {
+
+// ------------------------------------------------------------------ ce qui decide, sans le jeu
+enum class Allure : std::uint8_t { kArret = 0, kMarche = 1, kCourse = 2, kSprint = 3 };  // aussi le rapport d'allure donne au jeu
+enum class Geste : std::uint8_t { kRien, kRester, kAller, kSauter, kMourir, kRevenir, kAssis };
+
+inline constexpr float kLoin = 5.0f;        // au-dela, on le remet en place
+inline constexpr float kPres = 0.35f;       // a l'arret, assez pres : il ne bouge plus
+inline constexpr float kHorizon = 1.2f;     // secondes : on vise la ou il sera, pour qu'il ne freine pas entre deux nouvelles
+inline constexpr float kDevant = 1.5f;      // metres au moins devant lui, quand il bouge
+inline constexpr float kTourner = 15.0f;    // degres de travers avant de le tourner, a l'arret
+inline constexpr float kCadenceBas = 0.85f, kCadenceHaut = 1.15f;  // la meme limite que « Courir plus vite » dans le menu
+inline constexpr std::uint32_t kRedire = 600;     // ms : la tache est redonnee au moins aussi souvent, en mouvement
+inline constexpr std::uint32_t kEnLAir = 800;     // ms : pendant un saut, pas d'autre tache
+inline constexpr std::uint32_t kRemettre = 500;   // ms entre deux remises en place
+inline constexpr std::uint32_t kReveiller = 1500; // ms entre deux retours a la vie
+
+// Ce que le personnage d'ici fait vraiment, lu dans le jeu.
+struct Vu {
+    float pos[3] = {};
+    float cap = 0;  // degres
+    bool mort = false;
+};
+// Le dernier ordre donne a un personnage. Rien d'autre ne garde de souvenir.
+struct Memoire {
+    Geste geste = Geste::kRien;
+    Allure allure = Allure::kArret;
+    float but[3] = {};
+    std::uint32_t quand = 0, saut = 0, replace = 0, reveil = 0, tourne = 0;
+    float vise[3] = {};
+    bool visait = false, sautait = false, aSaute = false, aReplace = false, aReveille = false, aTourne = false;
+};
+struct Ordre {
+    Geste geste = Geste::kRien;
+    Allure allure = Allure::kArret;
+    float but[3] = {};
+    float cap = 0;           // degres
+    float cadence = 1.0f;
+    bool nouveau = false;    // la tache est a donner maintenant
+    bool replacer = false;   // le poser sur la position recue
+    bool tourner = false;    // l'orienter vers « cap », sur place
+    bool viser = false;      // l'arme pointee vers le point vise
+};
+
+inline float Carre(float v) { return v * v; }
+inline float Plat(const float a[3], const float b[3]) { return std::sqrt(Carre(a[0] - b[0]) + Carre(a[1] - b[1])); }
+inline float Loin(const float a[3], const float b[3]) { return std::sqrt(Carre(a[0] - b[0]) + Carre(a[1] - b[1]) + Carre(a[2] - b[2])); }
+// De b vers a, entre -180 et 180.
+inline float EcartDeCap(float a, float b) {
+    float d = std::fmod(a - b, 360.0f);
+    if (d > 180.0f) d -= 360.0f;
+    if (d < -180.0f) d += 360.0f;
+    return d;
+}
+inline float CapVers(const float de[3], const float vers[3]) {  // zero au nord, comme le jeu : atan2(-x, y)
+    return std::atan2(-(vers[0] - de[0]), vers[1] - de[1]) * 57.29578f;
+}
+
+// Le reseau verifie deja ; le jeu verifie encore. Une position impossible ne deplace personne.
+inline bool Sain(const HnhEtat& e) {
+    for (int k = 0; k < 3; ++k)
+        if (!std::isfinite(e.pos[k]) || !std::isfinite(e.vitesse[k]) || std::fabs(e.pos[k]) > 30000.0f || std::fabs(e.vitesse[k]) > 200.0f) return false;
+    if (!std::isfinite(e.cap)) return false;
+    if (e.drapeaux & HNH_VISE)
+        for (float v : e.vise) if (!std::isfinite(v)) return false;
+    return e.pos[0] != 0.0f || e.pos[1] != 0.0f || e.pos[2] != 0.0f;
+}
+
+// Les drapeaux d'abord, la vitesse ensuite. Avec une marge : a la limite, il ne change pas d'allure a chaque nouvelle.
+inline Allure ChoisirAllure(std::uint32_t drapeaux, float vitesse, Allure avant) {
+    if (drapeaux & HNH_SPRINTE) return Allure::kSprint;
+    if (drapeaux & HNH_COURT) return Allure::kCourse;
+    if (drapeaux & HNH_MARCHE) return Allure::kMarche;
+    const auto marge = [avant](Allure a) { return avant >= a ? 0.8f : 1.2f; };
+    if (vitesse >= 6.0f * marge(Allure::kSprint)) return Allure::kSprint;
+    if (vitesse >= 2.5f * marge(Allure::kCourse)) return Allure::kCourse;
+    if (vitesse >= 0.3f * marge(Allure::kMarche)) return Allure::kMarche;
+    return Allure::kArret;
+}
+
+// En retard : un peu plus vite. En avance : un peu moins. Les jambes suivent, rien ne glisse.
+inline float Cadence(const HnhEtat& e, const Vu& vu) {
+    const float v = std::sqrt(Carre(e.vitesse[0]) + Carre(e.vitesse[1]));
+    if (v < 0.3f) return 1.0f;
+    const float retard = ((e.pos[0] - vu.pos[0]) * e.vitesse[0] + (e.pos[1] - vu.pos[1]) * e.vitesse[1]) / v;
+    return std::clamp(1.0f + 0.15f * retard, kCadenceBas, kCadenceHaut);
+}
+
+inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t) {
+    Ordre o;
+    o.cap = e.cap;
+    const auto garder = [&] {
+        m.geste = o.geste;
+        m.allure = o.allure;
+        std::memcpy(m.but, o.but, sizeof(m.but));
+        if (o.nouveau) m.quand = t;
+        return o;
+    };
+    std::memcpy(o.but, e.pos, sizeof(o.but));
+    if (!Sain(e)) { o = Ordre{}; return o; }  // rien : il finit ce qu'il faisait, la memoire ne bouge pas
+
+    if (!(e.drapeaux & HNH_VIVANT)) {
+        o.geste = Geste::kMourir;
+        o.nouveau = !vu.mort && (m.geste != Geste::kMourir || t - m.quand >= kReveiller);
+        m.sautait = false;
+        return garder();
+    }
+    if (vu.mort) {  // vivant la-bas, mort ici : il se releve, puis reprend sa place
+        o.geste = Geste::kRevenir;
+        if (!m.aReveille || t - m.reveil >= kReveiller) {
+            o.nouveau = o.replacer = true;
+            m.aReveille = true;
+            m.reveil = t;
+        }
+        return garder();
+    }
+    if (e.vehicule) {  // « vehicules » l'assoit et l'emmene : ici, plus aucune tache
+        o.geste = Geste::kAssis;
+        o.nouveau = m.geste != Geste::kAssis;
+        m.sautait = false;
+        return garder();
+    }
+
+    const float plat = Plat(e.pos, vu.pos);
+    if (Loin(e.pos, vu.pos) > kLoin && (!m.aReplace || t - m.replace >= kRemettre)) {
+        o.replacer = true;
+        m.aReplace = true;
+        m.replace = t;
+    }
+
+    const bool saute = (e.drapeaux & HNH_SAUTE) != 0;
+    const bool debut = saute && !m.sautait;
+    m.sautait = saute;
+    if (debut && (!m.aSaute || t - m.saut >= kEnLAir)) {
+        o.geste = Geste::kSauter;
+        o.nouveau = true;
+        o.allure = m.allure;
+        m.aSaute = true;
+        m.saut = t;
+        return garder();
+    }
+    if (m.geste == Geste::kSauter && t - m.saut < kEnLAir && !o.replacer) {
+        o.geste = Geste::kSauter;
+        o.allure = m.allure;
+        return garder();
+    }
+
+    // Il se met a viser, il arrete, ou son point vise a bouge : la tache change.
+    o.viser = (e.drapeaux & HNH_VISE) != 0;
+    const bool viseAutrement = o.viser != m.visait || (o.viser && Loin(e.vise, m.vise) > 1.0f && t - m.quand >= 250);
+    if (viseAutrement) {
+        m.visait = o.viser;
+        std::memcpy(m.vise, e.vise, sizeof(m.vise));
+    }
+
+    const float v = std::sqrt(Carre(e.vitesse[0]) + Carre(e.vitesse[1]));
+    o.allure = ChoisirAllure(e.drapeaux, v, m.allure);
+    if (v < 0.15f) o.allure = Allure::kArret;  // une marche contre un mur ne marche pas
+    if (o.allure == Allure::kArret) {
+        const bool arrive = plat <= kPres || o.replacer || (m.geste == Geste::kRester && plat <= 2.0f * kPres);
+        if (arrive) {
+            o.geste = Geste::kRester;
+            o.nouveau = m.geste != Geste::kRester || viseAutrement;
+            float cap = e.cap;
+            if (o.viser) cap = CapVers(e.pos, e.vise);
+            o.cap = cap;
+            if (!o.viser && std::fabs(EcartDeCap(cap, vu.cap)) > kTourner && (!m.aTourne || t - m.tourne >= 300)) {
+                o.tourner = true;
+                m.aTourne = true;
+                m.tourne = t;
+            }
+            return garder();
+        }
+        o.allure = plat > 2.0f ? Allure::kCourse : Allure::kMarche;  // il finit son chemin a pied
+        o.geste = Geste::kAller;
+    } else {
+        const float loin = std::max(v * kHorizon, kDevant);
+        o.but[0] += e.vitesse[0] / v * loin;
+        o.but[1] += e.vitesse[1] / v * loin;
+        o.but[2] += e.vitesse[2] * kHorizon;
+        o.geste = Geste::kAller;
+        o.cadence = Cadence(e, vu);
+    }
+    const float bouge = Loin(o.but, m.but);
+    o.nouveau = o.replacer || viseAutrement || m.geste != Geste::kAller || m.allure != o.allure || t - m.quand >= kRedire || bouge > std::max(0.75f, 0.35f * v);
+    if (!o.nouveau) std::memcpy(o.but, m.but, sizeof(o.but));  // le but garde est celui que le jeu suit
+    return garder();
+}
+
+// ------------------------------------------------------------------ ce qui parle au jeu
+namespace A = shvi::nativedb::all;
+using Ref = shvi_entity_ref;
+using shvi::nativedb::Vec3;
+
+// Absent de la table ou de confiance faible : jamais appele ici. Le rendu (rendus/online-pantins.md) dit pourquoi.
+inline constexpr const char* kPasSu[] = {"IS_PED_DUCKING", "TASK_DUCK", "TASK_SHOOT_WITH_WEAPON", "TASK_GO_STRAIGHT_TO_COORD", "SET_PED_FLEE_ATTRIBUTES", "RESURRECT_PED"};
+// Sans une seule d'elles, personne n'apparait.
+inline constexpr const char* kIlFaut[] = {
+    "IS_MODEL_VALID", "IS_MODEL_A_PED",
+    "REQUEST_MODEL", "HAS_MODEL_LOADED", "SET_MODEL_AS_NO_LONGER_NEEDED", "GET_ENTITY_MODEL", "DOES_ENTITY_EXIST", "GET_ENTITY_COORDS", "GET_ENTITY_HEADING",
+    "SET_ENTITY_COORDS_NO_OFFSET", "SET_ENTITY_HEADING", "IS_PED_DEAD_OR_DYING", "SET_ENTITY_HEALTH", "GET_ENTITY_MAX_HEALTH", "SET_ENTITY_AS_MISSION_ENTITY", "DELETE_PED",
+    "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "SET_PED_KEEP_TASK", "GET_PED_RELATIONSHIP_GROUP_HASH", "SET_PED_RELATIONSHIP_GROUP_HASH", "TASK_GO_TO_COORD_ANY_MEANS",
+    "TASK_STAND_STILL", "TASK_TURN_PED_TO_FACE_COORD", "TASK_JUMP", "SET_PED_MOVE_RATE_OVERRIDE", "SET_PED_DESIRED_MOVE_BLEND_RATIO"};
+
+inline constexpr float kRad = 0.017453292f, kDeg = 57.29578f;  // le jeu compte les caps en radians
+inline bool Quelquun(const Ref& r) { return r.lo != 0 || r.hi != 0; }
+inline bool Meme(const Ref& a, const Ref& b) { return a.lo == b.lo && a.hi == b.hi; }
+inline Vec3 V(const float p[3]) { return Vec3{p[0], p[1], p[2], 0.0f}; }
+inline bool La(const char* nom) { return shvi::native_exists(nom); }
+// Les modeles ont 64 bits ; les appels tout faits n'en gardent que la moitie.
+inline std::uint64_t Modele(const Ref& r) { return shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("GET_ENTITY_MODEL"), r.lo, r.hi); }
+#if defined(_MSC_VER)
+inline bool Lire(std::uint64_t ou, void* dans, std::size_t n) {  // un objet de script qui n'est pas a nous : il peut avoir disparu
+    __try {
+        std::memcpy(dans, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(ou)), n);
+        return true;
+    } __except (1) {
+        return false;
+    }
+}
+#else
+inline bool Lire(std::uint64_t, void*, std::size_t) { return false; }
+#endif
+
+// Mon etat, a envoyer. Sans personnage : tout a zero, que l'autre cote refuse (Sain).
+inline HnhEtat lire_moi(const Contexte& c) {
+    HnhEtat e{};
+    e.temps_ms = c.temps_ms;
+    const Ref moi = Quelquun(c.moi) ? c.moi : A::PLAYER_PED_ID();
+    if (!Quelquun(moi)) return e;
+    const Vec3 p = A::GET_ENTITY_COORDS(moi, true);
+    const Vec3 v = shvi::invoke<Vec3>(shvi::sdk::EngineHash("GET_ENTITY_SPEED_VECTOR"), moi.lo, moi.hi, false);  // la vraie signature : l'entite, puis un oui ou non
+    e.pos[0] = p.x; e.pos[1] = p.y; e.pos[2] = p.z;
+    e.vitesse[0] = v.x; e.vitesse[1] = v.y; e.vitesse[2] = v.z;
+    e.cap = A::GET_ENTITY_HEADING(moi) * kDeg;
+    e.modele = Modele(moi);
+    const auto si = [&](const char* nom, std::uint32_t bit, auto appel) { if (La(nom) && appel(moi)) e.drapeaux |= bit; };
+    if (!A::IS_PED_DEAD_OR_DYING(moi, true)) e.drapeaux |= HNH_VIVANT;
+    si("IS_PED_WALKING", HNH_MARCHE, [](const Ref& r) { return A::IS_PED_WALKING(r); });
+    si("IS_PED_RUNNING", HNH_COURT, [](const Ref& r) { return A::IS_PED_RUNNING(r); });
+    si("IS_PED_SPRINTING", HNH_SPRINTE, [](const Ref& r) { return A::IS_PED_SPRINTING(r); });
+    si("IS_PED_JUMPING", HNH_SAUTE, [](const Ref& r) { return A::IS_PED_JUMPING(r); });
+    si("IS_PED_FALLING", HNH_TOMBE, [](const Ref& r) { return A::IS_PED_FALLING(r); });
+    si("IS_PED_SWIMMING", HNH_NAGE, [](const Ref& r) { return A::IS_PED_SWIMMING(r); });
+    si("IS_PED_SHOOTING", HNH_TIRE, [](const Ref& r) { return A::IS_PED_SHOOTING(r); });
+    si("IS_PED_IN_MELEE_COMBAT", HNH_FRAPPE, [](const Ref& r) { return A::IS_PED_IN_MELEE_COMBAT(r); });
+    si("IS_PED_RELOADING", HNH_RECHARGE, [](const Ref& r) { return A::IS_PED_RELOADING(r); });
+    si("IS_PED_GETTING_INTO_A_VEHICLE", HNH_ENTRE, [](const Ref& r) { return A::IS_PED_GETTING_INTO_A_VEHICLE(r); });
+    si("IS_PED_JUMPING_OUT_OF_VEHICLE", HNH_SORT, [](const Ref& r) { return A::IS_PED_JUMPING_OUT_OF_VEHICLE(r); });
+    if (La("IS_PLAYER_FREE_AIMING") && La("GET_PLAYER_INDEX") && A::IS_PLAYER_FREE_AIMING(A::GET_PLAYER_INDEX())) {
+        const Vec3 d = A::GET_ENTITY_FORWARD_VECTOR(moi);  // devant lui, a plat : la hauteur visee n'est pas lue
+        e.drapeaux |= HNH_VISE;
+        e.vise[0] = p.x + d.x * 20.0f; e.vise[1] = p.y + d.y * 20.0f; e.vise[2] = p.z + d.z * 20.0f;
+    }
+    if (La("GET_CURRENT_PED_WEAPON")) {
+        std::uint64_t h = 0;  // le jeu n'en ecrit que la moitie basse
+        A::GET_CURRENT_PED_WEAPON(moi, shvi_p2u(&h), 0, false);
+        e.arme = static_cast<std::uint32_t>(h);
+    }
+    const std::int32_t plein = A::GET_ENTITY_MAX_HEALTH(moi, false), reste = A::GET_ENTITY_HEALTH(moi);
+    if (plein > 0) e.sante = static_cast<std::uint16_t>(std::clamp<std::int64_t>(std::int64_t{1000} * reste / plein, 0, 1000));
+    e.siege = -1;
+    if (La("GET_VEHICLE_PED_IS_USING")) {
+        const Ref auto_ = A::GET_VEHICLE_PED_IS_USING(moi, false);
+        if (Quelquun(auto_)) {
+            for (std::uint32_t n = 1; n <= HNH_VEHICULES && !e.vehicule; ++n) if (Meme(c.vehicule[n], auto_)) e.vehicule = n;
+            if (e.vehicule && La("GET_PED_IN_VEHICLE_SEAT"))
+                for (std::int32_t s = -1; s < 8; ++s) if (Meme(A::GET_PED_IN_VEHICLE_SEAT(auto_, s), moi)) { e.siege = s; break; }
+        }
+    }
+    return e;
+}
+
+enum class Phase : std::uint8_t { kAucun, kModele, kCreation, kLa };
+struct Attente { std::uint64_t tache = 0, attache = 0, modele = 0; std::uint32_t depuis = 0; };  // une creation, tenue pour que le jeu ne la jette pas
+struct Corps {
+    Phase phase = Phase::kAucun;
+    Ref ped{};
+    Attente attente;
+    std::uint64_t modele = 0, annonce = 0;  // annonce : ce que dit l'autre PC. modele : ce que mon jeu fait naitre, le meme ou, refuse, le mien
+    std::uint32_t depuis = 0, prochain = 0, frais = 0, armeA = 0, arme = 0;
+    int refus = 0, dons = 0;
+    bool attend = false;
+    Memoire m;
+};
+struct Tout {
+    Corps corps[HNH_JOUEURS];
+    Attente orphelins[16];  // une creation abandonnee en route : son personnage sera retire des qu'il arrive. Ils survivent a la partie.
+    int su = 0;
+    const char* manque = nullptr;  // la fonction que ce jeu n'a pas : personne n'apparait
+};
+inline Tout g;
+inline constexpr std::uint32_t kAbandon = 20000;   // ms : une creation qui n'arrive pas est abandonnee, et redemandee
+inline constexpr std::uint32_t kOrphelin = 600000;  // ms : au-dela, le jeu ne le fera plus
+inline constexpr std::uint32_t kChanger = 2000;    // ms : il change de personnage, son corps est refait, mais pas plus souvent
+
+inline Ref corps(std::uint32_t place) { return place < HNH_JOUEURS && g.corps[place].phase == Phase::kLa ? g.corps[place].ped : Ref{}; }
+
+inline bool PeutCreer() {
+    if (!g.su) {
+        g.su = 1;
+        for (const char* n : kIlFaut)
+            if (!La(n)) {
+                Noter("pantins : la fonction %s manque a ce jeu, personne n'apparaitra", n);
+                g.su = -1;
+                g.manque = n;
+            }
+    }
+    return g.su > 0;
+}
+inline const char* Manque() { return g.su < 0 ? g.manque : nullptr; }
+// Chaque creation en cours doit pouvoir etre abandonnee sans etre perdue de vue. Plus de place : ce jeu ne finit plus rien, on ne lui demande plus rien.
+inline bool Place() {
+    return std::count_if(std::begin(g.orphelins), std::end(g.orphelins), [](const Attente& o) { return !o.attache; }) >= static_cast<int>(HNH_JOUEURS);
+}
+inline void Lacher(Attente& a) {
+    if (a.attache) shvi::script_object_unpin(a.attache);
+    a = Attente{};
+}
+// 1 : il est la. 0 : pas encore. -1 : le jeu a refuse.
+inline int Arrive(const Attente& a, Ref* fait) {
+    std::uint64_t q[7] = {};
+    if (!a.attache || !Lire(a.tache, q, sizeof(q))) return -1;
+    *fait = Ref{q[5], q[6]};
+    if (Quelquun(*fait)) return 1;
+    return ((q[2] >> 16) & 0xFF) == 5 ? -1 : 0;
+}
+inline void Supprimer(Ref ped) {
+    if (!Quelquun(ped) || !A::DOES_ENTITY_EXIST(ped)) return;
+    A::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
+    A::DELETE_PED(shvi_p2u(&ped));
+}
+inline void RendreModele(std::uint64_t modele) { if (modele) shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), modele); }
+inline void Retirer(Corps& p) {
+    if (p.phase == Phase::kModele) RendreModele(p.modele);
+    if (p.phase == Phase::kCreation) {
+        bool range = false;
+        p.attente.modele = p.modele;  // rendu quand la creation sera finie, pas pendant
+        for (Attente& o : g.orphelins) if (!o.attache) { o = p.attente; range = true; break; }
+        if (!range) Lacher(p.attente);
+    }
+    if (p.phase == Phase::kLa) Supprimer(p.ped);
+    p = Corps{};
+}
+// Vrai tant qu'il en reste un. A appeler aussi apres la partie, jusqu'a ce que ce soit faux.
+inline bool finir(std::uint32_t t) {
+    bool reste = false;
+    for (Attente& o : g.orphelins) {
+        Ref fait{};
+        if (!o.attache) continue;
+        if (!o.depuis) o.depuis = t ? t : 1;
+        const int a = Arrive(o, &fait);
+        if (a == 0 && t - o.depuis < kOrphelin) { reste = true; continue; }
+        if (a > 0) Supprimer(fait);
+        RendreModele(o.modele);
+        Lacher(o);
+    }
+    return reste;
+}
+// Le meme chemin que « Faire apparaitre une personne » du menu : la fonction de script du jeu, qui rend une tache a suivre.
+inline bool Creer(Corps& p, const HnhEtat& e) {
+    std::uint64_t a[13] = {};
+    a[0] = p.modele;
+    a[1] = shvi_f2u(e.pos[0]) | (shvi_f2u(e.pos[1]) << 32);
+    a[2] = shvi_f2u(e.pos[2]);
+    a[3] = shvi_f2u(e.cap * kRad);
+    a[6] = a[10] = 1;
+    p.attente = Attente{};
+    if (shvi::script_function_call(0x48391B87u, 0x18247u, a, 13, &p.attente.tache, 1) != SHVI_OK || !p.attente.tache) return false;
+    if (shvi::script_object_pin(p.attente.tache, &p.attente.attache) != SHVI_OK || !p.attente.attache) { p.attente = Attente{}; return false; }
+    return true;
+}
+inline void Preparer(Corps& p, const Contexte& c) {
+    A::SET_ENTITY_AS_MISSION_ENTITY(p.ped, true, true);               // le jeu ne le range pas avec les passants
+    A::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.ped, true);             // ni peur, ni fuite, ni bagarre de son propre chef
+    A::SET_PED_KEEP_TASK(p.ped, true);
+    const Ref moi = Quelquun(c.moi) ? c.moi : A::PLAYER_PED_ID();
+    if (Quelquun(moi)) A::SET_PED_RELATIONSHIP_GROUP_HASH(p.ped, A::GET_PED_RELATIONSHIP_GROUP_HASH(moi));  // police et passants le voient comme moi
+}
+inline void Plus_tard(Corps& p, std::uint32_t t, std::uint32_t attendre) {
+    const int refus = p.refus + 1;
+    p = Corps{};
+    p.refus = refus;
+    p.attend = true;
+    p.depuis = t;
+    p.prochain = attendre;
+}
+inline void Armer(Corps& p, std::uint32_t voulue, std::uint32_t t) {
+    if (!voulue || t - p.armeA < 1000 || !La("GET_CURRENT_PED_WEAPON") || !La("SET_CURRENT_PED_WEAPON") || !La("HAS_PED_GOT_WEAPON") || !La("IS_WEAPON_VALID")) return;
+    if (voulue != p.arme) { p.arme = voulue; p.dons = 0; }
+    p.armeA = t;
+    std::uint64_t h = 0;
+    A::GET_CURRENT_PED_WEAPON(p.ped, shvi_p2u(&h), 0, false);
+    if (static_cast<std::uint32_t>(h) == voulue || !A::IS_WEAPON_VALID(voulue)) return;  // elle aussi vient d'un autre PC
+    if (A::HAS_PED_GOT_WEAPON(p.ped, voulue, 0, false)) A::SET_CURRENT_PED_WEAPON(p.ped, voulue, true, 0, false, false, 4);
+    else if (p.dons < 3 && La("HNH_GIVE_ITEM")) {
+        ++p.dons;
+        shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_GIVE_ITEM"), p.ped.lo, p.ped.hi, voulue, 0u, 1);
+    }
+}
+inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
+    const Ref ped = p.ped;
+    if (o.replacer) {
+        A::SET_ENTITY_COORDS_NO_OFFSET(ped, V(e.pos), false, false, false, -1.0f);
+        A::SET_ENTITY_HEADING(ped, e.cap * kRad);
+    }
+    const bool viser = o.viser && La("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD");
+    // Deux nombres a virgule, trois entiers a zero, personne : l'ordre des cases est lu dans le programme (0x44C5F80), leur sens non.
+    const auto marcherEnVisant = [&] { A::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD(ped, V(o.but), V(e.vise), 1.0f, 0.5f, 0, 0, 0, Ref{}); };
+    switch (o.geste) {
+        case Geste::kMourir:
+            if (o.nouveau) A::SET_ENTITY_HEALTH(ped, 0, Ref{}, false, false);
+            break;
+        case Geste::kSauter:
+            if (o.nouveau) A::TASK_JUMP(ped, true);
+            break;
+        case Geste::kRester:
+            if (viser) {
+                if (o.nouveau) marcherEnVisant();
+            } else if (o.tourner) {
+                const float a = o.cap * kRad;
+                A::TASK_TURN_PED_TO_FACE_COORD(ped, Vec3{e.pos[0] - std::sin(a) * 5.0f, e.pos[1] + std::cos(a) * 5.0f, e.pos[2], 0.0f}, 700);
+            } else if (o.nouveau) A::TASK_STAND_STILL(ped, -1);
+            break;
+        case Geste::kAller: {
+            const float allure = static_cast<float>(o.allure);
+            if (o.nouveau) viser ? marcherEnVisant() : A::TASK_GO_TO_COORD_ANY_MEANS(ped, V(o.but), allure, Ref{}, false, 0, -1.0f);
+            if (!viser) A::SET_PED_DESIRED_MOVE_BLEND_RATIO(ped, allure);
+            A::SET_PED_MOVE_RATE_OVERRIDE(ped, o.cadence);
+            break;
+        }
+        case Geste::kRien: case Geste::kRevenir: case Geste::kAssis: break;
+    }
+}
+inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
+    const std::uint32_t t = c.temps_ms;
+    HnhEtat e = c.etat[place];
+    e.vehicule = c.assis[place];  // assis, c'est « vehicules » qui le sait ici : l'etat recu a du retard, et sa voiture peut ne pas etre la
+    const bool bon = c.frais[place] && Sain(e) && e.modele;
+    switch (p.phase) {
+        case Phase::kAucun:
+            if (!bon || !(e.drapeaux & HNH_VIVANT) || (p.attend && t - p.depuis < p.prochain) || !Place()) return;
+            p.attend = false;
+            p.annonce = e.modele;
+            p.modele = Est("IS_MODEL_A_PED", e.modele) ? e.modele : Modele(c.moi);  // refuse : le mien, que ce jeu montre deja
+            if (p.modele != p.annonce && !p.refus)
+                Noter("pantins : joueur %u, le modele 0x%llX n'est pas un personnage de ce jeu : il prend le mien", place, static_cast<unsigned long long>(p.annonce));
+            if (!p.modele) return Plus_tard(p, t, 10000);
+            p.depuis = t;
+            p.phase = Phase::kModele;
+            shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), p.modele, false);
+            return;
+        case Phase::kModele:
+            if (!bon) return;
+            if ((shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("HAS_MODEL_LOADED"), p.modele) & 0xFF) == 0) {
+                if (t - p.depuis < 10000) return;
+                Noter("pantins : joueur %u, le modele 0x%llX ne se charge pas", place, static_cast<unsigned long long>(p.modele));
+                Retirer(p);
+                return Plus_tard(p, t, 10000);
+            }
+            if (!Creer(p, e)) {
+                const int refus = p.refus;
+                Retirer(p);
+                p.refus = refus;
+                return Plus_tard(p, t, refus < 30 ? 100 : 5000);  // le jeu refuse selon le fil de script du moment : redemander
+            }
+            p.phase = Phase::kCreation;
+            p.depuis = t;
+            return;
+        case Phase::kCreation: {
+            Ref fait{};
+            const int a = Arrive(p.attente, &fait);
+            if (a == 0) {
+                if (t - p.depuis < kAbandon) return;
+                Noter("pantins : joueur %u, son personnage n'est pas arrive en vingt secondes : redemande", place);
+                Retirer(p);
+                return Plus_tard(p, t, 10000);
+            }
+            Lacher(p.attente);
+            shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), p.modele);
+            if (a < 0) return Plus_tard(p, t, p.refus < 30 ? 100 : 5000);
+            p.ped = fait;
+            p.phase = Phase::kLa;
+            p.depuis = t;
+            p.refus = 0;
+            Preparer(p, c);
+            Noter("pantins : joueur %u, son personnage est la (%llX:%llX)", place, static_cast<unsigned long long>(fait.lo), static_cast<unsigned long long>(fait.hi));
+            return;
+        }
+        case Phase::kLa: break;
+    }
+    if (!A::DOES_ENTITY_EXIST(p.ped)) { p.phase = Phase::kAucun; return Plus_tard(p, t, 500); }  // le jeu l'a range : on le refait
+    if (!bon) {
+        if (p.m.geste == Geste::kAller && !e.vehicule && t - p.frais > 700) { A::TASK_STAND_STILL(p.ped, -1); p.m.geste = Geste::kRien; }  // plus de nouvelles : il s'arrete
+        return;
+    }
+    p.frais = t;
+    if (e.modele != p.annonce && t - p.depuis >= kChanger) { Retirer(p); return; }  // il a change de personnage : refait au tour suivant
+    Vu vu;
+    const Vec3 ici = A::GET_ENTITY_COORDS(p.ped, false);
+    vu.pos[0] = ici.x; vu.pos[1] = ici.y; vu.pos[2] = ici.z;
+    vu.cap = A::GET_ENTITY_HEADING(p.ped) * kDeg;
+    vu.mort = A::IS_PED_DEAD_OR_DYING(p.ped, true);
+    const Ordre o = Decider(e, vu, p.m, t);
+    if (o.geste == Geste::kRevenir) { Retirer(p); return; }  // vivant de nouveau : un corps neuf, la ou il est
+    // Sa sante n'est jamais recopiee : « combat » y tient une reserve et y mesure les coups. Seule sa mort se montre (Geste::kMourir).
+    if (o.geste != Geste::kAssis && o.geste != Geste::kMourir) Armer(p, e.arme, t);
+    Faire(p, e, o);
+}
+
+// ------------------------------------------------------------------ ce que la page appelle
+inline void tout_retirer(Contexte& c) {
+    for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
+        Retirer(g.corps[k]);
+        c.pantin[k] = Ref{};
+    }
+    g.su = 0;  // la prochaine partie redemande ce que le jeu sait faire
+}
+inline void tour(Contexte& c) {
+    for (const Attente& o : g.orphelins) if (o.attache) { finir(c.temps_ms); break; }
+    if (!c.api || !PeutCreer()) return;
+    for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
+        Corps& p = g.corps[k];
+        if (k == c.ma_place || !(c.presents >> k & 1u)) {
+            if (p.phase != Phase::kAucun) Retirer(p);
+            c.pantin[k] = Ref{};
+            continue;
+        }
+        Avancer(c, k, p);
+        c.pantin[k] = corps(k);
+    }
+}
+inline void evenement(Contexte& c, const HnhEvenement& ev) {
+    if (ev.sorte != HNH_EV_DEPART || ev.de >= HNH_JOUEURS) return;
+    Retirer(g.corps[ev.de]);
+    c.pantin[ev.de] = Ref{};
+}
+
+}  // namespace hnh_online::pantins

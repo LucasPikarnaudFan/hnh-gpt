@@ -73,7 +73,8 @@ namespace Hnh {
                     suivi.Commencer("Téléchargement de "+nom,taille,0);
                     var tmp=Path.Combine(Gpt.Root,"coop-"+Guid.NewGuid().ToString("N")+".tmp");
                     zip=new FileStream(tmp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,131072,FileOptions.DeleteOnClose);
-                    using(var limite=CancellationTokenSource.CreateLinkedTokenSource(arret)){
+                    suivi.Reseau.Debut(taille);
+                    try{using(var limite=CancellationTokenSource.CreateLinkedTokenSource(arret)){
                         limite.CancelAfter(TimeSpan.FromMinutes(15));
                         try{
                             using(var r=larp?Http.LarpCity124(limite.Token):GptUpdate.OuvrirGithub(
@@ -85,13 +86,14 @@ namespace Hnh {
                                 while((n=r.Flux.Read(tampon,0,tampon.Length))>0){
                                     if(zip.Position+n>taille)throw new InvalidDataException("Archive trop grande pour "+nom+".");
                                     zip.Write(tampon,0,n);
-                                    suivi.Ajouter(n);
+                                    suivi.Recu(n);
                                 }
                             }
                         }catch(OperationCanceledException) when(!arret.IsCancellationRequested){
                             throw new IOException("Délai dépassé pendant le téléchargement de "+nom+".");
                         }
                     }
+                    }finally{suivi.Reseau.Fin();}
                 }
                 suivi.Commencer("Vérification de "+nom,taille,0);
                 zip.Position=0;
@@ -136,12 +138,18 @@ namespace Hnh {
             foreach(string nom in new[]{"bin","runtime"}){
                 string d=Path.Combine(Root,nom);if(Directory.Exists(d))Tree(d);
             }
+            // Le module coop peut être réparé seul si les fichiers de LarpCity sont intacts.
+            bool reparer=false,baseValide=true;
             foreach(string ligne in lignes){
                 arret.ThrowIfCancellationRequested();
                 string nom=ligne.Substring(66),path=Path.Combine(Root,nom);
                 if(File.Exists(path) && (nom=="runtime/shvi/coop.ini"||
                    String.Equals(Hachage.Fichier(path,null,arret),ligne.Substring(0,64),StringComparison.OrdinalIgnoreCase)))continue;
-                ExtrairePaquet(null,suivi,arret,true);
+                reparer=true;
+                if(nom.StartsWith("bin/",StringComparison.Ordinal)){baseValide=false;break;}
+            }
+            if(reparer){
+                ExtrairePaquet(baseValide?Path.Combine(Root,"bin"):null,suivi,arret,true);
                 return;
             }
             VerifyFiles(Root,arret);
@@ -163,8 +171,20 @@ namespace Hnh {
             Gpt.MakeFolder(Gpt.Root);
             if(bin!=null)CheckLocal(bin);
             arret.ThrowIfCancellationRequested();
-            using(var modStream=Archive(false,suivi,arret))
-            using(var baseStream=bin==null?Archive(true,suivi,arret):null)
+            FileStream module=null,baseJeu=null;
+            try{
+                if(bin==null){
+                    var petit=Task.Run(()=>Archive(false,new Suivi(suivi),arret));
+                    try{baseJeu=Archive(true,suivi,arret);}
+                    finally{module=petit.GetAwaiter().GetResult();}
+                }else module=Archive(false,suivi,arret);
+            }catch{
+                if(module!=null)module.Dispose();
+                if(baseJeu!=null)baseJeu.Dispose();
+                arret.ThrowIfCancellationRequested();throw;
+            }
+            using(var modStream=module)
+            using(var baseStream=baseJeu)
             using(var mod=new ZipArchive(modStream,ZipArchiveMode.Read))
             using(var larp=baseStream==null?null:new ZipArchive(baseStream,ZipArchiveMode.Read)){
                 Libre(reparer);
@@ -214,6 +234,7 @@ namespace Hnh {
                     VerifyFiles(stage,arret);
                     GarderIni(Path.Combine(stage,"runtime","shvi","coop.ini"));
                     bool own;
+                    lock(ComposantsGpt.Pose)
                     using(var gate=new Mutex(true,"HNH-GPT-session",out own)){
                         if(!own)throw new IOException("Une session est en cours.");
                         try{

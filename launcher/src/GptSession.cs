@@ -33,9 +33,9 @@ namespace Hnh {
                     if(args.Length<2 || (args[1]!="X"&&args[1]!="S"))return 42;
                     var root=args[1]=="S"?Gpt.ProfileS:Gpt.Root;
                     if(!Gpt.Exists(root))return 43;
-                    if(args.Length==3&&args[2]==KitMods.Mode){
+                    if(args.Length==3&&(args[2]==KitMods.Mode||args[2]==OnlinePartie.Mode)){
                         if(ticket!=null||args[1]!="X"||!C1927.Enter("X"))return 43;
-                        return KitMods.Jouer();
+                        return KitMods.Jouer(args[2]==OnlinePartie.Mode);
                     }
                     if(args.Skip(2).Any(x=>MoteurTest.All.Any(m=>x.StartsWith(m.Id+"-",StringComparison.Ordinal)))) {
                         if(!C1927.Enter(args[1]))return 43;

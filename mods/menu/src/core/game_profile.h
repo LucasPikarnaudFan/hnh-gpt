@@ -43,6 +43,9 @@ public:
     // (engine_call.h), or nothing.
     virtual NativeTarget FindTarget(std::uint64_t hash) = 0;
 
+    // HNH : ce qu'il faut noter avant un appel et remettre apres une faute (invoker.h). Rien : comme avant. Apres Resolve.
+    virtual CallGuard Guard() { return {}; }
+
     // The signature set, exposed so tools/scan can check it against an exe on
     // disk. Profiles that keep their targets private return {}.
     virtual std::vector<scan::Target> ScanTargets() const { return {}; }

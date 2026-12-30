@@ -13,8 +13,10 @@
 //   B  seul : rien de neuf, le menu est vivant
 // Les ordres : « numero  ouvre », « numero  ferme », « numero  agir  option », « numero  regler  option  valeur ».
 #pragma once
+#include "hnh_aides.hpp"
 #include "hnh_langue.hpp"
 #include "hnh_noms.hpp"
+#include "hnh_online_page.hpp"
 #include "hnh_textes.hpp"
 #include "trainer.hpp"
 
@@ -22,6 +24,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -97,10 +100,35 @@ public:
         }
         LireLangue();
         t_.SetSlotFile(dossier_ + "hnh_positions.txt");
+        t_.SetWalletFile(dossier_ + "hnh_portefeuille.txt");
+        t_.SetBuckmeFile(dossier_ + "hnh_buckme.txt");
+        aides_.Lire(dossier_);
+        enLigne_.Dossier(dossier_);
+        t_.LeGarage().Dossier(dossier_);
+        t_.SetTraqueurFile(dossier_ + "hnh_traqueur.txt");
         avis_ = t_.Notices();
     }
 
     bool Ouverte() const { return ouverte_; }
+    Aides<Fenetre>& LesAides() { return aides_; }
+    PageEnLigne<Fenetre>& LaPageEnLigne() { return enLigne_; }
+    // Selon ce qu'une partie en ligne permet. Fermer : rien ne part plus, et ces pages ne sont plus montrees. Couper : tout est rendu comme avant, une
+    // fois. Rouvrir : comme en solo ; ce qui a ete coupe reste eteint.
+    void FermerLesMods(bool oui) {
+        t_.Fermer(oui);
+        if (!oui && std::exchange(coupes_, false)) aides_.Reprendre();
+    }
+    void CouperLesMods() {
+        if (std::exchange(coupes_, true)) return;
+        t_.Fermer(false);  // rendre passe par les memes fonctions
+        aides_.Arreter();
+        const Feature* const tenue = t_.Find("look.james");
+        const bool tenait = tenue && tenue->on;
+        ToutEteindre(false);
+        if (!tenait && t_.AllureChangee()) t_.Activate("look.allback");
+        avis_ = t_.Notices();  // une seule phrase, celle de la page En ligne
+        t_.Fermer(true);
+    }
 
     // Fait un ordre de la fenetre. Rien de ce qu'il dit n'est cru : une option inconnue est laissee, une valeur est bornee.
     void Faire(const Ordre& o) {
@@ -110,6 +138,7 @@ public:
             ouverte_ = true;
             LireLangue();
             t_.ReadValues();
+            aides_.Ouvre();
             break;
         case Ordre::Ferme: ouverte_ = false; break;
         case Ordre::Agir: Agir(o.option); break;
@@ -119,6 +148,8 @@ public:
 
     // A chaque image. Rend ce qu'il faut envoyer au moteur, ou rien.
     std::string Suite(std::uint32_t now) {
+        if (!t_.Ferme()) aides_.Suite(now);
+        enLigne_.Suite(now);
         if (ouverte_ && now - lu_ >= 250) {
             lu_ = now;
             t_.ReadValues();
@@ -127,9 +158,13 @@ public:
             avis_ = t_.Notices();
             const std::string m = anglais ? t_.Notice() : Fr(t_.Notice());
             const auto dit = [&m](const char* mot) { return m.find(mot) != std::string::npos; };
-            Dire(dit("dépouille-la") || dit("rob them") ? Info : Mauvais(m) ? Non : dit("…") ? Info : Bien, m);  // un don rattrape n'est pas un echec
+            const bool neutre = dit("dépouille-la") || dit("rob them") || dit("Apparitions annulées") || dit("Spawns cancelled");  // un don rattrape n'est pas un echec
+            Dire(neutre ? Info : Mauvais(m) ? Non : dit("…") ? Info : Bien, m);
         }
         for (const std::string& id : t_.TakeGivenUp()) Dire(Non, Nom(id) + Dit(" : le jeu refuse, c'est éteint.", ": the game refuses, it is off."));
+        for (const std::string& id : t_.TakeStopped())
+            Dire(Non, Nom(id) + Dit(" : le jeu a fait une faute. Cette ligne est arrêtée jusqu'à la fermeture du jeu ; le reste marche.",
+                                    ": the game hit an error. This line stays off until you close the game; everything else works."));
         if (sale_) {
             if (!saleDepuis_) saleDepuis_ = now ? now : 1;
             if (now - saleDepuis_ >= 1000) EcrireReglages();
@@ -159,6 +194,10 @@ public:
         std::string s = Ligne({"V", "2", Dit("fr", "en"), std::to_string(taille_), std::to_string(opacite_), std::to_string(fait_),
                                Valid(t_.Context().ped) ? "1" : "0"});
         for (const Volet& v : LesVolets()) {
+            if (aides_.EstLaPage(v)) {
+                if (!t_.Ferme()) s += aides_.Page(v);
+                continue;
+            }
             std::string page;
             for (const Rayon& r : v.rayons) {
                 std::string rayon;
@@ -166,7 +205,9 @@ public:
                 if (!rayon.empty()) page += Ligne({"S", Dit(r.fr, r.en), r.avance ? "1" : "0"}) + rayon;
             }
             if (!page.empty()) s += Ligne({"C", v.id, v.icone, Dit(v.fr, v.en), Dit(v.resume, v.summary)}) + page;
+            if (!t_.Ferme() && std::string_view(v.id) == "vehicules") s += LeGarage();
         }
+        s += enLigne_.Page();
         if (message_) s += Ligne({"M", std::to_string(message_), ton_ == Bien ? "ok" : ton_ == Non ? "non" : "info", texte_});
         if (etat_ && !t_.Place().empty()) {
             std::string ici = t_.Place().substr(0, t_.Place().find("  [vehicle]"));
@@ -177,6 +218,8 @@ public:
     }
 
 private:
+    friend class Aides<Fenetre>;
+    friend class PageEnLigne<Fenetre>;
     enum Ton { Bien, Non, Info };
     struct Bornes { double min, max, pas; };
     struct Liste {
@@ -184,11 +227,24 @@ private:
         bool en = false;
     };
 
-    static std::string Ligne(const std::vector<std::string>& champs) {
+    // Les champs s'ecrivent l'un derriere l'autre, sans etre recopies : la fenetre ouverte refait tout son texte quatre a dix fois par seconde.
+    template <class Champs>
+    static std::string EnLigne(const Champs& champs) {
+        std::size_t n = 1;
+        for (const std::string_view c : champs) n += c.size() + 1;
         std::string s;
-        for (std::size_t k = 0; k < champs.size(); ++k) s += (k ? "\t" : "") + SansTabulation(champs[k]);
-        return s + "\n";
+        s.reserve(n);
+        bool premier = true;
+        for (const std::string_view c : champs) {
+            if (!premier) s += '\t';
+            premier = false;
+            for (const char l : c) s += static_cast<unsigned char>(l) < 0x20 ? ' ' : l;  // ni tabulation ni retour dans un champ
+        }
+        s += '\n';
+        return s;
     }
+    static std::string Ligne(std::initializer_list<std::string_view> champs) { return EnLigne(champs); }
+    static std::string Ligne(const std::vector<std::string>& champs) { return EnLigne(champs); }
     static std::string Brut(double v) {  // pour l'autre bout : un point, rien de trop
         char b[400];
         std::snprintf(b, sizeof(b), "%.4f", v);
@@ -230,13 +286,13 @@ private:
         const auto it = boutons_.find(id);
         return it == boutons_.end() ? id : Dit(it->second.second->fr, it->second.second->en);
     }
-    void Dire(Ton ton, std::string texte) {
+    void Dire(Ton ton, std::string texte, bool auJournal = true) {  // faux : il y a le nom d'un joueur, ou ce qu'il a ecrit
         ++message_;
         ton_ = ton;
         // Au journal, pour savoir apres une partie ce qui a servi. Une glissiere qu'on tire n'y ecrit qu'une fois par seconde.
         const std::uint32_t t = t_.Context().nowMs;
         std::string sujet = texte.substr(0, texte.find(" : "));
-        if (ton == Non || sujet != sujet_ || t - sujetA_ > 1000) {
+        if (auJournal && (ton == Non || sujet != sujet_ || t - sujetA_ > 1000)) {
             sujet_ = std::move(sujet);
             sujetA_ = t;
             Trainer::Log("trainer: fenetre : " + texte);
@@ -246,8 +302,8 @@ private:
     // Un refus, ou quelque chose qui manque : la fenetre le montre autrement. Les messages du menu ne portent pas de ton.
     static bool Mauvais(const std::string& m) {
         for (const char* mot : {"refus", "n'a pas", "ne l'a pas", "n'est pas", "pas pu", "pas encore", "ne veut pas", "n'en veut", "connaît pas", "ne confirme pas", "ne se donne pas",
-                                "pas de ", "plus de place", "d'abord", "rien ", "Aucun", "Personne à", "Pas de ", "personne à côté", "est libre", "te prête un autre sac",
-                                "n'a pris que", "n'a enlevé que", "not ", "no ", "first", "nothing", "nobody", "Nobody", "No vehicle", "No free", "No object", "No set", "empty", "knows none", "lends you another bag",
+                                "pas de ", "plus de place", "d'abord", "attends la fin", "wait for the last", "rien ", "Aucun", "Personne à", "Pas de ", "personne à côté", "est libre", "te prête un autre sac",
+                                "n'a pris que", "n'a enlevé que", "est plein", "is full", "a fait une faute", "hit an error", "trop loin", "too far", "not ", "no ", "first", "nothing", "nobody", "Nobody", "No vehicle", "No free", "No object", "No set", "empty", "knows none", "lends you another bag",
                                 "only took", "only removed"})
             if (m.find(mot) != std::string::npos) return true;
         return false;
@@ -290,9 +346,11 @@ private:
         Liste& l = listes_[f.id];
         if (f.id == "tp.slot") {  // les endroits gardes
             l.noms.clear();
-            for (int k = 0; k < Trainer::kSlots; ++k) {  // « n° 3 : X 1234, Y -56 », ou « n° 3 : libre »
+            for (int k = 0; k < Trainer::kSlots; ++k) {  // « n° 3 : à 1,2 km » (hors du monde : « X 1234, Y -56 »), ou « n° 3 : libre »
                 char ou[64];
-                if (const Vec3* p = t_.SlotAt(k))
+                if (const Vec3* p = t_.SlotAt(k); p && !aides_.Loin(*p).empty())
+                    std::snprintf(ou, sizeof(ou), "%s", aides_.Loin(*p).c_str());
+                else if (p)
                     std::snprintf(ou, sizeof(ou), "X %.0f, Y %.0f", std::round(static_cast<double>(p->x)) + 0.0, std::round(static_cast<double>(p->y)) + 0.0);
                 else
                     std::snprintf(ou, sizeof(ou), "%s", Dit("libre", "empty"));
@@ -300,10 +358,11 @@ private:
             }
             return l;
         }
+        if (f.id == "spawn.category" && ouverte_) t_.RegarderVehicules();
         if (l.noms.empty() || l.en != anglais || l.choix != f.options) {
             l.choix = f.options;
             l.en = anglais;
-            l.noms = NomsDesChoix(f.id, f.options);
+            l.noms = f.id == "spawn.model" ? t_.LeParc().Noms() : f.id == "spawn.category" ? f.options : NomsDesChoix(f.id, f.options);
             if (l.noms.empty()) l.noms.emplace_back(Dit("(liste vide)", "(empty list)"));
         }
         return l;
@@ -325,6 +384,7 @@ private:
     void Rangee(std::string& out, const Fiche& x) {
         const std::string id = x.id;
         if (id.rfind("menu.", 0) == 0) return RangeeDuMenu(out, x, id);
+        if (Fermee(id)) return;
         const Feature* f = t_.Find(id);
         if (!f || f->cachee || !Montree(*f) || SansObjet(*f, x)) return;
         const bool utile = t_.Usable(*f);
@@ -338,25 +398,49 @@ private:
         if (f->kind == Kind::Choice && x.verbe[0]) bouton(x.id, Dit(x.verbe, x.verb));
         for (const Bouton& b : x.boutons)
             if (const Feature* g = t_.Find(b.id); g && Montree(*g)) bouton(b.id, Dit(b.fr, b.en));
-        std::string aide = !f->available && !Coupee(*f) ? Dit("Absent de cette version du jeu : rien à faire de ton côté.", "Not in this version of the game: nothing to do on your side.") : Dit(x.aide, x.help);
+        std::string aide = f->arretee ? Dit("Arrêtée : le jeu a fait une faute avec elle. Elle revient au prochain lancement du jeu.", "Off: the game hit an error with it. It comes back the next time you start the game.")
+                           : !f->available && !Coupee(*f) ? Dit("Absent de cette version du jeu : rien à faire de ton côté.", "Not in this version of the game: nothing to do on your side.")
+                                                          : Dit(x.aide, x.help);
         if (utile && drapeaux.find('e') == std::string::npos &&
             (SansPreuve(*f) || std::any_of(x.boutons.begin(), x.boutons.end(), [&](const Bouton& b) { const Feature* g = t_.Find(b.id); return g && SansPreuve(*g); })))
             aide += Dit(" À l'essai.", " Still being tested.");
         const Bornes b = LesBornes(*f, x);
-        if (id == "money.show" && f->i >= 0) out += Option(x, "i", drapeaux, Ecrit(*f, x), {0, 0, 0}, boutons, aide);  // la somme, deja lue
+        if (id == "money.show" && f->i >= 0)  // la somme, deja lue ; et celle du compte BuckMe s'il est ouvert
+            out += Option(x, "i", drapeaux, Ecrit(*f, x) + (t_.CompteBuckme() < 0 ? "" : ", BuckMe " + objets::Dollars(t_.CompteBuckme())), {0, 0, 0}, boutons, aide);
         else if (f->kind == Kind::Action) out += Option(x, "b", drapeaux, Dit(x.verbe, x.verb), {0, 0, 0}, boutons, aide);
         else if (f->kind == Kind::Toggle) out += Option(x, "t", drapeaux, f->on ? "1" : "0", {0, 1, 1}, boutons, aide);
         else if (f->kind == Kind::Choice || id == "tp.slot") {
             const Liste& l = LaListe(*f);
             const int dernier = static_cast<int>(l.noms.size()) - 1;
             out += Option(x, "c", drapeaux, std::to_string(std::clamp(id == "tp.slot" ? f->i - 1 : f->i, 0, dernier)), {0, static_cast<double>(dernier), 1}, boutons, aide);
-            std::vector<std::string> champs{"L", id};
+            std::vector<std::string_view> champs{"L", id};
             champs.insert(champs.end(), l.noms.begin(), l.noms.end());
-            out += Ligne(champs);
+            out += EnLigne(champs);
         } else out += Option(x, "n", drapeaux, Brut(std::clamp(Montre(*f, x), b.min, std::max(b.min, b.max))), b, boutons, aide);
     }
 
+    // La page « Garage » : ses rangees dependent de la voiture (hnh_garage.hpp). Rien si le jeu n'est pas celui qui a ete lu, ou si
+    // le joueur cache ce qui est a l'essai.
+    std::string LeGarage() {
+        std::string s;
+        for (const garage::Rayon& r : t_.LeGarage().Page()) {
+            if (s.empty()) s = Ligne({"C", "garage", "reglages", "Garage", Dit("Les pièces que ta voiture accepte, montées tout de suite.", "The parts your car accepts, fitted at once.")});
+            s += Ligne({"S", r.nom, "0"});
+            for (const garage::Rangee& x : r.rangees) {
+                const bool choix = !x.choix.empty(), bascule = x.genre[0] == 't';
+                s += Ligne({"O", x.id, x.genre, x.genre[0] == 'i' ? "u" : "ue", x.valeur, "0", choix ? std::to_string(x.choix.size() - 1) : bascule ? "1" : "0", choix || bascule ? "1" : "0", "0", "", "",
+                            x.nom, x.aide});
+                if (!choix) continue;
+                std::vector<std::string> champs{"L", x.id};
+                champs.insert(champs.end(), x.choix.begin(), x.choix.end());
+                s += Ligne(champs);
+            }
+        }
+        return s;
+    }
+
     void RangeeDuMenu(std::string& out, const Fiche& x, const std::string& id) {
+        if (aides_.Ligne(out, x, id)) return;
         const auto nombre = [&](int v) { out += Option(x, "n", x.direct ? "ud" : "u", std::to_string(v), {x.min, x.max, x.pas}, "", Dit(x.aide, x.help)); };
         const auto bascule = [&](bool on) { out += Option(x, "t", "u", on ? "1" : "0", {0, 1, 1}, "", Dit(x.aide, x.help)); };
         if (id == "menu.taille") nombre(taille_);
@@ -375,6 +459,7 @@ private:
     bool Prete(const Feature& f, const std::string& id, bool eteindre = false) {
         const char* non = nullptr;
         if (Coupee(f)) non = Dit(" : coupé, ça fait planter le jeu.", ": turned off, it crashes the game.");
+        else if (f.arretee) non = Dit(" : arrêtée, le jeu a fait une faute avec elle. Elle revient au prochain lancement du jeu.", ": off, the game hit an error with it. It comes back the next time you start the game.");
         else if (!f.available) non = Dit(" : absent de cette version du jeu.", ": not in this version of the game.");
         else if (!t_.Usable(f)) non = Dit(" : à permettre dans les réglages.", ": allow it in the settings first.");
         if (non) Dire(Non, Nom(id) + non);
@@ -386,7 +471,15 @@ private:
     }
     void Refuse(const std::string& id) { Dire(Non, Nom(id) + Dit(" : le jeu a refusé. Réessaie dans un instant.", ": the game refused. Try again in a moment.")); }
 
+    // Fermee par une partie en ligne : elle n'est plus montree, et un clic en retard ou un raccourci ne fait rien.
+    bool Fermee(const std::string& id) const {
+        if (!t_.Ferme() || PageEnLigne<Fenetre>::ANous(id) || Trainer::SansAvantage(id)) return false;
+        return id.rfind("menu.", 0) != 0 || id == "menu.lancer" || id == "menu.remettre";
+    }
     void Agir(const std::string& id) {
+        if (Fermee(id)) return;
+        if (aides_.Agir(id) || enLigne_.Agir(id)) return;
+        if (Garage::ANous(id)) return t_.LeGarage().Agir(id);
         if (id == "menu.alloff") return ToutEteindre();
         if (id == "menu.fonctions") {
             t_.LogAvailability();
@@ -406,7 +499,10 @@ private:
 
     void Regler(const std::string& id, double v) {
         if (!std::isfinite(v)) return Dire(Non, Dit("Ce n'est pas un nombre.", "That is not a number."));
+        if (Fermee(id)) return;
+        if (aides_.Regler(id, v) || enLigne_.Regler(id, v)) return;
         if (id.rfind("menu.", 0) == 0) return ReglerLeMenu(id, v);
+        if (Garage::ANous(id)) return t_.LeGarage().Regler(id, v);
         Feature* f = t_.Find(id);
         const Fiche* x = LaFiche(id);
         if (!f || !x || f->kind == Kind::Action) return Inconnue(id);
@@ -431,7 +527,12 @@ private:
         }
         if (t_.Notices() != avant) return;
         if (!pris) return Refuse(id);
-        Dire(Bien, Nom(id) + (id == "tp.slot" ? " " : Dit(" : ", ": ")) + Ecrit(*f, *x) + ".");
+        // un temps choisi a la main ne change plus tout seul : sans ce mot, ces deux curseurs auraient l'air de ne rien faire
+        const bool tenu = (id == "weather.rhythm" || id == "weather.wet") && t_.WeatherTaken();
+        Dire(tenu ? Info : Bien, Nom(id) + (id == "tp.slot" ? " " : Dit(" : ", ": ")) + Ecrit(*f, *x) + "." +
+                                     (tenu ? Dit(" Tu as choisi le temps à la main : « Rendre la météo au jeu » le laisse changer.",
+                                                 " You chose the weather by hand: \"Give the weather back to the game\" lets it change.")
+                                           : ""));
     }
 
     void Basculer(Feature& f, const Fiche& x, bool on) {
@@ -455,7 +556,7 @@ private:
         if (t_.Notices() != avant) return;
         if (!pris) return Refuse(id);
         if (!on) return Dire(Info, Nom(id) + Dit(" : désactivé.", ": off."));
-        const bool attend = f.cat == Category::Vehicle && !x.vehicule && id != "veh.seatbelt" && !t_.Context().inVehicle;
+        const bool attend = f.cat == Category::Vehicle && !x.vehicule && id != "veh.seatbelt" && id != "veh.damagenear" && !t_.Context().inVehicle;
         Dire(attend ? Info : Bien, Nom(id) + (attend ? Dit(" : activé, dès que tu es au volant.", ": on, as soon as you drive.") : Dit(" : activé.", ": on.")));
     }
 
@@ -481,7 +582,9 @@ private:
 
     // Tout sauf ce qui montre l'etat du jeu (`mirror`) : l'eteindre reverrouillerait les outils debloques.
     // Ce que le jeu n'a pas repris, ou dont la valeur d'avant n'a pas pu etre lue, est nomme.
-    void ToutEteindre() {
+    void ToutEteindre(bool dire = true) {  // faux : une partie en ligne coupe, et le dit elle-meme
+        const Feature* const tenue = t_.Find("look.james");
+        const bool tenait = tenue && tenue->on;
         int combien = 0;
         std::string restent;
         const auto rendu = [&](bool oui, const std::string& id) {
@@ -493,21 +596,29 @@ private:
         for (const Volet& v : LesVolets())
             for (const Rayon& r : v.rayons)
                 for (const Fiche& x : r.fiches)
-                    if (Feature* f = t_.Find(x.id); f && (f->depart || f->rendre ? f->change : x.neutre && !Neutre(*f))) rendu(t_.Rendre(*f), x.id);
+                    if (Feature* f = t_.Find(x.id); f && (f->suivre || (f->depart || f->rendre ? f->change : x.neutre && !Neutre(*f)))) rendu(t_.Rendre(*f), x.id);
         if (t_.StopScan()) ++combien;
+        const int annulees = t_.AnnulerApparitions();
         if (t_.WeatherTaken()) {  // le menu tenait le ciel : le jeu le reprend
             t_.Activate("weather.clear");
             ++combien;
         }
         t_.TakeGivenUp();
         avis_ = t_.Notices();
-        if (!combien && restent.empty()) return Dire(Info, Dit("Rien n'était allumé.", "Nothing was on."));
+        // L'allure reste, et c'est dit : ce bouton coupe vite ce qui gene, il ne lance pas un changement de tenue, et il ne defait pas un look
+        // compose ligne par ligne. La case « Toujours cette allure », elle, vient de rendre la sienne en se decochant.
+        const char* const allure = !tenait && t_.AllureChangee() ? Dit(" L'allure que tu as mise reste. Pour retrouver tes habits : « Tout comme avant ».", " The look you put on stays. To get your own clothes back: \"Everything as before\".") : "";
+        if (!dire) return;
+        if (!combien && !annulees && restent.empty()) return Dire(Info, Dit("Rien n'était allumé.", "Nothing was on.") + std::string(allure));
         Dire(restent.empty() ? Bien : Non, Dit("Tout est éteint.", "Everything is off.") +
                                                (combien ? Dit(" Réglages remis : ", " Settings put back: ") + std::to_string(combien) + "." : std::string()) +
-                                               (restent.empty() ? std::string() : Dit(" Pas remis : ", " Not put back: ") + restent + "."));
+                                               (annulees ? Dit(" Apparitions annulées : ", " Spawns cancelled: ") + std::to_string(annulees) + "." : std::string()) +
+                                               (restent.empty() ? std::string() : Dit(" Pas remis : ", " Not put back: ") + restent + ".") + allure);
     }
 
     Trainer& t_;
+    Aides<Fenetre> aides_{*this};
+    PageEnLigne<Fenetre> enLigne_{*this};
     std::unordered_map<std::string, const Fiche*> fiches_;
     std::unordered_map<std::string, std::pair<const Fiche*, const Bouton*>> boutons_;
     std::unordered_map<std::string, Liste> listes_;
@@ -516,6 +627,7 @@ private:
     bool etat_ = true;
     bool ouverte_ = false;
     bool sale_ = false;  // des reglages a ecrire
+    bool coupes_ = false;  // une partie en ligne a tout rendu comme avant
     std::uint32_t saleDepuis_ = 0, lu_ = 0;
     std::uint32_t fait_ = 0, avis_ = 0, message_ = 0;
     Ton ton_ = Info;

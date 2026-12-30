@@ -8,8 +8,12 @@
 // derriere un menu. On appelle donc les deux fonctions du moteur qu'elles appellent, avec deux rappels vides, comme le jeu
 // le fait lui-meme quand personne n'attend (0x3C43C20).
 //
-// Lu dans le programme du jeu (Xbox 1.0.2.1, horodatage 1794606036), jamais essaye en jeu. Rien n'est branche si un seul
-// octet attendu differe. Toutes les lectures ici sont protegees : une adresse perdue rend zero, jamais un plantage.
+// Attendre, c'est attendre la FIN du chargement. La premiere partie (29 decembre 2026) a tout refuse : on demandait a 0x369730, qui dit
+// seulement que le chargement est demande (+0x38 de sa fiche), et on posait une image plus tard. La pose, elle, veut que tout soit arrive
+// (+0x39). C'est la question de 0x19E4DD0, celle du jeu et de ses scripts (0xFCB8DFE9665755DB).
+//
+// Lu dans le programme du jeu (Xbox 1.0.2.1, horodatage 1794606036). Rien n'est branche si un seul octet attendu differe. Toutes les
+// lectures ici sont protegees : une adresse perdue rend zero, jamais un plantage.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +40,11 @@ using PreteFn = bool (*)(const std::uint32_t* identifiant);
 using PoserFn = bool (*)(void* personnage, std::uint32_t demande, const Rappel* reussi, const Rappel* rate);
 using ComposantFn = const std::uint8_t* (*)(std::uint32_t numero);
 using PersonneFn = void* (*)(const std::uint64_t* reference);  // l'objet d'un personnage, nul si ce n'en est pas un
+using FicheFn = const std::uint8_t* (*)(const std::uint32_t* identifiant);  // la fiche de chargement d'une tenue, ou nul
+using DirectFn = bool (*)(void* personnage, const std::uint32_t* identifiant, std::uint8_t sorte, std::uint64_t, const Rappel* reussi, const Rappel* rate);
+using CalquesFn = std::uint8_t* (*)(std::uint32_t numero);  // ce qu'il porte par-dessus sa tenue pour un moment, ou nul
+using RefaireFn = void (*)(std::uint8_t* calques);
+using ApplicableFn = bool (*)(const void* personnage);  // peut-on l'habiller en ce moment ?
 
 struct Calls {
     VerrouFn prendre = nullptr, rendre = nullptr;
@@ -47,13 +56,22 @@ struct Calls {
     ComposantFn composant = nullptr;
     PersonneFn personne = nullptr;
     const std::uint8_t* const* elements = nullptr;  // la table des elements : [0] humains, [1] le reste
+    // En plus : utiles, pas indispensables. Nul quand le jeu charge differe a cet endroit.
+    FicheFn fiche = nullptr;
+    const std::uint8_t* file = nullptr;  // deux compteurs : les poses deja faites, puis les poses demandees
+    DirectFn direct = nullptr;
+    CalquesFn calques = nullptr;
+    RefaireFn refaire = nullptr;
+    ApplicableFn applicable = nullptr;
     explicit operator bool() const { return prendre && rendre && verrou && laCase && charger && prete && poser && composant && personne && elements; }
 };
 
-struct Site { std::uint32_t rva; std::uint8_t n; std::uint8_t bytes[28]; };
+struct Site { std::uint32_t rva; std::uint8_t n; std::uint8_t bytes[32]; };
 inline constexpr std::uint32_t kPrendre = 0x4B40, kRendre = 0x4D9DAB0, kVerrou = 0x7895AB8, kCase = 0x2772490, kCharger = 0x27993D0,
-                               kPrete = 0x369730, kPoser = 0x27782F0, kComposant = 0x50A16E0, kPersonne = 0x526E340, kElement = 0x65FB0,
+                               kPrete = 0x19E4DD0, kPoser = 0x27782F0, kComposant = 0x50A16E0, kPersonne = 0x526E340, kElement = 0x65FB0,
                                kElements = 0xAB566C0;
+inline constexpr std::uint32_t kFiche = 0x2778940, kVerifier = 0x2778520, kFile = 0x7895ADC, kDirect = 0x19E4E60, kCalques = 0x4EDA820, kRefaire = 0x5EBEF80,
+                               kApplicable = 0x7D80;
 // Les premiers octets de chaque fonction. Ceux de « charger » et « poser » contiennent l'adresse du verrou, ceux de
 // « element » l'adresse de la table. (La suite de 0x4B40 lit gs:[58h] : notre moteur la reecrit en chargeant le jeu.)
 inline constexpr Site kSites[] = {
@@ -61,11 +79,21 @@ inline constexpr Site kSites[] = {
     {kRendre, 18, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF}},
     {kCase, 21, {0x0F, 0xB7, 0xC1, 0x3B, 0x05, 0x3B, 0x10, 0x13, 0x05, 0x73, 0x21, 0xC1, 0xE0, 0x07, 0x48, 0x8D, 0x15, 0x2B, 0x10, 0x13, 0x05}},
     {kCharger, 21, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0x89, 0xCE, 0x48, 0x8D, 0x0D, 0xD3, 0xC6, 0x0F, 0x05}},
-    {kPrete, 27, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x39, 0x00, 0x0F, 0x84, 0xB0, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x74, 0x24, 0x20, 0x48, 0x89, 0xCA, 0x48, 0x89, 0xF1, 0xE8}},
+    {kPrete, 28, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x48, 0x8D, 0x7C, 0x24, 0x20, 0x48, 0x89, 0xF9, 0x48, 0x89, 0xF2, 0xE8, 0x87, 0x23, 0x16, 0xFF, 0x8A, 0x56, 0x0A}},
     {kPoser, 23, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCF, 0x48, 0x8D, 0x0D, 0xB1, 0xD7, 0x11, 0x05}},
     {kComposant, 27, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x34, 0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00, 0x0F, 0xAF, 0x0D, 0xD1, 0xD7, 0xB1, 0x05}},
     {kPersonne, 24, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x86, 0x8F, 0x1C, 0xFB, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48, 0x89, 0xC6, 0x48, 0x8B, 0x00, 0xBA, 0x59, 0x16}},
     {kElement, 17, {0x0F, 0xB6, 0xC1, 0x48, 0x8D, 0x0C, 0x40, 0xC1, 0xE1, 0x04, 0x48, 0x03, 0x0D, 0xFF, 0x06, 0xAF, 0x0A}},
+};
+// Celles qui servent en plus, chacune pour elle-meme. « verifier » est la fonction qui dit non a une pose : ses octets contiennent
+// l'adresse des compteurs de la file, et la reconnaitre garantit que nos questions (Examiner) sont bien les siennes.
+inline constexpr Site kSitesEnPlus[] = {
+    {kFiche, 27, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x74, 0x24, 0x28, 0x48, 0x89, 0xCA, 0x48, 0x89, 0xF1, 0xE8, 0x19, 0xE8, 0x3C, 0xFE, 0x8B, 0x3E, 0x85, 0xFF}},
+    {kVerifier, 31, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00, 0x48, 0x89, 0xCE, 0x49, 0x89, 0xD6, 0x8B, 0x0D, 0xA1, 0xD5, 0x11, 0x05}},
+    {kDirect, 31, {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xB4, 0x24, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x84, 0x24, 0xD0, 0x00, 0x00, 0x00, 0x4C, 0x8D, 0x54, 0x24, 0x70}},
+    {kCalques, 27, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A, 0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00, 0x0F, 0xAF, 0x0D, 0x91, 0x46, 0xCE, 0x05}},
+    {kRefaire, 27, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x8B, 0x81, 0x74, 0x01, 0x00, 0x00, 0x85, 0xC0, 0x75, 0x0E, 0x48, 0x83, 0xC4, 0x38}},
+    {kApplicable, 31, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x22, 0xF6, 0x81, 0xB0, 0x00, 0x00, 0x00, 0x01, 0x75, 0x19, 0x8B, 0xB1, 0x9C, 0x00, 0x00, 0x00, 0x8A, 0x41, 0x30, 0x48, 0x89}},
 };
 
 // Les fonctions, ou rien si le jeu charge n'est pas exactement celui qui a ete lu. `bad` : la premiere qui differe.
@@ -90,6 +118,19 @@ inline Calls Find(std::uint32_t build, std::uintptr_t base, std::size_t size, st
     c.composant = reinterpret_cast<ComposantFn>(base + kComposant);
     c.personne = reinterpret_cast<PersonneFn>(base + kPersonne);
     c.elements = reinterpret_cast<const std::uint8_t* const*>(base + kElements);
+    const auto pareil = [&](std::uint32_t rva) {
+        for (const Site& s : kSitesEnPlus)
+            if (s.rva == rva) return s.rva + std::size_t{s.n} <= size && std::memcmp(reinterpret_cast<const void*>(base + s.rva), s.bytes, s.n) == 0;
+        return false;
+    };
+    if (pareil(kFiche)) c.fiche = reinterpret_cast<FicheFn>(base + kFiche);
+    if (pareil(kVerifier)) c.file = reinterpret_cast<const std::uint8_t*>(base + kFile);
+    if (pareil(kDirect)) c.direct = reinterpret_cast<DirectFn>(base + kDirect);
+    if (pareil(kCalques) && pareil(kRefaire)) {  // les deux, ou aucune
+        c.calques = reinterpret_cast<CalquesFn>(base + kCalques);
+        c.refaire = reinterpret_cast<RefaireFn>(base + kRefaire);
+    }
+    if (pareil(kApplicable)) c.applicable = reinterpret_cast<ApplicableFn>(base + kApplicable);
     return c;
 }
 
@@ -257,6 +298,41 @@ inline int Porte(const Calls& c, const PedRef& ped, Piece* out, int max) {
 }
 
 enum : std::int32_t { kOui = 1, kNon = 0, kAbsent = -2 };
+// Pourquoi le jeu dit non a une pose : ses propres questions, dans son ordre (0x27782F0, puis 0x2778520). Le menu a les memes nombres
+// (Look::kMotifs, samples/trainer/hnh_look.hpp).
+enum : std::int32_t {
+    kSansDemande = -11,   // cette demande n'existe plus
+    kPasRemplie = -12,    // elle n'a pas ete finie (+0x7C)
+    kPasPartie = -13,     // son chargement n'est pas parti (+0x7D)
+    kSansPersonne = -14,  // ce n'est pas un personnage
+    kFilePleine = -15,    // plus de 255 poses attendent, dans tout le jeu
+    kPasAffiche = -16,    // rien ne le dessine en ce moment (+0x28)
+    kSansTenue = -17,     // il n'a pas de quoi porter une tenue
+    kSansFiche = -18,     // le chargement n'est pas connu
+    kPasCharge = -19,     // il n'est pas fini : ce qui est arrive (+0x39) ne couvre pas ce que la demande exige (+0xA)
+    kFichePrise = -20,    // la fiche sert a autre chose (+0x3D8)
+    kTropSurLui = -21,    // plus de 23 poses attendent deja, sur lui
+    kAutreRaison = -22,   // aucune de ces questions ne l'explique
+};
+inline const char* Raison(std::int32_t code) {
+    switch (code) {
+        case kOui: return "oui";
+        case kSansDemande: return "cette demande n'existe plus";
+        case kPasRemplie: return "la demande n'est pas remplie";
+        case kPasPartie: return "son chargement n'est pas parti";
+        case kSansPersonne: return "ce n'est pas un personnage";
+        case kFilePleine: return "la file des poses est pleine";
+        case kPasAffiche: return "le personnage n'est pas affiche";
+        case kSansTenue: return "ce personnage ne porte pas de tenue";
+        case kSansFiche: return "son chargement n'est pas connu";
+        case kPasCharge: return "pas fini de charger";
+        case kFichePrise: return "son chargement sert a autre chose";
+        case kTropSurLui: return "trop de poses attendent sur lui";
+        case kAutreRaison: return "raison inconnue";
+        case kAbsent: return "absent de ce jeu";
+        default: return "non";
+    }
+}
 
 // Lance le chargement de la demande. kNon : le jeu n'en veut pas (vide, trop grande, deja partie).
 inline std::int32_t Charger(const Calls& c, std::uint32_t demande) {
@@ -264,24 +340,147 @@ inline std::int32_t Charger(const Calls& c, std::uint32_t demande) {
     const Rappel reussi, rate;
     return c.charger(demande, 6, &reussi, &rate) ? kOui : kNon;
 }
-// La demande est-elle chargee ? L'identifiant se copie sous le verrou des demandes, comme fait le jeu.
+// La demande est-elle chargee, jusqu'au dernier niveau de detail qu'elle exige ? L'identifiant se copie sous le verrou des demandes, comme
+// fait le jeu. kSansDemande : elle n'existe plus, inutile d'attendre.
 inline std::int32_t Prete(const Calls& c, std::uint32_t demande) {
     if (!c) return kAbsent;
     std::uint32_t id[3] = {};
+    bool la = false;
     c.prendre(c.verrou);
     __try {
-        if (const std::uint8_t* k = c.laCase(demande)) std::memcpy(id, k, sizeof(id));
+        if (const std::uint8_t* k = c.laCase(demande)) {
+            std::memcpy(id, k, sizeof(id));
+            la = true;
+        }
     } __finally {
         c.rendre(c.verrou);
     }
+    if (!la) return kSansDemande;
     return id[0] && c.prete(id) ? kOui : kNon;
 }
-inline std::int32_t Poser(const Calls& c, const PedRef& ped, std::uint32_t demande) {
+
+// Ce que le jeu voit au moment de poser. `code` : kOui si rien ne s'y oppose, sinon la premiere question qui dit non. Des lectures, rien
+// d'autre : cela ne pose rien et ne change rien. `ped` nul : la demande seule.
+struct Examen {
+    std::int32_t code = kOui;
+    std::uint32_t id[3] = {};
+    std::uint32_t tenue = 0, pieces = 0;             // la tenue de base de la demande, et combien de pieces elle y change
+    std::uint32_t voulu = 0, arrive = 0, exige = 0;  // un bit par niveau de detail : demande au disque, arrive, exige pour poser
+    std::uint32_t enFile = 0, surLui = 0;            // les poses qui attendent : dans tout le jeu, et sur lui
+};
+// Un niveau comprend tous ceux d'avant (0x55B1FC0).
+inline bool Couvre(std::uint32_t arrive, std::uint32_t exige) {
+    const std::uint32_t tous = exige & 8 ? 15u : exige & 4 ? 7u : exige & 2 ? 3u : 1u;
+    return (arrive & tous) == tous;
+}
+inline Examen Examiner(const Calls& c, const PedRef* ped, std::uint32_t demande) {
+    Examen x;
+    if (!c) { x.code = kAbsent; return x; }
+    const auto non = [&x](std::int32_t code) { if (x.code == kOui) x.code = code; };
+    std::uint8_t k[0x80] = {};
+    bool la = false;
+    __try {
+        c.prendre(c.verrou);
+        __try {
+            if (const std::uint8_t* p = c.laCase(demande)) {
+                std::memcpy(k, p, sizeof(k));
+                la = true;
+            }
+        } __finally {
+            c.rendre(c.verrou);
+        }
+        if (!la) non(kSansDemande);
+        else if (!k[0x7C]) non(kPasRemplie);
+        else if (!k[0x7D]) non(kPasPartie);
+        std::memcpy(x.id, k, sizeof(x.id));
+        x.exige = k[0xA];
+        x.tenue = detail::Lit<std::uint32_t>(k, 0x10);
+        x.pieces = detail::Lit<std::uint32_t>(k, 0x4C);
+        const std::uint8_t* tenue = nullptr;
+        if (ped) {
+            const auto* p = static_cast<const std::uint8_t*>(ped->lo ? c.personne(&ped->lo) : nullptr);
+            if (!p) non(kSansPersonne);
+            if (c.file) x.enFile = detail::Lit<std::uint32_t>(c.file, 4) - detail::Lit<std::uint32_t>(c.file, 0);
+            if (x.enFile > 0xFF) non(kFilePleine);
+            if (p && !detail::Lit<std::uint64_t>(p, 0x28)) non(kPasAffiche);
+            tenue = p ? c.composant(detail::Lit<std::uint32_t>(p, 0x9C)) : nullptr;
+            if (!tenue) non(kSansTenue);
+        }
+        if (c.fiche && la) {
+            const std::uint8_t* f = x.id[0] ? c.fiche(x.id) : nullptr;
+            if (!f) non(kSansFiche);
+            else {
+                x.voulu = f[0x38];
+                x.arrive = f[0x39];
+                if (!Couvre(x.arrive, x.exige)) non(kPasCharge);
+                if (detail::Lit<std::uint64_t>(f, 0x3D8)) non(kFichePrise);
+            }
+        }
+        if (tenue) x.surLui = detail::Lit<std::uint32_t>(tenue, 0x154);
+        if (x.surLui > 0x17) non(kTropSurLui);
+    } __except (1) { non(kAutreRaison); }
+    return x;
+}
+
+// Ce que fera la file des poses en arrivant a lui (0x4ECCD60) : 1 elle met la tenue, 0 elle jette la pose sans que personne le sache,
+// -1 on ne sait pas. Pour le journal seulement : c'est la seule question que le jeu pose encore apres avoir dit oui.
+inline std::int32_t Applicable(const Calls& c, const PedRef& ped) {
+    if (!c || !c.applicable) return -1;
+    __try {
+        const void* personnage = ped.lo ? c.personne(&ped.lo) : nullptr;
+        return personnage && c.applicable(personnage) ? 1 : 0;
+    } __except (1) { return -1; }
+}
+
+// Apres une pose acceptee, la fonction de script du jeu (0xCB938A84ADA7AA53) refait ce qu'il porte pour un moment par-dessus sa tenue :
+// nous aussi. Sans rien de tel sur lui, il n'y a rien a faire.
+inline void Refaire(const Calls& c, const void* personnage) {
+    if (!c.calques || !c.refaire) return;
+    if (std::uint8_t* k = c.calques(detail::Lit<std::uint32_t>(static_cast<const std::uint8_t*>(personnage), 0x9C))) c.refaire(k);
+}
+// Pose la demande. Rend kOui, ou la raison du refus. `vu` : ce que le jeu avait devant lui.
+inline std::int32_t Poser(const Calls& c, const PedRef& ped, std::uint32_t demande, Examen* vu = nullptr) {
     if (!c) return kAbsent;
+    const Examen x = Examiner(c, &ped, demande);
+    if (vu) *vu = x;
     void* personnage = ped.lo ? c.personne(&ped.lo) : nullptr;
-    if (!personnage) return kNon;
+    if (!personnage) return kSansPersonne;
     const Rappel reussi, rate;
-    return c.poser(personnage, demande, &reussi, &rate) ? kOui : kNon;
+    if (!c.poser(personnage, demande, &reussi, &rate)) return x.code == kOui ? kAutreRaison : x.code;
+    Refaire(c, personnage);
+    return kOui;
+}
+// Les façons de poser, a essayer dans cet ordre. La premiere est celle des magasins et de la garde-robe du jeu. Les deux autres passent par
+// la fonction que la pose appelle elle-meme, et que d'autres scripts appellent par 0x33E80177B03DA5B6 : on lui donne l'identifiant de la
+// tenue chargee, pas le numero de la demande.
+enum : std::int32_t {
+    kParDemande = 1,
+    kParLaFile = 2,  // par la file des poses, sans essayer d'abord le changement rapide (le troisieme argument du script a 1) : quand la
+                     // premiere a dit oui sans que rien ne change, ou non sans raison connue
+    kMoinsFin = 3,   // avec les niveaux de detail deja la, quand le dernier n'arrive pas. Dans une vraie partie, presque toutes les fiches des
+                     // passants en demandent moins que la sienne. Il en faut trois sur quatre : en dessous, il serait grossier de pres
+};
+inline const char* Facon(std::int32_t facon) {
+    return facon == kParDemande ? "comme les magasins du jeu" : facon == kParLaFile ? "par la file des poses" : facon == kMoinsFin ? "sans le dernier niveau de detail" : "inconnue";
+}
+inline std::int32_t PoserPar(const Calls& c, const PedRef& ped, std::uint32_t demande, std::int32_t facon, Examen* vu = nullptr) {
+    if (facon == kParDemande) return Poser(c, ped, demande, vu);
+    if (!c || !c.direct || !c.fiche || (facon != kParLaFile && facon != kMoinsFin)) return kAbsent;
+    const Examen x = Examiner(c, &ped, demande);
+    if (vu) *vu = x;
+    std::uint32_t id[3] = {x.id[0], x.id[1], x.id[2]};
+    if (facon == kMoinsFin) {
+        if (x.code != kPasCharge) return x.code == kOui ? Poser(c, ped, demande) : x.code;
+        if (!Couvre(x.arrive, 7)) return kPasCharge;
+        id[2] = (id[2] & 0xFF00FFFFu) | (7u << 16);  // +0xA : ce que la pose exige ; la fiche se retrouve par les deux premiers mots
+    }
+    void* personnage = ped.lo ? c.personne(&ped.lo) : nullptr;
+    if (!personnage) return kSansPersonne;
+    const auto sorte = static_cast<std::uint8_t>(facon == kParLaFile ? 1 : 2);
+    const Rappel reussi, rate;
+    if (!id[0] || !c.direct(personnage, id, sorte, 0, &reussi, &rate)) return facon == kMoinsFin || x.code == kOui ? kAutreRaison : x.code;
+    Refaire(c, personnage);
+    return kOui;
 }
 
 }  // namespace shvi::gta6::tenue

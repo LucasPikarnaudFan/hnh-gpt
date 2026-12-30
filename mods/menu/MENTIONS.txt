@@ -1,10 +1,10 @@
-Menu HNH pour Windows x64, mode histoire hors ligne
+Menu HNH pour Windows x64, mode histoire et HNH Online
 
 ScriptHook VI. Copyright (C) 2026 the ScriptHook VI contributors.
 https://github.com/modpapi/scripthook-vi
 Code sous GNU GPL version 3 ou ultérieure, sans garantie.
 Le menu HNH reprend la variante avec le trainer, les options de courses et
-les fonctions HNH du 28 décembre 2026. La distribution du 29 décembre 2026
+les fonctions HNH et HNH Online du 30 décembre 2026. La distribution du 30 décembre 2026
 limite la compilation au module principal, au trainer et à leurs tests.
 Elle inclut les bibliothèques nécessaires à la compilation hors ligne.
 

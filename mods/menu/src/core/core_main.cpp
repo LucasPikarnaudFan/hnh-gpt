@@ -469,6 +469,7 @@ int FinishStart(std::unique_ptr<Core> core, pe::Module exe, ResolveResult rr, st
     GameProfile* prof = core->profile.get();
     core->invoker = std::make_unique<Invoker>([prof](std::uint64_t h) { return prof->FindTarget(h); },
                                               prof->VectorFixup());
+    core->invoker->SetGuard(prof->Guard());
     Core* raw = core.get();
     core->invoker->SetGate([raw] { return raw->guard.Allowed(); });
     std::wstring cm = host.exeDir + L"\\shvi\\crossmap\\" + std::to_wstring(prof->Build()) + L".txt";

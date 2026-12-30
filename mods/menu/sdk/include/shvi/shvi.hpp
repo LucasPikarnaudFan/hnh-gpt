@@ -38,15 +38,28 @@ constexpr std::uint64_t EngineHash(std::string_view name) {
     h += h << 15;
     return SHVI_ENGINE_HASH_TAG | h;
 }
+#if defined(__cpp_consteval)
+// HNH : un nom ecrit dans le programme se resume a la construction. Sans cela, le compilateur refait le calcul, lettre par lettre, a chaque
+// appel d'une fonction du jeu.
+template <std::size_t N>
+consteval std::uint64_t EngineHash(const char (&name)[N]) { return EngineHash(std::string_view(name, N - 1)); }
+#endif
 }  // namespace sdk
 
 inline const shvi_api*& api() { static const shvi_api* p = nullptr; return p; }
+
+// HNH : un nombre a virgule qui part vers le jeu (une position, une vitesse, une force) doit etre possible. « folie » dit que l'appel en
+// cours en a recu un qui ne l'est pas : infini, « pas un nombre », ou plus de 10 000 000. samples/trainer/hnh_appels.hpp le lit avant d'appeler.
+inline bool& folie() { static bool f = false; return f; }
+inline constexpr std::uint32_t kPlusGrandNombre = 0x4B189680u;  // 10 000 000 ; l'ordre des bits d'un float positif est celui de sa valeur
 
 template <class T>
 inline std::uint64_t to_slot(T v) {
     static_assert(sizeof(T) <= 8, "native arguments are at most 8 bytes");
     if constexpr (std::is_same_v<T, float>) {
-        return shvi_f2u(v);
+        const std::uint64_t bits = shvi_f2u(v);
+        if ((bits & 0x7FFFFFFFu) > kPlusGrandNombre) folie() = true;
+        return bits;
     } else if constexpr (std::is_same_v<T, bool>) {
         return v ? 1u : 0u;
     } else if constexpr (std::is_pointer_v<T>) {

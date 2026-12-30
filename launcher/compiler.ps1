@@ -33,6 +33,22 @@ $target4=Join-Path $PSScriptRoot '..\r4\sortie\moteur\target'
 $exe4=Join-Path $target4 'x86_64-pc-windows-msvc\release\vodka.exe'
 $hash4=(Get-FileHash -LiteralPath $exe4).Hash
 if(!$DuoLocal -and $hash4 -ne $manifest.soloR4.sha256){throw 'Empreinte PC43 R4 invalide'}
+# La même paire est livrée à tous les joueurs. Seules les empreintes des fichiers publics entrent dans le launcher.
+$online=@()
+$clesOnline=@()
+foreach($nom in 'hnh-online.exe','hnh_online.dll'){
+    $file=Join-Path "$PSScriptRoot\..\online\sortie" $nom
+    $sum=(Get-FileHash -LiteralPath $file).Hash
+    if(!$DuoLocal -and $manifest.online.$nom -cne $sum){throw "Empreinte HNH Online invalide pour $nom"}
+    $clesOnline+=$sum
+    $temp=Join-Path $Sortie "$nom.gz"
+    $f=[IO.File]::OpenRead($file)
+    try{
+        $gz=[IO.Compression.GZipStream]::new([IO.File]::Create($temp),[IO.Compression.CompressionLevel]::Optimal)
+        try{$f.CopyTo($gz)}finally{$gz.Dispose()}
+    }finally{$f.Dispose()}
+    $online+="/resource:$temp,online.$nom.gz"
+}
 # Le kit solo est incorporé au launcher. Les chemins de sortie ne proviennent jamais du PC du joueur.
 $resourcesMods=@()
 $hashesMods=@()
@@ -134,6 +150,7 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$Version.0")]
 [assembly: AssemblyInformationalVersion("$Version")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+namespace Hnh { internal static class OnlineEmpreintes { internal static string Programme="$($clesOnline[0])",Bibliotheque="$($clesOnline[1])"; } }
 namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal static readonly string[] Mods={$($hashesMods -join ',')}; internal const string R4="$hash4"; internal static readonly string[] ProgrammesR4={$($shaders4 -join ',')}; internal const string R3="$(Get-EditionHash '43r3')"; } }
 namespace Hnh { internal static class C23Embarque {public const string Hash="$diagHash"; public const string Collector="$((Get-FileHash -LiteralPath $hunter).Hash)";} }
 "@ | Set-Content -LiteralPath $assembly -Encoding UTF8
@@ -146,6 +163,7 @@ $opts+="/resource:$archive,moteur.gz"
 $opts+="/resource:$archive4,solo-r4.gz"
 $opts+=$resources4
 $opts+=$resourcesMods
+$opts+=$online
 $opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
 foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }

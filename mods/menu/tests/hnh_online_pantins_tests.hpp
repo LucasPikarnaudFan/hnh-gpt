@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// HNH : les autres joueurs (samples/trainer/hnh_online_pantins.hpp), sans le jeu : ce qui decide, rien d'autre. Inclus par hnh_tests.cpp, dont il
+// prend CHECK ; il passe avant main, et ses echecs comptent avec les autres.
+#pragma once
+#include "../samples/trainer/hnh_online_pantins.hpp"
+
+namespace pantins_essais {
+
+namespace P = hnh_online::pantins;
+using P::Allure;
+using P::Geste;
+
+HnhEtat Etat(float x, float y, float vx = 0, float vy = 0, std::uint32_t plus = 0) {
+    HnhEtat e{};
+    e.pos[0] = x; e.pos[1] = y; e.pos[2] = 10.0f;
+    e.vitesse[0] = vx; e.vitesse[1] = vy;
+    e.drapeaux = HNH_VIVANT | plus;
+    e.modele = 0x6B13B6B43F959856ull;
+    e.sante = 1000;
+    return e;
+}
+P::Vu Ici(float x, float y, float cap = 0, bool mort = false) {
+    P::Vu v;
+    v.pos[0] = x; v.pos[1] = y; v.pos[2] = 10.0f;
+    v.cap = cap;
+    v.mort = mort;
+    return v;
+}
+bool Pres(float a, float b, float marge = 0.01f) { return std::fabs(a - b) <= marge; }
+
+void Angles() {
+    CHECK(Pres(P::EcartDeCap(10, 350), 20) && Pres(P::EcartDeCap(350, 10), -20) && Pres(P::EcartDeCap(180, 0), 180) && Pres(P::EcartDeCap(720, 0), 0));
+    const float ici[3] = {0, 0, 0}, nord[3] = {0, 5, 0}, ouest[3] = {-5, 0, 0}, est[3] = {5, 0, 0};
+    CHECK(Pres(P::CapVers(ici, nord), 0) && Pres(P::CapVers(ici, ouest), 90) && Pres(P::CapVers(ici, est), -90));
+}
+void Allures() {
+    CHECK(P::ChoisirAllure(0, 0, Allure::kArret) == Allure::kArret);
+    CHECK(P::ChoisirAllure(0, 1.4f, Allure::kArret) == Allure::kMarche);
+    CHECK(P::ChoisirAllure(0, 4.0f, Allure::kMarche) == Allure::kCourse);
+    CHECK(P::ChoisirAllure(0, 8.0f, Allure::kCourse) == Allure::kSprint);
+    CHECK(P::ChoisirAllure(HNH_SPRINTE | HNH_COURT, 1.0f, Allure::kArret) == Allure::kSprint);
+    // a la limite, il garde son allure au lieu d'en changer a chaque nouvelle
+    CHECK(P::ChoisirAllure(0, 2.5f, Allure::kMarche) == Allure::kMarche && P::ChoisirAllure(0, 2.5f, Allure::kCourse) == Allure::kCourse);
+}
+void Arrete() {
+    P::Memoire m;
+    P::Ordre o = P::Decider(Etat(100, 100), Ici(100.1f, 100), m, 1000);
+    CHECK(o.geste == Geste::kRester && o.nouveau && !o.replacer && !o.tourner);
+    o = P::Decider(Etat(100, 100), Ici(100.1f, 100), m, 1016);
+    CHECK(o.geste == Geste::kRester && !o.nouveau);  // une seule fois
+    HnhEtat e = Etat(100, 100);
+    e.cap = 90;
+    o = P::Decider(e, Ici(100, 100, 0), m, 1032);
+    CHECK(o.tourner && Pres(o.cap, 90));
+    CHECK(!P::Decider(e, Ici(100, 100, 5), m, 1048).tourner);   // il est en train de tourner
+    CHECK(!P::Decider(e, Ici(100, 100, 80), m, 2000).tourner);  // assez droit
+    // il s'arrete trois metres plus loin : le personnage finit a pied, il n'est pas pose
+    o = P::Decider(Etat(103, 100), Ici(100, 100), m, 2016);
+    CHECK(o.geste == Geste::kAller && o.allure == Allure::kCourse && o.nouveau && !o.replacer && Pres(o.but[0], 103));
+    o = P::Decider(Etat(103, 100), Ici(102, 100), m, 2300);
+    CHECK(o.geste == Geste::kAller && o.allure == Allure::kMarche);
+}
+void Marche() {
+    P::Memoire m;
+    P::Ordre o = P::Decider(Etat(0, 100, 0, 4, HNH_COURT), Ici(0, 100), m, 0);
+    CHECK(o.geste == Geste::kAller && o.allure == Allure::kCourse && o.nouveau && Pres(o.but[1], 104.8f) && Pres(o.cadence, 1));  // le but est devant lui
+    o = P::Decider(Etat(0, 100.1f, 0, 4, HNH_COURT), Ici(0, 100.05f), m, 16);
+    CHECK(o.geste == Geste::kAller && !o.nouveau && Pres(o.but[1], 104.8f));  // la tache n'est pas redonnee a chaque image
+    int donnees = 0;
+    for (std::uint32_t t = 32; t < 2000; t += 16) {
+        const float y = 100 + 0.004f * static_cast<float>(t);
+        o = P::Decider(Etat(0, y, 0, 4, HNH_COURT), Ici(0, y - 0.1f), m, t);
+        CHECK(o.geste == Geste::kAller && !o.replacer);
+        donnees += o.nouveau;
+    }
+    CHECK(donnees >= 3 && donnees <= 8);  // deux a quatre fois par seconde, pas soixante
+    CHECK(P::Decider(Etat(0, 120, 0, 4, HNH_COURT), Ici(0, 118), m, 2016).cadence > 1.1f);   // en retard : plus vite
+    CHECK(P::Decider(Etat(0, 120, 0, 4, HNH_COURT), Ici(0, 122), m, 2032).cadence < 0.9f);   // en avance : moins vite
+    CHECK(P::Cadence(Etat(0, 120, 0, 4), Ici(0, 80)) <= P::kCadenceHaut && P::Cadence(Etat(0, 80, 0, 4), Ici(0, 120)) >= P::kCadenceBas);
+    CHECK(P::Decider(Etat(0, 120, 0, 0.05f, HNH_MARCHE), Ici(0, 120), m, 2048).geste == Geste::kRester);  // contre un mur
+}
+void RemettreEnPlace() {
+    P::Memoire m;
+    CHECK(!P::Decider(Etat(0, 104.9f, 0, 4), Ici(0, 100), m, 0).replacer);
+    P::Ordre o = P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, 16);
+    CHECK(o.replacer && o.nouveau && o.geste == Geste::kAller);  // pose, puis il repart aussitot : pas de glissade
+    CHECK(!P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, 32).replacer);  // le jeu n'a pas encore bouge : pas deux fois de suite
+    CHECK(P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, 16 + P::kRemettre).replacer);
+    HnhEtat haut = Etat(0, 100);
+    haut.pos[2] = 40;  // un etage : la hauteur compte
+    P::Memoire n;
+    CHECK(P::Decider(haut, Ici(0, 100), n, 0).replacer);
+}
+void Sauts() {
+    P::Memoire m;
+    P::Decider(Etat(0, 100, 0, 4, HNH_COURT), Ici(0, 100), m, 0);
+    P::Ordre o = P::Decider(Etat(0, 100, 0, 4, HNH_COURT | HNH_SAUTE), Ici(0, 100), m, 16);
+    CHECK(o.geste == Geste::kSauter && o.nouveau);
+    o = P::Decider(Etat(0, 101, 0, 4, HNH_COURT | HNH_SAUTE), Ici(0, 101), m, 200);
+    CHECK(o.geste == Geste::kSauter && !o.nouveau);  // un saut, pas dix
+    o = P::Decider(Etat(0, 102, 0, 4, HNH_COURT), Ici(0, 102), m, 16 + P::kEnLAir);
+    CHECK(o.geste == Geste::kAller && o.nouveau);
+    CHECK(P::Decider(Etat(0, 102, 0, 4, HNH_COURT | HNH_SAUTE), Ici(0, 102), m, 1200).geste == Geste::kSauter);  // le suivant
+}
+void MortEtRetour() {
+    P::Memoire m;
+    HnhEtat mort = Etat(0, 100);
+    mort.drapeaux = 0;
+    P::Ordre o = P::Decider(mort, Ici(0, 100), m, 0);
+    CHECK(o.geste == Geste::kMourir && o.nouveau);
+    CHECK(!P::Decider(mort, Ici(0, 100, 0, true), m, 16).nouveau);
+    o = P::Decider(Etat(50, 100), Ici(0, 100, 0, true), m, 5000);
+    CHECK(o.geste == Geste::kRevenir && o.nouveau && o.replacer);
+    CHECK(!P::Decider(Etat(50, 100), Ici(0, 100, 0, true), m, 5016).nouveau);
+    CHECK(P::Decider(Etat(50, 100), Ici(50, 100), m, 6000).geste == Geste::kRester);
+}
+void VoitureEtVisee() {
+    P::Memoire m;
+    HnhEtat e = Etat(0, 200, 0, 30);
+    e.vehicule = 3;
+    P::Ordre o = P::Decider(e, Ici(0, 100), m, 0);
+    CHECK(o.geste == Geste::kAssis && o.nouveau && !o.replacer);  // les vehicules le portent : ici, plus rien
+    CHECK(!P::Decider(e, Ici(0, 100), m, 16).nouveau);
+    HnhEtat v = Etat(0, 100, 0, 0, HNH_VISE);
+    v.vise[1] = 120;
+    P::Memoire n;
+    o = P::Decider(v, Ici(0, 100, 90), n, 0);
+    CHECK(o.geste == Geste::kRester && o.viser && o.nouveau && !o.tourner);
+    CHECK(!P::Decider(v, Ici(0, 100), n, 16).nouveau);
+    v.vise[0] = 5;
+    CHECK(P::Decider(v, Ici(0, 100), n, 400).nouveau);  // le point vise a bouge
+    o = P::Decider(Etat(0, 100), Ici(0, 100), n, 800);
+    CHECK(!o.viser && o.nouveau);  // il baisse son arme
+}
+void Impossible() {
+    P::Memoire m;
+    P::Decider(Etat(0, 100, 0, 4, HNH_COURT), Ici(0, 100), m, 0);
+    HnhEtat e = Etat(0, 100, 0, 4);
+    e.pos[0] = std::nanf("");
+    P::Ordre o = P::Decider(e, Ici(0, 100), m, 16);
+    CHECK(o.geste == Geste::kRien && !o.nouveau && !o.replacer && m.geste == Geste::kAller);
+    e = Etat(0, 100);
+    e.vitesse[2] = 1e9f;
+    CHECK(!P::Sain(e) && !P::Sain(HnhEtat{}) && P::Sain(Etat(1, 1)));
+    e = Etat(0, 100, 0, 0, HNH_VISE);
+    e.vise[2] = std::nanf("");
+    CHECK(!P::Sain(e));
+}
+// Sans partie en ligne : aucun appel au jeu, qui n'est meme pas la (shvi::api() nul).
+void Eteint() {
+    hnh_online::Contexte c;
+    P::tour(c);
+    P::tout_retirer(c);
+    HnhEvenement ev{};
+    ev.sorte = HNH_EV_DEPART;
+    ev.de = 9;
+    P::evenement(c, ev);
+    ev.de = 2;
+    P::evenement(c, ev);
+    CHECK(!c.pantin[2].lo && !P::corps(2).lo && !P::corps(99).lo);
+}
+
+const bool passes = [] {
+    const int avant = g_checks;
+    Angles();
+    Allures();
+    Arrete();
+    Marche();
+    RemettreEnPlace();
+    Sauts();
+    MortEtRetour();
+    VoitureEtVisee();
+    Impossible();
+    Eteint();
+    std::printf("pantins en ligne : %d verifications\n", g_checks - avant);
+    return true;
+}();
+
+}  // namespace pantins_essais

@@ -34,7 +34,7 @@ inline constexpr Mot kMots[] = {
     {"Build, muscles and fat, walk, mood, drunk, wet, dirty", "Carrure, muscles et graisse, démarche, humeur, ivresse, eau, saleté"},
     {"Hair, beard, clothes: every part the game lets you change", "Cheveux, barbe, vêtements : tout ce que le jeu laisse changer"},
     // sections
-    {"Build", "Carrure"}, {"Way of being", "Allure"}, {"Endurance", "Endurance"}, {"One part", "Une partie"}, {"Everything", "Tout"},
+    {"Muscles and fat", "Muscles et graisse"}, {"Build", "Carrure"}, {"Way of being", "Allure"}, {"Endurance", "Endurance"}, {"One part", "Une partie"}, {"Everything", "Tout"},
     {"Money", "Argent"}, {"Tools", "Outils"}, {"Protection, care and ammo", "Protection, soins et munitions"}, {"Unlocks", "Déblocages"},
     {"Health", "Santé"}, {"Wanted level", "Étoiles de police"}, {"Abilities", "Capacités"}, {"Movement", "Déplacement"},
     {"Appearance", "Apparence"}, {"Story", "Histoire"}, {"Ammo", "Munitions"}, {"Condition", "État"}, {"Driving", "Conduite"},
@@ -45,8 +45,8 @@ inline constexpr Mot kMots[] = {
     // joueur
     {"Invincible", "Invincible"}, {"Bring the second character here", "Amener le second personnage ici"},
     {"Teleport to the second character", "Aller au second personnage"}, {"Heal", "Se soigner"}, {"Keep health full", "Santé toujours pleine"},
-    {"Restore all vitals (health, armour, ...)", "Tout remettre au maximum (santé, armure…)"}, {"Keep all vitals full", "Tout garder au maximum"},
-    {"Vital index", "Numéro de la jauge"}, {"Set that vital (fraction of max)", "Régler cette jauge (part du maximum)"},
+    {"Refill the body armor", "Remplir le gilet"}, {"Keep the body armor full", "Gilet toujours plein"},
+    {"Which protection", "Numéro de la protection"}, {"Level of that protection (fraction of max)", "Niveau de cette protection (part du maximum)"},
     {"Max health", "Santé maximale"}, {"Health recharge multiplier", "Vitesse de récupération"}, {"Clear wanted level", "Enlever les étoiles"},
     {"Never wanted", "Jamais recherché"}, {"Set wanted level", "Mettre des étoiles"}, {"Max wanted level", "Étoiles au plus"},
     {"Disable wanted system", "Couper les étoiles"}, {"Everyone ignores player", "Tout le monde m'ignore"}, {"Police ignore player", "La police m'ignore"},
@@ -63,6 +63,7 @@ inline constexpr Mot kMots[] = {
     {"Reset special ability", "Remettre la capacité à zéro"}, {"Disable special ability", "Couper la capacité spéciale"},
     {"Auto-walk forward", "Avancer tout seul"},
     // corps et apparence
+    {"Muscles (0 to 10)", "Muscles (0 à 10)"}, {"Fat (-10 to 10)", "Graisse (-10 à 10)"}, {"Freeze this body", "Figer ce corps"}, {"Body as before", "Corps d'avant"},
     {"Take this body", "Prendre ce corps"}, {"My own body back", "Retrouver mon corps d'avant"}, {"Read my body again", "Relire mon corps"},
     {"Way of walking", "Démarche"}, {"Mood", "Humeur"}, {"Drunk", "Ivresse"}, {"Wet", "Mouillé"}, {"Dirt and wounds (0 to 3)", "Saleté et blessures (0 à 3)"},
     {"Wash: no more dirt, blood or water", "Se laver : plus de saleté, de sang ni d'eau"}, {"Voice volume", "Volume de la voix"},
@@ -71,28 +72,36 @@ inline constexpr Mot kMots[] = {
     {"Relaxed", "Détendu"}, {"Excited", "Excité"}, {"Depressed", "Abattu"}, {"Unenthusiastic", "Blasé"}, {"Charming", "Séducteur"},
     {"Panic", "Paniqué"}, {"Tipsy", "Un peu ivre"}, {"Quite drunk", "Ivre"}, {"Very drunk", "Ivre mort"},
     {"Part", "Partie"}, {"Which one", "Lequel"}, {"Variant", "Variante"}, {"Put it on", "Le mettre"}, {"Take this part off", "Enlever cette partie"},
-    {"This part as before", "Cette partie comme avant"}, {"Everything as before", "Tout remettre comme avant"},
+    {"This part as before", "Cette partie comme avant"}, {"Everything as before", "Tout comme avant"},
     {"Read again what I wear", "Relire ce que je porte"},
-    {"James Lee", "James Lee"}, {"Look like James Lee", "Prendre l'allure de James Lee"}, {"Always look like James Lee", "Toujours l'allure de James Lee"},
+    {"James Lee", "James Lee"}, {"Look like James Lee", "Prendre l'allure de James Lee"}, {"Always this look", "Toujours cette allure"},
     {"Haircut", "Coiffure"}, {"Hair tint", "Teinte des cheveux"}, {"Top", "Haut"}, {"Trousers", "Pantalon"}, {"Necklace", "Collier"}, {"Shoes", "Chaussures"},
-    {"Face", "Visage"}, {"Save this look", "Garder ce look"},
+    {"Face", "Visage"}, {"Save this look", "Garder ce look"}, {"Keep this face", "Garder ce visage"}, {"Eyebrows", "Sourcils"}, {"Eyebrow tint", "Teinte des sourcils"},
     // argent et objets (les noms des objets : hnh_catalogue.hpp)
     {"Show current cash", "Voir la somme actuelle"}, {"Give 1,000", "Donner 1 000"}, {"Give 10,000", "Donner 10 000"},
     {"Give 100,000", "Donner 100 000"}, {"Give 1,000,000", "Donner 1 000 000"}, {"Amount", "Montant"}, {"Add this amount", "Ajouter ce montant"},
     {"Take this amount away", "Enlever ce montant"}, {"Set my cash to this amount", "Mettre mon argent à ce montant"},
     {"Put this amount on the nearest person", "Mettre ce montant sur la personne la plus proche"},
+    {"Where the money goes", "Où va l'argent"}, {"BuckMe", "BuckMe"}, {"My pocket", "En poche"},
+    {"Wallet", "Portefeuille"}, {"No money limit", "Argent sans limite"}, {"Money always full", "Argent toujours plein"},
     {"Unlock every tool", "Débloquer tous les outils"}, {"Object to carry", "Objet à porter"}, {"Take this object with me", "Prendre cet objet sur moi"},
-    {"Take one of every tool the game has", "Prendre un exemplaire de chaque outil du jeu"}, {"Take every armor", "Prendre toutes les protections"},
+    {"Tool to take", "Outil à prendre"}, {"Take this tool", "Prendre cet outil"}, {"Take all of these tools", "Prendre tous ces outils"},
+    {"Wear body armor", "Mettre un gilet pare-balles"}, {"Take the body armor off", "Enlever le gilet pare-balles"},
+    {"Health item to take", "Soin à prendre"}, {"Take this health item", "Prendre ce soin"},
     {"Take every health item", "Prendre tous les soins"},
     {"Fill every kind of ammo", "Remplir toutes les munitions"}, {"Unlock the game's own cheat codes", "Débloquer les codes de triche du jeu"},
-    {"Unlock the races", "Débloquer les courses"}, {"Put the unlocks back as they were", "Remettre les déblocages comme avant"},
+    {"Unlock the races", "Débloquer les courses"}, {"Put back as before", "Remettre comme avant"},
     {"Write what I carry to the log", "Écrire ce que je porte dans le journal"},
     // armes
+    {"My weapons", "Mes armes"}, {"GTA-style inventory", "Inventaire à la GTA"}, {"Weapon slot", "Case d'armes"}, {"Weapon of this slot", "Arme de cette case"},
+    {"Put the weapon away", "Ranger l'arme"}, {"Add every weapon of this slot", "Tout ajouter à cette case"}, {"Fill the ammo of this slot", "Remplir les munitions de cette case"},
+    {"Key: next weapon", "Touche : arme suivante"}, {"Key: previous weapon", "Touche : arme précédente"}, {"Key: next slot", "Touche : case suivante"},
+    {"Number keys 1 to 8", "Chiffres 1 à 8 : une case chacun"}, {"For whom", "Pour qui"},
     {"Infinite ammo (no reload)", "Munitions sans fin (sans recharger)"}, {"Refill current weapon", "Remplir l'arme en main"},
     {"Keep current weapon full", "Arme en main toujours pleine"}, {"Fill clip of best weapon", "Remplir le chargeur de la meilleure arme"},
     {"Give weapon collection", "Donner un lot d'armes (remplace les tiennes)"}, {"Give the largest weapon collection", "Donner le plus gros lot d'armes"},
     {"Equip weapon", "Arme choisie"}, {"Give: count", "Combien en donner"}, {"Give the weapon selected above", "Donner l'arme choisie"},
-    {"Give every listed weapon", "Donner toutes les armes"}, {"Ammo type", "Sorte de munitions"},
+    {"Give every listed weapon", "Donner toutes les armes"}, {"Back to my earlier weapons", "Revenir à mes armes d'avant"}, {"Ammo type", "Sorte de munitions"},
     {"Raise ammo of that type to", "Monter ces munitions à"}, {"Drop current weapon", "Lâcher l'arme en main"},
     {"Remove all ammo", "Enlever toutes les munitions"}, {"Hide carried weapons", "Cacher les armes portées"},
     {"Keep weapons when dead", "Garder ses armes en mourant"},
@@ -100,6 +109,9 @@ inline constexpr Mot kMots[] = {
     {"Repair", "Réparer"}, {"Wash", "Laver"}, {"Indestructible", "Indestructible"}, {"Auto repair", "Réparer tout seul"},
     {"Engine off", "Couper le moteur"}, {"Boost speed (m/s)", "Vitesse du coup de turbo (m/s)"}, {"Boost", "Coup de turbo"},
     {"Speed (m/s)", "Vitesse (m/s)"}, {"Unlock nearby vehicles", "Déverrouiller les véhicules autour"},
+    {"Damage", "Dégâts"}, {"Realistic damage", "Dégâts réalistes"}, {"Damage strength (%)", "Force des dégâts (%)"},
+    {"Share of the body (%)", "Part de la carrosserie (%)"}, {"Share of the engine (%)", "Part du moteur (%)"}, {"Share of the wheels (%)", "Part des roues (%)"},
+    {"Nearby cars too", "Aussi les voitures proches"},
     {"Stop dead", "Arrêt net"}, {"Set on wheels", "Remettre sur ses roues"}, {"Lights", "Phares"}, {"Door locks", "Verrouillage"},
     {"Open all doors", "Ouvrir toutes les portes"}, {"Close all doors", "Fermer toutes les portes"},
     {"Never fall off or fly out", "Ne jamais être éjecté"}, {"Invisible vehicle", "Véhicule invisible"}, {"Burst tyres", "Crever les pneus"},
@@ -109,8 +121,13 @@ inline constexpr Mot kMots[] = {
     {"Engine power boost", "Puissance du moteur"}, {"Top speed limit (m/s)", "Vitesse maximale (m/s)"}, {"Steering bias", "Direction déviée"},
     {"Mark as owned, not stolen", "Dire qu'il est à moi, pas volé"}, {"Replace Jason's personal vehicle", "En faire la voiture personnelle de Jason"},
     {"Put out fire on vehicle", "Éteindre le feu du véhicule"},
+    {"Call my last vehicle", "Appeler mon dernier véhicule"}, {"Spawn my favourite vehicle", "Faire venir mon véhicule préféré"},
+    {"Keep this vehicle as my favourite", "Garder ce véhicule comme préféré"},
+    {"Good as new: repair, wash, back on its wheels", "Comme neuf : réparé, lavé, sur ses roues"}, {"Back to where I was", "Revenir où j'étais"},
     // faire apparaître
+    {"Vehicle category", "Catégorie de véhicule"}, {"Also list special models", "Montrer aussi les modèles spéciaux"},
     {"Model (shvi\\trainer_models.txt)", "Modèle"}, {"Distance ahead (m)", "Distance devant moi (m)"},
+    {"Cars without a tracker", "Voitures sans traqueur"}, {"Also the ones I take in the street", "Aussi celles que je prends dans la rue"},
     {"Spawn vehicle: listed model", "Faire apparaître ce véhicule"}, {"Spawn vehicle: same model as mine or nearest", "Un véhicule comme le mien ou le plus proche"},
     {"Add nearby vehicle models to the list", "Ajouter les véhicules autour à la liste"}, {"Spawn ped: listed model", "Faire apparaître ce personnage"},
     {"Spawn ped: same model as nearest", "Un passant comme le plus proche"}, {"Story character", "Personnage de l'histoire"},
@@ -134,6 +151,7 @@ inline constexpr Mot kMots[] = {
     // météo
     {"Hold selected weather", "Garder ce temps"}, {"Random weather", "Temps au hasard"}, {"Clear weather override", "Rendre la météo au jeu"},
     {"Change the weather gently", "Changer de temps en douceur"}, {"Freeze the sky", "Figer le ciel"},
+    {"Weather changes (%)", "Changements de temps (%)"}, {"Rain and storms (%)", "Pluie et orages (%)"},
     {"Rain level", "Force de la pluie"}, {"Wind speed", "Force du vent"}, {"Wind direction", "Direction du vent"},
     // monde
     {"Traffic density", "Circulation"}, {"Apply traffic density", "Appliquer la circulation"}, {"Pedestrian density", "Passants"},
@@ -159,6 +177,7 @@ inline constexpr Mot kMots[] = {
     // étiquettes et aides
     {"BLOCKED", "BLOQUÉ"}, {"N/A", "ABSENT"}, {"EXP", "ESSAI"}, {"LOCKED", "VERROU"}, {"NEW", "ESSAI"},
     {"Not available in this build", "Absent de cette version du jeu"},
+    {"Off until you close the game: the game hit an error with it", "Arrêtée jusqu'à la fermeture du jeu : le jeu a fait une faute avec elle"},
     {"Experimental: allow it in Settings", "À l'essai : à permettre dans Réglages"},
     {"Experimental: an argument is assumed", "À l'essai : peut ne rien faire"},
     {"Experimental: native names are unconfirmed", "À l'essai : peut ne rien faire"},
@@ -197,7 +216,10 @@ inline std::string Fr(const std::string& en) {
     if (const char* fr = Trouve(en)) return fr;
     constexpr std::string_view kNeeds = "Needs ", kBlocked = "Blocked: ";
     if (en.rfind(kNeeds, 0) == 0) return "Il manque " + en.substr(kNeeds.size());
-    if (en.rfind(kBlocked, 0) == 0) return "Coupé : fait planter le jeu";
+    if (en.rfind(kBlocked, 0) == 0)
+        return en.find("also stops this menu") != std::string::npos ? "Coupé : le menu s'arrêterait avec le jeu"
+               : en.find("never reads it") != std::string::npos   ? "Coupé : le jeu n'en tient pas compte"
+                                                                  : "Coupé : fait planter le jeu";
     return en;
 }
 

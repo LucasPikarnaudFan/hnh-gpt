@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// HNH en ligne : la seule frontiere entre le jeu (menu de mods, C++) et le reseau (bibliotheque Rust `hnh_online.dll`). Version 1.
+// Petit-boutiste, tailles fixes, aucun pointeur dans les donnees. Tous les appels rendent tout de suite : le reseau vit sur ses propres fils.
+// Toute valeur recue est verifiee par le reseau AVANT d'arriver ici (nombres finis, bornes, place de l'envoyeur) ; le jeu verifie encore.
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define HNH_ONLINE_VERSION 1u
+#define HNH_JOUEURS 4u        // place 0 : l'hote ; 1 a 3 : les invites
+#define HNH_VEHICULES 32u     // vehicules partages au plus
+#define HNH_CODE_MAX 512u
+
+enum HnhPhase { HNH_COUPE = 0, HNH_OUVRE = 1, HNH_HOTE = 2, HNH_REJOINT = 3, HNH_DEDANS = 4, HNH_PERDU = 5 };
+
+enum HnhDrapeau {             // HnhEtat.drapeaux
+  HNH_VIVANT = 1 << 0, HNH_MARCHE = 1 << 1, HNH_COURT = 1 << 2, HNH_SPRINTE = 1 << 3, HNH_ACCROUPI = 1 << 4, HNH_SAUTE = 1 << 5,
+  HNH_TOMBE = 1 << 6, HNH_NAGE = 1 << 7, HNH_VISE = 1 << 8, HNH_TIRE = 1 << 9, HNH_FRAPPE = 1 << 10, HNH_RECHARGE = 1 << 11,
+  HNH_ENTRE = 1 << 12, HNH_SORT = 1 << 13, HNH_EN_MISSION = 1 << 14, HNH_PAUSE = 1 << 15
+};
+
+typedef struct HnhEtat {      // un joueur, 20 a 30 fois par seconde ; perdu, il est remplace par le suivant
+  uint32_t temps_ms;          // l'instant decrit, a l'horloge du jeu d'ici, en ecrivant comme en lisant : maintenant - temps_ms = l'age
+  uint32_t drapeaux;
+  float pos[3], vitesse[3];
+  float cap;                  // degres
+  float vise[3];              // le point vise, si HNH_VISE
+  uint64_t modele;            // le personnage
+  uint32_t arme;
+  uint16_t sante, armure;     // sur 1000
+  uint32_t vehicule;          // numero partage ; 0 : a pied. En lisant : ce que l'hote a accorde, quoi que l'autre ecrive
+  int32_t siege;              // -1 : au volant
+} HnhEtat;
+
+typedef struct HnhVehicule {  // un vehicule partage ; celui qui conduit fait foi, sinon l'hote
+  uint32_t temps_ms, numero;
+  uint64_t modele;
+  float pos[3], orientation[4], vitesse[3], rotation[3];
+  float volant, gaz, frein;   // -1 a 1
+  uint16_t moteur, caisse;    // sur 1000
+  uint32_t drapeaux;          // 1 moteur allume, 2 phares, 4 klaxon, 8 sirene, 16 detruit
+  uint32_t fait_foi;          // la place du joueur qui decide
+} HnhVehicule;
+
+enum HnhSorte { HNH_EV_COUP = 1, HNH_EV_TIR = 2, HNH_EV_DEGATS = 3, HNH_EV_MORT = 4, HNH_EV_MONTER = 5, HNH_EV_DESCENDRE = 6, HNH_EV_METEO = 7,
+                HNH_EV_HEURE = 8, HNH_EV_MISSION = 9, HNH_EV_MESSAGE = 10, HNH_EV_ARRIVEE = 11, HNH_EV_DEPART = 12, HNH_EV_RECHERCHE = 13 };
+// MONTER : l'invite demande (vers 0), le jeu de l'hote repond (accorde : a tous ; refuse : a lui seul). a = modele, numero = 1 a 32,
+//   b = siege + 128 | joueur << 8 | passagers << 16 | reponse << 24 | accorde << 25. DESCENDRE : soi-meme, a tous, siege -100.
+// ARRIVEE : de = qui arrive. Si c'est moi : j'entre, ou je reviens d'une coupure de plus de 4 s ; tout ce que mon jeu savait est a oublier.
+// DEGATS : a la victime seule, a >> 32 = 1 (un coup, 30 m au plus) ou 2 (une balle, 600 m au plus), force sur 1000 de sante.
+// METEO, HEURE : l'hote seul ; redits a qui arrive.
+typedef struct HnhEvenement { // arrive toujours, dans l'ordre, une seule fois
+  uint32_t sorte, de, vers;   // places ; vers = 0xFFFFFFFF : tout le monde
+  uint32_t numero;            // vehicule, arme ou temps, selon la sorte
+  float pos[3], force;
+  uint64_t a, b;
+} HnhEvenement;
+
+uint32_t hnh_online_version(void);
+int32_t hnh_online_heberger(void);                                  // 0 : parti ; la phase et le code viennent ensuite
+int32_t hnh_online_code(char* texte, uint32_t taille);              // le code a donner a ses amis ; rend sa longueur, 0 : pas encore
+int32_t hnh_online_rejoindre(const char* code);
+void hnh_online_quitter(void);
+uint32_t hnh_online_phase(void);                                    // a chaque image ; 10 minutes sans aucun appel (menu Pause compris), et tout se ferme
+uint32_t hnh_online_place(void);                                    // la mienne
+uint32_t hnh_online_presents(void);                                 // un bit par place
+uint32_t hnh_online_ping_ms(uint32_t place);
+void hnh_online_envoyer_etat(const HnhEtat*);
+void hnh_online_envoyer_vehicule(const HnhVehicule*);
+// 0 : il partira. Refuse : -1 pas en ligne, -2 hors bornes, -3 trop d'evenements (400 d'un coup, puis 200 par seconde), -4 reserve a l'hote
+// ou dit pour un autre, -5 personne a cette place, -6 trop loin, -7 trop de degats, -10 panne.
+int32_t hnh_online_envoyer_evenement(const HnhEvenement*);
+int32_t hnh_online_lire_etat(uint32_t place, HnhEtat* lisse);       // lisse et en retard de 100 ms environ ; 0 : rien de frais
+int32_t hnh_online_lire_vehicules(HnhVehicule* liste, uint32_t au_plus);
+int32_t hnh_online_evenement(HnhEvenement* suivant);                // 1 : il y en avait un
+int32_t hnh_online_statut(char* texte, uint32_t taille, int32_t anglais);
+
+// ---- Avec une seance : le launcher ecrit l'ordre, l'hote dit oui a chacun, tout ce qui compte passe par des lignes de texte (UTF-8) ----
+// Une ligne : module<TAB>k<TAB>cle=valeur... Un texte commence par un guillemet, sans guillemet a la fin ; \\ \t \n \r y sont ecrits ainsi.
+// Les cles viennent dans n'importe quel ordre, et il peut y en avoir de nouvelles : lire par leur nom.
+#define HNH_LIGNE_MAX 4097u   // le zero de la fin compris
+
+// Heberger ou rejoindre, selon l'ordre du launcher. NULL : le fichier nomme par HNH_ONLINE_ORDRE, lu une fois puis efface.
+// 0 : parti ; -1 : ce chemin sort du PC et n'est pas permis ; -2 : ordre faux, vieux, ou code mal ecrit ; -3 : une partie est deja ouverte ;
+// -4 : panne ; -5 : l'identite de ce PC est abimee. La raison en francais : hnh_online_statut.
+// Lit et ecrit sur le disque : jusqu'a trois secondes si le launcher tient la campagne. Pas depuis le fil de l'image.
+int32_t hnh_online_ouvrir(const char* ordre_json);
+// Une demande du joueur. 0 : partie ; -1 : pas en ligne ; -2 : ligne illisible ; -3 : trop de demandes d'un coup ; -10 : panne.
+// La reponse arrive par hnh_online_ligne : les faits si c'est oui, une ligne `refus` si c'est non.
+int32_t hnh_online_demander(const char* ligne);
+// La ligne suivante : sa longueur, 0 : aucune. Trop petit : la longueur voulue en negatif, et la ligne reste.
+int32_t hnh_online_ligne(char* texte, uint32_t taille);
+
+// Ce que la bibliotheque lit elle-meme dans hnh_online_demander (tout le reste va au module nomme) :
+//   entree	oui	id="<celui de la demande>	role="membre      role : membre, invite (sans rien dire : invite) ou inconnu
+//   entree	non	id="...
+//   joueur	sortir	place=2	texte="la raison      dehors pour toute la partie, meme avec le code (hote). Le code avec lequel il est entre est
+//     annule (`invitation	fermee`) ; si c'etait celui de la partie, une ligne `invitation	prete` donne le neuf
+//   joueur	bloquer	place=2                       pareil, et il ne peut plus frapper chez ce joueur
+//   chat	dire	texte="...	groupe=false
+//   hote	ceder	place=2                         passer la main a un membre ; place=0 : a qui peut la prendre
+//   hote	a_part                                  l'hote ne revient pas : continuer ici sans les autres, une version a part
+//   hote	oui ; hote	non                          la reponse a `hote	propose` : prendre la suite de l'hote, ou pas
+//   invitation	creer	minutes=120	usages=1      un autre code ; le premier vaut 6 heures et pour les places libres
+//   invitation	annuler	numero=1
+// Ce que le jeu recoit, en plus des faits des modules :
+//   etat	neuf                                    tout oublier : l'etat qui vaut suit, un fait par element
+//   regles	{"combat":"tir_allie","passif_permis":true}      celles de l'hote, juste apres `etat	neuf`. Du JSON, sur cette ligne seulement ;
+//     combat : cooperation (personne ne blesse un autre joueur), tir_allie ou pvp_libre
+//   campagne	neuf                                pareil, pour la campagne seule : apres chaque fait qui la touche
+//   entree	demande	id="...	nom="...	repere="1a2b3c	ami="...	membre=true	nom_d_ami=true
+//     quelqu'un frappe. Son nom se choisit, sa cle non. repere : six signes tires d'elle ; ami : le nom que l'hote lui a donne dans sa liste ;
+//     membre : il est de cette campagne ; nom_d_ami : il porte le nom d'un ami, d'un membre, d'un present, ou d'un joueur sorti ou bloque, SANS
+//     avoir sa cle : a dire en clair avant le oui. Ces trois-la manquent quand ils ne valent pas. entree	partie	id="... : il n'attend plus.
+//     Jamais si la partie est ouverte au code seul : il entre en invite. Si elle est pour les amis, seuls ceux de la liste de l'hote frappent
+//   joueur	la	place=1	id="...	nom="...	role="membre	present=true	ping=42      a chaque changement, et toutes les deux secondes ;
+//     id : son identite, celle que les faits des modules nomment ; la mienne est la ligne de place hnh_online_place()
+//   joueur	parti	place=1
+//   L'hote peut changer (il passe la main, s'en va ou tombe) : la phase repasse un instant par REJOINT, chacun change de place (le nouvel
+//     hote est a la place 0), les lignes `joueur` le redisent, et une `invitation	prete` arrive chez le nouvel hote, avec un nouveau code.
+//   hote	propose	id="...	nom="...             l'hote voudrait que ce joueur prenne la suite
+//   chat	dit	place=1	nom="...	texte="...	groupe=false
+//   invitation	prete	numero=1	code="HNH1...	minutes=120	usages=3 ; invitation	fermee	numero=1
+//   refus	<code>	texte="... ; annonce	<code>	texte="...
+
+#ifdef __cplusplus
+}
+#endif

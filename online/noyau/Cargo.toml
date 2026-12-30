@@ -1,0 +1,15 @@
+[package]
+name = "hnh_noyau"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Le coeur du jeu en ligne a 4 : un hote, trois invites, sans reseau (il recoit et rend des octets)."
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 1

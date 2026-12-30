@@ -14,6 +14,20 @@ namespace Hnh
     // Où en est une opération longue. Rempli par le travail (plusieurs fils), lu par la fenêtre.
     sealed class Suivi
     {
+        // Un compteur commun pour les flux simultanés. Les contrôles SHA ne comptent pas deux fois.
+        internal sealed class Transferts {
+            internal long Total, Recus;
+            internal int Actifs;
+            internal void Debut(long taille){
+                Interlocked.Add(ref Total,taille);
+                Interlocked.Increment(ref Actifs);
+            }
+            internal void Fin(){Interlocked.Decrement(ref Actifs);}
+        }
+        internal readonly Transferts Reseau;
+        public Suivi(){Reseau=new Transferts();}
+        internal Suivi(Suivi parent){Reseau=parent.Reseau;}
+        internal void Recu(int n){Interlocked.Add(ref Reseau.Recus,n);Ajouter(n);}
         long octetsTotal, octetsFaits;
         int fichiersTotal, fichiersFaits;
         volatile string etape = "", courant = "", detail = "";

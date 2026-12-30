@@ -456,6 +456,8 @@ namespace Hnh
                 bool natif=c.Programme==Chemins.Exe && c.Arguments.StartsWith(GptSession.Flag+" ",StringComparison.Ordinal);
                 if(natif) psi=new ProcessStartInfo(c.Programme,c.Arguments) {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=c.Dossier};
                 foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().Where(k => k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)).ToList()) psi.EnvironmentVariables.Remove(k);
+                psi.EnvironmentVariables.Remove("HNH_ONLINE_ORDRE");
+                if (natif && c.Arguments==GptSession.Flag+" X "+OnlinePartie.Mode) psi.EnvironmentVariables["HNH_ONLINE_ORDRE"]=OnlinePartie.OrdreValide(Online.Ordre);
                 Journal.Info("Lancement : " + c.Texte + " (sortie dans " + fichierSortie + ")");
                 p = Process.Start(psi);
                 r.Lance = true;

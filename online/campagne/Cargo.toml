@@ -1,0 +1,22 @@
+[package]
+name = "hnh-campagne"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Les campagnes communes : le coffre sur le disque et le module « campagne » du registre."
+
+[dependencies]
+hnh-contrat = { path = "../contrat" }
+serde = { version = "1.0.229", features = ["derive"] }
+# float_roundtrip : un nombre a virgule relu est exactement celui qui a ete ecrit, donc le meme etat chez tous.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 1

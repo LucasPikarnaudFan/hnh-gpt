@@ -96,7 +96,7 @@ void Textes() {
     Fixture fx;
     std::map<std::string, int> places;
     const auto& volets = trainer::hnh::LesVolets();
-    CHECK(volets.size() == 9);
+    CHECK(volets.size() == 10);
     std::set<std::string> pages;
     const auto propre = [](const char* s) { return s[0] && !std::strpbrk(s, "\t\n|="); };
     for (const auto& v : volets) {
@@ -128,7 +128,8 @@ void Textes() {
     }
     // pas de ligne morte : celles-ci ont fait planter le jeu, ou n'y ont rien fait (parties 55 et 56). « Vider l'endroit » les remplace.
     const std::set<std::string> mortes = {"world.deletepeds", "spawn.deletepeds", "world.deletevehicles", "spawn.deletevehicles", "veh.delete",
-                                          "world.gravity", "weapon.fillclip"};  // le jeu ne relit pas l'une ; l'autre pouvait le figer, « Remplir » fait son travail
+                                          "world.gravity", "weapon.fillclip",  // le jeu ne relit pas l'une ; l'autre pouvait le figer, « Remplir » fait son travail
+                                          "world.pause"};                      // le jeu en pause arretait aussi ce menu
     for (const auto& f : fx.t.Features()) {
         const int attendu = mortes.count(f.id) ? 0 : 1;
         if (places[f.id] != attendu) std::printf("  %s : %d place(s) dans la fenetre\n", f.id.c_str(), places[f.id]);
@@ -179,7 +180,7 @@ void Forme() {
                 choix += static_cast<int>(l.size()) - 2;
             } else CHECK(l[0] == "M" || l[0] == "X");
         }
-        CHECK(pages == 9 && options > 150 && options < 400 && choix > 150 && choix < 4000);
+        CHECK(pages == 10 && options > 150 && options < 400 && choix > 150 && choix < 4000);
         CHECK((*b.Ligne("O", "player.god"))[11] == "God mode (invincible)");
         CHECK((*b.Ligne("C", "vehicules"))[3] == (anglais ? "Vehicles" : "Véhicules"));
     }
@@ -280,7 +281,7 @@ void SansPartie() {
     b.fx.Frame();
     const std::string attends = " : ça ne marche qu'une fois dans le monde. Attends d'y être, puis recommence.";
     b.Dire("agir\tplayer.vitals");
-    CHECK(b.vu[0][6] == "0" && b.Message() == "Remplir toutes les jauges" + attends && b.Ton() == "non");
+    CHECK(b.vu[0][6] == "0" && b.Message() == "Remplir le gilet" + attends && b.Ton() == "non");
     b.Dire("regler\tplayer.setwanted\t3");
     CHECK(b.Message().find(attends) != std::string::npos && b.O("player.setwanted").i == 0);
     for (const auto& v : trainer::hnh::LesVolets()) for (const auto& r : v.rayons) for (const auto& x : r.fiches) {  // toutes le disent
@@ -475,7 +476,7 @@ void Lies() {
     CHECK(b.O("tp.slot").i == 3 && b.Message() == "Endroit n° 3 : libre.");
     g_results[H("GET_ENTITY_COORDS")] = {PackXY(1234.4f, -56.0f), F(7.0f)};
     b.Dire("agir\ttp.save");
-    CHECK((*b.Ligne("L", "tp.slot"))[4] == "n° 3 : X 1234, Y -56");
+    CHECK((*b.Ligne("L", "tp.slot"))[4] == "n° 3 : ici");  // hors du monde : « X 1234, Y -56 » (hnh_aides_tests.hpp)
     CHECK(b.dossier.Texte("hnh_positions.txt").rfind("3 1234.4", 0) == 0);
 }
 
@@ -508,6 +509,121 @@ void ToutEteindre() {
     CHECK(Count("_GIVE_WEAPON_COLLECTION_TO_PED") == lots);
 }
 
+// Les deux cases du portefeuille dans la fenetre, ce que « tout eteindre » en laisse, et ce que le fichier garde d'une partie a l'autre.
+void LePortefeuille() {
+    const char* const fichier = "hnh_portefeuille.txt";
+    {
+        Banc b;
+        FauxPortefeuille j;
+        b.Image(2100);
+        CHECK(b.Ligne("O", "money.nolimit") && b.Ligne("O", "money.full") && !b.O("money.nolimit").on && b.dossier.Texte(fichier).empty());
+        b.Dire("regler\tmoney.nolimit\t1");
+        CHECK(b.O("money.nolimit").on && b.Ton() == "ok" && b.Message().rfind("Argent sans limite : jusqu'à ", 0) == 0);
+        CHECK(b.dossier.Texte(fichier) == "sans 1\nsac 0000004D 1500\n");  // la premiere ligne est celle que le noyau lit au lancement
+        const std::string garde = b.dossier.Texte(fichier);
+        CHECK(shvi::gta6::portefeuille::ChoixSans(garde.data(), garde.size()));
+        b.Dire("agir\tmoney.1m");
+        b.Image(300);
+        CHECK(b.Message() == Somme("Argent : 1 001 500 $ (avant : 1 500 $).") && b.Ton() == "ok");
+        b.Image(2100);
+        CHECK(b.dossier.Texte(fichier) == "sans 1\nsac 0000004D 1001500\n");
+        b.Dire("regler\tmoney.full\t1");
+        CHECK(b.O("money.full").on);
+        b.Dire("agir\tmenu.alloff");
+        CHECK(!b.O("money.full").on && b.O("money.nolimit").on && j.max == FauxPortefeuille::kSans && j.Moi() == 1001500);
+        b.Dire("regler\tmoney.nolimit\t0");  // la premiere fois : ce que le jeu en ferait est dit, rien ne change
+        CHECK(b.O("money.nolimit").on && j.max == FauxPortefeuille::kSans && b.Ton() == "info" && b.dossier.Texte(fichier).rfind("sans 1", 0) == 0);
+        b.Dire("regler\tmoney.nolimit\t0");
+        CHECK(!b.O("money.nolimit").on && j.max == 20000 && j.Moi() == 1001500 && b.dossier.Texte(fichier) == "sans 0\n");
+        b.Dire("agir\tmoney.1k");
+        CHECK(b.Ton() == "non" && b.Message().find("est plein") != std::string::npos);
+        b.Image(4000);
+        CHECK(b.dossier.Texte(fichier) == "sans 0\n");
+    }
+    const std::string garde = "sans 1\nsac 0000004D 1015000\n";
+    const auto relance = [&](std::int64_t max, std::int64_t somme, const std::string& texte, auto suite) {
+        Banc b;
+        FauxPortefeuille j;
+        j.max = max;
+        j.Moi() = somme;
+        if (!texte.empty()) b.dossier.Ecrire(fichier, texte);
+        b.fx.t.SetWalletFile(b.dossier.Nom() + fichier);
+        suite(b, j);
+    };
+    const std::string remis = Somme("Argent : tes 1 015 000 $ sont remis, le jeu les avait ramenés à 20 000 $ en chargeant.");
+    // le noyau a enleve la limite avant le chargement : tout est la, rien a faire
+    relance(FauxPortefeuille::kSans, 1015000, garde, [&](Banc& b, FauxPortefeuille& j) {
+        b.Image(2100);
+        b.Image(2100);
+        CHECK(b.O("money.nolimit").on && Count("HNH_WALLET_LIMIT") == 0 && Count("HNH_ITEM_SET") == 0 && j.Moi() == 1015000 && b.dossier.Texte(fichier) == garde);
+    });
+    // trop tard : le jeu l'a ramenee a 20 000 $ tout juste, le menu la remet, une fois
+    relance(FauxPortefeuille::kSans, 20000, garde, [&](Banc& b, FauxPortefeuille& j) {
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 1 && Last("HNH_ITEM_SET")->args[3] == 1015000 && j.Moi() == 1015000);
+        b.Image(2100);
+        CHECK(b.Message() == remis && b.dossier.Texte(fichier) == garde);
+        j.Moi() = 20000;  // il depense tout le reste : c'est son affaire
+        b.Image(2100);
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 1 && j.Moi() == 20000 && b.dossier.Texte(fichier) == "sans 1\nsac 0000004D 20000\n");
+    });
+    // le noyau n'a rien enleve : le menu le fait, puis remet la somme ; un jeu occupe est redemande, un jeu lent n'est pas redemande deux fois
+    relance(20000, 20000, garde, [&](Banc& b, FauxPortefeuille& j) {
+        j.refus = noyau::kPasEnvoye;
+        for (int k = 0; k < 3; ++k) b.Image(2100);
+        CHECK(b.O("money.nolimit").on && Count("HNH_WALLET_LIMIT") == 1 && Last("HNH_WALLET_LIMIT")->args[0] == 1 && Count("HNH_ITEM_SET") == 3 && b.dossier.Texte(fichier) == garde);
+        j.refus = 0;
+        j.lent = true;
+        for (int k = 0; k < 3; ++k) b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 4 && j.Moi() == 20000 && b.dossier.Texte(fichier) == garde);
+        j.Arrive();
+        b.Image(2100);
+        CHECK(j.Moi() == 1015000 && b.Message() == remis);
+    });
+    // une autre somme, un autre sac, une case decochee, un fichier abime ou absent : rien n'est remis
+    relance(FauxPortefeuille::kSans, 12000, garde, [&](Banc& b, FauxPortefeuille& j) {
+        for (int k = 0; k < 10; ++k) b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 0 && b.dossier.Texte(fichier) == garde);  // la premiere minute, la somme gardee attend
+        for (int k = 0; k < 20; ++k) b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 0 && j.Moi() == 12000 && b.dossier.Texte(fichier) == "sans 1\nsac 0000004D 12000\n");
+    });
+    // le menu a lu le sac avant que le jeu l'ait rempli
+    relance(FauxPortefeuille::kSans, 0, garde, [&](Banc& b, FauxPortefeuille& j) {
+        b.Image(2100);
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 0);
+        j.Moi() = 20000;
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 1 && j.Moi() == 1015000);
+        b.Image(2100);
+        CHECK(b.Message() == remis && b.dossier.Texte(fichier) == garde);
+    });
+    relance(FauxPortefeuille::kSans, 20000, "sans 1\nsac C0000002 1015000\n", [&](Banc& b, FauxPortefeuille&) {
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 0 && b.dossier.Texte(fichier) == "sans 1\nsac C0000002 1015000\nsac 0000004D 20000\n");  // celle de l'autre heros reste notee
+    });
+    for (const std::string& texte : {std::string(), std::string("sans 0\nsac 0000004D 1015000\n"), std::string("sac 0000004D 1015000\n"), std::string("sans x\n\x01\xFF\n")})
+        relance(20000, 20000, texte, [&](Banc& b, FauxPortefeuille& j) {
+            for (int k = 0; k < 3; ++k) b.Image(2100);
+            CHECK(!b.O("money.nolimit").on && Count("HNH_WALLET_LIMIT") == 0 && Count("HNH_ITEM_SET") == 0 && j.max == 20000 && b.dossier.Texte(fichier) == texte);
+        });
+    relance(FauxPortefeuille::kSans, 20000, "sans 1\nsac 0000004D 99999999999\nsac 0000004D -5\nsac 0 7\n", [&](Banc& b, FauxPortefeuille& j) {
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 0 && j.Moi() == 20000);
+    });
+    // le sac d'une mission n'est ni note ni rempli ; le sien est regarde quand il revient
+    relance(FauxPortefeuille::kSans, 20000, garde, [&](Banc& b, FauxPortefeuille& j) {
+        j.celui = 0xC0000007u;
+        b.Image(2100);
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 0 && b.dossier.Texte(fichier) == garde && b.O("money.nolimit").on);
+        j.celui = 77;
+        b.Image(2100);
+        CHECK(Count("HNH_ITEM_SET") == 1 && j.Moi() == 1015000);
+    });
+}
+
 // Les valeurs reviennent a ce que le jeu avait avant le menu ; ce qui n'a pas pu etre lu est nomme.
 void ValeursRendues() {
     Banc b;
@@ -526,7 +642,7 @@ void ValeursRendues() {
     b.Dire("agir\tmenu.alloff");
     CHECK(b.Message() == "Tout est éteint. Réglages remis : 7." && b.Ton() == "ok");
     CHECK(Last("SET_PED_MAX_HEALTH")->args[2] == 175 && Last("SET_PED_ACCURACY")->args[2] == 37 && Last("SET_VEHICLE_DOORS_LOCKED")->args[2] == 7);
-    CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 5 && b.O("player.maxwanted").i == 5);
+    CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 6 && b.O("player.maxwanted").i == 6);  // le jeu part de 6
     for (const char* n : {"SET_RAIN", "SET_WIND_SPEED", "SET_WIND_DIRECTION"}) CHECK(shvi_u2f(Last(n)->args[0]) == -1.0f);  // la main au jeu
     b.Dire("agir\tmenu.alloff");
     CHECK(b.Message() == "Rien n'était allumé.");
@@ -541,7 +657,7 @@ void ValeursRendues() {
     const int avant = Count("SET_PED_ACCURACY");
     b.Dire("agir\tmenu.alloff");
     CHECK(b.Message() == "Tout est éteint. Pas remis : Précision au tir." && b.Ton() == "non" && Count("SET_PED_ACCURACY") == avant);
-    // « Jamais recherche » eteint : le maximum que le joueur a choisi, pas toujours 5
+    // « Jamais recherche » eteint : le maximum que le joueur a choisi, pas toujours 6
     b.Dire("regler\tplayer.maxwanted\t3");
     b.Dire("regler\tplayer.neverwanted\t1");
     CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 0);
@@ -605,6 +721,100 @@ void CeQuOnQuitte() {
     CHECK(Last("SET_ENTITY_INVINCIBLE")->args == (V{second.lo, second.hi, 0}));
 }
 
+// Ivresse, demarche, voix… : le jeu ne les recoit qu'une fois. D'un heros a l'autre elles restent affichees, et le nouveau les recoit une fois,
+// quand il est pret : ni pendant un chargement, une scene ou la mort. Remises a la normale entre-temps, elles ne partent pas.
+void ValeursQuiSuivent() {
+    using V = std::vector<std::uint64_t>;
+    const shvi_entity_ref second{0x7777, 0x8888}, troisieme{0x9999, 0xAAAA};
+    const auto a = [](const char* n, const shvi_entity_ref& r) {  // ce que ce personnage a recu
+        std::vector<V> l;
+        for (const Call& c : g_calls) if (c.hash == H(n) && c.args.size() > 1 && c.args[0] == r.lo) l.push_back(V(c.args.begin() + 2, c.args.end()));
+        return l;
+    };
+    const auto heros = [](const shvi_entity_ref& r) { g_results[H("PLAYER_PED_ID")] = {r.lo, r.hi}; };
+    Banc b;
+    g_results[H("DOES_ENTITY_EXIST")] = {1};
+    g_results[H("GET_PED_ACCURACY")] = {37};
+    g_results[H("IS_GAMEPLAY_CAM_RENDERING")] = {1};  // la camera du jeu, vue une fois : apres, « non » veut dire une scene
+    for (const char* o : {"body.drunk\t50", "body.wet\t30", "body.walk\t2", "body.mood\t1", "body.voice\t2", "player.accuracy\t90"}) b.Dire(std::string("regler\t") + o);
+    const float ivre = b.O("body.drunk").f, voix = b.O("body.voice").f;
+    CHECK(ivre > 0 && voix > 1 && b.O("body.walk").i == 2 && b.O("body.mood").i == 1);
+    b.Image(16);
+    // Une scene fait passer a l'autre heros : l'ancien est remis, le nouveau ne recoit rien tant qu'elle dure.
+    g_results[H("IS_GAMEPLAY_CAM_RENDERING")] = {0};
+    g_results[H("GET_PED_ACCURACY")] = {41};
+    b.Image(16);
+    heros(second);
+    g_calls.clear();
+    for (int k = 0; k < 5; ++k) b.Image(700);
+    CHECK(a("_SET_PED_DRUNKNESS", kPed) == (std::vector<V>{{0, F(0.0f)}}) && a("SET_PED_ACCURACY", kPed) == (std::vector<V>{{37}}));
+    CHECK(a("_SET_PED_DRUNKNESS", second).empty() && a("SET_PED_ACCURACY", second).empty() && a("_SET_PED_VOICE_VOLUME", second).empty());
+    CHECK(b.O("body.drunk").f == ivre && b.O("body.walk").i == 2 && b.O("player.accuracy").i == 90);  // toujours affichees, meme relues
+    // ... ni pendant un chargement, ni mort
+    g_results[H("IS_GAMEPLAY_CAM_RENDERING")] = {1};
+    for (const char* n : {"GET_IS_LOADING_SCREEN_ACTIVE", "IS_SCREEN_FADED_OUT", "IS_PLAYER_SWITCH_IN_PROGRESS", "IS_PED_DEAD_OR_DYING"}) {
+        g_results[H(n)] = {1};
+        for (int k = 0; k < 3; ++k) b.Image(700);
+        CHECK(a("_SET_PED_DRUNKNESS", second).empty() && a("_SET_PED_WETNESS_AMOUNT", second).empty());
+        g_results.erase(H(n));
+    }
+    // il remet une ligne a la normale en attendant : celle-la ne partira plus
+    g_results[H("IS_PED_DEAD_OR_DYING")] = {1};
+    b.Dire("regler\tbody.wet\t0");
+    g_results.erase(H("IS_PED_DEAD_OR_DYING"));
+    g_calls.clear();
+    g_log.clear();
+    for (int k = 0; k < 6; ++k) b.Image(700);
+    CHECK(a("_SET_PED_DRUNKNESS", second) == (std::vector<V>{{1, F(ivre)}}) && a("_SET_PED_VOICE_VOLUME", second) == (std::vector<V>{{F(voix)}}));
+    CHECK(a("SET_PED_ACCURACY", second) == (std::vector<V>{{90}}) && a("_SET_PED_WETNESS_AMOUNT", second).empty());
+    CHECK(a("_SET_PED_DESIRED_LOCO_MOTION_TYPE", second).size() == 1 && a("_PED_EMOTIONAL_PRESET_LOCO_MOTION", second).size() == 1);
+    CHECK(AuJournal("trainer: personnage change : 5 valeurs redites au nouveau") && a("_SET_PED_DRUNKNESS", kPed).empty());
+    // « Tout eteindre » rend a celui-ci ce qu'il avait, lui
+    b.Dire("agir\tmenu.alloff");
+    CHECK(b.Message() == "Tout est éteint. Réglages remis : 5." && b.Ton() == "ok");
+    CHECK(a("SET_PED_ACCURACY", second) == (std::vector<V>{{90}, {41}}) && a("_SET_PED_DRUNKNESS", second) == (std::vector<V>{{1, F(ivre)}, {0, F(0.0f)}}));
+    // « Tout eteindre » avant qu'il soit pret : oubliees, rien ne part, ni a lui ni au suivant
+    for (const char* o : {"body.drunk\t50", "player.accuracy\t90"}) b.Dire(std::string("regler\t") + o);
+    heros(troisieme);
+    b.Image(16);
+    b.Dire("agir\tmenu.alloff");
+    CHECK(b.Message() == "Tout est éteint. Réglages remis : 2." && b.O("body.drunk").f == 0 && !b.O("player.accuracy").suivre);
+    for (int k = 0; k < 4; ++k) b.Image(700);
+    CHECK(a("_SET_PED_DRUNKNESS", troisieme).empty() && a("SET_PED_ACCURACY", troisieme).empty());
+    // deux changements de suite : seul celui qui reste la recoit, et personne d'autre n'est touche
+    b.Dire("regler\tbody.drunk\t50");
+    heros(second);
+    b.Image(16);
+    heros(kPed);
+    g_calls.clear();
+    for (int k = 0; k < 4; ++k) b.Image(700);
+    CHECK(a("_SET_PED_DRUNKNESS", kPed) == (std::vector<V>{{1, F(ivre)}}) && a("_SET_PED_DRUNKNESS", second).empty() && a("_SET_PED_DRUNKNESS", troisieme).empty());
+    // un jeu qui dirait toujours « mort » : il n'a jamais dit « vivant », on ne le croit pas, et la valeur part quand meme
+    Banc c;
+    g_results[H("IS_PED_DEAD_OR_DYING")] = {1};
+    g_results[H("DOES_ENTITY_EXIST")] = {1};
+    c.Dire("regler\tbody.drunk\t50");
+    for (int k = 0; k < 3; ++k) c.Image(700);
+    heros(second);
+    g_calls.clear();
+    for (int k = 0; k < 4; ++k) c.Image(700);
+    CHECK(a("_SET_PED_DRUNKNESS", second) == (std::vector<V>{{1, F(ivre)}}));
+}
+
+// « Mettre le jeu en pause » arretait aussi ce menu : plus rien ne pouvait enlever la pause. La fenetre ne la montre plus, et aucun des deux
+// menus ne peut l'allumer, meme avec les options a l'essai.
+void PasDePause() {
+    Banc b;
+    for (const auto& l : b.vu) CHECK(l.size() < 2 || l[1] != "world.pause");
+    b.fx.t.settings.allowExperimental = true;
+    b.fx.t.Refresh();
+    b.Dire("regler\tworld.pause\t1");
+    b.Dire("agir\tworld.pause");
+    CHECK(!b.fx.t.Set("world.pause", true) && !b.O("world.pause").on && b.O("world.pause").blocked);
+    b.Image(3000);
+    CHECK(Count("SET_GAME_PAUSED") == 0 && b.fx.t.Tag(b.O("world.pause")) == "BLOCKED");
+}
+
 // Eteindre pendant un chargement : la demande est gardee, et part des que le personnage est la.
 void PendantUnChargement() {
     Banc b;
@@ -622,7 +832,7 @@ void PendantUnChargement() {
     g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
     b.Image(16);
     CHECK(Count("SET_ENTITY_INVINCIBLE") == avant + 1 && Last("SET_ENTITY_INVINCIBLE")->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 0}));
-    CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 5 && Count("CLEAR_OVERRIDE_WEATHER") == ciel + 1 && !b.fx.t.WeatherTaken());
+    CHECK(Last("SET_MAX_WANTED_LEVEL")->args[0] == 6 && Count("CLEAR_OVERRIDE_WEATHER") == ciel + 1 && !b.fx.t.WeatherTaken());
     b.Image(3000);
     CHECK(Count("SET_ENTITY_INVINCIBLE") == avant + 1);  // une fois
 }
@@ -671,7 +881,11 @@ void Essais() {
         if (essai && !dit) std::printf("  %s : son bouton %s est a l'essai, la ligne ne le dit pas\n", x.id, c.id);
         CHECK(!essai || dit);
     }
-    const auto rangees = [&b] { return std::count_if(b.vu.begin(), b.vu.end(), [](const auto& l) { return l[0] == "O"; }); };
+    const auto rangees = [&b] {  // une ligne peut aussi se montrer sur la page « Favoris »
+        std::set<std::string> ids;
+        for (const auto& l : b.vu) if (l[0] == "O") ids.insert(l[1]);
+        return ids.size();
+    };
     const auto toutes = rangees();
     b.Dire("regler\ttp.noclip\t1");
     b.O("tool.cloner").on = true;
@@ -690,7 +904,7 @@ void Essais() {
 void JamaisMuette() {
     const auto lecture = [](const std::string& n) {
         for (const char* d : {"GET_", "_GET_", "VI_GET_", "IS_", "_IS_", "HAS_", "DOES_", "DECOR_GET_", "_INVENTORY_GET_", "HNH_ITEM_LIST", "HNH_ITEM_COUNT", "HNH_ITEM_TYPE",
-                              "HNH_UNLOCK_STATE", "HNH_LOOK_WORN", "HNH_LOOK_ITEMS", "HNH_LOOK_STATES", "HNH_LOOK_TAGS"})
+                              "HNH_UNLOCK_STATE", "HNH_BUCKME_STATE", "HNH_LOOK_WORN", "HNH_LOOK_ITEMS", "HNH_LOOK_STATES", "HNH_LOOK_TAGS"})
             if (n.rfind(d, 0) == 0) return true;
         return false;
     };
@@ -746,7 +960,7 @@ void JamaisMuette() {
     // les phrases disent quoi faire
     Banc b;
     b.Dire("agir\tplayer.vitals");
-    CHECK(b.Message() == "Ton personnage n'a pas de jauge à remplir en ce moment. Pour la santé : « Soigner »." && b.Ton() == "non" && Count("VI_SET_PED_VITAL") == 0);
+    CHECK(b.Message() == "Tu ne portes pas de gilet : il n'y a rien à remplir. « Gilet pare-balles » t'en met un." && b.Ton() == "non" && Count("VI_SET_PED_VITAL") == 0);
     b.Dire("agir\tworld.killpeds");
     CHECK(b.Message() == "Personne à moins de 30 mètres. Monte « Jusqu'où », ou approche-toi." && b.Ton() == "non" && Count("SET_ENTITY_HEALTH") == 0);
     b.Dire("agir\tveh.warpnearest");
@@ -921,6 +1135,69 @@ void Meteo() {
     CHECK(Count("CLEAR_WEATHER_TYPE_PERSIST") == 3 && Count("CLEAR_OVERRIDE_WEATHER") == 3);
 }
 
+// Le temps qui change tout seul, et la part de pluie : le menu demande, le moteur repond (meteo.rs). Ici, l'essai joue le moteur.
+void TempsQuiChange() {
+#ifdef _WIN32
+    using M = trainer::hnh::MeteoMoteur;
+    const auto dit = [](const char* texte) { SetEnvironmentVariableA(M::kReponse, texte); };
+    const auto demande = [] {
+        char t[64] = {};
+        GetEnvironmentVariableA(M::kDemande, t, sizeof(t));
+        return std::string(t);
+    };
+    for (bool anglais : {false, true}) {
+        dit(nullptr);
+        SetEnvironmentVariableA(M::kDemande, nullptr);
+        Banc b(true, anglais);
+        CHECK(!b.Ligne("O", "weather.rhythm") && !b.Ligne("O", "weather.wet") && b.Ligne("O", "weather.freeze"));  // un vieux moteur : rien a montrer
+        for (const char* abime : {"", "300", "a;b;c"}) {
+            dit(abime);
+            b.Image(300);
+            CHECK(!b.Ligne("O", "weather.rhythm"));
+        }
+        dit("4;300;100");
+        b.Image(300);
+        CHECK(b.Valeur("weather.rhythm") == "300" && b.Valeur("weather.wet") == "100");
+        const auto& l = *b.Ligne("O", "weather.rhythm");
+        CHECK(l[2] == "n" && l[5] == "100" && l[6] == "1000" && l[7] == "50" && l[9] == "%" && l[11] == (anglais ? "Weather changes" : "Changements de temps"));
+        CHECK((*b.Ligne("O", "weather.wet"))[5] == "50" && demande().empty());  // regarder ne demande rien
+
+        b.Dire("regler\tweather.rhythm\t450");
+        CHECK(demande() == "5;450;100" && b.Ton() == "ok");
+        CHECK(b.Message() == (anglais ? "Weather changes: 450%." : "Changements de temps : 450\xC2\xA0%."));
+        CHECK(AuJournal("meteo : demande au moteur : changements 450 %, pluie 100 %"));
+        b.Dire("regler\tweather.wet\t9999");  // borne ; et le moteur n'a pas encore repondu : le 450 n'est pas perdu
+        CHECK(demande() == "6;450;1000");
+        b.Image(1600);
+        CHECK(b.Valeur("weather.rhythm") == "450" && b.Valeur("weather.wet") == "1000");
+        dit("6;450;1000");
+        b.Image(300);
+        CHECK(b.Valeur("weather.rhythm") == "450" && b.Valeur("weather.wet") == "1000");
+        dit("6;200;100");  // change dans F10, ou refuse parce qu'il est impose au lancement : la ligne montre ce qui vaut
+        b.Image(300);
+        CHECK(b.Valeur("weather.rhythm") == "200" && b.Valeur("weather.wet") == "100" && demande() == "6;450;1000");
+
+        // « Tout eteindre » rend ce que le moteur disait avant ce menu, et ne touche pas au ciel.
+        const int ciel = Count("CLEAR_WEATHER_TYPE_PERSIST");
+        b.Dire("agir\tmenu.alloff");
+        CHECK(demande() == "8;300;100");
+        CHECK(Count("CLEAR_WEATHER_TYPE_PERSIST") == ciel);
+
+        // Un temps choisi a la main ne change plus tout seul : le menu le dit, jusqu'a ce qu'il soit rendu.
+        const std::string clair = anglais ? "Weather changes: 600%." : "Changements de temps : 600\xC2\xA0%.";
+        b.Dire("regler\tweather.type\t9");
+        b.Dire("regler\tweather.rhythm\t600");
+        CHECK(demande() == "9;600;100" && b.Ton() == "info" && b.Message().rfind(clair + " ", 0) == 0);
+        CHECK(b.Message().find(anglais ? "Give the weather back to the game" : "Rendre la météo au jeu") != std::string::npos);
+        b.Dire("agir\tweather.clear");
+        b.Dire("regler\tweather.rhythm\t600");
+        CHECK(demande() == "10;600;100" && b.Ton() == "ok" && b.Message() == clair);
+    }
+    dit(nullptr);
+    SetEnvironmentVariableA(M::kDemande, nullptr);
+#endif
+}
+
 // Voler : la ou regarde la camera, sur les cotes, en haut, en bas ; sans touche, on ne bouge pas.
 void Noclip() {
     Banc b;
@@ -1012,6 +1289,267 @@ void Fichiers() {
 }
 
 // Quand envoyer : tout de suite apres un ordre, puis un signe de vie quand rien ne change.
+// Les apparitions demandees de suite : une a la fois, aucune perdue, chacune avec sa reponse, et jamais l'une dans l'autre.
+void Apparitions() {
+    const char* const garde = std::getenv("SHVI_EXPERIMENTAL_VEHICLE");
+    const std::string avant = garde ? garde : "";
+    _putenv_s("SHVI_EXPERIMENTAL_VEHICLE", "1");  // comme dans une vraie partie (jouer-mods.ps1)
+    static std::uint64_t taches[32][32];
+    static std::vector<std::vector<std::uint64_t>> demandes;  // ce que le jeu a recu
+    static std::vector<std::uint64_t> lachees;
+    static int reponse;
+    for (const bool anglais : {false, true}) {
+        Banc b(true, anglais);
+        const auto dit = [&](const char* fr, const char* en) { return std::string(anglais ? en : fr); };
+        const auto dernier = [&](const std::string& m, const char* ton) {
+            const bool bon = b.Message() == m && b.Ton() == ton;
+            if (!bon) std::printf("  dit « %s » (%s), attendu « %s »\n", b.Message().c_str(), b.Ton().c_str(), m.c_str());
+            return bon;
+        };
+        std::memset(taches, 0, sizeof(taches));
+        demandes.clear();
+        lachees.clear();
+        reponse = SHVI_OK;
+        b.fx.api.script_object_pin = [](std::uint64_t, std::uint64_t*) { return SHVI_OK; };
+        b.fx.api.script_object_unpin = [](std::uint64_t) { return SHVI_OK; };
+        b.fx.t.SetScriptCall([] { return true; }, [](std::uint32_t, std::uint32_t, const std::uint64_t* a, std::uint32_t n, std::uint64_t* r, std::uint32_t) {
+            demandes.emplace_back(a, a + n);
+            if (reponse == SHVI_OK) *r = reinterpret_cast<std::uint64_t>(&taches[demandes.size() - 1][8]);
+            return reponse;
+        });
+        b.fx.t.SetPin([](std::uint64_t t, std::uint64_t* p) { *p = t; return SHVI_OK; }, [](std::uint64_t p) { lachees.push_back(p); return SHVI_OK; });
+        b.fx.t.Refresh();
+        b.fx.t.SetModelList({"0x51", "0x52"});
+        // le joueur en (10, 20), tourne vers +x ; ce qui est apparu a sa place a lui
+        std::map<std::uint64_t, std::uint64_t> ou;
+        std::uint64_t moi = PackXY(10.0f, 20.0f);
+        g_results[H("GET_ENTITY_COORDS")] = {0, F(30.0f)};
+        g_faux[H("GET_ENTITY_COORDS")] = [&](const std::vector<std::uint64_t>& a) { const auto it = ou.find(a[0]); return it == ou.end() ? moi : it->second; };
+        g_results[H("GET_ENTITY_FORWARD_VECTOR")] = {PackXY(1.0f, 0.0f), F(0.0f)};
+        g_results[H("DOES_ENTITY_EXIST")] = {1};
+        g_results[H("GET_ENTITY_MODEL")] = {0xCAFE};
+        b.O("spawn.distance").f = 6.0f;
+        std::uint64_t cle = 0x80;
+        const auto arrive = [&](std::size_t k, bool vehicule) {
+            CHECK(k < demandes.size());
+            if (k >= demandes.size()) return;
+            const shvi_entity_ref r{++cle, 1};
+            taches[k][13] = r.lo;
+            taches[k][14] = r.hi;
+            ou[r.lo] = demandes[k][vehicule ? 4 : 1];
+            (vehicule ? g_vehicles : g_peds).push_back(r);
+        };
+        const std::string vehicule = dit("Véhicule", "Vehicle"), personne = dit("Personnage", "Person");
+        const std::string la = dit(" : il est là, devant toi.", ": it is there, in front of you."), noter = dit(" : noté, il vient juste après…", ": noted, it comes right after…");
+        const std::string rien = dit(" : rien n'est apparu. Réessaie, ou prends un autre modèle.", ": nothing appeared. Try again, or pick another model.");
+        const std::string faute = dit(" : le jeu a fait une faute en le créant. Ça ne marchera plus avant de relancer le jeu.",
+                                      ": the game hit an error while creating it. It will not work again until you restart the game.");
+        const auto reste = [&](int n) { return dit(" En attente : ", " Waiting: ") + std::to_string(n) + "."; };
+
+        // Deux vehicules et une personne, demandes d'affilee : la premiere tache reste gardee, les autres attendent.
+        b.O("spawn.model").i = 0;
+        b.Dire("agir\tspawn.vehicle");
+        CHECK(demandes.size() == 1 && dernier(vehicule + dit(" : demandé au jeu…", ": asked the game…"), "info"));
+        b.O("spawn.model").i = 1;
+        b.Dire("agir\tspawn.vehicle");
+        CHECK(demandes.size() == 1 && lachees.empty() && dernier(vehicule + noter + reste(1), "info"));
+        b.Dire("agir\tspawn.clone");
+        CHECK(demandes.size() == 1 && lachees.empty() && dernier(personne + noter + reste(2), "info"));
+        arrive(0, true);
+        b.Image(1100);
+        CHECK(dernier(vehicule + la + reste(2), "ok") && lachees.size() == 1 && demandes.size() == 1);  // le temps de lire
+        b.Image(800);
+        CHECK(demandes.size() == 2 && demandes[1][0] == 0x52 && demandes[0][4] == PackXY(16.0f, 20.0f) && demandes[1][4] == PackXY(16.0f, 16.5f));  // a cote, pas dedans
+        arrive(1, true);
+        b.Image(1100);
+        CHECK(dernier(vehicule + la + reste(1), "ok"));
+        b.Image(800);
+        CHECK(demandes.size() == 3 && demandes[2][0] == 0xCAFE);
+        arrive(2, false);
+        b.Image(1100);
+        CHECK(dernier(personne + la, "ok") && lachees.size() == 3);
+
+        // Rien en dix secondes, refuse, trop loin : chacune sa reponse, et la suivante part quand meme.
+        for (const char* id : {"spawn.vehicle", "spawn.vehicle", "spawn.clone"}) b.Dire(std::string("agir\t") + id);
+        CHECK(demandes.size() == 4 && demandes[3][4] == PackXY(16.0f, 23.5f));  // devant et a droite sont pris
+        b.Image(9900);
+        CHECK(dernier(personne + noter + reste(2), "info"));
+        b.Image(100);
+        CHECK(dernier(vehicule + rien + reste(2), "non") && demandes.size() == 4 && lachees.size() == 4);
+        reponse = SHVI_E_INVALID_ARG;
+        b.Image(800);
+        CHECK(demandes.size() == 5 && dernier(vehicule + faute + reste(1), "non") && lachees.size() == 4);
+        reponse = SHVI_OK;
+        b.Image(800);
+        CHECK(demandes.size() == 6);
+        moi = PackXY(210.0f, 20.0f);  // il a roule
+        arrive(5, false);
+        b.Image(1100);
+        CHECK(dernier(personne + dit(" : trop loin, il est apparu à 194\xC2\xA0m de toi. Arrête-toi, puis recommence.", ": too far, it appeared 194\xC2\xA0m from you. Stop, then try again."), "non"));
+        moi = PackXY(10.0f, 20.0f);
+
+        // Quatre au plus attendent ; « Tout eteindre » les oublie, et celle que le jeu a deja prise finit.
+        for (int k = 0; k < 5; ++k) b.Dire("agir\tspawn.clone");
+        CHECK(demandes.size() == 7 && dernier(personne + noter + reste(4), "info"));
+        b.Dire("agir\tspawn.clone");
+        CHECK(dernier(dit("Quatre attendent déjà : celui-ci n'est pas demandé. Laisse-les d'abord apparaître.", "Four are already waiting: this one is not requested. Let them appear first."), "non"));
+        b.Dire("agir\tmenu.alloff");
+        CHECK(dernier(dit("Tout est éteint. Apparitions annulées : 4.", "Everything is off. Spawns cancelled: 4."), "ok"));
+        arrive(6, false);
+        b.Image(1100);
+        CHECK(dernier(personne + la, "ok"));
+        for (int k = 0; k < 4; ++k) b.Image(3000);
+        CHECK(demandes.size() == 7);
+        b.Dire("agir\tmenu.alloff");
+        CHECK(dernier(dit("Rien n'était allumé.", "Nothing was on."), "info"));
+
+        // Un chargement, ou plus de personnage : tout est oublie, celle en cours aussi, et c'est dit une fois.
+        for (int tour = 0; tour < 2; ++tour) {
+            const std::size_t n = demandes.size(), l = lachees.size();
+            for (int k = 0; k < 3; ++k) b.Dire("agir\tspawn.clone");
+            CHECK(demandes.size() == n + 1);
+            if (tour) g_results[H("PLAYER_PED_ID")] = {0, 0};
+            else g_results[H("GET_IS_LOADING_SCREEN_ACTIVE")] = {1};
+            b.Image(16);
+            CHECK(dernier(dit("Apparitions annulées : le jeu charge.", "Spawns cancelled: the game is loading."), "info") && lachees.size() == l + 1);
+            const std::size_t dites = static_cast<std::size_t>(b.fx.t.Notices());
+            for (int k = 0; k < 4; ++k) b.Image(3000);
+            CHECK(demandes.size() == n + 1 && b.fx.t.Notices() == dites);
+            g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
+            b.Image(16);
+        }
+        // Le jeu dirait toujours « je charge » : ce n'est qu'au debut que ca compte, on peut encore demander.
+        const std::size_t n = demandes.size();
+        b.Dire("agir\tspawn.clone");
+        b.Image(16);
+        arrive(n, false);
+        b.Image(1100);
+        CHECK(demandes.size() == n + 1 && dernier(personne + la, "ok"));
+        g_results.erase(H("GET_IS_LOADING_SCREEN_ACTIVE"));
+
+        // Quelqu'un de l'histoire passe par la meme file.
+        g_results[H("_CREATE_PERSISTENT_CHARACTER")] = {0x71, 1};
+        g_results[H("_IS_PERSISTENT_CHARACTER_VALID")] = {1};
+        b.O("spawn.character").i = 1;
+        b.Dire("agir\tspawn.charspawn");
+        b.O("spawn.character").i = 2;
+        b.Dire("agir\tspawn.charspawn");
+        CHECK(Count("_CREATE_PERSISTENT_CHARACTER") == 1 && dernier(personne + noter + reste(1), "info"));
+        g_results[H("_GET_PERSCHAR_PED_INDEX")] = {0x72, 1};
+        b.Image(300);
+        CHECK(dernier(dit("Personnage : le voilà.", "Character: here they are.") + reste(1), "ok") && Count("SET_ENTITY_COORDS") == 1);
+        const std::uint64_t premier = Last("_CREATE_PERSISTENT_CHARACTER")->args[0];
+        b.Image(800);
+        CHECK(Count("_CREATE_PERSISTENT_CHARACTER") == 2 && Last("_CREATE_PERSISTENT_CHARACTER")->args[0] != premier);
+        CHECK(dernier(dit("Personnage : il est là, devant toi.", "Character: right there, in front of you."), "ok"));
+    }
+    g_faux.clear();
+    _putenv_s("SHVI_EXPERIMENTAL_VEHICLE", avant.c_str());
+}
+
+// Une fonction du jeu qui plante : le noyau la rattrape, l'arrete, et le dit par un compteur. Sa ligne s'eteint et le dit une fois, les lignes
+// qui ont besoin d'elle le disent quand on y touche, et tout le reste marche.
+void FauteDuJeu() {
+    for (const bool anglais : {false, true}) {
+        Banc b(true, anglais);
+        const auto dit = [&](const char* fr, const char* en) { return std::string(anglais ? en : fr); };
+        std::uint64_t fautes = 3;  // celles d'avant le menu ne le regardent pas
+        int appels = 0;
+        g_bound.insert(H("HNH_CALL_FAULTS"));
+        g_faux[H("HNH_CALL_FAULTS")] = [&fautes](const std::vector<std::uint64_t>&) { return fautes; };
+        // comme le noyau : une faute, puis plus jamais appelee
+        const auto plante = [&](const char* nom) {
+            g_faux[H(nom)] = [&fautes, &appels, h = H(nom)](const std::vector<std::uint64_t>&) {
+                if (g_bound.erase(h)) ++fautes, ++appels;
+                return std::uint64_t{0};
+            };
+        };
+        b.Image(16);
+        b.fx.t.Refresh();
+        b.Dire("ouvre");
+        const std::string avant = b.Message();
+        b.Image(300);
+        CHECK(b.Message() == avant && !b.O("player.god").arretee);
+        const std::string fin = dit(" : le jeu a fait une faute. Cette ligne est arrêtée jusqu'à la fermeture du jeu ; le reste marche.",
+                                    ": the game hit an error. This line stays off until you close the game; everything else works.");
+        // allumee depuis un moment, elle plante a une remise : eteinte, dite, plus redemandee
+        b.Dire("regler\tplayer.god\t1");
+        CHECK(b.O("player.god").on);
+        plante("SET_ENTITY_INVINCIBLE");
+        b.Image(800);
+        CHECK(appels == 1 && b.Message() == "God mode (invincible)" + fin && b.Ton() == "non" && b.Valeur("player.god") == "0");
+        CHECK(!b.O("player.god").on && b.O("player.god").arretee && !b.fx.t.Usable(b.O("player.god")));
+        const int n = Count("SET_ENTITY_INVINCIBLE");
+        for (int k = 0; k < 5; ++k) b.Image(800);
+        CHECK(Count("SET_ENTITY_INVINCIBLE") == n && fautes == 4);
+        // elle dit pourquoi, sur la ligne et quand on y touche ; une autre ligne qui a besoin de la meme fonction aussi
+        const auto aide = [&](const char* id) { const auto* l = b.Ligne("O", id); return l ? l->back() : std::string(); };
+        const std::string pourquoi = dit("Arrêtée : le jeu a fait une faute avec elle. Elle revient au prochain lancement du jeu.",
+                                         "Off: the game hit an error with it. It comes back the next time you start the game.");
+        CHECK(aide("player.god") == pourquoi && b.Drapeaux("player.god").find('r') != std::string::npos);
+        b.Dire("regler\tplayer.god\t1");
+        CHECK(b.Message().find(dit("arrêtée, le jeu a fait une faute", "off, the game hit an error")) != std::string::npos && b.Ton() == "non" && !b.O("player.god").on);
+        CHECK(b.O("veh.god").arretee && !b.O("player.nodamage").arretee);
+        // le reste marche
+        b.Dire("regler\tplayer.nodamage\t1");
+        CHECK(b.O("player.nodamage").on && b.Ton() == "ok");
+        // des le premier appui : la phrase de la faute, pas « le jeu a refuse, reessaie »
+        plante("SET_ENTITY_HEALTH");
+        b.Dire("agir\tplayer.heal");
+        CHECK(appels == 2 && b.Message() == dit("Soigner", "Heal") + fin && b.Ton() == "non");
+        b.Dire("agir\tmenu.alloff");
+        CHECK(b.Ton() == "ok" && !b.O("player.nodamage").on);
+        // hors d'une ligne du menu : une phrase generale, une fois
+        ++fautes;
+        b.Image(16);
+        CHECK(b.Message() == dit("Le jeu a fait une faute dans une de ses fonctions : elle est arrêtée jusqu'à la fermeture du jeu. Le reste du menu marche.",
+                                 "The game hit an error in one of its functions: it stays off until you close the game. The rest of the menu works.") && b.Ton() == "non");
+        b.Dire("regler\tplayer.nodamage\t1");
+        b.Image(300);
+        CHECK(b.Ton() == "ok");
+        // meme la fonction de base : tout le dit, rien ne pretend « absent de cette version »
+        plante("PLAYER_PED_ID");
+        b.Image(16);
+        b.Image(16);
+        CHECK(b.O("time.clockspeed").arretee && !b.fx.t.Usable(b.O("time.clockspeed")));
+    }
+    g_faux.clear();
+}
+
+// Deux options tiennent la meme fonction du jeu : quand elle plante, les deux s'eteignent, et « Tout eteindre » ne pretend pas en avoir remis une.
+void FauteVoisine() {
+    Banc b;
+    std::uint64_t fautes = 0;
+    g_bound.insert(H("HNH_CALL_FAULTS"));
+    g_faux[H("HNH_CALL_FAULTS")] = [&fautes](const std::vector<std::uint64_t>&) { return fautes; };
+    b.fx.t.Refresh();
+    b.AuVolant();
+    b.Dire("regler\tveh.god\t1");
+    b.Dire("regler\tplayer.god\t1");
+    CHECK(b.O("veh.god").on && b.O("player.god").on);
+    g_faux[H("SET_ENTITY_INVINCIBLE")] = [&fautes](const std::vector<std::uint64_t>&) {
+        if (g_bound.erase(H("SET_ENTITY_INVINCIBLE"))) ++fautes;
+        return std::uint64_t{0};
+    };
+    b.Image(800);
+    CHECK(fautes == 1 && b.O("veh.god").arretee && b.O("player.god").arretee && !b.O("player.god").on);
+    CHECK(!b.O("veh.god").on && b.Valeur("veh.god") == "0");
+    b.Dire("agir\tmenu.alloff");
+    CHECK(b.Message() == "Rien n'était allumé.");
+    g_faux.clear();
+}
+
+// Le panneau en texte : la vitesse aussi demande un vehicule ; et une ligne coupee dit sa vraie raison.
+void PanneauEnTexte() {
+    Fixture fx;
+    fx.Frame();
+    fx.t.Find("veh.speed")->f = 20.0f;
+    CHECK(!fx.t.Activate("veh.speed") && fx.t.Status() == "Monte d'abord dans un véhicule.");
+    const auto raison = [&](const char* id) { return trainer::hnh::Fr("Blocked: " + std::string(fx.t.Find(id)->blocked)); };
+    CHECK(raison("world.pause") == "Coupé : le menu s'arrêterait avec le jeu" && raison("world.gravity") == "Coupé : le jeu n'en tient pas compte" &&
+          raison("spawn.deletepeds") == "Coupé : fait planter le jeu");
+}
+
 void Rythme() {
     Banc b;
     std::uint32_t t = b.fx.now;
@@ -1063,8 +1601,11 @@ void Tout() {
     Autour();
     Lies();
     ToutEteindre();
+    LePortefeuille();
     ValeursRendues();
     CeQuOnQuitte();
+    ValeursQuiSuivent();
+    PasDePause();
     PendantUnChargement();
     ArmesRangees();
     SansPreuve();
@@ -1073,9 +1614,14 @@ void Tout() {
     Refus();
     Argent();
     Meteo();
+    TempsQuiChange();
     Noclip();
     Sol();
     Fichiers();
+    Apparitions();
+    FauteDuJeu();
+    FauteVoisine();
+    PanneauEnTexte();
     Rythme();
     Nombres();
 }
@@ -1100,6 +1646,7 @@ int Ecrire(const std::filesystem::path& ou, const char* modeles) {
             std::fclose(f);
         }
         b.fx.t.SetModelList(liste);
+        g_results[H("VI_GET_PLAYER_CHARACTER_HASH")] = {trainer::hnh::kJason};  // avec les lignes « James Lee »
         g_results[H("GET_ENTITY_COORDS")] = {PackXY(-1184.3f, 742.9f), F(12.4f)};
         g_results[H("GET_ENTITY_SPEED")] = {F(21.4f)};
         g_results[H("GET_ENTITY_HEADING")] = {F(1.57f)};

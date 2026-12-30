@@ -32,7 +32,7 @@ void Write(const char* fmt, ...) {
              t.wMilliseconds, body);
 
     std::lock_guard lock(g_mutex);
-    OutputDebugStringA(line);
+    if (IsDebuggerPresent()) OutputDebugStringA(line);  // HNH : sinon c'est une exception par ligne, que les gardes du moteur regardent pour rien
     if (g_file) {
         fputs(line, g_file);
         fflush(g_file);

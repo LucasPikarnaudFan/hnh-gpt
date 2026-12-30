@@ -220,8 +220,9 @@ inline Calls Find(std::uint32_t build, std::uintptr_t base, std::size_t size, st
 
 // Les sortes d'objets qui se comptent, donc qui se donnent par ici. Une arme (E68A4A98) passe par HNH_GIVE_ITEM, un habit
 // (C2286F01, B9B40A57) par la page « Apparence » ; le reste n'est pas un objet que l'on porte.
-inline constexpr std::uint32_t kSorteMonnaie = 0xBE9763A8u, kSorteMunitions = 0x125B4637u, kSorteOutils = 0x609AE393u, kSorteProtection = 0x72E6EF74u,
-                               kSorteSante = 0xD94AFE36u, kSorteConsommable = 0x7C503D13u, kSorteTrousse = 0x2B264F7Eu;
+// Relevees dans la base du jeu le 29 decembre 2026 (27 114 objets, 27 sortes). Ni « protection », ni « sante », ni « trousse » n'y sont :
+// les soins sont des choses a consommer, et le gilet est un vetement (samples/trainer/hnh_gilet.hpp).
+inline constexpr std::uint32_t kSorteMonnaie = 0xBE9763A8u, kSorteMunitions = 0x125B4637u, kSorteOutils = 0xF5E1198Bu, kSorteConsommable = 0x7C503D13u;
 // Les outils connus par leur nom : cloneur de cles, pistolet a crocheter, disqueuse, brouilleur de sachets, tige de portiere.
 inline constexpr std::uint32_t kOutils[] = {0x80718941u, 0xEE916660u, 0x4585125Au, 0x8642D967u, 0xB1A3C751u};
 inline constexpr bool EstOutil(std::uint32_t cle) {
@@ -260,7 +261,7 @@ inline constexpr std::uint32_t kHistoire[] = {0xCA39875Fu, 0x05BE160Eu};
 inline constexpr bool EstMonnaie(std::uint32_t sorte, std::uint32_t objet) { return sorte == kSorteMonnaie || objet == kArgent; }
 inline constexpr bool SeDonne(std::uint32_t sorte, std::uint32_t objet) {
     if (EstMonnaie(sorte, objet)) return true;
-    for (const std::uint32_t s : {kSorteMunitions, kSorteOutils, kSorteProtection, kSorteSante, kSorteConsommable, kSorteTrousse})
+    for (const std::uint32_t s : {kSorteMunitions, kSorteOutils, kSorteConsommable})
         if (sorte == s) return true;
     return EstOutil(objet);
 }

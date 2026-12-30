@@ -6,8 +6,10 @@
 // « retrouve » plus bas : le code correspond, le texte du jeu manque). Rien ici n'est un objet d'edition payante : le revolver
 // 796A1F2A, que son texte dit reserve a l'edition Ultimate, et les habillages offerts sont laisses de cote.
 //
-// Protection et soins : les scripts ne nomment aucun objet de ces deux sortes. Le menu remet les jauges au maximum
-// (player.heal, player.vitals, player.keepvitals) ; « item.log » et le releve de la prochaine seance donneront leurs codes.
+// Les outils, les soins et leurs maximums ont ete lus dans la partie le 29 decembre 2026 : le code d'un objet est aussi celui de son
+// nom affiche, donc le nom français est celui du jeu ; l'anglais est traduit ici. Un objet sans nom garde sa sorte et son numero.
+// Le gilet n'est pas la : pour ce jeu c'est un vetement (hnh_gilet.hpp). La nourriture non plus : elle se consomme sur place, le jeu
+// n'en laisse aucune dans le sac.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -15,7 +17,7 @@
 
 namespace trainer::hnh {
 
-enum class Rang : std::uint8_t { kArgent, kOutils, kMunitions, kArmes };
+enum class Rang : std::uint8_t { kArgent, kOutils, kSoins, kMunitions, kArmes };
 // Par ou il se donne : objet d'inventaire (HNH_ITEM_*), deblocage (HNH_UNLOCK_*), arme (HNH_GIVE_ITEM), munitions
 // (SET_PED_AMMO_BY_TYPE, verifie en jeu : monte seulement, s'arrete au maximum de la sorte).
 enum class Voie : std::uint8_t { kObjet, kDeblocage, kArme, kMunitions };
@@ -27,6 +29,8 @@ struct Entree {
     const char* en;
     const char* fr;
     bool essai = true;  // jamais essaye en jeu
+    std::int16_t auPlus = 0;  // combien il peut en porter, lu dans le jeu (0 : pas un objet du sac)
+    bool sur = true;    // faux : on ne sait pas ce que c'est, jamais dans « Tout prendre »
 };
 
 inline constexpr Entree kCatalogue[] = {
@@ -43,6 +47,34 @@ inline constexpr Entree kCatalogue[] = {
     {Rang::kOutils, Voie::kArme, 0xEBA4BBDEu, "Flashlight", "Lampe torche"},                // retrouve : weaponspec_tool_flashlight_default
     {Rang::kOutils, Voie::kArme, 0xD39BACD9u, "Crowbar", "Pied-de-biche"},                  // retrouve : weaponspec_melee_crowbar_01a
     {Rang::kOutils, Voie::kArme, 0xD17E2826u, "Metal detector", "Détecteur de métaux"},
+    // --- outils : des objets du sac
+    {Rang::kOutils, Voie::kObjet, 0x02874CE7u, "Parachute", "Parachute", true, 3},
+    {Rang::kOutils, Voie::kObjet, 0x54E65FBAu, "Lock pick", "Rossignol", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x7F0AF9FEu, "Pry bar", "Pince-monseigneur", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x291F11D3u, "Wire cutters", "Pince coupante", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0xC7B2D735u, "Screwdriver", "Tournevis", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0xCBBC1170u, "Police scanner", "Scanner de la police", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x2DEC0628u, "Plate changer", "Changeur de plaque", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x311B5B76u, "Tracker jammer", "Brouilleur de traceur", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x00829E1Bu, "Improved jammer", "Brouilleur amélioré", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0xA15E194Bu, "Relay box", "Boîtier relais", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0xAD4C3FAFu, "Zip tie", "Collier de serrage", true, 10},
+    {Rang::kOutils, Voie::kObjet, 0xDDFAAE18u, "USB stick", "Clé USB", true, 5},
+    {Rang::kOutils, Voie::kObjet, 0xFDFF976Au, "Freshwater lure, small", "Leurre d'eau douce, petit", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0xD6BB7C59u, "Freshwater lure, medium", "Leurre d'eau douce, moyen", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x0FD29421u, "Saltwater lure, small", "Leurre d'eau salée, petit", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x7ADE4A3Fu, "Saltwater lure, medium", "Leurre d'eau salée, moyen", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x145128D1u, "Saltwater lure, large", "Leurre d'eau salée, grand", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0x4FFA2A05u, "Candy cane lure", "Leurre sucre d'orge", true, 1},
+    {Rang::kOutils, Voie::kObjet, 0xE065DBFBu, "Tool E065DBFB", "Outil E065DBFB", true, 1, false},
+    // --- soins : des objets du sac
+    {Rang::kSoins, Voie::kObjet, 0x5D2BDB2Eu, "Health kit", "Trousse de soin", true, 10},
+    {Rang::kSoins, Voie::kObjet, 0xD2801C3Fu, "First aid kit", "Trousse de secours", true, 10},
+    {Rang::kSoins, Voie::kObjet, 0x2D06662Eu, "Zombix", "Zombix", true, 5},                              // son texte : la sante pleine
+    {Rang::kSoins, Voie::kObjet, 0x11B52F05u, "Adrenaline", "Adrénaline", true, 3},                      // son texte : moins de degats un moment
+    {Rang::kSoins, Voie::kObjet, 0x71368DCFu, "Energy bar", "Barre énergétique", true, 10},
+    {Rang::kSoins, Voie::kObjet, 0x06210773u, "Manifestick Vitality", "Manifestick Vitality", true, 10},
+    {Rang::kSoins, Voie::kObjet, 0x38586BE1u, "Manifestick Pure", "Manifestick pur", true, 10},
     // --- munitions
     {Rang::kMunitions, Voie::kMunitions, 0x743D4F54u, "Pistol ammo", "Munitions de pistolet", false},
     {Rang::kMunitions, Voie::kMunitions, 0x64356159u, "Revolver ammo", "Munitions de revolver", false},
@@ -62,6 +94,13 @@ inline constexpr Entree kCatalogue[] = {
     {Rang::kMunitions, Voie::kMunitions, 0x785B097Bu, "Spears", "Harpons", false},
     {Rang::kMunitions, Voie::kMunitions, 0x7EE6CAA1u, "Stun gun charges", "Charges de pistolet électrique", false},
     {Rang::kMunitions, Voie::kMunitions, 0x6D3194F3u, "Golf balls", "Balles de golf", false},                                   // retrouve : ammo_sports_golf_ball
+    {Rang::kMunitions, Voie::kMunitions, 0x96A68870u, "Rockets", "Munitions de lance-roquettes"},
+    {Rang::kMunitions, Voie::kMunitions, 0x67E45803u, "Missiles", "Munitions de lance-missiles"},
+    {Rang::kMunitions, Voie::kMunitions, 0x171F0CF9u, "Flares", "Munitions de pistolet de détresse"},
+    {Rang::kMunitions, Voie::kMunitions, 0x0FBFDA6Fu, "Small game rifle ammo", "Munitions de fusil à petit gibier"},
+    {Rang::kMunitions, Voie::kMunitions, 0xC2A7045Au, "Rubber pistol ammo", "Munitions de pistolet en caoutchouc"},
+    {Rang::kMunitions, Voie::kMunitions, 0x30240037u, "Rubber rifle ammo", "Munitions de fusil d'assaut en caoutchouc"},
+    {Rang::kMunitions, Voie::kMunitions, 0x03B11851u, "Tennis balls", "Balles de tennis"},
     // --- armes : pistolets, revolvers
     {Rang::kArmes, Voie::kArme, 0x5875B5DCu, "Klose K17 (pistol)", "Pistolet Klose K17"},
     {Rang::kArmes, Voie::kArme, 0x58A6DAA2u, "Klose K17 MCD (automatic pistol)", "Pistolet automatique Klose K17 MCD"},
@@ -164,6 +203,13 @@ inline std::vector<const Entree*> Choix(Rang rang, Voie voie) {
     std::vector<const Entree*> out;
     for (const Entree& e : kCatalogue)
         if (e.rang == rang && e.voie == voie) out.push_back(&e);
+    return out;
+}
+// Ce que « Tout prendre » prend : tout le rang, sauf ce qu'on ne sait pas nommer.
+inline std::vector<const Entree*> Surs(Rang rang, Voie voie) {
+    std::vector<const Entree*> out;
+    for (const Entree* e : Choix(rang, voie))
+        if (e->sur) out.push_back(e);
     return out;
 }
 inline const Entree* Connu(std::uint32_t cle) {
