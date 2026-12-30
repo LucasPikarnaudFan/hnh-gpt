@@ -12,6 +12,7 @@
 // Les trois autres morceaux : pris des qu'ils sont la.
 #if __has_include("hnh_online_pantins.hpp")
 #include "hnh_online_pantins.hpp"
+#include "hnh_online_habits.hpp"
 #define HNH_ONLINE_PANTINS 1
 #endif
 #if __has_include("hnh_online_vehicules.hpp")
@@ -294,6 +295,7 @@ public:
 #endif
 #ifdef HNH_ONLINE_PANTINS
         pantins::tour(c_);
+        studio_.Tour(c_,moi_);
 #endif
 #ifdef HNH_ONLINE_VEHICULES
         vehicules::tour(c_);
@@ -398,6 +400,7 @@ private:
         vehicules::tout_retirer(c_);
 #endif
 #ifdef HNH_ONLINE_PANTINS
+        studio_.Oublier();
         pantins::tout_retirer(c_);
 #endif
         for (auto& p : c_.pantin) p = {};
@@ -408,6 +411,7 @@ private:
     }
     void Distribuer(const HnhEvenement& e) {
 #ifdef HNH_ONLINE_PANTINS
+        studio_.Recevoir(c_,e);
         pantins::evenement(c_, e);
 #endif
 #ifdef HNH_ONLINE_VEHICULES
@@ -461,6 +465,9 @@ private:
     CadenceEtat cadence_;
     std::uint32_t phase_ = HNH_COUPE, ouverte_ = 0, appele_ = 0, sansMoi_ = 0, missionA_ = 0;
     std::deque<HnhEvenement> gardes_;
+#ifdef HNH_ONLINE_PANTINS
+    style::Studio studio_;
+#endif
 };
 
 }  // namespace hnh_online

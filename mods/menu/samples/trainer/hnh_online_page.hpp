@@ -11,6 +11,7 @@
 #include "hnh_online_portes.hpp"
 #include "hnh_online_reperes.hpp"
 #include "hnh_online_carte.hpp"
+#include "hnh_online_radar.hpp"
 #include "hnh_online_salon.hpp"
 #include "hnh_online_suivi.hpp"
 
@@ -365,7 +366,7 @@ public:
             }
         }
         s += Rangee("online.quitter", "b", Dit("Quitter", "Leave"), Dit("Quitter la partie", "Leave the game"),
-                    phase == HNH_HOTE ? Dit("La partie se ferme pour tout le monde. Toi, tu continues ton histoire en solo.", "The game closes for everyone. You carry on with your story on your own.")
+                    phase == HNH_HOTE ? Dit("Un joueur compatible peut reprendre le salon. Reste en jeu quelques secondes pour terminer le transfert.", "A compatible player may take over. Keep the game open for a few seconds to finish the handover.")
                                       : Dit("Tu continues ton histoire en solo.", "You carry on with your story on your own."), "");
         if (!partie_.Dedans()) return s;
         if (partie_.SansSeance())
@@ -396,9 +397,11 @@ public:
             if (!(c.presents >> p & 1u) && p != c.ma_place) continue;
             const std::string n = std::to_string(p);
             const bool moi = p == c.ma_place;
+            const bool situe=!moi && Valid(c.moi) && c.frais[p] && hnh_online::Sain(c.etat[p]) && hnh_online::ModeStable();
             const std::string etats = Etats(p);
+            const std::string distance=situe ? Joueur(p)+"  ·  "+Vers(c.etat[p].pos)+"  " : "";
             s += Rangee("online.joueur." + n, "i", moi ? std::string(Dit("toi", "you")) : Mesure(static_cast<double>(partie_.Delai(p)), 0, "ms"), Joueur(p),
-                        Role(p) + etats + (moi ? Dit("C'est toi.", "That is you.") : !etats.empty() ? "" : Dit("Le temps que mettent ses gestes à arriver chez toi. Sous 100 ms, tout va bien.", "How long their moves take to reach you. Below 100 ms, all is well.")),
+                        distance + Role(p) + etats + (moi ? Dit("C'est toi.", "That is you.") : !etats.empty() ? "" : Dit("Le temps que mettent ses gestes à arriver chez toi. Sous 100 ms, tout va bien.", "How long their moves take to reach you. Below 100 ms, all is well.")),
                         moi ? MesBoutons() : BoutonsDe(p));
         }
         for (std::uint32_t p = 0; p < HNH_JOUEURS && phase == HNH_HOTE && partie_.Parle(); ++p) {
@@ -518,9 +521,9 @@ private:
     }
     std::string PageCreateur() {
         if (!AutoriseCreateur()) return {};
-        std::string s=F::Ligne({"C","createur","joueur",Dit("Mon personnage","My character"),Dit("Personnalise ton apparence sur ce PC.","Customise your look on this PC.")});
+        std::string s=F::Ligne({"C","createur","joueur",Dit("Mon personnage","My character"),Dit("Les autres joueurs voient ta tenue compatible.","Other players see your compatible outfit.")});
         if (!editeur_) return s+F::Ligne({"S",connu_?Dit("Ton profil","Your profile"):Dit("Premiers pas","Get started"),"0"})+Rangee("online.perso.ouvrir","b",connu_?Dit("Modifier","Edit"):Dit("Créer","Create"),
-            Dit("Mon personnage","My character"),Dit("Change ton apparence sur ce PC. Les choix restent propres à ce profil Online.","Change your look on this PC. Choices are saved for this Online profile."),"");
+            Dit("Mon personnage","My character"),Dit("Les pièces compatibles sont partagées dans le salon, aperçu compris. Certaines attendent la fin de la mission ou la sortie du véhicule.","Compatible items are shared in this session, including previews. Some wait until you leave the vehicle or finish the mission."),"");
         const auto fermer=Rangee("online.perso.fermer","b",Dit("Retour","Back"),connu_?Dit("Revenir à la session","Back to session"):Dit("Plus tard","Later"),
             Dit("Revenir à la session sans enregistrer ces changements.","Return to the session without saving these changes."),"");
         if (essayage_) s+=F::Ligne({"S",Dit("Aperçu","Preview"),"0"})+Rangee("online.perso.retablir","b",Dit("Rétablir","Restore"),Dit("Reprendre l’apparence de départ","Restore original look"),
@@ -746,6 +749,22 @@ private:
     void SuiviAnonyme(std::uint32_t now,std::uint32_t phase,bool fin=false) {
         const auto& c=partie_.Ici();
         const bool enJeu=!fin && partie_.Dedans();
+#ifdef HNH_RADAR_1153
+        if ((fin || now-dernierRadar_>=hnh_online::radar::pas_ms) && hnh_online::radar::Actif()) {
+            dernierRadar_=now;
+            hnh_online::radar::Trame r{};
+            if (enJeu && Valid(c.moi)) {
+                r=hnh_online::radar::Preparer(c,partie_.Moi(),now,[this](unsigned i) {
+                    const auto* j=salon_.Qui(i);
+                    return j ? j->nom : std::string{};
+                });
+                unsigned taille=100;
+                if constexpr (requires { f_.taille_; }) taille=static_cast<unsigned>(f_.taille_);
+                hnh_online::radar::Preciser(r,c,now,f_.ouverte_,taille,anglais);
+            }
+            hnh_online::radar::Ecrire(r);
+        }
+#endif
         const auto hote=static_cast<unsigned>(enJeu && phase==HNH_HOTE && c.ma_place==0);
         const auto mods=static_cast<unsigned>(hote && !modsFermes_ && salon_.LesDroits()==S::Droits::Permis);
         const auto crea=static_cast<unsigned>(!enJeu || !cosmetique_ ? 0 : essayage_ ? 3 : editeur_ ? 2 : 1);
@@ -1449,6 +1468,7 @@ private:
 
     F& f_;
     hnh_online::Partie partie_;
+    std::uint32_t dernierRadar_=0;
     S salon_;
     hnh_online::Suivi suivi_;
     LookSession style_{}, garde_{};

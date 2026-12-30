@@ -15,7 +15,7 @@ namespace Hnh {
         static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
         static readonly Regex Suivi=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,180}?hnh_suivi t=([0-9]{1,10}) hot=([01]) nb=([0-4]) etat=([0-5]) mods=([01]) crea=([0-3]) rep=([0-3]) frais=([0-3]) auto=([0-9]{1,3}) assis=([0-4]) ping=([0-9]{1,5}) conflits=([0-9]{1,10}) doublons=([0-9]{1,10}) corrections=([0-9]{1,10})\s*$");
         static readonly Regex Caches=new Regex(@"startup cache reuse.{0,80}shader_hits=([0-9]{1,9}) shader_misses=([0-9]{1,9})");
-        static readonly Regex Gen=new Regex(@"DLSS frame generation: (?:on,.{1,110}\(([234])x\)|off)");
+        readonly ReleveGeneration1155 generation=new ReleveGeneration1155();
         static readonly Regex Intervalles=new Regex(@" (dt_ms|title_drain_ms|title_present_ms|pso_wait_ms|gpu_wait_ms|draws)=([0-9]{1,9}(?:\.[0-9]{1,6})?)(?= |$)");
         static readonly string[] Etats={"fermé","ouverture","hôte","connexion","invité","lien perdu"};
         static readonly string[] Creations={"absent","disponible","édition","aperçu ou choix appliqué"};
@@ -29,7 +29,7 @@ namespace Hnh {
         long conflits,doublons,corrections;
         double pire;
         DateTime instant,dernier,depart;
-        string cache="non renseigné",fg="non renseignée",detail="";
+        string cache="non renseigné",detail="";
         void Ajouter(DateTime t,string message){
             if(faits.Count<240)faits.Add(new KeyValuePair<DateTime,string>(t,message));
             else ignores++;
@@ -42,7 +42,89 @@ namespace Hnh {
         }
         static bool Lisible(string f){return DetectionLocale.Local(f)&&File.Exists(f);}
         static readonly Regex Module=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,96}?(pantins|vehicules|carte|reperes|combat) : ");
-        int incidents;
+        static readonly Regex Route=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_route (?:contact_proche=1|contacts=([0-9]{1,9}) rattrapages=([0-9]{1,9}) retraits=([0-9]{1,9}) refus=([0-9]{1,9}) poses=([0-9]{1,9}))\s*$");
+        long protections,ajustements,rendus,refusEtat,poses;
+        DateTime dernierContact;
+        int contactsVus,rapportsRoute;
+        void SuiviRoute(string ligne) {
+            Match m=Route.Match(ligne);
+            TimeSpan heure;
+            if(!m.Success || !TimeSpan.TryParseExact(m.Groups[1].Value,@"hh\:mm\:ss\.fff",Inv,out heure))return;
+            DateTime t=(lignes==0?depart:dernier).Date.Add(heure);
+            if(t<(lignes==0?depart:dernier).AddHours(-12))t=t.AddDays(1);
+            if(t<depart.AddSeconds(-1)||t>DateTime.Now.AddMinutes(1))return;
+            if(!m.Groups[2].Success){
+                dernierContact=t;
+                if(++contactsVus<=24)Ajouter(t,"Proximité de deux véhicules de joueurs. Demande de protection du contact.");
+                return;
+            }
+            rapportsRoute++;
+            protections+=long.Parse(m.Groups[2].Value,Inv);
+            ajustements+=long.Parse(m.Groups[3].Value,Inv);
+            rendus+=long.Parse(m.Groups[4].Value,Inv);
+            refusEtat+=long.Parse(m.Groups[5].Value,Inv);
+            poses+=long.Parse(m.Groups[6].Value,Inv);
+        }
+        int incidents,defauts,mesuresTirs;
+        long salves;
+        static readonly Regex AlerteTechnique=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,96}?(?:invoker: native 0x[0-9A-Fa-f]{1,16} faulted: code ([0-9A-Fa-f]{8})\b|hnh_combat (tirs_locaux|impacts|mesures|envois|demandes|retours|effets_ignores)=([0-9]{1,10})\s*$)");
+        // Désignations locales fixes. Aucun nom de joueur, modèle, numéro
+        // d'arme, adresse mémoire ou autre extrait du journal n'est recopié.
+        static readonly string[] Etapes={"impacts","mesures","envois","demandes","retours","effets_ignores"};
+        static readonly string[] Libelles={
+            "Impact local détecté sur une réplique",
+            "Fin de la mesure de cet impact",
+            "Dégâts remis à la couche réseau locale",
+            "Demande de dégâts reçus sur ce PC",
+            "Retour de l’appel de santé local",
+            "Effet de tir distant ignoré"};
+        readonly DateTime[] horodatages=new DateTime[Etapes.Length];
+        readonly uint[] compteurs=new uint[Etapes.Length];
+        DateTime dernierDefaut;
+        void EtatCombat(StringBuilder b,bool acces){
+            if(acces) b.AppendLine("- Le code 0xC0000005 indique une violation d’accès mémoire. Le bilan ne permet pas d’identifier la fonction qui a arrêté le jeu.");
+            if(defauts>0)b.AppendLine("- Erreurs interceptées sur ce PC · "+defauts+". Dernière à "+Stamp(dernierDefaut)+". Une erreur interceptée peut être indépendante de la fermeture.");
+            if(mesuresTirs>0)b.AppendLine("- Dernier signal de tir local à "+Stamp(dernierTir)+" · compteur "+salves+". Échantillonné au plus une fois par seconde, ce signal ne compte pas les balles.");
+            if(!horodatages.Any(t=>t!=default(DateTime))){
+                if(acces && mesuresTirs==0)b.AppendLine("- Aucune trace de tir ou d’impact exploitable. Impossible de dater un éventuel tir sur ce PC.");
+                return;
+            }
+            b.AppendLine("\n### Derniers signaux de combat sur ce PC\n");
+            for(int i=0;i<Etapes.Length;i++)if(horodatages[i]!=default(DateTime))
+                b.AppendLine("- "+Stamp(horodatages[i])+" · "+Libelles[i]+" · compteur "+compteurs[i].ToString(Inv)+".");
+            for(int i=0;i<=3;i+=3)if(horodatages[i]!=default(DateTime) &&
+                (horodatages[i+1]<horodatages[i] || compteurs[i+1]!=compteurs[i]))
+                b.AppendLine(i==0?"- Fin de mesure de l’impact non observée.":"- Retour de l’appel de santé non observé.");
+            b.AppendLine("- Un relevé par seconde au maximum pour chaque compteur. Un arrêt brutal peut interrompre le journal. Un retour d’appel ne confirme pas la santé finale ni la réception sur l’autre PC.");
+        }
+        void TraiterAlerte(string texte) {
+            Match m=AlerteTechnique.Match(texte);
+            TimeSpan heure;
+            if(!m.Success||!TimeSpan.TryParseExact(m.Groups[1].Value,@"hh\:mm\:ss\.fff",Inv,out heure))return;
+            DateTime t=(lignes==0?depart:dernier).Date.Add(heure);
+            if(t<(lignes==0?depart:dernier).AddHours(-12))t=t.AddDays(1);
+            if(t<depart.AddSeconds(-1)||t>DateTime.Now.AddMinutes(1))return;
+            if(m.Groups[2].Success){
+                defauts++;
+                dernierDefaut=t;
+                if(defauts<=24)Ajouter(t, String.Equals(m.Groups[2].Value,"C0000005",StringComparison.OrdinalIgnoreCase)
+                    ?"Erreur d’accès mémoire interceptée par le module.":"Appel du jeu en erreur, intercepté par le module.");
+            }else{
+                uint n;
+                if(!UInt32.TryParse(m.Groups[4].Value,NumberStyles.None,Inv,out n) || n==0)return;
+                int index=Array.IndexOf(Etapes,m.Groups[3].Value);
+                if(index>=0){
+                    horodatages[index]=t;
+                    compteurs[index]=n;
+                    return;
+                }
+                mesuresTirs++;
+                salves=n;
+                dernierTir=t;
+                if(mesuresTirs<=12)Ajouter(t,"Tir local relevé. Projectile distant désactivé.");
+            }
+        }
+        DateTime dernierTir,dernierePerte;
         void Signal(string l){
             var m=Module.Match(l);
             TimeSpan heure;
@@ -68,6 +150,8 @@ namespace Hnh {
             if(new FileInfo(f).Length>64L*1024*1024){limites.Add("Journal réseau hors limite de 64 Mio.");return;}
             foreach(string l in File.ReadLines(f)){
                 if(l.Length>1024)continue;
+                if(l.Contains("hnh_route ")){SuiviRoute(l);continue;}
+                if(l.Contains("invoker: native ")||l.Contains("hnh_combat ")){TraiterAlerte(l);continue;}
                 if(!l.Contains("hnh_suivi t=")){if(l.Contains(" : "))Signal(l);continue;}
                 Match m=Suivi.Match(l);TimeSpan h;
                 if(!m.Success||!TimeSpan.TryParseExact(m.Groups[1].Value,@"hh\:mm\:ss\.fff",Inv,out h)){anomalies++;continue;}
@@ -86,10 +170,18 @@ namespace Hnh {
                 if(debut||v[3]!=a[3]||v[1]!=a[1]||v[2]!=a[2]||v[4]!=a[4]||v[5]!=a[5])
                     Ajouter(t,"Salon "+Etats[v[3]]+" · "+v[2]+" présent(s) · mods "+(v[4]==1?"autorisés":"bloqués")+" · créateur "+Creations[v[5]]+".");
                 if(v[3]==5&&a[3]!=5)pertes++;
+                if(debut)dernierePerte=default(DateTime);
+                if(v[2]<a[2]&&dernierePerte!=default(DateTime)){
+                    if((t-dernierePerte).TotalSeconds>0)Ajouter(t,"Départ "+F((t-dernierePerte).TotalSeconds)+" s après le premier relevé sans position fraîche. Cause inconnue.");
+                    dernierePerte=default(DateTime);
+                }
+                if(v[7]>=v[2]-1)dernierePerte=default(DateTime);
                 if(v[4]==1&&v[1]!=1){anomalies++;Ajouter(t,"À vérifier immédiatement, privilèges signalés hors hôte.");}
                 if(actif&&v[2]>1){
                     bool alerte=v[7]<v[2]-1,manque=v[6]<v[2]-1;
                     if(alerte)instables++;
+                    if(!alerte&&a[2]>1&&a[7]<a[2]-1)Ajouter(t,"Réception des positions rétablie.");
+                    if(alerte&&a[2]>1&&a[7]>=a[2]-1)dernierePerte=t;
                     if(manque)absents++;
                     if(v[10]>0)pings.Add((int)v[10]);
                     if(v[10]>=120)retards++;
@@ -111,9 +203,8 @@ namespace Hnh {
                 if(l.Contains("startup cache reuse")){
                     var m=Caches.Match(l);if(m.Success)cache=m.Groups[1].Value+" shaders réutilisés, "+m.Groups[2].Value+" manquants";
                 }
-                if(l.Contains("DLSS frame generation: ")){
-                    var m=Gen.Match(l);if(m.Success)fg=m.Groups[1].Success?"×"+m.Groups[1].Value:"arrêtée";
-                }
+                if(l.Contains("frame generation")||l.StartsWith("settings ",StringComparison.Ordinal)
+                    ||l.Contains("Streamline: stepped DLSS-G"))generation.Lire(l);
                 bool ralenti=l.Contains("hitch: frame interval exceeded threshold");
                 bool gpu=l.Contains("DXGI_ERROR_DEVICE_REMOVED")||l.Contains("DXGI_ERROR_DEVICE_HUNG")||l.Contains("DXGI_ERROR_DEVICE_RESET");
                 bool mem=l.Contains("E_OUTOFMEMORY")||l.Contains("out of memory");
@@ -155,11 +246,13 @@ namespace Hnh {
             try{Reseau(journal);}catch(Exception){limites.Add("Lecture du suivi interrompue.");}
             foreach(var nom in new[]{"play.log","play.log.err"})
                 try{Moteur(Path.Combine(partie,nom));}catch(Exception){limites.Add("Lecture moteur interrompue.");}
-            var b=new StringBuilder("# HNH Online 1.15.2 · bilan de partie\n\n");
-            b.AppendLine("Series "+(serie=="S"?"S":"X")+" · "+depart.ToString("dd/MM/yyyy HH:mm:ss",Inv)+" · heure locale · "+Fin(partie)+".");
+            var b=new StringBuilder("# HNH Online 1.15.5 · bilan de partie\n\n");
+            string fin=Fin(partie);
+            b.AppendLine("Series "+(serie=="S"?"S":"X")+" · "+depart.ToString("dd/MM/yyyy HH:mm:ss",Inv)+" · heure locale · "+fin+".");
             b.AppendLine("\n## Moteur\n");
+            if(categorieWindows!=null)b.AppendLine("- Windows · module au moment de la faute · "+categorieWindows+". Ce point de chute ne prouve pas la cause.");
             b.AppendLine("- Cache au démarrage · "+cache+".");
-            b.AppendLine("- Génération DLSS annoncée · "+fg+". Aucune preuve du nombre d’images effectivement affichées.");
+            generation.Ecrire(b);
             b.AppendLine("- Alertes moteur · "+pics+" au total, dont "+gels+" à 100 ms ou plus. Chargements et menus inclus. Signaux graves reconnus · "+erreurs+".");
             if(detail.Length>0)b.AppendLine("- Plus long intervalle signalé à "+Stamp(instant)+" · "+detail+".");
             b.AppendLine("- draws compte les dessins. Les autres champs sont des temps en ms qui peuvent se chevaucher. Ne pas additionner ces alertes aux intervalles de simulation.");
@@ -174,6 +267,12 @@ namespace Hnh {
                 b.AppendLine("- Dans suivi-online.csv, etat vaut 0 fermé, 1 ouverture, 2 hôte, 3 connexion, 4 invité ou 5 lien perdu. createur vaut 0 absent, 1 disponible, 2 édition ou 3 aperçu. Un ping nul est inconnu.");
                 try{Ecrire(partie,"suivi-online.csv",numerique.ToString());}catch(Exception){limites.Add("Impossible de conserver le CSV du suivi.");}
             }
+            if(rapportsRoute>0){
+                b.AppendLine("- Conduite · "+protections+" rapprochements protégés, "+rendus+" véhicules rendus au moteur avec précaution, "+refusEtat+" états invalides écartés.");
+                b.AppendLine("- Suivi · "+poses+" poses proposées au réseau par le conducteur et "+ajustements+" corrections progressives de plus de 3 m, comptées par image et par voiture. Les recalages directs figurent dans les corrections de véhicules. Les dix dernières secondes peuvent manquer.");
+            }
+            if(contactsVus>0)b.AppendLine("- Dernière protection de proximité demandée à "+Stamp(dernierContact)+". Une proximité ne prouve ni un choc ni la cause d’une coupure.");
+            EtatCombat(b,fin=="code non nul 0xC0000005");
             if(incidents>0)b.AppendLine("- Alertes des modules · "+incidents+". Les 48 premières sont horodatées.");
             if(anomalies>0)b.AppendLine("- Incohérences à vérifier dans les relevés · "+anomalies+".");
             b.AppendLine("\n## Événements à rapprocher de la partie\n");
@@ -187,8 +286,12 @@ namespace Hnh {
             Ecrire(partie,"BILAN-ONLINE.md",rapport);
             Ecrire(foyer,"dernier-bilan-online.md",rapport);
         }
+        string categorieWindows;
         internal static void Terminer(string partie,string foyer,string serie,string journal,DateTime utc){
-            try{new RapportOnline1152().Construire(partie,foyer,serie,journal,utc);}
+            TerminerSession(partie,foyer,serie,journal,utc,null);
+        }
+        internal static void TerminerSession(string partie,string foyer,string serie,string journal,DateTime utc,string categorie){
+            try{new RapportOnline1152{categorieWindows=categorie}.Construire(partie,foyer,serie,journal,utc);}
             catch(Exception){try{Ecrire(partie,"bilan-incomplet.txt","Le compte rendu est incomplet. Vérifier les journaux locaux et l’espace disponible.");}catch(Exception){}}
         }
         internal static string Dernier {

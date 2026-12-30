@@ -771,6 +771,10 @@ impl Session {
         s.push(mot(choix, &Mot::Propose));
     }
 
+    pub(crate) fn annuler_cession(&mut self, a: JoueurId) {
+        self.releve.cession.take_if(|offre| offre.a == a);
+    }
+
     fn garder_la_partie(&mut self, pourquoi: &str, s: &mut Vec<Sortie>) {
         if self.releve.cession.take().is_some() {
             s.push(annonce("releve.gardee", format!("Tu gardes la partie. {pourquoi}")));

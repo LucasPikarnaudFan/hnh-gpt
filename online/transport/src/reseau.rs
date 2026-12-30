@@ -174,6 +174,10 @@ pub struct Partie {
     debut: Instant,
     /// Dernier appel du jeu, en ms depuis `debut`.
     parle: AtomicU64,
+    // Seule la fermeture explicite du salon demande une passation.
+    // Les pannes et les réveils de liaison gardent leur sémantique actuelle.
+    relais_sortie: AtomicBool,
+    depart_voulu: AtomicBool,
     fin: AtomicBool,
     reveil: Notify,
     hasard: AtomicU32,
@@ -229,6 +233,8 @@ impl Partie {
             cadence: cadence::Cadence::nouvelle(PAS),
             debut: Instant::now(),
             parle: AtomicU64::new(0),
+            relais_sortie: AtomicBool::new(false),
+            depart_voulu: AtomicBool::new(false),
             fin: AtomicBool::new(false),
             reveil: Notify::new(),
             hasard: AtomicU32::new(u32::from_le_bytes([secret[0], secret[1], secret[2], secret[3]]) | 1),
@@ -310,6 +316,26 @@ impl Partie {
     /// Chaque appel du jeu passe par la : sans nouvelles, la partie se ferme.
     pub fn le_jeu_parle(&self) {
         self.parle.store(self.ms_justes() as u64, SeqCst);
+    }
+    pub fn autoriser_relais(&self, actif: bool) {
+        self.relais_sortie.store(actif, SeqCst);
+    }
+    pub(crate) fn relais_actif(&self) -> bool {
+        self.relais_sortie.load(SeqCst)
+    }
+    pub(crate) fn depart_voulu(&self) -> bool {
+        self.depart_voulu.load(SeqCst)
+    }
+    /// Non bloquant. La séance reste en vie pour les derniers échanges.
+    pub fn sortir_du_salon(&self) -> bool {
+        if self.relais_actif() && self.a_une_seance() && self.est_hote() && self.phase() == HOTE
+            && !self.finie() && self.presents().count_ones() > 1 {
+            self.le_jeu_parle();
+            self.depart_voulu.store(true, SeqCst);
+            return true;
+        }
+        self.quitter();
+        false
     }
     pub fn quitter(&self) {
         self.fin.store(true, SeqCst);

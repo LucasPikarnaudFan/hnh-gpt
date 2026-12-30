@@ -3,10 +3,25 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <shvi/shvi.hpp>
 #include "hnh_online_api.h"
 
 namespace hnh_online {
+// 1.15.3 : le launcher active cette politique sur les deux profils Online,
+// pour l'hôte et les invités. Elle ne modifie aucune option du jeu solo.
+inline bool ModeStable() {
+    static const bool actif=[]{
+        const char* v=std::getenv("HNH_ONLINE_STABILITE");
+        return v && v[0]=='1' && v[1]==0;
+    }();
+    return actif;
+}
+inline bool ReperesPermis() {
+    if (ModeStable()) return false;
+    const char* v=std::getenv("HNH_JOUEURS_CARTE");
+    return !(v && v[0]=='0' && v[1]==0);
+}
 
 // Les fonctions de hnh_online.dll, chargees a la main par la page : toutes presentes, ou pas de partie en ligne.
 struct Api {

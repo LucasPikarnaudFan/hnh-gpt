@@ -121,7 +121,18 @@ fn fait_etape(d: &Definition, i: usize) -> Value {
         Some(Etape::Trajet { texte, x, y, z, rayon, a_verifier, .. }) => {
             json!({"k": "etape", "etape": i, "genre": "trajet", "texte": texte, "x": x, "y": y, "z": z, "rayon": rayon, "a_verifier": a_verifier})
         }
-        Some(Etape::Objectif { texte, actions }) => json!({"k": "etape", "etape": i, "genre": "objectif", "texte": texte, "total": actions.len()}),
+        Some(Etape::Objectif { texte, actions }) => {
+            // Une reconnexion ne rejoue pas le trajet. Rendre l'objectif autonome, sans changer l'instantane
+            // ni inventer de lieu si cette mission ne comporte encore aucun trajet.
+            let mut fait = json!({"k": "etape", "etape": i, "genre": "objectif", "texte": texte, "total": actions.len()});
+            if let Some(Etape::Trajet { x, y, z, a_verifier, .. }) = d.etapes[..i].iter().rfind(|e| matches!(e, Etape::Trajet { .. })) {
+                fait["x"] = json!(x);
+                fait["y"] = json!(y);
+                fait["z"] = json!(z);
+                fait["a_verifier"] = json!(a_verifier);
+            }
+            fait
+        }
         Some(Etape::Cinematique { nom, texte, delai_s }) => {
             json!({"k": "etape", "etape": i, "genre": "cinematique", "nom": nom, "texte": texte, "delai_s": delai_s})
         }

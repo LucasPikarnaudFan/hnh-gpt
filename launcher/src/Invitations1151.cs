@@ -22,6 +22,7 @@ namespace Hnh {
         bool relaisAmis115,actif115,accord115,pret115,occupe115,ferme115;
         DateTime reprendre115=DateTime.MinValue;
         Invitation1151 proposee115,acceptee115;
+        bool reglerInvitation115;
         readonly Queue<Invitation1151> attente115=new Queue<Invitation1151>();
         bool verifie115;
         void AttendreInvitation(Invitation1151 inv){
@@ -122,7 +123,7 @@ namespace Hnh {
                 if(acceptee115!=null&&enRoute.Count!=0)return;
                 if(acceptee115!=null){
                     if(Page!=PageOnlineNo){acceptee115=null;return;}
-                    if(DisponibleAuto&&!VerrouVersion&&O.Outil.Present&&OnlineXS.Jeu!=""){
+                    if(!reglerInvitation115&&DisponibleAuto&&!VerrouVersion&&O.Outil.Present&&OnlineXS.Jeu!=""){
                         var inv=acceptee115;acceptee115=null;
                         entreeRapide=inv.Code;
                         PartirRapide(false);
@@ -155,7 +156,7 @@ namespace Hnh {
             var w=bulle115;bulle115=null;proposee115=null;
             if(w!=null)w.Close();
         }
-        async void AccepterAmi(Invitation1151 invit){
+        async void AccepterAmi(Invitation1151 invit,bool regler=false){
             if(invit!=proposee115)return;
             FermerBulle();
             if(!accord115||!O.Allume||E.JeuLance||VerrouVersion||ferme115||invit.Limite<=DateTime.UtcNow)return;
@@ -169,7 +170,7 @@ namespace Hnh {
                     Dire(L("Invitation expirée ou ami indisponible.","Invitation expired or friend unavailable."),"Alerte");return;
                 }
                 MontrerLauncher();
-                acceptee115=invit;entreeRapide="";
+                reglerInvitation115=regler;acceptee115=invit;entreeRapide="";
                 Aller(PageOnlineNo);
             }catch(Exception){Dire(L("Impossible de vérifier l’amitié.","Unable to verify this friend."),"Alerte");}
             finally{verifie115=false;}
@@ -186,6 +187,8 @@ namespace Hnh {
                 WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Topmost=true,Background=Ui.B("CarteDense")};
             var refuser=B("invitation-non",L("Refuser","Decline"),FermerBulle);
             refuser.Style=(Style)Ui.Theme[typeof(Button)];
+            var regler=B("invitation-reglages",L("Régler avant de rejoindre","Adjust settings before joining"),()=>AccepterAmi(inv,true));
+            regler.Style=(Style)Ui.Theme[typeof(Button)];
             var accepter=B("invitation-oui",L("Rejoindre","Join"),()=>AccepterAmi(inv),"Principal");
             var texte=Ui.Txt(inv.Nom+L(" t’invite à jouer"," invited you to play"),22,"Texte",true);
             texte.MaxHeight=76;texte.TextWrapping=TextWrapping.Wrap;
@@ -193,7 +196,8 @@ namespace Hnh {
                 Child=Ui.Pile(Ui.Txt("HNH ONLINE    /    SERIES "+OnlineXS.Serie,12,"Bon",true),texte.Marge(0,6,0,8),
                 Ui.Note(L("Le relais voit ton adresse IP. Tes amis ne la voient pas. Rejoindre utilise tes réglages Online.",
                     "The relay sees your IP. Friends cannot see it. Join using your Online settings.")),
-                Ui.Rangee(accepter,refuser).Marge(0,13,0,0))};
+                Ui.Rangee(accepter,refuser).Marge(0,13,0,0),
+                Ui.Rangee(regler).Marge(0,5,0,0))};
             Rect r=SystemParameters.WorkArea;w.Left=r.Right-w.Width-18;w.Top=r.Bottom-270;
             w.ContentRendered+=(s,e)=>{w.Top=Math.Max(r.Top,r.Bottom-w.ActualHeight-18);};
             w.KeyDown+=(s,e)=>{if(e.Key==Key.Escape)FermerBulle();};

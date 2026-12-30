@@ -81,7 +81,8 @@ struct Moi {
 inline Refus Juger(Envoyeur& e, const Recu& r, const Moi& m, const Point* chezMoi, float* force) {
     *force = 0.0f;
     if (r.genre != Genre::kCoup && r.genre != Genre::kTir) return Refus::kMalFait;
-    if (!std::isfinite(r.force) || !(r.force > 0.0f) || !Fini(r.de) || !r.suite) return Refus::kMalFait;
+    if (!std::isfinite(r.force) || !(r.force > 0.0f) || !Fini(r.de) || !Fini(m.ici) ||
+        (chezMoi && !Fini(*chezMoi)) || !r.suite) return Refus::kMalFait;
     if (static_cast<std::int32_t>(r.suite - e.dernier) <= 0 && e.dernier) return Refus::kDouble;
     e.dernier = r.suite;
     if (!m.permis) return Refus::kInterdit;
@@ -153,14 +154,17 @@ public:
         const std::uint32_t t = jeu.Maintenant();
         const Poignee moi = c.moi;
         for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
-            if (p != c.ma_place && !(c.presents >> p & 1u)) envoyeurs_[p] = {};  // parti : s'il revient, ses numeros repartent de un
+            if (p != c.ma_place && !(c.presents >> p & 1u)) {
+                envoyeurs_[p] = {};
+                dus_[p] = {};  // la prochaine personne à cette place n'a reçu aucun coup
+            }
         if (Valable(moi) && jeu.Existe(moi)) {
             MaVie(c, moi, t);
             if (vivant_) MesTirs(c, moi, t);
             for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
-                if (p != c.ma_place) {
+                if (p != c.ma_place && (c.presents >> p & 1u)) {
                     Mesurer(c, moi, p, t);
-                    DireLesCoups(c, jeu.Place(moi), p, t);
+                    if (dus_[p].force>0.0f) DireLesCoups(c, jeu.Place(moi), p, t);
                 }
         }
         if (c.ma_place == 0) DireLeMonde(c, t);
@@ -168,11 +172,18 @@ public:
     }
 
     void Evenement(Contexte& c, const HnhEvenement& e) {
-        if (!c.api || e.de >= HNH_JOUEURS || e.de == c.ma_place) return;
+        if (!c.api || c.ma_place >= HNH_JOUEURS || e.de >= HNH_JOUEURS || e.de == c.ma_place) return;
         if (e.vers != regles::kTous && e.vers != c.ma_place) return;
         switch (e.sorte) {
             case HNH_EV_DEGATS: return Recevoir(c, e);
-            case HNH_EV_TIR: return Montrer(c, e);
+            case HNH_EV_TIR:
+                // Un ancien client peut encore envoyer cet effet. Les dégâts
+                // restent des événements distincts contrôlés par Recevoir.
+                if (ModeStable()) {
+                    if (Signaler(effets_,jeu.Maintenant())) Noter("hnh_combat effets_ignores=%u",effets_.compte);
+                    return;
+                }
+                return Montrer(c, e);
             case HNH_EV_METEO:
                 if (e.de != 0 || c.ma_place == 0 || !e.numero) return;
                 if (regles::TempsConnu(e.numero)) temps_ = e.numero;
@@ -189,14 +200,18 @@ public:
             case HNH_EV_ARRIVEE:
             case HNH_EV_DEPART:
                 envoyeurs_[e.de] = {};
+                dus_[e.de] = {};
                 return;
             default: return;  // HNH_EV_COUP : le geste appartient aux personnages ; HNH_EV_MORT : leur drapeau « vivant » suffit
         }
     }
 
-    void ToutRetirer(Contexte&) {
-        for (const Suivi& s : suivis_)
+    void ToutRetirer(Contexte& c) {
+        for (std::uint32_t p=0;p<HNH_JOUEURS;++p) {
+            const auto& s=suivis_[p];
+            if (p==c.ma_place || Meme(c.moi,s.qui) || (ModeStable() && (s.enVoiture || VehiculeOuPorte(c,p)))) continue;
             if (Valable(s.qui) && jeu.Existe(s.qui) && !jeu.Mort(s.qui)) jeu.Preparer(s.qui, s.vraie);
+        }
         if (tempsPose_) jeu.RendreTemps();
         if (heureSuivie_) {
             const int lue = jeu.Heure();
@@ -215,12 +230,34 @@ private:
         int vraie = 0, plein = 0;  // sa sante pleine d'origine, et la reserve posee pour qu'une balle ne le tue pas ici
         int lue = 0;               // ce que le jeu dit apres l'avoir posee : c'est de la que se compte une perte, il a pu la refuser
         bool pret = false;
+        bool enVoiture = false;
+        std::uint32_t assisA = 0;
     };
+    static bool Porte(const Contexte& c,std::uint32_t p) {
+        return c.frais[p] && (c.etat[p].drapeaux & (HNH_ENTRE|HNH_SORT));
+    }
+    static bool VehiculeOuPorte(const Contexte& c,std::uint32_t p) {
+        return c.assis[p] || (c.frais[p] && c.etat[p].vehicule) || Porte(c,p);
+    }
+    static bool Partage(const Contexte& c,std::uint32_t p) {
+        const auto n=c.assis[c.ma_place];
+        return n && (c.assis[p]==n || (c.frais[p] && c.etat[p].vehicule==n));
+    }
     struct Du {  // ce que j'ai pris a un joueur, et que le reseau n'a pas encore accepte
         float force = 0.0f;
         regles::Genre genre = regles::Genre::kCoup;
         std::uint32_t arme = 0, depuis = 0;
     };
+    // Jalons locaux sans arme, identifiant ni coordonnées. Au plus un
+    // échantillon par seconde et par compteur, y compris en tir continu.
+    struct Signal { unsigned compte=0; std::uint32_t dernier=0; };
+    Signal impacts_{}, envois_{}, demandes_{}, effets_{};
+    static bool Signaler(Signal& s,std::uint32_t t) {
+        ++s.compte;
+        if (s.compte!=1 && t-s.dernier<1000u) return false;
+        s.dernier=t;
+        return true;
+    }
     void Rendre(Suivi& s) {
         jeu.Preparer(s.qui, s.plein);
         jeu.Oublier(s.qui);
@@ -258,6 +295,16 @@ private:
         tireA_ = t ? t : 1;
         if (tirDitA_ && t - tirDitA_ < regles::kTirMs) return;
         tirDitA_ = tireA_;
+        if (ModeStable()) {
+            // Le jeu garde le tir local. Ne pas créer un deuxième projectile
+            // sur l'autre PC, ni lire la caméra pour un seul effet visuel.
+            ++tirs_;
+            if (!dernierSignal_ || t-dernierSignal_>=1000u) {
+                dernierSignal_=t?t:1;
+                Noter("hnh_combat tirs_locaux=%u",static_cast<unsigned>(tirs_));
+            }
+            return;
+        }
         const Point la = jeu.Vise();
         if (regles::Fini(la)) Envoyer(c, HNH_EV_TIR, regles::kTous, jeu.Arme(moi), la, 0.0f, ++tirs_, 0);
     }
@@ -265,13 +312,32 @@ private:
     void Mesurer(Contexte& c, const Poignee& moi, std::uint32_t p, std::uint32_t t) {
         const Poignee lui = c.pantin[p];
         Suivi& s = suivis_[p];
-        if (!Valable(lui) || !jeu.Existe(lui)) {
+        const bool assis=ModeStable() && VehiculeOuPorte(c,p);
+        if (assis) {
+            s.enVoiture=true;
+            s.assisA=t;
+            // Une secousse du véhicule partagé n'est jamais un tir, même
+            // si le conducteur a appuyé sur la gâchette au même instant.
+            if (Partage(c,p) || Porte(c,p)) {
+                s.pret=false;
+                dus_[p]={};
+                return;
+            }
+        } else if (s.enVoiture) {
+            // Le jeu garde la main sur le moteur physique pendant la sortie.
+            if (t-s.assisA<350u) return;
+            s.enVoiture=false;
+            s.pret=false;
+        }
+        if (!Valable(lui) || Meme(lui,moi) || !jeu.Existe(lui)) {
             s = {};
             return;
         }
         if (!Meme(lui, s.qui)) {
             s = {};
             s.qui = lui;
+            s.enVoiture=assis;
+            s.assisA=t;
             s.vraie = std::clamp(jeu.Maximum(lui), 1, 100000);
             s.plein = s.vraie * 10;
         }
@@ -281,7 +347,8 @@ private:
         }
         if (!s.pret) {
             if (jeu.Mort(lui)) return;  // il revient a la vie : « pantins » lui fait un corps neuf, la ou il est
-            Rendre(s);
+            if (assis) s.lue=jeu.Sante(lui);
+            else Rendre(s);
             s.pret = true;
             return;
         }
@@ -291,11 +358,29 @@ private:
             return;
         }
         const bool deMoi = jeu.BlessePar(lui, moi);
-        if (h <= 0 || jeu.Mort(lui)) jeu.Relever(lui);
-        Rendre(s);
+        const bool trace=ModeStable() && deMoi && Signaler(impacts_,t);
+        if (trace) Noter("hnh_combat impacts=%u",impacts_.compte);
+        // Garder le lieu de l'impact avant de relever la réplique. Si le jeu
+        // la remplace en cours de route, ne plus toucher à l'ancien personnage
+        // mais transmettre quand même les dégâts déjà constatés.
+        const Point la = deMoi ? jeu.Place(lui) : Point{};
+        if (assis) {
+            // Pour une cible dans un autre véhicule, constater la perte
+            // suffit. Ne pas relever, réarmer ni soigner un corps embarqué.
+            s.lue=h;
+            s.pret=h>0;
+        } else {
+            if (h <= 0 || jeu.Mort(lui)) {
+                jeu.Relever(lui);
+                s.pret=jeu.Existe(lui) && !jeu.Mort(lui);
+            }
+            if (s.pret) Rendre(s);
+        }
+        if (trace) Noter("hnh_combat mesures=%u",impacts_.compte);
         if (!deMoi || !vivant_ || !Permis(c.ma_place) || EnPaix(c, p)) return;
-        if (c.assis[p] && c.assis[p] == c.assis[c.ma_place]) return;  // un choc de la voiture ou nous sommes tous les deux : son jeu le compte deja
-        const Point ici = jeu.Place(moi), la = jeu.Place(lui);
+        if (Partage(c,p)) return;  // un choc de la voiture ou nous sommes tous les deux : son jeu le compte deja
+        const Point ici = jeu.Place(moi);
+        if (!regles::Fini(ici) || !regles::Fini(la)) return;
         const bool balle = (tireA_ && t - tireA_ < 700) || regles::Distance(ici, la) > regles::kPorteeCoup;
         const regles::Genre g = balle ? regles::Genre::kTir : regles::Genre::kCoup;
         const float f = regles::Perte(avant, h, s.vraie, g);
@@ -303,7 +388,9 @@ private:
         Du& d = dus_[p];
         if (!(d.force > 0.0f)) d = {0.0f, g, 0, t};
         d.force += f;
-        d.arme = jeu.Arme(moi);
+        // Les dégâts ont leur propre genre et force. Aucun besoin de relire
+        // l'arme, de viser ou de créer un projectile en mode stable.
+        d.arme = ModeStable() ? 0u : jeu.Arme(moi);
         if (balle) d.genre = g;
         else Envoyer(c, HNH_EV_COUP, regles::kTous, d.arme, la, 0.0f, p, 0);
     }
@@ -311,20 +398,22 @@ private:
     void DireLesCoups(Contexte& c, const Point& ici, std::uint32_t p, std::uint32_t t) {
         Du& d = dus_[p];
         if (!(d.force > 0.0f)) return;
-        if (t - d.depuis > 2000) { d = {}; return; }
+        if (t - d.depuis > 2000 || (ModeStable() && (Partage(c,p) || Porte(c,p))) || !Permis(c.ma_place) || EnPaix(c,p) || !regles::Fini(ici)) { d = {}; return; }
         const float f = std::min(d.force, regles::Plafond(d.genre));
         if (!Envoyer(c, HNH_EV_DEGATS, p, d.arme, ici, f, regles::Numero(suite_ + 1, d.genre), c.temps_ms)) return;
         ++suite_;
+        if (ModeStable() && Signaler(envois_,t)) Noter("hnh_combat envois=%u",envois_.compte);
         c.combat_ms = t ? t : 1;
         d.force -= f;
         if (d.force < 0.5f) d = {};
     }
     void Recevoir(Contexte& c, const HnhEvenement& e) {
         const Poignee moi = c.moi;
-        if (e.vers != c.ma_place || !Valable(moi) || !jeu.Existe(moi)) return;
+        if (e.vers != c.ma_place || !(c.presents >> e.de & 1u) || !Valable(moi) || !jeu.Existe(moi)) return;
+        if (ModeStable() && (Partage(c,e.de) || Porte(c,e.de))) return;
         const std::uint32_t t = jeu.Maintenant();
         const Poignee lui = c.pantin[e.de];
-        const bool la = Valable(lui) && jeu.Existe(lui);
+        const bool la = c.frais[e.de] && Valable(lui) && !Meme(moi,lui) && jeu.Existe(lui);
         const Point chezMoi = la ? jeu.Place(lui) : Point{};
         const regles::Recu r{static_cast<std::uint32_t>(e.a), static_cast<regles::Genre>(e.a >> 32), e.force, {e.pos[0], e.pos[1], e.pos[2]}};
         const regles::Moi m{vivant_ && !jeu.Mort(moi), Permis(c.ma_place) && !EnPaix(c, e.de), t, revenu_, jeu.Place(moi)};
@@ -333,7 +422,11 @@ private:
         if (refus_ != regles::Refus::kAucun || !jeu.PeutEtreBlesse(moi)) return;
         touchePar_ = e.de, toucheA_ = t, toucheArme_ = e.numero;
         c.combat_ms = t ? t : 1;
-        jeu.Blesser(moi, regles::Reste(jeu.Sante(moi), jeu.Maximum(moi), force), la ? lui : Poignee{});
+        const int reste=regles::Reste(jeu.Sante(moi), jeu.Maximum(moi), force);
+        const bool trace=ModeStable() && Signaler(demandes_,t);
+        if (trace) Noter("hnh_combat demandes=%u",demandes_.compte);
+        jeu.Blesser(moi, reste, la ? lui : Poignee{});
+        if (trace) Noter("hnh_combat retours=%u",demandes_.compte);
     }
     // Le tir d'un autre : une balle sans degat, de son personnage vers le point qu'il visait, seulement s'il porte ici cette arme-la.
     void Montrer(Contexte& c, const HnhEvenement& e) {
@@ -396,6 +489,7 @@ private:
     std::array<std::uint32_t, HNH_JOUEURS> montreA_{};  // le dernier tir montre de chacun
     std::uint32_t tempsRefuse_ = 0;
     bool vivant_ = true, permis_ = true, caseDite_ = true;
+    std::uint32_t dernierSignal_ = 0;
     std::uint32_t revenu_ = 0, morts_ = 0, suite_ = 0, tirs_ = 0, tireA_ = 0, tirDitA_ = 0;
     std::uint32_t touchePar_ = HNH_JOUEURS, toucheA_ = 0, toucheArme_ = 0;
     std::uint32_t mondeVuA_ = 0, mondeDitA_ = 0, presentsDits_ = 0, tempsDit_ = 0, temps_ = 0, tempsPose_ = 0, heureA_ = 0;
@@ -425,7 +519,7 @@ namespace N = shvi::nativedb::all;
 struct JeuReel {
     using P = Poignee;
     std::uint32_t ms = 0;                      // l'horloge du tour, donnee par la page : une seule pour les quatre morceaux
-    mutable std::array<signed char, 7> su{};   // ce que le jeu sait faire : 1 oui, -1 non, 0 pas encore demande ; redemande a chaque partie
+    mutable std::array<signed char, 8> su{};   // ce que le jeu sait faire : 1 oui, -1 non, 0 pas encore demande ; redemande a chaque partie
     template <std::size_t N>
     bool Sait(std::size_t groupe, const char* const (&noms)[N]) const {
         signed char& s = su[groupe];
@@ -500,7 +594,10 @@ struct JeuReel {
         N::SET_ENTITY_HEALTH(p, plein, P{}, false, false);
     }
 
-    bool Tire(const P& p) const { return Tirs() && N::IS_PED_SHOOTING(p); }
+    bool Tire(const P& p) const {
+        static constexpr const char* nom[]={"IS_PED_SHOOTING"};
+        return (ModeStable() ? Base() && Sait(7,nom) : Tirs()) && N::IS_PED_SHOOTING(p);
+    }
     std::uint32_t Arme(const P& p) const {
         if (!Tirs()) return 0;
         alignas(16) std::uint64_t h[2] = {};

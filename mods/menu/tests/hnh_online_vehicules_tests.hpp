@@ -159,12 +159,12 @@ void Suivi() {
     using v::Geste;
     CHECK(v::Suivre({0, 0, 0}, {}, Etat({0.01f, 0, 0}, {}), 50).geste == Geste::kRien);                       // garee
     CHECK(v::Suivre({0, 0, 0}, {}, Etat({2.9f, 0, 0}, {}), 0).geste == Geste::kSuivre);                       // 2,9 m : sans saut
-    CHECK(v::Suivre({0, 0, 0}, {}, Etat({3.1f, 0, 0}, {}), 0).geste == Geste::kReposer);
+    CHECK(v::Suivre({0, 0, 0}, {}, Etat({3.1f, 0, 0}, {}), 0).geste == Geste::kSuivre);
     CHECK(v::Suivre({0, 0, 0}, v::DesAngles({0, 0, 24 * v::kRad}), Etat({}, {}), 0).geste == Geste::kSuivre);
-    CHECK(v::Suivre({0, 0, 0}, v::DesAngles({0, 0, 26 * v::kRad}), Etat({}, {}), 0).geste == Geste::kReposer);
+    CHECK(v::Suivre({0, 0, 0}, v::DesAngles({0, 0, 26 * v::kRad}), Etat({}, {}), 0).geste == Geste::kSuivre);
     const auto c = v::Suivre({0, 0, 0}, {}, Etat({0, 0, 0}, {0, 30, 0}), 90);  // 90 ms de retard a 30 m/s : il est deja 2,7 m plus loin
     CHECK(std::fabs(c.pos.y - 2.7f) < 1e-3f && c.geste == Geste::kSuivre && c.vitesse.y > 30.0f && c.vitesse.y <= 38.0f);
-    CHECK(std::fabs(v::Suivre({0, 0, 0}, {}, Etat({0, 0, 0}, {0, 10, 0}), 60000).pos.y - 3.0f) < 1e-3f);      // au plus 300 ms devinees
+    CHECK(std::fabs(v::Suivre({0, 0, 0}, {}, Etat({0, 0, 0}, {0, 10, 0}), 60000).pos.y - 1.45f) < 1e-3f);      // au plus 145 ms devinees
     CHECK(v::Suivre({0, 0, 0}, {}, Etat({NAN, 0, 0}, {}), 0).geste == Geste::kRien);
     // Une vraie minute : une voiture tourne en rond a 25 m/s, vingt etats par seconde vieux de 100 ms, soixante images. Le conducteur
     // change a mi-chemin, et le nouveau part de sa propre copie : jamais une remise en place, jamais un bond, jamais loin.
@@ -208,6 +208,44 @@ void Chemin() {
     CHECK(neuf.Voir({1, 2, 3}, 0, 70) == 70 && neuf.Voir({1, 2, 3}, 100, 70) == 70 && neuf.Voir({1, 2, 3}, 200, 70) == 0);  // sans mesure encore : ce que le jeu connait a cette voiture
 }
 
-[[maybe_unused]] const bool g_fait = (Sieges(), Volant(), Numeros(), Juger(), Mots(), Orientation(), Suivi(), Chemin(), true);
+void Stabilite54() {
+    using v::Geste;
+    CHECK(v::EmettrePose(1039,1000,true) && v::EmettrePose(1064,1039,true));
+    CHECK(!v::EmettrePose(1023,1000,true) && !v::EmettrePose(1450,1000,false));
+    CHECK(v::EmettrePose(1500,1000,false) && v::EmettrePose(3,0xffffffe0u,true));
+    v::Poursuite p;
+    CHECK(!p.Confirme(true,false,1000,910,0));
+    CHECK(!p.Confirme(true,false,1221,910,0)); // une seule pose
+    CHECK(p.Confirme(true,false,1240,1150,0));
+    CHECK(!p.Confirme(true,false,1260,1170,1240));
+    CHECK(!p.Confirme(true,true,3600,3510,1240));
+    CHECK(!p.Confirme(true,true,4400,4310,1240));
+    CHECK(!p.Confirme(true,false,4500,4410,1240));
+    CHECK(!p.Confirme(false,false,4700,4610,1240) && !p.attend);
+    p.Pas(4900); p.Confirme(true,false,4900,4810,0);
+    CHECK(p.Pas(5350)<=0.081f && !p.attend);
+    CHECK(!p.Confirme(true,false,5600,4700,0));
+    CHECK(v::ContactProche({0,0,0},{5,0,0}) && !v::ContactProche({0,0,0},{8.5f,0,0}) && !v::ContactProche({0,0,0},{NAN,0,0}));
+    CHECK(v::Suivre({}, {}, Etat({16,0,0},{}),0).geste==Geste::kReposer);
+    CHECK(v::Suivre({}, {}, Etat({16,0,0},{50,0,0}),0).geste==Geste::kSuivre);
+    for (float dt: {1.f/24,1.f/30,1.f/60,1.f/120}) {
+        auto q=v::DesAngles({0,0,2.95f});
+        for(int i=0;i<static_cast<int>(1.f/dt);++i){
+            auto s=v::Suivre({},q,Etat({},{}),0,dt);
+            CHECK(s.geste!=Geste::kReposer);
+            if(s.geste==Geste::kSuivre){
+                CHECK(v::EcartDeg(q,s.orientation)<280.f*dt+0.1f);
+                q=s.orientation;
+            }
+        }
+        CHECK(v::EcartDeg(q,{})<2.0f);
+    }
+    HnhVehicule e=Etat({},{});
+    CHECK(v::Plausible(e));
+    e.volant=NAN; CHECK(!v::Plausible(e));
+    e.volant=0; e.orientation[0]=INFINITY; CHECK(!v::Plausible(e));
+    e.orientation[0]=0; e.rotation[2]=1e6f; CHECK(!v::Plausible(e));
+}
+[[maybe_unused]] const bool g_fait = (Stabilite54(), Sieges(), Volant(), Numeros(), Juger(), Mots(), Orientation(), Suivi(), Chemin(), true);
 
 }  // namespace onlineveh

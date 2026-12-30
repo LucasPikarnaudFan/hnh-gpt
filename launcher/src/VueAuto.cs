@@ -71,10 +71,7 @@ namespace Hnh {
                     OnlineXS.ControlerPaquet(false);
                     var vc=InstallUnClic.ManqueVc(bin);
                     if(vc!=null)throw new IOException("Microsoft Visual C++ x64 requis. Installe-le puis rouvre le launcher.");
-                    string m;
-                    if(toutes){RuntimesXS.Preparer(bin,etape,true);m="DirectX 12, DLSS et FSR prêts.";}
-                    else m=RuntimesXS.Automatique(bin,etape);
-                    m+=" "+RuntimesXS.PreparerGeneration(etape);
+                    string m=RuntimesXS.PreparerOnline(bin,etape,toutes);
                     etape("Vérification du rendu…");
                     string manque=OnlineXS.Manque();
                     if(manque!=null)throw new IOException(manque);
@@ -85,7 +82,7 @@ namespace Hnh {
             }catch(Exception e){bilanAuto=e.Message;Dire("Préparation interrompue. "+e.Message,"Alerte");}
             finally{E.Occupe=onlineOccupe=autoOccupe=false;Rafraichir();}
         }
-        FrameworkElement ProfilAuto() {
+        FrameworkElement ProfilAuto(bool montrerGeneration=true) {
             string jeu=OnlineXS.Jeu;
             bool libre=!VerrouVersion&&!onlineOccupe&&!autoOccupe;
             bool ici=faitPour==OnlineXS.Serie;
@@ -105,13 +102,13 @@ namespace Hnh {
                 pile.Children.Add(Ui.Puce("Alerte","Microsoft Visual C++ x64 est requis. Installe-le puis rouvre le launcher."));
                 pile.Children.Add(B("xs-vc","Télécharger chez Microsoft",()=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(InstallUnClic.LienVcRedist){UseShellExecute=true});}catch(Exception e){Dire(e.Message,"Alerte");}}));
             }
-            if(ok)pile.Children.Add(ReglageGenerationOnline(libre));
+            if(ok&&montrerGeneration)pile.Children.Add(ReglageGenerationOnline(libre));
             if(Directory.Exists(OnlineXS.OrigineOnline)){
                 var libreOnline=OnlineXS.Libre;
                 Action<bool> choisir=libreChoisie=>{
                     try{
                         if(!libre||onlineOccupe||VerrouVersion||libreChoisie==OnlineXS.Libre)return;
-                        OnlineXS.SelectionnerProgression(libreChoisie);reprendreXS=false;Oublier();Rafraichir();
+                        OnlineXS.SelectionnerProgression(libreChoisie);choixGenerationOnline="profil";reprendreXS=false;Oublier();Rafraichir();
                     }catch(Exception e){Dire(e.Message,"Alerte");}
                 };
                 pile.Children.Add(Ui.Section(L("Sauvegarde Online","Online save")).Marge(0,12,0,6));

@@ -48,7 +48,9 @@ pub fn ouvrir(texte: Option<&str>, permis: Permis) -> Result<Arc<Partie>, Refus>
         None => SecretKey::generate(),
     };
     let assemblage = modules::assembler(racine, &o, identite::joueur(&cle), permis)?;
-    executer(o, cle, assemblage, Reglages::lire())
+    let p = executer(o, cle, assemblage, Reglages::lire())?;
+    p.autoriser_relais(std::env::var("HNH_PASSATION").as_deref() == Ok("1"));
+    Ok(p)
 }
 
 pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> Result<Arc<Partie>, Refus> {
@@ -94,7 +96,7 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
         let hote = session.hote();
         let mut s = Seance {
             permis, dernier_droit: None, p, session, hote, social, avatar, copies, vues, assis: [None; JOUEURS], carnet: Vec::new(), roles: true, montres: BTreeMap::new(), a_la_porte: BTreeMap::new(),
-            sortis: Vec::new(), passe: None,
+            sortis: Vec::new(), passe: None, depart: Depart::default(),
         };
         if s.p.est_hote() {
             // Le jeu apprend les regles, et ou en est la campagne qu'il reprend.
@@ -108,7 +110,20 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
     })
 }
 
+// On garde uniquement les identités authentifiées et déjà admises dans ce salon.
+// Aucune élection par silence. Seul l'hôte sortant initie la passation.
+#[derive(Default)]
+struct Depart {
+    prets: BTreeMap<JoueurId, u64>,
+    redire: u64,
+    debut: Option<u64>,
+    fin: Option<u64>,
+    exclus: Vec<JoueurId>,
+    offre: Option<(JoueurId, u64, Option<Role>)>,
+}
+
 struct Seance<'a> {
+    depart: Depart,
     /// Qui garde ses mods.
     permis: fn(&JoueurId) -> bool,
     dernier_droit: Option<bool>,
@@ -193,6 +208,7 @@ impl Seance<'_> {
                 self.tenir_le_carnet();
                 self.annoncer_les_copies();
                 self.passer_la_main(ms);
+                self.suivre_depart(ms);
             }
             if ms >= redit + REDIRE {
                 redit = ms;
@@ -259,16 +275,113 @@ impl Seance<'_> {
         }
     }
 
+    /// L'ancien hôte s'efface seulement après validation de la copie par la Session.
+    /// Les délais bornent l'attente de la file réseau, jamais le fil du jeu.
+    fn suivre_depart(&mut self, ms: u64) {
+        if !self.p.depart_voulu() {
+            if self.p.relais_actif() && !self.p.est_hote() && ms >= self.depart.redire
+                && self.session.participants().iter().any(|p| p.id == self.p.moi() && p.present) {
+                self.p.envoyer(&self.hote, &Paquet::Releve(json!({"k":"pret1155"})));
+                self.depart.redire = ms + 2_000;
+            }
+            return;
+        }
+        let debut = *self.depart.debut.get_or_insert(ms);
+        // Une seule relève. Le vieux salon ne reçoit plus de nouvelles entrées.
+        if !self.p.est_hote() {
+            // Le Passe est déjà envoyé. Laisser le nouvel hôte rétablir les liaisons,
+            // y compris celle de l'ancien hôte qui va à présent sortir en invité.
+            let depuis = *self.depart.fin.get_or_insert(ms);
+            if (self.p.phase() == crate::api::DEDANS && ms >= depuis + 500) || ms >= depuis + 2500 {
+                self.p.quitter();
+            }
+            return;
+        }
+        if debut == ms {
+            self.passe = None;
+            self.enregistrer(FIN);
+            self.annoncer_les_copies();
+        }
+        if let Some((qui, limite, ancien)) = self.depart.offre {
+            let present = self.session.participants().iter().any(|q| q.id == qui && q.present);
+            if ms < limite && present { return; }
+            self.session.annuler_offre_depart(qui);
+            self.depart.offre = None;
+            if let Some(role) = ancien && self.session.participants().iter().any(|j| j.id == qui) {
+                let s = self.session.repondre_a(qui, true, role, ms);
+                self.obeir(s);
+            }
+        }
+        if ms >= debut + 9_000 || self.depart.exclus.len() >= JOUEURS - 1 {
+            self.p.quitter();
+            return;
+        }
+        if ms < debut + DERNIERE_COPIE && self.copies.as_ref().is_some_and(Copies::en_route) { return; }
+        // Un invité par code en partie libre peut tenir CE salon, jamais acquérir
+        // une campagne. Les campagnes restent réservées à leurs membres désignés.
+        let libre = self.session.fiche().is_some_and(|f| f.campagne.is_none() && f.genre != Genre::Publique)
+            && self.campagne().and_then(|c| c.id).is_none();
+        let candidat = self.session.participants().iter().filter(|j| {
+            j.id != self.p.moi() && j.present && !self.depart.exclus.contains(&j.id)
+            && (j.role.droits().heberger || (libre && j.role == Role::Invite))
+            && self.depart.prets.get(&j.id).is_some_and(|t| ms.saturating_sub(*t) <= 6_000)
+        }).min_by_key(|j| (!j.role.droits().heberger, j.place)).map(|j| (j.id, j.role));
+        let Some((qui, role)) = candidat else {
+            if ms >= debut + 2600 { self.p.quitter(); }
+            return;
+        };
+        self.depart.exclus.push(qui);
+        let ancien = (!role.droits().heberger).then_some(role);
+        if ancien.is_some() {
+            let s = self.session.repondre_a(qui, true, Role::Membre, ms);
+            self.obeir(s);
+        }
+        // La relève existante conserve le contrôle de l'empreinte, du numéro
+        // de séquence et du mandat. Pas de second hôte si la preuve est refusée.
+        let mut s = self.session.ceder(Some(qui), ms);
+        let mut envoyee = false;
+        for e in &mut s {
+            if let Sortie::Envoyer { vers, paquet: Paquet::Releve(m) } = e
+                && *vers == qui && m["k"] == "propose" {
+                m["k"] = "depart1155".into();
+                envoyee = true;
+            }
+        }
+        let limite = if envoyee { (ms + 5_000).min(debut + 9_000) } else { ms };
+        self.depart.offre = Some((qui, limite, ancien));
+        self.obeir(s);
+    }
+
     fn apprendre(&mut self, n: Nouvelle) {
         let ms = self.p.ms();
         let s = match n {
             Nouvelle::Relie(qui) => self.session.relie(qui, ms),
             Nouvelle::Delie(qui) => {
+                self.depart.prets.remove(&qui);
+                if self.hote == qui { self.depart.redire = 0; }
                 self.ne_frappe_plus(&qui);
                 if let Some(c) = &mut self.copies {
                     c.oublier(&qui);
                 }
                 self.session.delie(qui, ms)
+            }
+            Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "pret1155" => {
+                if self.p.est_hote() && de != self.p.moi() && self.session.participants().iter().any(|q| q.present && q.id == de) {
+                    self.depart.prets.insert(de, ms);
+                }
+                return;
+            }
+            Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "depart1155" => {
+                // Utiliser les contrôles de la proposition normale (état, rôle, mods).
+                // Le nom d'un joueur ou une prétention envoyée par un tiers ne suffit pas.
+                if de != self.hote || self.p.est_hote() || !self.p.relais_actif() { return; }
+                let mut offre = self.session.recevoir(de, Paquet::Releve(json!({"k":"propose"})), ms);
+                let accepte = offre.iter().any(|e| matches!(e, Sortie::Demande { de: q, .. } if *q == de));
+                if accepte {
+                    offre.retain(|e| !matches!(e, Sortie::Demande { .. } | Sortie::Annonce { .. }));
+                    offre.extend(self.session.repondre_a(de, true, Role::Membre, ms));
+                }
+                offre
             }
             Nouvelle::Paquet(de, Paquet::Campagne(mot)) => return self.copie_recue(de, mot),
             Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "carnet" => return self.carnet_recu(de, &mot["l"]),
@@ -302,6 +415,8 @@ impl Seance<'_> {
         }
         (self.hote, self.assis, self.roles) = (hote, [None; JOUEURS], true);
         self.carnet.clear();
+        self.depart.prets.clear();
+        self.depart.redire = 0;
         self.p.changer_d_hote(hote);
         self.dire_mes_droits();
         true
@@ -311,7 +426,8 @@ impl Seance<'_> {
     fn tenir_le_carnet(&mut self) {
         let l = self.session.participants();
         let tous: Vec<_> = l.iter().map(|p| p.id).collect();
-        // Il s'en va ou tombe : personne ne le remplace, mais un membre peut continuer de son cote ; sans campagne, tout le monde.
+        self.depart.prets.retain(|q, _| tous.contains(q));
+        // Sans départ explicite, aucune élection sur perte de liaison. Un membre peut continuer de son côté.
         let libre = self.session.fiche().is_some_and(|f| f.campagne.is_none());
         self.p.connaitre(&tous, l.iter().any(|p| p.id == self.p.moi() && (libre || p.role.droits().heberger)));
         if !self.p.est_hote() {
@@ -392,7 +508,7 @@ impl Seance<'_> {
 
     /// La liste ne suffit jamais. Les trois observations du rôle doivent être cohérentes.
     fn mods_locaux(&self) -> bool {
-        !self.p.finie() && self.p.est_hote() && self.p.phase() == HOTE && self.session.hote() == self.p.moi() && (self.permis)(&self.p.moi())
+        !self.p.finie() && !self.p.depart_voulu() && self.p.est_hote() && self.p.phase() == HOTE && self.session.hote() == self.p.moi() && (self.permis)(&self.p.moi())
     }
 
     /// Le menu de mods du jeu suit cette ligne, même lorsque la relève n'envoie aucun autre fait.
@@ -638,6 +754,10 @@ impl Seance<'_> {
                     if let Some(Err(refus)) = self.copies.as_mut().map(|c| c.enregistrer(&motif, &etat)) {
                         self.annoncer(&refus);
                     }
+                }
+                Sortie::Demande { de, .. } if self.p.est_hote() && self.p.depart_voulu() => {
+                    let refus = Refus::nouveau("hote.change", "Transmission en cours. Rejoins avec le code du nouvel hôte.");
+                    self.p.renvoyer(&de, refus);
                 }
                 Sortie::Demande { de, entree } if self.p.est_hote() => match self.d_office(&de) {
                     None => {

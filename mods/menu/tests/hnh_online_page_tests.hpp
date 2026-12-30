@@ -1461,9 +1461,23 @@ void Partager() {
     CHECK(r.Demande() == "mission\tpret\tpret=true role=\"eclaireur\"");  // ceux qui sont partis ne comptent plus
 }
 
+// En mode stable, le radar HNH remplace les reperes natifs du jeu.
+// L'attente du test depend du lancement, independamment du code du menu.
+static bool ReperesAttendus() {
+    const char* stable = std::getenv("HNH_ONLINE_STABILITE");
+    if (stable && std::strcmp(stable, "1") == 0) return false;
+    const char* carte = std::getenv("HNH_JOUEURS_CARTE");
+    return !carte || std::strcmp(carte, "0") != 0;
+}
+static void SansAppelAuxReperes() {
+    for (const char* nom : {"BLIP_ADD_FOR_COORDS", "SET_BLIP_COORDS", "DOES_BLIP_EXIST", "REMOVE_BLIP"})
+        CHECK(Count(nom) == 0);
+}
+
 // Sur la carte du jeu : l'objectif, le prochain point d'un defi, les points des autres ; retires des qu'ils ne comptent plus, et tous a la fin.
 void Reperer() {
     Banc b;
+    const bool afficher = ReperesAttendus();
     hnh_online::carte::M().sait = -1;  // ici, seulement les lieux
     std::uint64_t dernier = 100;
     std::map<std::uint64_t, std::vector<std::uint64_t>> poses;
@@ -1479,26 +1493,28 @@ void Reperer() {
     b.Attendre(10, 300);
     CHECK(Count("BLIP_ADD_FOR_COORDS") == 0 && Count("DOES_BLIP_EXIST") == 0);
     b.Entendre({"social\tmarqueur\tm=1 qui=\"id-ami\" x=5 y=6 z=7", "social\tmarqueur\tm=2 qui=\"id-hote\" x=50 y=60 z=70", "mission\tproposee\tmission=\"m\" partie=\"p\"", "mission\tdepart\tpartie=\"p\"", "mission\tetape\tetape=0 genre=\"trajet\" texte=\"a\" x=100 y=200 z=10 rayon=3"});
-    CHECK(poses.size() == 2 && poses.begin()->second == (std::vector<std::uint64_t>{0x1857A152u, PackXY(100, 200), F(10)}) && poses.rbegin()->second[1] == PackXY(50, 60));  // pas le mien
+    CHECK(afficher ? poses.size() == 2 && poses.begin()->second == (std::vector<std::uint64_t>{0x1857A152u, PackXY(100, 200), F(10)}) && poses.rbegin()->second[1] == PackXY(50, 60) : poses.empty());  // pas le mien
     b.Attendre(30, 300);
-    CHECK(dernier == 102);
+    CHECK(dernier == (afficher ? 102u : 100u));
     poses.clear();  // un chargement a vide la carte : ils reviennent
     b.Attendre(8, 300);
-    CHECK(poses.size() == 2 && dernier == 104);
+    CHECK(afficher ? poses.size() == 2 && dernier == 104 : poses.empty());
     b.Entendre({"social\tmarqueur_retire\tm=2", "mission\tetape\tetape=1 genre=\"trajet\" texte=\"b\" x=900 y=200 z=10 rayon=3"});
-    CHECK(poses.size() == 1 && poses.begin()->second[1] == PackXY(900, 200));
+    CHECK(afficher ? poses.size() == 1 && poses.begin()->second[1] == PackXY(900, 200) : poses.empty());
     for (int k = 0; k < 20; ++k) b.Entendre({"social\tmarqueur\tm=" + std::to_string(30 + k) + " qui=\"id-hote\" x=" + std::to_string(1000 + 10 * k) + " y=0 z=0"});
-    CHECK(poses.size() == hnh_online::reperes::kMax);
+    CHECK(afficher ? poses.size() == hnh_online::reperes::kMax : poses.empty());
     b.Dire("agir\tonline.quitter");
     CHECK(poses.empty());
     const int fini = Count("DOES_BLIP_EXIST");
     b.Attendre(30, 300);
     CHECK(Count("DOES_BLIP_EXIST") == fini);
+    if (!afficher) SansAppelAuxReperes();
 }
 
 // Les autres joueurs sur la carte : un repere chacun, jamais le mien ; il suit sans etre refait ; parti, muet ou partie quittee : il s'en va.
 void JoueursSurLaCarte() {
     Banc b;
+    const bool afficher = ReperesAttendus();
     b.Parler(false);
     bool perime = false;
     std::uint64_t dernier = 200;
@@ -1519,22 +1535,22 @@ void JoueursSurLaCarte() {
     std::uint32_t t = 1000;
     const auto tour = [&](int n) { while (n--) hnh_online::carte::Tenir(c, t += 50); };
     tour(1);
-    CHECK(poses.size() == 2 && poses.begin()->second[1] == PackXY(100, 20) && poses.rbegin()->second[1] == PackXY(200, 20));
+    CHECK(afficher ? poses.size() == 2 && poses.begin()->second[1] == PackXY(100, 20) && poses.rbegin()->second[1] == PackXY(200, 20) : poses.empty());
     c.etat[1].pos[0] = 140;
     tour(10);
-    CHECK(poses.size() == 2 && dernier == 202 && poses.begin()->second[1] == PackXY(140, 20));
+    CHECK(afficher ? poses.size() == 2 && dernier == 202 && poses.begin()->second[1] == PackXY(140, 20) : poses.empty());
     poses.clear();  // un chargement a vide la carte : ils reviennent
     tour(60);
-    CHECK(poses.size() == 2 && dernier == 204);
+    CHECK(afficher ? poses.size() == 2 && dernier == 204 : poses.empty());
     c.presents = 3;
     tour(10);
-    CHECK(poses.size() == 1);
+    CHECK(afficher ? poses.size() == 1 : poses.empty());
     c.frais[1] = false;
     tour(150);
     CHECK(poses.empty());
     c.frais[1] = true;
     tour(60);
-    CHECK(poses.size() == 1);
+    CHECK(afficher ? poses.size() == 1 : poses.empty());
     poses.clear();
     c.etat[1].pos[0]+=10;
     tour(6);
@@ -1544,10 +1560,11 @@ void JoueursSurLaCarte() {
     CHECK(poses.empty());
     c.etat[1].pos[0]=150;
     tour(10);
-    CHECK(poses.size()==1);
+    CHECK(afficher ? poses.size()==1 : poses.empty());
     hnh_online::carte::Retirer();
     CHECK(poses.empty());
     hnh_online::carte::M().sait = -1;  // les autres essais comptent leurs propres reperes
+    if (!afficher) SansAppelAuxReperes();
 }
 
 // La bibliotheque sait parler, mais la partie a ete ouverte par un code copie : pas de seance. La page le dit, et rien n'est demande.

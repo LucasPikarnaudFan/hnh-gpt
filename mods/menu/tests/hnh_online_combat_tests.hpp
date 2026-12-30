@@ -22,6 +22,8 @@ struct Ped { int sante = 200, maximum = 200; Point ou; std::uint32_t arme = 0x11
 struct Monde {
     std::uint32_t ms = 1000, temps = 0xCF3A0F21u, pose = 0, rendu = 0;
     std::map<std::uint64_t, Ped> peds;
+    int lecturesArme=0, lecturesCamera=0, blessures=0, reservations=0, reprises=0;
+    bool remplace=false;
     int heure = 12 * 3600, balles = 0, poses = 0, auPlus = 100000;
 };
 struct JeuFaux {
@@ -34,14 +36,18 @@ struct JeuFaux {
     int Maximum(const Poignee& p) const { return De(p).maximum; }
     Point Place(const Poignee& p) const { return De(p).ou; }
     bool PeutEtreBlesse(const Poignee&) const { return true; }
-    void Blesser(const Poignee& p, int reste, const Poignee& par) const { De(p).sante = reste, De(p).par = par.lo; }
+    void Blesser(const Poignee& p, int reste, const Poignee& par) const { ++m->blessures; De(p).sante = reste, De(p).par = par.lo; }
     bool BlessePar(const Poignee& lui, const Poignee& moi) const { return De(lui).par == moi.lo; }
     void Oublier(const Poignee& p) const { De(p).par = 0; }
-    void Relever(const Poignee& p) const { if (De(p).sante <= 0) De(p).sante = 1; }
-    void Preparer(const Poignee& p, int plein) const { De(p).maximum = De(p).sante = std::min(plein, m->auPlus); }
+    void Relever(const Poignee& p) const {
+        ++m->reprises;
+        if (m->remplace) m->peds.erase(p.lo);
+        else if (De(p).sante <= 0) De(p).sante = 1;
+    }
+    void Preparer(const Poignee& p, int plein) const { ++m->reservations; De(p).maximum = De(p).sante = std::min(plein, m->auPlus); }
     bool Tire(const Poignee& p) const { return De(p).tire; }
-    std::uint32_t Arme(const Poignee& p) const { return De(p).arme; }
-    Point Vise() const { return {0, 100, 0}; }
+    std::uint32_t Arme(const Poignee& p) const { ++m->lecturesArme;return De(p).arme; }
+    Point Vise() const { ++m->lecturesCamera;return {0, 100, 0}; }
     void MontrerTir(const Poignee&, std::uint32_t, const Point&, const Point&) const { ++m->balles; }
     std::uint32_t Temps() const { return m->temps; }
     void PoserTemps(std::uint32_t t, float) const { m->pose = t, m->temps = t; }
@@ -166,13 +172,14 @@ void Coups() {
     hote.Moi().tire = false;
     CHECK(hote.Lui().sante == 2000);
     parti = Livrer(ami);
-    CHECK(Combien(parti, HNH_EV_TIR) == 1 && Combien(parti, HNH_EV_DEGATS) == 1 && Combien(parti, HNH_EV_COUP) == 0);
-    CHECK(ami.Moi().sante == 90 && ami.monde.balles == 1);  // 450 sur 1000 au plus ; et la balle se voit
-    ami.Lui().arme = 0x22;  // il ne porte pas cette arme-la ici : pas de balle
-    HnhEvenement tir = parti.front();
-    CHECK(tir.sorte == HNH_EV_TIR);
+    const int effets=hnh_online::ModeStable()?0:1;
+    CHECK(Combien(parti, HNH_EV_TIR) == effets && Combien(parti, HNH_EV_DEGATS) == 1 && Combien(parti, HNH_EV_COUP) == 0);
+    CHECK(ami.Moi().sante == 90 && ami.monde.balles == effets);
+    ami.Lui().arme = 0x22;
+    HnhEvenement tir{};
+    tir.sorte=HNH_EV_TIR;tir.de=0;tir.vers=R::kTous;tir.numero=0x11;tir.pos[1]=100;
     ami.moteur.Evenement(ami.c, tir);
-    CHECK(ami.monde.balles == 1);
+    CHECK(ami.monde.balles == effets);
 
     // le reseau refuse trois coups de suite (trop d'evenements) : rien n'est perdu, et rien ne compte deux fois
     ami.Moi().sante = 200;
@@ -192,8 +199,8 @@ void Coups() {
     // dans la meme voiture, un choc ne se compte pas : le jeu du passager le compte deja
     hote.c.assis[0] = hote.c.assis[1] = 4;
     hote.Frapper(20), hote.Tour();
-    CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 0 && hote.Lui().sante == 2000);
-    hote.c.assis[0] = 8, hote.Frapper(20), hote.Tour();
+    CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 0 && hote.Lui().sante == (hnh_online::ModeStable()?1980:2000));
+    hote.c.assis[0] = 8, hote.Tour(), hote.Frapper(20), hote.Tour();
     CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 1);
 
     Pc sec(0), autre(1);  // un jeu qui refuse la reserve : la perte se compte de ce qu'il a garde, pas de ce qu'on voulait
@@ -309,6 +316,96 @@ void LaPaix() {
     g_fil.clear();
 }
 
-const bool g_faits = [] { Regles(); Coups(); Mort(); LaCase(); LeMonde(); LaPaix(); return true; }();
+void TirsStables() {
+    // Même test dans les deux sens. Aucun appel de caméra, aucune lecture
+    // d'arme, aucun projectile, et un seul changement de santé par événement.
+    if (!hnh_online::ModeStable()) return;
+    for (unsigned source:{0u,1u}) {
+        g_fil.clear();
+        Pc a(source), b(1-source);
+        a.Tour();b.Tour();g_fil.clear();
+        a.Moi().tire=true;
+        a.Tour();
+        CHECK(Combien(Livrer(b),HNH_EV_TIR)==0 && b.monde.balles==0 && b.monde.blessures==0);
+        a.Frapper(40);
+        a.Tour(100);
+        const auto emis=Livrer(b);
+        CHECK(Combien(emis,HNH_EV_DEGATS)==1 && Combien(emis,HNH_EV_TIR)==0);
+        CHECK(a.monde.lecturesArme==0 && a.monde.lecturesCamera==0);
+        CHECK(b.Moi().sante==160 && b.monde.blessures==1 && b.monde.balles==0);
+        for (auto e:emis) if (e.sorte==HNH_EV_DEGATS) {
+            CHECK((e.a>>32)==static_cast<std::uint64_t>(R::Genre::kTir) && e.vers==b.c.ma_place);
+            b.moteur.Evenement(b.c,e);
+            CHECK(b.monde.blessures==1 && b.moteur.DernierRefus()==R::Refus::kDouble);
+            e.sorte=HNH_EV_TIR;e.numero=0x11;e.vers=R::kTous;e.pos[1]=100;
+            b.moteur.Evenement(b.c,e); // un pair plus ancien émet encore l'effet
+            CHECK(b.monde.lecturesArme==0 && b.monde.lecturesCamera==0 && b.monde.balles==0 && b.monde.blessures==1);
+        }
+        // La réplique disparue à l'impact ne doit pas être touchée une seconde fois.
+        a.monde.remplace=true;
+        a.Frapper(2000);a.Tour(100);
+        CHECK(!a.monde.peds.count(2) && Combien(Livrer(b),HNH_EV_DEGATS)==1);
+        CHECK(b.Moi().sante==70 && b.monde.blessures==2);
+        // Aucun tir en attente ne doit arriver au prochain occupant de la place.
+        a.monde.remplace=false;
+        a.Lui()=Ped{};a.Tour();g_fil.clear();
+        g_plein=true;a.Frapper(20);a.Tour();g_plein=false;
+        HnhEvenement depart{};
+        depart.sorte=HNH_EV_DEPART;depart.de=1-source;depart.vers=R::kTous;
+        a.moteur.Evenement(a.c,depart);a.Tour();
+        CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==0 && b.Moi().sante==70);
+        // Une case passée en mode passif avant le nouvel envoi annule le coup.
+        g_plein=true;a.Frapper(20);a.Tour();g_plein=false;
+        a.c.passifs=1u<<source;a.Tour();
+        CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==0);
+    }
+    g_fil.clear();
+}
+void VoituresStables() {
+    if (!hnh_online::ModeStable())return;
+    for (unsigned source:{0u,1u}) {
+        const auto autre=1-source;
+        g_fil.clear();
+        Pc a(source), b(autre);
+        a.Tour();b.Tour();g_fil.clear();
+        const int reserves=a.monde.reservations;
+        a.c.assis[source]=a.c.assis[autre]=b.c.assis[source]=b.c.assis[autre]=4;
+        a.Moi().tire=true;
+        a.Frapper(2000); // choc violent au même instant que le tir
+        a.Tour();
+        CHECK(a.Lui().sante==0 && !a.monde.reprises && a.monde.reservations==reserves);
+        CHECK(!Combien(Livrer(b),HNH_EV_DEGATS) && b.Moi().sante==200);
+        HnhEvenement ancien{};
+        ancien.sorte=HNH_EV_DEGATS;ancien.de=source;ancien.vers=autre;
+        ancien.a=R::Numero(1,R::Genre::kTir);ancien.force=200;
+        b.moteur.Evenement(b.c,ancien);
+        CHECK(!b.monde.blessures && b.Moi().sante==200);
+        a.c.assis[source]=a.c.assis[autre]=b.c.assis[source]=b.c.assis[autre]=0;
+        a.c.etat[autre].drapeaux=HNH_VIVANT|HNH_SORT;
+        a.Tour(500);
+        a.c.etat[autre].drapeaux=HNH_VIVANT;
+        a.Tour(150);
+        CHECK(a.Lui().sante==0 && !a.monde.reprises && a.monde.reservations==reserves);
+        a.Lui()=Ped{};a.Tour(400);
+        CHECK(a.monde.reservations==reserves+1 && !Combien(Livrer(b),HNH_EV_DEGATS));
+        // Deux voitures distinctes pendant la mission. Les dégâts normaux
+        // restent possibles sans forcer une deuxième balle ni une réanimation.
+        a.c.assis[source]=b.c.assis[source]=5;
+        a.c.assis[autre]=b.c.assis[autre]=6;
+        a.c.etat[autre].drapeaux=HNH_VIVANT|HNH_EN_MISSION;
+        a.Tour();b.Tour();g_fil.clear();
+        a.Frapper(40);a.Tour();
+        CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==1 && b.Moi().sante==160);
+        CHECK(!a.monde.reprises && a.monde.reservations==reserves+1 && !b.monde.balles);
+        // Une voiture contre une cible à pied, après la transition.
+        a.c.assis[autre]=b.c.assis[autre]=0;
+        a.Tour(400);b.Tour(400);g_fil.clear();
+        a.Frapper(30);a.Tour();
+        CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==1 && b.Moi().sante==130);
+        CHECK(!a.monde.lecturesCamera && !a.monde.lecturesArme && !b.monde.balles);
+    }
+    g_fil.clear();
+}
+const bool g_faits = [] { Regles(); Coups(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
 
 }  // namespace combat_essais

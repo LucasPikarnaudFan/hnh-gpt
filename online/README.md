@@ -1,6 +1,6 @@
 # Compiler HNH Online
 
-Les sources de HNH Online partent de la révision 56cb697 et intègrent les changements de cadence et de lissage de la 1.15.0, les invitations et les contrôles du rôle de l’hôte de la 1.15.2. Le menu associé est dans [mods/menu](../mods/menu), avec le créateur de personnage, les invitations et les repères de la 1.15.2. Les composants HNH sont sous licence GPL-3.0-or-later. Les dépendances conservent leurs licences respectives.
+Les sources de HNH Online partent de la révision 56cb697. La 1.15.5 ajoute la transmission du salon à un autre joueur, le renouvellement du code et l’échange des éléments de tenue compatibles. Le [menu](../mods/menu) transmet les positions à la carte du groupe dans le launcher. Les composants HNH sont sous licence GPL-3.0-or-later. Les dépendances conservent leurs licences respectives.
 
 Avec Rustup, les outils C++ MSVC et le SDK Windows, exécute ce bloc PowerShell 7 depuis le dossier `online`. Le fichier `rust-toolchain.toml` sélectionne Rust 1.98.1. Les deux projets utilisent la copie de netwatch fournie ici.
 

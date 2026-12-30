@@ -65,9 +65,9 @@ add_library(shvi_core SHARED src/core/core_main.cpp)
 target_link_libraries(shvi_core PRIVATE shvi_profiles shvi_overlay)
 
 
-add_library(trainer SHARED samples/trainer/trainer_main.cpp)
+add_library(trainer SHARED samples/trainer/trainer_main.cpp samples/trainer/hnh_online_radar.cpp)
 target_include_directories(trainer PRIVATE sdk/include src)
-target_compile_definitions(trainer PRIVATE SHVI_PLATFORM_WIN64=1)
+target_compile_definitions(trainer PRIVATE SHVI_PLATFORM_WIN64=1 HNH_RADAR_1153)
 target_compile_options(trainer PRIVATE /bigobj)
 set_target_properties(trainer PROPERTIES PREFIX "" SUFFIX ".asi")
 enable_testing()

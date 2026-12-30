@@ -233,6 +233,13 @@ class TestStreamline {
                 var psi=(System.Diagnostics.ProcessStartInfo)xs.GetMethod("Plan",S).Invoke(null,new object[]{Path.Combine(root,"test.json"),local});
                 Check(psi.EnvironmentVariables["HNH_GPT_SERIE"]==serie&&psi.EnvironmentVariables["LARP_DATA_DIR"]==lireXS("Donnees"),"Plan R8 "+serie);
                 Check(psi.EnvironmentVariables["LARP_SHADER_REPLACE"]==shaderXS,"Rendu R8 "+serie);
+                var passation=xs.GetProperty("Passation",S);
+                Check((bool)passation.GetValue(null)&&psi.EnvironmentVariables["HNH_PASSATION"]=="1","Transmission du salon "+serie);
+                Check(psi.EnvironmentVariables["HNH_ONLINE_STABILITE"]=="1"&&psi.EnvironmentVariables["HNH_JOUEURS_CARTE"]=="0","Radar sans marqueurs natifs "+serie);
+                passation.SetValue(null,false);
+                var refus=(System.Diagnostics.ProcessStartInfo)xs.GetMethod("Plan",S).Invoke(null,new object[]{Path.Combine(root,"test.json"),local});
+                Check(!(bool)passation.GetValue(null)&&refus.EnvironmentVariables["HNH_PASSATION"]=="0","Refus de reprendre le salon "+serie);
+                passation.SetValue(null,true);
                 xs.GetMethod("Essais",S).Invoke(null,new object[]{psi});
             }
             foreach(var serie in new[]{"S","X"}){

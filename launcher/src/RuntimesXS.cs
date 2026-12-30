@@ -29,6 +29,27 @@ namespace Hnh {
             return dll.Length != 0 && dll.All(f => Conforme(Chemin(bin, f), f));
         }
 
+        // L'interface peut se redessiner à chaque étape de connexion. Le plan du
+        // processus, lui, revalide les DLL par SHA-256 avant chaque lancement.
+        static readonly Dictionary<string,string> cacheVue = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        internal static bool OptionVue(string bin,string option) {
+            if(String.IsNullOrWhiteSpace(bin)||(option!="dlss"&&option!="fsr"))return false;
+            try {
+                string cle=Path.Combine(bin,option);
+                var fichiers=SourcesOfficielles.Connus.Where(f=>f.Dossier==option&&f.Signataire!=null)
+                    .Select(f=>new FileInfo(Chemin(bin,f))).ToArray();
+                string marque=String.Join("|",fichiers.Select(f=>f.Length+"."+f.LastWriteTimeUtc.Ticks));
+                lock(cacheVue){
+                    string avant;
+                    if(cacheVue.TryGetValue(cle,out avant)&&avant==marque)return true;
+                    cacheVue.Remove(cle);
+                    if(!OptionPrete(bin,option))return false;
+                    cacheVue[cle]=marque;
+                    return true;
+                }
+            }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+        }
+
         static bool Conforme(string fichier, FichierOfficiel f) {
             try {
                 if (!File.Exists(fichier) || new FileInfo(fichier).Length != f.Taille) return false;
@@ -212,26 +233,44 @@ namespace Hnh {
             return "fsr";
         }
 
-        internal static string Automatique(string bin, Action<string> progression) {
-            Action<string> dire = progression ?? delegate { };
-            Preparer(bin, dire, false);
-            string option = null;
-            try {
-                dire("Détection de la carte graphique…");
-                option = Choisir(Dxgi.Lire());
-                if (option == null) return "DirectX 12 prêt. Carte graphique non détectée. Options disponibles manuellement.";
-                var fichiers = SourcesOfficielles.Connus.Where(f => f.Dossier == option).ToArray();
-                dire("Vérification · " + fichiers[0].Paquet);
-                Paquet(bin, fichiers, false, dire);
-                return "DirectX 12 et " + option.ToUpperInvariant() + " prêts.";
-            } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException
-                || e is InvalidOperationException || e is System.Runtime.InteropServices.COMException
-                || e is System.Security.SecurityException || e is System.Security.Cryptography.CryptographicException
-                || e is DllNotFoundException || e is EntryPointNotFoundException || e is System.Net.WebException) {
-                string nom = option == null ? "Détection graphique" : option.ToUpperInvariant();
-                dire(nom + " · " + e.Message);
-                return "DirectX 12 prêt. " + nom + " indisponible. Tu peux réessayer depuis le launcher.";
-            }
+        // Sur une RTX antérieure à la 40, DLSS reconstruit l'image mais ne fournit
+        // pas le générateur. Réévaluer même les profils marqués prêts dans une ancienne
+        // version. Les échecs des modules optionnels restent indépendants.
+        internal static bool BesoinFsr(bool toutes,bool demandeFsr,string option,int max,bool kit,bool dlss) {
+            return toutes||demandeFsr||option=="fsr"||(option=="dlss"&&(!dlss||max<2||!kit));
+        }
+        static bool IncidentOption(Exception e) {
+            return e is IOException||e is UnauthorizedAccessException||e is InvalidDataException
+                ||e is InvalidOperationException||e is System.Runtime.InteropServices.COMException
+                ||e is System.Security.SecurityException||e is System.Security.Cryptography.CryptographicException
+                ||e is DllNotFoundException||e is EntryPointNotFoundException||e is System.Net.WebException
+                ||e is OperationCanceledException||e is TimeoutException;
+        }
+        internal static string PreparerOnline(string bin,Action<string> progression,bool toutes) {
+            Action<string> dire=progression??delegate{};
+            Preparer(bin,dire,false);
+            string option=null;
+            try{option=Choisir(Dxgi.Lire());}catch(Exception e)when(IncidentOption(e)){}
+            var etat=new List<string>{"DirectX 12 prêt."};
+            if(option==null)etat.Add("Carte non détectée. Options disponibles manuellement.");
+            Func<string,bool> preparer=type=>{
+                var fichiers=SourcesOfficielles.Connus.Where(f=>f.Dossier==type).ToArray();
+                try{
+                    dire("Vérification · "+fichiers[0].Paquet);
+                    Paquet(bin,fichiers,toutes,dire);
+                }catch(Exception e)when(IncidentOption(e)){
+                    dire("Préparation incomplète · "+type.ToUpperInvariant());
+                }
+                bool pret=OptionPrete(bin,type);
+                etat.Add(type.ToUpperInvariant()+(pret?" prêt.":" indisponible."));
+                return pret;
+            };
+            bool dlss=(toutes||option=="dlss")&&preparer("dlss");
+            int max=Gpt.MaxCard.Value;
+            if(max>=2)etat.Add(PreparerGeneration(dire));
+            if(BesoinFsr(toutes,Hnh.GenerationOnline.ProfilFsr(),option,max,
+                max>=2&&KitStreamline.CheckForLaunch(),dlss))preparer("fsr");
+            return String.Join(" ",etat);
         }
     }
 }

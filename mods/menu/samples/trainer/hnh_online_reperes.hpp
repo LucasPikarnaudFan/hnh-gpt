@@ -32,6 +32,7 @@ struct Memoire {
 inline Memoire& M() { static Memoire m; return m; }
 
 inline bool Sait() {
+    if (!ReperesPermis()) return false;
     Memoire& m = M();
     if (!m.sait) {
         m.sait = 1;

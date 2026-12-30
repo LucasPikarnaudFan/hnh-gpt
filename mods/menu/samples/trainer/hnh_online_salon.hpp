@@ -380,7 +380,10 @@ private:
         } else if (l.k == "etape") {
             if (!l.Compte("etape", 1000, m.etape)) return Quoi::Rien;
             m.objectif = lignes::Montrable(l.Texte("texte"), 200);
-            if (m.lieu) m.ancre = true, std::copy(m.pos, m.pos + 3, m.depuis);
+            // Au retour en cours d'objectif, seule cette etape est redite. Les anciennes seances
+            // 1.15.3 ne donnent pas ses coordonnees : garder alors le dernier trajet connu.
+            if (l.Texte("genre") == "objectif" && Lieu(l, m.depuis)) m.ancre = true;
+            else if (m.lieu) m.ancre = true, std::copy(m.pos, m.pos + 3, m.depuis);
             m.lieu = l.Texte("genre") == "trajet" && Lieu(l, m.pos);
             m.sur = !l.Oui("a_verifier");
             m.rayon = l.Compte("rayon", 1000, n) ? static_cast<float>(n) : 0.0f;

@@ -26,16 +26,18 @@ enum class Allure : std::uint8_t { kArret = 0, kMarche = 1, kCourse = 2, kSprint
 enum class Geste : std::uint8_t { kRien, kRester, kAller, kSauter, kMourir, kRevenir, kAssis };
 
 inline constexpr float kLoin = 5.0f;        // ecart persistant a pied
-inline constexpr float kRupture = 10.0f;    // une vraie discontinuite ou un autre etage reste corrige sans attendre
-inline constexpr std::uint32_t kConfirmer = 150; // ms : ignorer un pic temporaire au voisinage du seuil
+inline constexpr float kRupture = 20.0f;    // un écart important doit lui aussi être confirmé
+inline constexpr std::uint32_t kConfirmer = 1500; // ms sans progrès avant d'abandonner la marche
+inline constexpr std::uint32_t kGel = 220, kRuptureMs = 320, kPorteMs = 350;
+inline constexpr std::uint32_t kOrdreMin = 110;  // pas de réinitialisation de tâche sur chaque variation de vitesse
 inline constexpr float kPres = 0.35f;       // a l'arret, assez pres : il ne bouge plus
-inline constexpr float kHorizon = 1.2f;     // secondes : on vise la ou il sera, pour qu'il ne freine pas entre deux nouvelles
+inline constexpr float kHorizon = 0.72f;     // secondes : on vise la ou il sera, pour qu'il ne freine pas entre deux nouvelles
 inline constexpr float kDevant = 1.5f;      // metres au moins devant lui, quand il bouge
 inline constexpr float kTourner = 15.0f;    // degres de travers avant de le tourner, a l'arret
 inline constexpr float kCadenceBas = 0.85f, kCadenceHaut = 1.15f;  // la meme limite que « Courir plus vite » dans le menu
 inline constexpr std::uint32_t kRedire = 600;     // ms : la tache est redonnee au moins aussi souvent, en mouvement
 inline constexpr std::uint32_t kEnLAir = 800;     // ms : pendant un saut, pas d'autre tache
-inline constexpr std::uint32_t kRemettre = 500;   // ms entre deux remises en place
+inline constexpr std::uint32_t kRemettre = 1000;   // ms entre deux remises en place
 inline constexpr std::uint32_t kReveiller = 1500; // ms entre deux retours a la vie
 
 // Ce que le personnage d'ici fait vraiment, lu dans le jeu.
@@ -52,7 +54,11 @@ struct Memoire {
     std::uint32_t quand = 0, saut = 0, replace = 0, reveil = 0, tourne = 0;
     float vise[3] = {};
     bool loin = false;
-    std::uint32_t loinDepuis = 0;
+    std::uint32_t loinDepuis = 0, lecture = 0, porte = 0;
+    bool observe = false, transition = false;
+    float meilleur = 0, vx = 0, vy = 0, cible[3]={};
+    bool transfert=false;
+    std::uint32_t transfertDepuis=0;
     bool visait = false, sautait = false, aSaute = false, aReplace = false, aReveille = false, aTourne = false;
 };
 struct Ordre {
@@ -124,7 +130,31 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
     std::memcpy(o.but, e.pos, sizeof(o.but));
     if (!Sain(e)) { o = Ordre{}; return o; }  // rien : il finit ce qu'il faisait, la memoire ne bouge pas
 
-    if (!(e.drapeaux & HNH_VIVANT) || vu.mort || e.vehicule) m.loin = false;
+    const bool premier=!m.observe;
+    const auto dt=t-m.lecture;
+    const bool gel=!premier && dt>=kGel;
+    m.observe=true;
+    m.lecture=t;
+    if (gel) {
+        // La pause du PC ne compte jamais dans la confirmation d'un blocage.
+        m.loin=false;
+        m.vx=m.vy=0;
+    }
+    // Pendant une porte, immédiatement après une sortie ou pendant un choc,
+    // les sièges et le jeu restent maîtres, même si la réplique paraît morte.
+    if (e.vehicule || (e.drapeaux & (HNH_ENTRE|HNH_SORT))) {
+        m.transition=true;
+        m.porte=t;
+    }
+    if (m.transition && t-m.porte<kPorteMs && (e.drapeaux&HNH_VIVANT)) {
+        m.sautait=m.visait=m.loin=false;
+        m.vx=m.vy=0;
+        o.geste=Geste::kAssis;
+        o.nouveau=m.geste!=Geste::kAssis;
+        return garder();
+    }
+    m.transition=false;
+    if (!(e.drapeaux & HNH_VIVANT) || vu.mort) m.loin = false;
     if (!(e.drapeaux & HNH_VIVANT)) {
         o.geste = Geste::kMourir;
         o.nouveau = !vu.mort && (m.geste != Geste::kMourir || t - m.quand >= kReveiller);
@@ -140,23 +170,32 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         }
         return garder();
     }
-    if (e.vehicule) {  // « vehicules » l'assoit et l'emmene : ici, plus aucune tache
-        o.geste = Geste::kAssis;
-        o.nouveau = m.geste != Geste::kAssis;
-        m.sautait = false;
-        return garder();
-    }
-
     const float plat = Plat(e.pos, vu.pos);
     const float ecart = Loin(e.pos, vu.pos);
-    if (ecart <= kLoin) m.loin = false;
-    else if (!m.loin) {
+    // Une destination explicitement changée alors que les relevés passent
+    // normalement n'est pas le simple retard que l'on accumule après un gel.
+    const bool deplace=!premier && !gel && Loin(e.pos,m.cible)>4.0f;
+    std::memcpy(m.cible,e.pos,sizeof(m.cible));
+    const bool airborne=(e.drapeaux & (HNH_SAUTE|HNH_TOMBE|HNH_NAGE)) || (m.aSaute && t-m.saut<kEnLAir);
+    if (gel || ecart<=1.5f || airborne) m.transfert=false;
+    if (!m.transfert && !airborne && (ecart>=kRupture || (ecart>kLoin && deplace))) {
+        m.transfert=true;
+        m.transfertDepuis=t;
+    }
+    if (ecart <= kLoin || airborne) m.loin = false;
+    else if (!m.loin || ecart+0.35f<m.meilleur) {
+        // Tant qu'il rattrape son retard par ses propres pas, même lentement,
+        // conserver la trajectoire. Les petits écarts de mesure ne suffisent pas.
         m.loin = true;
         m.loinDepuis = t;
+        m.meilleur=ecart;
     }
     const bool rupture = ecart >= kRupture || std::fabs(e.pos[2] - vu.pos[2]) > kLoin;
-    if (m.loin && (rupture || t - m.loinDepuis >= kConfirmer) && (!m.aReplace || t - m.replace >= kRemettre)) {
-        m.loin = false;
+    const auto delai=rupture ? kRuptureMs : kConfirmer;
+    const bool transfertConfirme=m.transfert && t-m.transfertDepuis>=kRuptureMs;
+    if ((transfertConfirme || (m.loin && ((premier && rupture) || t-m.loinDepuis>=delai))) &&
+        (!m.aReplace || t-m.replace>=kRemettre)) {
+        m.loin=m.transfert=false;
         o.replacer = true;
         m.aReplace = true;
         m.replace = t;
@@ -187,7 +226,14 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         std::memcpy(m.vise, e.vise, sizeof(m.vise));
     }
 
-    const float v = std::sqrt(Carre(e.vitesse[0]) + Carre(e.vitesse[1]));
+    // Le noyau a déjà interpolé la position. Filtrer uniquement l'avance
+    // du point de marche, sans retarder les arrêts ni les demi-tours.
+    const float suivant=std::sqrt(Carre(e.vitesse[0])+Carre(e.vitesse[1]));
+    const float alpha=suivant<0.15f || m.vx*e.vitesse[0]+m.vy*e.vitesse[1]<=0.0f ?
+        1.0f : static_cast<float>(dt)/(70.0f+static_cast<float>(dt));
+    m.vx+=alpha*(e.vitesse[0]-m.vx);
+    m.vy+=alpha*(e.vitesse[1]-m.vy);
+    const float v=std::sqrt(Carre(m.vx)+Carre(m.vy));
     o.allure = ChoisirAllure(e.drapeaux, v, m.allure);
     if (v < 0.15f) o.allure = Allure::kArret;  // une marche contre un mur ne marche pas
     if (o.allure == Allure::kArret) {
@@ -208,15 +254,23 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         o.allure = plat > 2.0f ? Allure::kCourse : Allure::kMarche;  // il finit son chemin a pied
         o.geste = Geste::kAller;
     } else {
-        const float loin = std::max(v * kHorizon, kDevant);
-        o.but[0] += e.vitesse[0] / v * loin;
-        o.but[1] += e.vitesse[1] / v * loin;
-        o.but[2] += e.vitesse[2] * kHorizon;
+        const float loin = std::clamp(v * kHorizon, kDevant, 4.0f);
+        o.but[0] += m.vx / v * loin;
+        o.but[1] += m.vy / v * loin;
+        o.but[2] += std::clamp(e.vitesse[2]*kHorizon,-0.6f,0.6f);
         o.geste = Geste::kAller;
         o.cadence = Cadence(e, vu);
     }
+    if (!o.replacer && !o.viser && !airborne && !saute && plat>2.0f) {
+        const float retard=v<0.3f ? plat : ((e.pos[0]-vu.pos[0])*m.vx+(e.pos[1]-vu.pos[1])*m.vy)/v;
+        if (retard>(m.allure==Allure::kSprint?3.0f:4.5f)) o.allure=Allure::kSprint;
+        else if (retard>2.0f && o.allure==Allure::kMarche) o.allure=Allure::kCourse;
+    }
     const float bouge = Loin(o.but, m.but);
-    o.nouveau = o.replacer || viseAutrement || m.geste != Geste::kAller || m.allure != o.allure || t - m.quand >= kRedire || bouge > std::max(0.75f, 0.35f * v);
+    const bool oppose=(o.but[0]-vu.pos[0])*(m.but[0]-vu.pos[0])+(o.but[1]-vu.pos[1])*(m.but[1]-vu.pos[1])<0.0f;
+    const bool change=m.allure!=o.allure || bouge>std::max(0.75f,0.35f*v);
+    o.nouveau = o.replacer || viseAutrement || m.geste!=Geste::kAller || gel || t-m.quand>=kRedire ||
+        (change && (oppose || t-m.quand>=kOrdreMin));
     if (!o.nouveau) std::memcpy(o.but, m.but, sizeof(o.but));  // le but garde est celui que le jeu suit
     return garder();
 }
@@ -287,9 +341,9 @@ inline HnhEtat lire_moi(const Contexte& c) {
         e.vise[0] = p.x + d.x * 20.0f; e.vise[1] = p.y + d.y * 20.0f; e.vise[2] = p.z + d.z * 20.0f;
     }
     if (La("GET_CURRENT_PED_WEAPON")) {
-        std::uint64_t h = 0;  // le jeu n'en ecrit que la moitie basse
-        A::GET_CURRENT_PED_WEAPON(moi, shvi_p2u(&h), 0, false);
-        e.arme = static_cast<std::uint32_t>(h);
+        alignas(16) std::uint64_t h[2] = {};
+        A::GET_CURRENT_PED_WEAPON(moi, shvi_p2u(h), 0, false);
+        e.arme = static_cast<std::uint32_t>(h[0]);
     }
     const std::int32_t plein = A::GET_ENTITY_MAX_HEALTH(moi, false), reste = A::GET_ENTITY_HEALTH(moi);
     if (plein > 0) e.sante = static_cast<std::uint16_t>(std::clamp<std::int64_t>(std::int64_t{1000} * reste / plein, 0, 1000));
@@ -369,7 +423,11 @@ inline int Arrive(const Attente& a, Ref* fait) {
 }
 inline void Supprimer(Ref ped) {
     if (!Quelquun(ped) || !A::DOES_ENTITY_EXIST(ped)) return;
-    A::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
+    if (ModeStable()) {
+        // Ne pas reprendre la propriété d'une entité en cours de retrait.
+        const Ref local = A::PLAYER_PED_ID();
+        if (!Quelquun(local) || Meme(local,ped)) return;
+    } else A::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
     A::DELETE_PED(shvi_p2u(&ped));
 }
 inline void RendreModele(std::uint64_t modele) { if (modele) shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), modele); }
@@ -413,7 +471,7 @@ inline bool Creer(Corps& p, const HnhEtat& e) {
     return true;
 }
 inline void Preparer(Corps& p, const Contexte& c) {
-    A::SET_ENTITY_AS_MISSION_ENTITY(p.ped, true, true);               // le jeu ne le range pas avec les passants
+    if (!ModeStable()) A::SET_ENTITY_AS_MISSION_ENTITY(p.ped, true, true);               // le jeu ne le range pas avec les passants
     A::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.ped, true);             // ni peur, ni fuite, ni bagarre de son propre chef
     A::SET_PED_KEEP_TASK(p.ped, true);
     const Ref moi = Quelquun(c.moi) ? c.moi : A::PLAYER_PED_ID();
@@ -431,9 +489,9 @@ inline void Armer(Corps& p, std::uint32_t voulue, std::uint32_t t) {
     if (!voulue || t - p.armeA < 1000 || !La("GET_CURRENT_PED_WEAPON") || !La("SET_CURRENT_PED_WEAPON") || !La("HAS_PED_GOT_WEAPON") || !La("IS_WEAPON_VALID")) return;
     if (voulue != p.arme) { p.arme = voulue; p.dons = 0; }
     p.armeA = t;
-    std::uint64_t h = 0;
-    A::GET_CURRENT_PED_WEAPON(p.ped, shvi_p2u(&h), 0, false);
-    if (static_cast<std::uint32_t>(h) == voulue || !A::IS_WEAPON_VALID(voulue)) return;  // elle aussi vient d'un autre PC
+    alignas(16) std::uint64_t h[2] = {};
+    A::GET_CURRENT_PED_WEAPON(p.ped, shvi_p2u(h), 0, false);
+    if (static_cast<std::uint32_t>(h[0]) == voulue || !A::IS_WEAPON_VALID(voulue)) return;  // elle aussi vient d'un autre PC
     if (A::HAS_PED_GOT_WEAPON(p.ped, voulue, 0, false)) A::SET_CURRENT_PED_WEAPON(p.ped, voulue, true, 0, false, false, 4);
     else if (p.dons < 3 && La("HNH_GIVE_ITEM")) {
         ++p.dons;
@@ -474,10 +532,17 @@ inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
         case Geste::kRien: case Geste::kRevenir: case Geste::kAssis: break;
     }
 }
+// Le registre peut passer à « à pied » avant que le moteur ait fini
+// l'animation de sortie ou le retrait d'une épave.
+inline bool EncoreAssis(const Ref& ped) {
+    return La("GET_VEHICLE_PED_IS_USING") && Quelquun(A::GET_VEHICLE_PED_IS_USING(ped,false));
+}
 inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     const std::uint32_t t = c.temps_ms;
     HnhEtat e = c.etat[place];
-    e.vehicule = c.assis[place];  // assis, c'est « vehicules » qui le sait ici : l'etat recu a du retard, et sa voiture peut ne pas etre la
+    // Réserver la transition dès l'annonce du véhicule à distance. Une
+    // réplique ne doit pas tenter de rattraper une voiture à pied.
+    if (c.assis[place]) e.vehicule=c.assis[place];
     const bool bon = c.frais[place] && Sain(e) && e.modele;
     switch (p.phase) {
         case Phase::kAucun:
@@ -535,7 +600,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     }
     if (!Quelquun(p.ped) || Meme(p.ped,c.moi) || !A::DOES_ENTITY_EXIST(p.ped)) { p.phase = Phase::kAucun; return Plus_tard(p, t, 500); }  // le jeu l'a range : on le refait
     if (!bon) {
-        if (p.m.geste == Geste::kAller && !e.vehicule && t - p.frais > 700) { A::TASK_STAND_STILL(p.ped, -1); p.m.geste = Geste::kRien; }  // plus de nouvelles : il s'arrete
+        if (p.m.geste == Geste::kAller && !e.vehicule && !(e.drapeaux & (HNH_ENTRE|HNH_SORT)) && t - p.frais > 700 && !EncoreAssis(p.ped)) { A::TASK_STAND_STILL(p.ped, -1); p.m.geste = Geste::kRien; }  // plus de nouvelles : il s'arrete
         return;
     }
     p.frais = t;
@@ -546,17 +611,15 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     vu.cap = A::GET_ENTITY_HEADING(p.ped) * kDeg;
     if (!std::isfinite(ici.x) || !std::isfinite(ici.y) || !std::isfinite(ici.z) || !std::isfinite(vu.cap)) return;
     vu.mort = A::IS_PED_DEAD_OR_DYING(p.ped, true);
-    // Une silhouette qui monte n'a pas a marcher vers le centre de la voiture.
-    // Les sieges seront attribues par « vehicules » apres le passage des personnages.
-    if (!e.vehicule && (e.drapeaux & HNH_ENTRE) && !vu.mort && (e.drapeaux & HNH_VIVANT)) {
-        if (p.m.geste==Geste::kAller) {
-            A::TASK_STAND_STILL(p.ped,500);
-            p.m.geste=Geste::kRien;
-        }
-        p.m.loin=false;
+    const Ordre o = Decider(e, vu, p.m, t);
+    if (o.geste==Geste::kAssis) return;
+    if (o.geste!=Geste::kMourir && o.geste!=Geste::kRevenir && (o.nouveau || o.tourner || o.replacer) && EncoreAssis(p.ped)) {
+        p.m=Memoire{};
+        p.m.geste=Geste::kAssis;
+        p.m.transition=true;
+        p.m.porte=t;
         return;
     }
-    const Ordre o = Decider(e, vu, p.m, t);
     if (o.geste == Geste::kRevenir) { Retirer(p); return; }  // vivant de nouveau : un corps neuf, la ou il est
     // Sa sante n'est jamais recopiee : « combat » y tient une reserve et y mesure les coups. Seule sa mort se montre (Geste::kMourir).
     if (o.geste != Geste::kAssis && o.geste != Geste::kMourir) Armer(p, e.arme, t);
@@ -573,7 +636,7 @@ inline void tout_retirer(Contexte& c) {
 }
 inline void tour(Contexte& c) {
     for (const Attente& o : g.orphelins) if (o.attache) { finir(c.temps_ms); break; }
-    if (!c.api || !PeutCreer()) return;
+    if (!c.api || !Quelquun(c.moi) || c.ma_place>=HNH_JOUEURS || !PeutCreer()) return;
     for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
         Corps& p = g.corps[k];
         if (p.phase==Phase::kLa && Meme(p.ped,c.moi)) { p=Corps{}; c.pantin[k]=Ref{}; continue; }
@@ -588,7 +651,10 @@ inline void tour(Contexte& c) {
 }
 inline void evenement(Contexte& c, const HnhEvenement& ev) {
     if (ev.sorte != HNH_EV_DEPART || ev.de >= HNH_JOUEURS) return;
-    Retirer(g.corps[ev.de]);
+    if (ev.de==c.ma_place) return;
+    if (g.corps[ev.de].phase==Phase::kLa && Meme(g.corps[ev.de].ped,c.moi))
+        g.corps[ev.de]=Corps{};
+    else Retirer(g.corps[ev.de]);
     c.pantin[ev.de] = Ref{};
 }
 

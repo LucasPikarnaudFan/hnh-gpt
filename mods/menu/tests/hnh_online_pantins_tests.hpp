@@ -63,9 +63,9 @@ void Arrete() {
 void Marche() {
     P::Memoire m;
     P::Ordre o = P::Decider(Etat(0, 100, 0, 4, HNH_COURT), Ici(0, 100), m, 0);
-    CHECK(o.geste == Geste::kAller && o.allure == Allure::kCourse && o.nouveau && Pres(o.but[1], 104.8f) && Pres(o.cadence, 1));  // le but est devant lui
+    CHECK(o.geste == Geste::kAller && o.allure == Allure::kCourse && o.nouveau && Pres(o.but[1], 100+4*P::kHorizon) && Pres(o.cadence, 1));  // le but est devant lui
     o = P::Decider(Etat(0, 100.1f, 0, 4, HNH_COURT), Ici(0, 100.05f), m, 16);
-    CHECK(o.geste == Geste::kAller && !o.nouveau && Pres(o.but[1], 104.8f));  // la tache n'est pas redonnee a chaque image
+    CHECK(o.geste == Geste::kAller && !o.nouveau && Pres(o.but[1], 100+4*P::kHorizon));  // la tache n'est pas redonnee a chaque image
     int donnees = 0;
     for (std::uint32_t t = 32; t < 2000; t += 16) {
         const float y = 100 + 0.004f * static_cast<float>(t);
@@ -86,16 +86,59 @@ void RemettreEnPlace() {
     CHECK(!o.replacer); // un seul ecart de plus de cinq metres ne fait plus sauter le personnage
     CHECK(!P::Decider(Etat(0, 104.9f, 0, 4), Ici(0, 100), m, 30).replacer);
     CHECK(!P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, 50).replacer);
+    for (std::uint32_t t=150;t<50+P::kConfirmer;t+=100)
+        CHECK(!P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, t).replacer);
     CHECK(!P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, 49 + P::kConfirmer).replacer);
     const auto correction = 50 + P::kConfirmer;
     o = P::Decider(Etat(0, 105.1f, 0, 4), Ici(0, 100), m, correction);
     CHECK(o.replacer && o.nouveau && o.geste == Geste::kAller);  // pose, puis il repart aussitot : pas de glissade
     CHECK(!P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, correction + 16).replacer);  // le jeu n'a pas encore bouge : pas deux fois de suite
+    for (std::uint32_t t=100;t<P::kRemettre;t+=100)
+        CHECK(!P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, correction+t).replacer);
     CHECK(P::Decider(Etat(0, 110, 0, 4), Ici(0, 100), m, correction + P::kRemettre).replacer);
     HnhEtat haut = Etat(0, 100);
     haut.pos[2] = 40;  // un etage : la hauteur compte
     P::Memoire n;
     CHECK(P::Decider(haut, Ici(0, 100), n, 0).replacer);
+}
+void ReprendreApresGel() {
+    for (std::uint32_t pas:{8u,16u,25u,33u,50u}) {
+        P::Memoire m;
+        P::Decider(Etat(0,100,0,4,HNH_COURT),Ici(0,100),m,0);
+        // La pause du PC ne valide pas à elle seule une correction.
+        P::Decider(Etat(0,106,0,4,HNH_COURT),Ici(0,100),m,pas);
+        auto o=P::Decider(Etat(0,113,0,4,HNH_COURT),Ici(0,100),m,2000);
+        CHECK(o.nouveau && !o.replacer && o.allure==Allure::kSprint && o.cadence>1.f);
+        int ordres=0, poses=0;
+        for(std::uint32_t t=pas;t<5000;t+=pas) {
+            const float s=t/1000.f;
+            const float ici=std::min(100+7*s,113+4*s);
+            o=P::Decider(Etat(0,113+4*s,0,4,HNH_COURT),Ici(0,ici),m,2000+t);
+            poses+=o.replacer;
+            ordres+=o.nouveau;
+        }
+        CHECK(poses==0 && ordres<34);
+        o=P::Decider(Etat(0,133,0,-4,HNH_COURT),Ici(0,133),m,7000);
+        CHECK(o.but[1]<133 && o.nouveau); // demi-tour
+        CHECK(P::Decider(Etat(0,133),Ici(0,133),m,7000+pas).geste==Geste::kRester);
+    }
+    P::Memoire m;
+    P::Decider(Etat(0,100),Ici(0,100),m,10);
+    auto o=P::Decider(Etat(0,160),Ici(0,100),m,4000);
+    CHECK(!o.replacer); // pic isolé après une pause
+    CHECK(!P::Decider(Etat(0,100),Ici(0,100),m,4025).replacer);
+    for (auto drapeau:{HNH_ENTRE,HNH_SORT}) {
+        auto e=Etat(20,130,0,20,drapeau|HNH_EN_MISSION|HNH_TIRE);
+        o=P::Decider(e,Ici(0,100,0,true),m,4500);
+        CHECK(o.geste==Geste::kAssis && !o.replacer && !o.viser);
+        o=P::Decider(Etat(20,130),Ici(0,100),m,4650);
+        CHECK(o.geste==Geste::kAssis && !o.replacer);
+        o=P::Decider(Etat(20,130),Ici(0,100),m,4900);
+        CHECK(o.geste==Geste::kAller && !o.replacer);
+    }
+    auto e=Etat(0,110,0,10,HNH_TOMBE);
+    e.pos[2]+=20;
+    CHECK(!P::Decider(e,Ici(0,100),m,5000).replacer);
 }
 void Sauts() {
     P::Memoire m;
@@ -173,6 +216,7 @@ const bool passes = [] {
     Arrete();
     Marche();
     RemettreEnPlace();
+    ReprendreApresGel();
     Sauts();
     MortEtRetour();
     VoitureEtVisee();

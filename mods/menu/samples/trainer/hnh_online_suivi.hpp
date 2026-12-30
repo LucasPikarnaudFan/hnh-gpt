@@ -50,17 +50,18 @@ public:
         jamaisRecherche = std::move(garde);
     }
 
-    // Ou aller pour l'action la plus proche qui reste a faire. Faux : il n'y en a pas. L'hote ne dit que combien il y en a (rendus\online2-jeu2.md) :
-    // elles sont donc placees ici, en cercle autour du dernier lieu rejoint, les memes sur tous les PC.
+    // Les actions sont placees en cercle autour du dernier trajet. L'ancre redite par l'hote
+    // a priorite meme si elle arrive apres une premiere lecture du meme objectif.
     bool Action(const S& salon, const HnhEtat& moi, float (&ou)[3], std::string* nom = nullptr) const {
         const S::Mission& m = salon.LaMission();
         if (m.phase != S::Mission::EnCours || m.lieu || m.scene || !m.total || m.mission.empty() || !(etape_ == Etape{m})) return false;
+        const float* centre = m.ancre ? m.depuis : ancre_;
         double pres = 1e30;
         for (std::uint32_t n = 1; n <= std::min(m.total, kActions); ++n) {
             const std::string a = m.mission + "_" + std::to_string(n);
             if (m.Accomplie(a)) continue;
             const double angle = 6.283185307179586 * (n - 1) / m.total;
-            const float la[3] = {ancre_[0] + kAutour * static_cast<float>(std::cos(angle)), ancre_[1] + kAutour * static_cast<float>(std::sin(angle)), ancre_[2]};
+            const float la[3] = {centre[0] + kAutour * static_cast<float>(std::cos(angle)), centre[1] + kAutour * static_cast<float>(std::sin(angle)), centre[2]};
             const double d = std::hypot(static_cast<double>(la[0]) - moi.pos[0], static_cast<double>(la[1]) - moi.pos[1]);
             if (d >= pres) continue;
             pres = d;

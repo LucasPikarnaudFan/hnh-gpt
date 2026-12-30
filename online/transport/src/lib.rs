@@ -28,9 +28,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 struct Salle {
     partie: Option<Arc<Partie>>,
+    sortante: Option<Arc<Partie>>,
     dernier: Statut,
 }
-static SALLE: Mutex<Salle> = Mutex::new(Salle { partie: None, dernier: Statut::Coupe });
+static SALLE: Mutex<Salle> = Mutex::new(Salle { partie: None, sortante: None, dernier: Statut::Coupe });
 
 /// Aucune panique ne traverse la frontiere : `sinon` est rendu a la place.
 fn garde<R>(sinon: R, f: impl FnOnce() -> R) -> R {
@@ -71,6 +72,10 @@ fn nombre_de(s: &Statut) -> i32 {
 
 fn ouvrir(f: impl FnOnce() -> Result<Arc<Partie>, (i32, Statut)>) -> i32 {
     salle(|s| {
+        if s.sortante.as_ref().is_some_and(|p| !p.finie()) {
+            return -3;
+        }
+        s.sortante = None;
         if s.partie.as_ref().is_some_and(|p| !matches!(p.phase(), COUPE | PERDU)) {
             return -3;
         }
@@ -179,7 +184,9 @@ pub extern "C" fn hnh_online_quitter() {
     garde((), || {
         salle(|s| {
             if let Some(p) = s.partie.take() {
-                p.quitter();
+                if p.sortir_du_salon() {
+                    s.sortante = Some(p);
+                }
             }
             s.dernier = Statut::Coupe;
         })

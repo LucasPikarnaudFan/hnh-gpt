@@ -130,10 +130,12 @@ namespace Hnh {
                 }catch(Exception){copier.IsEnabled=false;info.Text=L("Journal indisponible.","Log unavailable.");}
             });
             return Ui.Carte(Ui.Section(L("Suivi des joueurs","Player tracking")),
-                Briques.Interrupteur("carte-online",L("Repères sur la carte","Map markers"),
-                L("Désactive-les pour isoler un plantage lors d’un déplacement. Ce choix vaut pour ce PC jusqu’à la fermeture du launcher.",
-                    "Turn off to troubleshoot a crash while moving. This applies on this PC until you exit the launcher."),
-                carteOnline115,!onlineOccupe&&!VerrouVersion,v=>{carteOnline115=v;Rafraichir();}),
+                Briques.Interrupteur("carte-online",L("Carte F4 et mini-carte HNH","F4 map and HNH radar"),
+                    L("F4 agrandit la carte du groupe si la place suffit. Nord en haut. Survole une flèche pour lire le pseudo et la distance. Les flèches pâles attendent une position récente. Utilise le mode fenêtré ou sans bordures.",
+                      "F4 expands the group map when space allows. North is up. Hover to see name and distance. Faded arrows are waiting for fresh positions. Use windowed or borderless mode."),
+                    carteOnline115,!onlineOccupe&&!VerrouVersion,v=>{carteOnline115=v;Rafraichir();}),
+                Ui.Note(L("Les marqueurs d’objectif HNH et les tirs visuels distants sont suspendus. Les dégâts restent actifs.",
+                    "HNH objective markers and remote tracer effects are paused. Damage remains active.")),
                 Ui.Rangee(lire,copier),info);
         }
     }

@@ -65,6 +65,9 @@ struct Etre {
     float allure = 0, cadence = 1;
     std::uint32_t sortA = 0, arme = kPoing, lanceA = 0;  // lanceA : quand on lui a donne sa vitesse
     int places = 3;  // sans le volant
+    std::uint64_t approche=0;
+    int versSiege=ve::kAucunSiege;
+    std::uint32_t entreA=0, rendueA=0;
     float moteur = 1, caisse = 1;
     std::uint32_t feuA = 0;  // son moteur est mort : elle brule, et saute trois secondes plus tard
 };
@@ -90,7 +93,10 @@ struct Monde {
     bool pasAssis = false;  // le jeu n'assied personne pour l'instant : celui-la tombe, ou il brule
     bool vise = false;
     std::uint64_t absente = 0;  // une fonction que ce jeu-la n'a pas
-    int contactsFiltres = 0;
+    int contactsFiltres = 0, contactsAutos=0;
+    int gardes=0, animeMoi=0, animeAutres=0, annulations=0;
+    bool manette=false;
+    std::uint32_t dureePorte=280;
     int explosions = 0, souffles = 0, renverses = 0;  // souffles : il etait a moins de quinze metres ; renverses : une voiture lancee est passee sur lui
     float lancee = 0;                                 // la plus grande vitesse donnee a une voiture
     std::set<std::uint32_t> reperes;                  // ceux que le menu a mis sur la carte
@@ -129,6 +135,7 @@ struct Monde {
     void Monter(std::uint64_t qui, std::uint64_t voiture, int siege) {
         Etre& e = etres[qui];
         e.dans = voiture;
+        e.approche=0; e.entreA=0;
         e.siege = siege;
         e.sortA = 0;
         e.va = false;
@@ -137,6 +144,7 @@ struct Monde {
     void Descendre(std::uint64_t qui) {
         Etre& e = etres[qui];
         e.dans = 0;
+        e.approche=0; e.entreA=0;
         e.siege = ve::kAucunSiege;
         e.sortA = 0;
         e.vit = {};
@@ -183,6 +191,14 @@ struct Monde {
                 t.mots[2] = 5ull << 16;
                 t.finie = true;
             }
+        // Une voiture liberee par le menu reste active tant que quelqu'un
+        // y est assis. Le monde de test range ensuite les copies liberees vides.
+        for (auto it=etres.begin();it!=etres.end();) {
+            const auto& e=it->second;
+            if (e.voiture && e.aNous && e.rendue && ms-e.rendueA>=800u &&
+                std::none_of(etres.begin(),etres.end(),[&](const auto& entree) { return entree.second.dans==it->first; })) it=etres.erase(it);
+            else ++it;
+        }
         for (auto& [id, e] : etres)
             if (e.voiture) {
                 if (ms - e.lanceA > 300 && !DuJeu(Assis(id, ve::kVolant))) e.lacet = 0, e.vit = ve::Fois(e.vit, std::max(0.0f, 1.0f - 2.0f * s));  // personne ne la pousse : elle s'arrete
@@ -197,6 +213,11 @@ struct Monde {
             }
         for (auto& [id, e] : etres) {
             if (e.voiture) continue;
+            if (e.approche && e.entreA && static_cast<std::int32_t>(ms-e.entreA)>=0) {
+                if (!e.mort && !pasAssis && etres.count(e.approche) && !Assis(e.approche,e.versSiege))
+                    Monter(id,e.approche,e.versSiege);
+                else { ++refusees; e.approche=0; e.entreA=0; }
+            }
             if (e.dans && e.sortA && static_cast<std::int32_t>(ms - e.sortA) >= 0) Descendre(id);
             if (e.dans) {
                 const Etre& v = etres[e.dans];
@@ -360,6 +381,31 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("HAS_MODEL_LOADED", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { const auto it = m.charges.find(a[0]); r[0] = it != m.charges.end() && m.ms - it->second >= 60 && Quoi(a[0]) != Sorte::kRien; });
         n("SET_MODEL_AS_NO_LONGER_NEEDED", [](Monde& m, const std::uint64_t*, std::uint64_t*) { --m.modeles; });
         // les voitures
+        n("DISABLE_CONTROL_ACTION", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
+            if (a[0] || a[1]!=0xCEFD9220u || a[2] || m.Moi().dans) m.Faute("le menu a bloque autre chose que l'entree a pied");
+            ++m.gardes;
+        });
+        n("IS_CONTROL_JUST_PRESSED", [](Monde& m,const std::uint64_t* a,std::uint64_t* r) {
+            r[0]=(a[1]==ve::kActionMonter && std::exchange(m.manette,false));
+        });
+        n("GET_VEHICLE_PED_IS_ENTERING", [](Monde& m,const std::uint64_t* a,std::uint64_t* r) {
+            if (const auto* e=E(m,a)) Rend(r,m.De(e->approche));
+        });
+        n("CLEAR_PED_TASKS", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
+            if (auto* e=E(m,a)) {
+                if (!e->approche || e->dans) return m.Faute("annulation hors entree");
+                ++m.annulations; e->approche=0; e->entreA=0;
+            }
+        });
+        n("TASK_ENTER_VEHICLE", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
+            Etre *e=E(m,a), *v=E(m,a+2);
+            const int s=static_cast<int>(a[5]);
+            if (!e || !v || e->mort || v->mort || !v->voiture || e->dans || e->approche ||
+                s<0 || s>=v->places || m.Assis(a[2],s) || a[4]<1000 || a[7]!=0 || shvi_u2f(a[6])!=1.0f)
+                return m.Faute("ordre de montee invalide ou relance");
+            if (a[0]==Monde::moi) ++m.animeMoi; else ++m.animeAutres;
+            e->va=false; e->approche=a[2]; e->versSiege=s; e->entreA=m.ms+m.dureePorte;
+        });
         n("GET_VEHICLE_PED_IS_USING", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) Rend(r, m.De(e->dans)); });
         n("GET_PED_IN_VEHICLE_SEAT", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
             const Etre* e = E(m, a);
@@ -393,7 +439,9 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         for (const char* q : {"SET_VEHICLE_ENGINE_ON", "SET_VEHICLE_STEER_BIAS"}) n(q, rien);
         n("SET_ENTITY_NO_COLLISION_ENTITY", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
             Etre *p=E(m,a), *v=E(m,a+2);
-            if (!p || !v || p->voiture || !v->voiture || a[4]!=1) return m.Faute("filtre de contact persistant ou invalide");
+            if (!p || !v || p==v || !v->voiture || a[4]!=1 || (p->voiture && (p->mort || v->mort)))
+                return m.Faute("filtre de contact persistant ou invalide");
+            if (p->voiture) ++m.contactsAutos;
             ++m.contactsFiltres;
         });
         n("EXPLODE_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (E(m, a)) m.Exploser(a[0]); });
@@ -405,7 +453,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             if (m.Moi().dans == r.lo) m.Faute("la voiture est effacee sous le joueur");
             m.Effacer(r.lo);
         });
-        n("SET_VEHICLE_AS_NO_LONGER_NEEDED", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = m.Lui(A<Ref>(a))) e->rendue = true; });
+        n("SET_VEHICLE_AS_NO_LONGER_NEEDED", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = m.Lui(A<Ref>(a))) { e->rendue=true; e->rendueA=m.ms; } });
         // la camera, les tirs, le ciel
         n("GET_GAMEPLAY_CAM_COORD", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { Rend(r, m.Moi().pos); });
         n("GET_GAMEPLAY_CAM_ROT", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { Rend(r, V3{0, 0, m.Moi().cap}); });
@@ -1157,7 +1205,10 @@ void Coups(Soiree& s) {
     s.Passe(1000);
     tireur.tire = false;
     s.Passe(500);
-    for (int k : {0, 1, 2}) CHECK(s.P(k).monde.balles >= 6 && s.P(k).monde.balles <= 12);
+    for (int k : {0, 1, 2}) {
+        const int effets=s.P(k).monde.balles;
+        CHECK(hnh_online::ModeStable() ? effets==0 : (effets>=6 && effets<=12));
+    }
     CHECK(s.P(3).monde.balles == 0 && vie(0) == 200 && vie(1) == 100 && vie(2) == 200);
     // des roquettes : on le voit avec son arme, mais aucune ne part une seconde fois ici
     const std::array<int, 3> avant{s.P(0).monde.balles, s.P(1).monde.balles, s.P(2).monde.balles};
@@ -1310,6 +1361,7 @@ void MortAuVolant(Soiree& s) {
     s.Passe(1500);
     Etre& e = s.Joueur(1);
     e.mort = true, e.sante = 0;
+    s.P(1).roule=0;  // fin de la conduite, l'accelerateur ne reste pas enfonce pour le prochain essai
     s.Passe(800);
     s.P(1).monde.etres[voiture].vit = {};
     s.Passe(2500);
@@ -1559,6 +1611,13 @@ void VolantAussitot(Soiree& s) {
     s.Appuyer(1);
     s.Passe(1200);
     CHECK(Dedans(s, 1, ve::kVolant) && s.Pareil("le volant, aussitot") && s.Fautes("le volant, aussitot"));
+    // Un redemarrage est aussi teste explicitement, avec le nouveau pilote.
+    s.P(1).roule=12;
+    s.Passe(1500);
+    CHECK(Dedans(s,1,ve::kVolant) && s.Pareil("apres reprise et acceleration") && s.Fautes("apres reprise et acceleration"));
+    s.P(1).roule=0;
+    s.Passe(2500);
+    CHECK(s.Pareil("stationnement apres reprise") && s.Fautes("stationnement apres reprise"));
     s.P(1).monde.Descendre(Monde::moi);
     s.Passe(2500);
     s.P(3).monde.Monter(Monde::moi, voiture, ve::kVolant);
@@ -1582,6 +1641,91 @@ void NeufVoitures(Soiree& s) {
     s.Passe(2500);
     CHECK(s.Pareil("neuf voitures") && s.Fautes("neuf voitures"));
     for (int k : {1, 2, 3}) CHECK(s.P(k).monde.Voitures(modele(0)) == 0 && s.P(k).monde.Voitures(modele(1)) == 1 && s.P(k).monde.Voitures(modele(8)) == 1);
+}
+
+// Le moteur du joueur peut rendre le vehicule en cours d'entree plus tard que
+// le debut de l'action. Un occupant existant garde toujours sa place.
+void PassagerProtege() {
+    const auto banc=std::make_unique<Soiree>();
+    auto& s=*banc;
+    SeVoir(s);
+    auto& h=s.P(0).monde;
+    auto& a=s.P(1).monde;
+    auto& b=s.P(2).monde;
+    auto& d=s.P(3).monde;
+    s.Poser(0,Porte(h.etres[10],-1.6f));
+    for (int j:{1,2,3}) s.Poser(j,Porte(h.etres[10]));
+    s.Passe(1500);
+    h.Monter(Monde::moi,10,ve::kVolant);
+    s.Passe(1600);
+    const int numero=Dedans(s,0,ve::kVolant);
+    CHECK(numero>0 && a.gardes>0 && !h.gardes);
+    // F de l'invite et entree manette d'un autre a la meme portiere.
+    a.dureePorte=2300;
+    a.touches.insert('F');
+    b.manette=true;
+    s.Passe(250);
+    CHECK(a.Moi().approche==10 && !a.Moi().dans && a.animeMoi==1 && b.animeMoi==1);
+    CHECK(h.Moi().dans==10 && h.Moi().siege==ve::kVolant && !h.Moi().sortA);
+    s.Passe(1600);
+    CHECK(!a.Moi().dans && a.Moi().approche==10 && s.Vue(1).assis[1]==static_cast<unsigned>(numero));
+    s.Passe(1100);
+    a.touches.erase('F');
+    CHECK(a.Moi().dans==10 && b.Moi().dans==10 && a.Moi().siege!=b.Moi().siege &&
+          a.Moi().siege>=0 && b.Moi().siege>=0 && a.animeMoi==1 && b.animeMoi==1);
+    CHECK(h.animeAutres==2 && s.Pareil("deux entrees simultanees") && s.Fautes("deux entrees simultanees"));
+    // Une action de prise du volant a deja commence dans le jeu, avant notre tour.
+    d.Moi().approche=10;
+    d.Moi().versSiege=ve::kVolant;
+    d.Moi().entreA=d.ms+700;
+    s.Passe(2700);  // le PC de a garde un delai de portiere de 2,3 secondes pour ses copies aussi
+    CHECK(d.annulations==1 && d.animeMoi==1 && d.Moi().dans==10 && d.Moi().siege>=0);
+    CHECK(Dedans(s,0,ve::kVolant)==numero && s.Pareil("entree native") && s.Fautes("entree native"));
+    // Une place indisponible sur ce PC ne devient jamais une ejection.
+    d.Descendre(Monde::moi);
+    s.Passe(2300);
+    for (int i=0;i<3;++i) if (!d.Assis(10,i)) d.Monter(20,10,i);
+    d.touches.insert('F'); s.Passe(600); d.touches.erase('F');
+    CHECK(!d.Moi().dans && !d.Moi().approche && d.animeMoi==1 && !d.etres[20].sortA);
+    CHECK(d.Assis(10,ve::kVolant)==s.Vue(3).pantin[0].lo);
+    d.Descendre(20);
+    s.Poser(3,Porte(h.etres[10]));
+    s.Passe(1000);
+    // Une animation bloquee ne doit ni teleporter le joueur, ni retenir la place.
+    d.dureePorte=10000;
+    s.Appuyer(3); s.Passe(5900);
+    CHECK(!d.Moi().dans && !d.Moi().approche && d.annulations==2 && d.animeMoi==2);
+    CHECK(!s.Vue(0).assis[3] && !s.Vue(3).assis[3] && Dedans(s,0,ve::kVolant)==numero && s.Fautes("entree annulee"));
+    // Les deux passagers ne demandent pas le volant par accident en changeant de place.
+    const int place=a.Moi().siege;
+    a.touches.insert(0x10); s.Appuyer(1); a.touches.erase(0x10);
+    s.Passe(1350);
+    CHECK(a.Moi().siege>=0 && a.Moi().siege!=place && a.Moi().siege!=b.Moi().siege &&
+          Dedans(s,0,ve::kVolant)==numero && s.Pareil("changement de siege a bord"));
+    // Meme G en meme temps que l'ancien conducteur ouvre sa portiere.
+    h.Descendre(Monde::moi);
+    s.Appuyer(1);
+    s.Passe(1800);
+    CHECK(Dedans(s,1,ve::kVolant)==numero && b.Moi().siege>=0 && !h.Moi().dans &&
+          s.Pareil("G au premier instant de la sortie") && s.Fautes("reprise apres sortie"));
+    // Le conducteur gare peut volontairement laisser le volant libre.
+    a.touches.insert(0x10); s.Appuyer(1); a.touches.erase(0x10); s.Passe(1400);
+    CHECK(a.Moi().siege>=0 && a.Moi().dans==10 && !a.Assis(10,ve::kVolant) && s.Pareil("volant laisse libre"));
+    s.Appuyer(2); s.Passe(1400);
+    CHECK(Dedans(s,2,ve::kVolant)==numero && a.Moi().siege>=0 && s.Pareil("nouveau conducteur"));
+    // Deux voitures distinctes cote a cote, pas de fusion.
+    for (int j=0;j<4;++j) s.P(j).monde.etres[11].pos=ve::Plus(h.etres[10].pos,{4.2f,0,0});
+    h.Monter(Monde::moi,11,ve::kVolant);
+    bool contact=false;
+    for (int i=0;i<18;++i) {
+        s.Passe(100);
+        contact|=s.P(0).vehicules.contactsVehicules>0;
+    }
+    CHECK(contact==hnh_online::ModeStable() && (h.contactsAutos>0)==hnh_online::ModeStable());
+    CHECK(h.Assis(10,ve::kVolant)==s.Vue(0).pantin[2].lo && b.Assis(11,ve::kVolant)==s.Vue(2).pantin[0].lo);
+    CHECK(Dedans(s,0,ve::kVolant) && Dedans(s,0,ve::kVolant)!=numero && Dedans(s,2,ve::kVolant)==numero);
+    CHECK(s.Fautes("deux voitures voisines"));
+    for (int j=3;j>=0;--j) s.Quitter(j);
 }
 
 // Avec la touche du jeu, il tire le conducteur dehors et prend sa place ; mais ce conducteur est un joueur. Il se retrouve a cote de lui.
@@ -1827,7 +1971,7 @@ void Bornes(Soiree& s) {
         x.Pendant(500);
         for (int k : {0, 1, 2}) {
             const int vus = s.P(k).monde.balles - avant[static_cast<std::size_t>(k)];
-            CHECK(vus >= 15 && vus <= 40);
+            CHECK(hnh_online::ModeStable() ? vus==0 : (vus>=15 && vus<=40));
         }
         // il conduit, un ami est assis a cote : la voiture monte a 45 kilometres, puis sort de l'ile. Personne ne le croit
         x.Monter(15, kRouge, la, ve::kVolant, 3);
@@ -1964,7 +2108,8 @@ void Severite() {
     CHECK(fautes() == 1);
     ve::Jeu("SET_WEATHER_TYPE", 0x12345678u);
     CHECK(fautes() == 1);
-    ve::Asseoir(moi, voiture, 14);
+    CHECK(!ve::Asseoir(moi, voiture, 14) && m.refusees==0); // refuse avant le jeu
+    ve::Jeu("SET_PED_INTO_VEHICLE",moi.lo,moi.hi,voiture.lo,voiture.hi,14); // le faux jeu doit refuser aussi
     CHECK(!m.Moi().dans && m.refusees == 1 && fautes() == 0);
     CHECK(!ve::Quelquun(ve::SurSiege(voiture, 14)) && fautes() == 1);
     ve::Lancer(voiture, {200, 0, 0});
@@ -1975,6 +2120,10 @@ void Severite() {
     ve::Jeu("SET_VEHICLE_ENGINE_HEALTH", voiture.lo, voiture.hi, 0.0f);
     for (int k = 0; k < 80; ++k) m.Avance(50);
     CHECK(m.explosions == 1 && m.souffles == 1 && m.Moi().sante == 100 && ve::Jeu<bool>("IS_ENTITY_DEAD", voiture.lo, voiture.hi) && fautes() == 0);
+    CHECK(!ve::Asseoir(moi,voiture,0) && !m.Moi().dans && !m.assises); // epave presente
+    m.etres[10].mort=false;
+    CHECK(!ve::Asseoir(moi,voiture,0) && !m.Moi().dans && !m.assises); // moteur deja en feu
+    m.etres[10].mort=true;
     m.Monter(Monde::moi, 10, 0);
     ve::Jeu("SET_ENTITY_COORDS_NO_OFFSET", voiture.lo, voiture.hi, ve::XY({2000, 0, 0}), 0.0f, false, false, false, -1.0f);
     CHECK(fautes() == 1);
@@ -1989,6 +2138,7 @@ void Tout() {
     const std::string mot = garde ? garde : "";
     _putenv_s("SHVI_EXPERIMENTAL_VEHICLE", "1");
     Severite();
+    PassagerProtege();
     {
         const auto soiree = std::make_unique<Soiree>();
         Soiree& s = *soiree;

@@ -1,6 +1,6 @@
-# HNH GPT 1.15.3 pour Windows
+# HNH GPT 1.15.5 pour Windows
 
-[**Télécharger HNH GPT 1.15.3 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.15.3) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.15.5 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.15.5) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
@@ -16,13 +16,13 @@ Pour gagner du temps au premier démarrage, le launcher peut télécharger LarpC
 
 ### Diagnostic automatique au démarrage
 
-La 1.15.3 contrôle la présence et la taille non nulle de 13 fichiers du jeu avant le lancement du solo ou de HNH Online. Si un fichier manque ou est vide, le launcher cherche une autre copie locale de la version compatible. Pour pouvoir l’utiliser, il doit retrouver le même exécutable et les tailles de référence des archives. Le changement de dossier vaut pour ce lancement. Si aucune copie complète ne convient, le launcher indique le premier fichier à restaurer depuis ta propre copie. Le contrôle des tailles ne détecte pas toutes les corruptions.
+Depuis la 1.15.3, le launcher contrôle la présence et la taille non nulle de 13 fichiers du jeu avant le lancement du solo ou de HNH Online. Si un fichier manque ou est vide, le launcher cherche une autre copie locale de la version compatible. Pour pouvoir l’utiliser, il doit retrouver le même exécutable et les tailles de référence des archives. Le changement de dossier vaut pour ce lancement. Si aucune copie complète ne convient, le launcher indique le premier fichier à restaurer depuis ta propre copie. Le contrôle des tailles ne détecte pas toutes les corruptions.
 
 Pour une sortie **0x80000003** pendant les trois premières minutes, le launcher lit le point d’arrêt de cette tentative. Selon la trace, il peut réutiliser le cache après un chargement bloqué, essayer temporairement le rendu en 1080p sans génération d’images ou rechercher une autre copie locale. Il n’effectue qu’une seule relance automatique et ne réutilise jamais une invitation consommée. Si la cause reste inconnue, le diagnostic indique le code et, quand il est disponible, le décalage dans le moteur. Aucune sauvegarde n’est supprimée. Les journaux restent sur le PC.
 
 ### HNH Online sur Series X et S
 
-1. Ouvrez la 1.15.3 sur chaque PC. Sur l’accueil, cliquez sur **Ouvrir HNH Online**. Si vous aviez désactivé ce mode, réactivez-le dans **Paramètres**. Chaque joueur peut choisir son propre profil X ou S. Le launcher prépare le moteur R8 PC, les 211 fichiers de rendu et le menu. Windows peut demander l’installation de Visual C++ x64.
+1. Ouvrez la 1.15.5 sur chaque PC. Sur l’accueil, cliquez sur **Ouvrir HNH Online**. Si vous aviez désactivé ce mode, réactivez-le dans **Paramètres**. Chaque joueur peut choisir son propre profil X ou S. Le launcher prépare le moteur R8 PC, les 211 fichiers de rendu et le menu. Windows peut demander l’installation de Visual C++ x64.
 2. Choisissez **Sans mods** pour le jeu en ligne. L’édition publique ne contient aucune autorisation personnelle de mods. Le kit solo reste disponible hors ligne.
 3. L’hôte clique sur **Créer une partie**. Une fois la partie ouverte, il clique sur **Copier** et envoie le code en privé aux autres joueurs. **Ce code donne accès à la partie.** Les invités le collent dans **Code de ton ami** et cliquent sur **Rejoindre**. Le launcher vérifie le profil avant la connexion.
 4. Ces deux boutons utilisent un relais Internet qui voit ton adresse IP. La partie accueille jusqu’à quatre joueurs, hôte compris. Pour changer le mode de connexion ou consulter le dernier diagnostic, ouvre **Plus d’options**.
@@ -35,17 +35,26 @@ Si ton ami n’a pas le launcher, tu peux lui envoyer le lien avec **Copier le l
 2. Ton ami peut activer **Recevoir les invitations de mes amis** et laisser son launcher ouvert hors partie. Cette option est désactivée par défaut. Le relais voit l’adresse IP des participants.
 3. Crée la partie avec le relais par défaut. Dans le jeu, ouvre **F4 → En ligne**, choisis **Inviter** à côté de ton ami et confirme. Il dispose de 90 secondes pour accepter. S’il ne reçoit rien, partage le code en privé.
 
+#### Garder le salon ouvert quand l’hôte part
+
+Sur les PC qui acceptent ce rôle, laisse **Transmettre ou reprendre le salon au départ de l’hôte** coché. Si tu héberges la partie, utilise **F4 → Quitter** et laisse le jeu ouvert quelques secondes. Attends que ton ami confirme la reprise. Le nouveau code apparaît chez lui. Les autres joueurs encore connectés restent normalement dans la partie. Il faut au moins un invité compatible qui accepte de prendre la suite. Cette procédure ne garantit pas la reprise après une coupure ou un plantage.
+
+#### Carte du groupe et réglages des invités
+
+- En mode fenêtré ou sans bordures, le radar HNH suit jusqu’à trois autres joueurs, y compris en voiture. **F4** agrandit la carte si la fenêtre le permet. Le nord est en haut. Survole une flèche pour lire le pseudo et la distance. Une flèche pâle indique une position ancienne. Les repères natifs HNH et les effets visuels des tirs distants sont désactivés.
+- Dans une invitation, clique sur **Régler avant de rejoindre** pour choisir la génération d’images. **Profil** reprend ton réglage local et **Préparer les autres modes** vérifie les composants. F10 reste accessible en jeu. Les choix varient selon le matériel et les fichiers disponibles. Le multiplicateur demandé ne garantit pas le nombre d’images affichées.
+
 #### Personnage, sauvegardes et bilan
 
-- **Mon personnage** se trouve dans le menu F4, y compris pour les invités. Lors de la première visite, le créateur attend que ton personnage soit compatible, à pied et hors mission. Ferme F10 si nécessaire. Choisis une pièce disponible, puis **Aperçu** et **Enregistrer**. L’apparence reste locale à ton PC.
+- **Mon personnage** se trouve dans le menu F4, y compris pour les invités. Lors de la première visite, le créateur attend que ton personnage soit compatible, à pied et hors mission. Ferme F10 si nécessaire. Choisis une pièce disponible, puis **Aperçu** et **Enregistrer**. Les autres joueurs reçoivent les éléments compatibles de ta tenue. L’application peut attendre que le personnage soit à pied et hors mission. Le rendu peut varier entre les PC.
 - **Sauvegarde Online** conserve ta progression R8 existante. Pour recommencer séparément, choisis **Nouvelle partie séparée**. Tu peux revenir à **Partie Online initiale** hors partie. Chaque série garde ses propres sauvegardes. Une invitation ne transfère aucune progression. Une copie du solo ou d’un ancien profil n’est faite que si tu la demandes.
-- **Bilan de partie** affiche après la session les mesures disponibles sur ton PC pour la série choisie. Les FPS de simulation excluent les images intermédiaires. Le bilan ne mesure pas l’affichage chez ton ami. Dans les réglages de génération d’images, **Profil** garde ton choix actuel. Les autres modes dépendent du matériel, des composants installés et du pilote.
+- **Bilan de partie** affiche après la session les mesures disponibles sur ton PC pour la série choisie. Les FPS de simulation excluent les images intermédiaires. Quand ils sont disponibles, le bilan reprend les relevés Streamline et les informations sur un arrêt du moteur. Il ne mesure pas l’affichage chez ton ami.
 
 R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible DirectX 12 avec barrières améliorées, Shader Model 6.6, Resource Binding Tier 3 et Wave32. Les essais locaux utilisent des joueurs simulés. La connexion entre deux PC par Internet et la synchronisation en partie réelle restent à confirmer.
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.15.3 |
+| Action | Dans la 1.15.5 |
 | --- | --- |
 | Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
 | Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
@@ -97,7 +106,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.15.3 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.15.5 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -111,7 +120,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.15.3 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.15.5 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -171,7 +180,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.15.3 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.15.5 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les autres cartes ne déclenchent aucun téléchargement NVIDIA. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -203,9 +212,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.15.3, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.15.5, un clic vérifie aussi les composants sans redémarrage.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.15.3 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.15.5 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

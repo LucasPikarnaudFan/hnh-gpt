@@ -17,9 +17,43 @@ namespace Hnh {
             if(fsr)liste.Add("fsr2");
             return liste.ToArray();
         }
+        static IniVodka Profil() {
+            try {
+                string p=Path.Combine(OnlineXS.Donnees,Vodka.Titre,"settings.ini");
+                if(!File.Exists(p)||!DetectionLocale.Local(p)||new FileInfo(p).Length>1048576)return null;
+                var ini=new IniVodka(p);
+                return ini.Existe&&ini.Erreur==""?ini:null;
+            }catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
+        }
+        internal static bool ProfilFsr() {
+            var ini=Profil();
+            return ini!=null&&(ini.Valeur("upscaler")=="fsr"||Mode(ini)=="fsr2");
+        }
+        internal static string Mode(IniVodka ini) {
+            if(ini==null)return "off";
+            var m=(ini.Valeur("frame_generation")??"off").ToLowerInvariant();
+            if(m=="off")return "off";
+            var g=(ini.Valeur("frame_generator")??"").ToLowerInvariant();
+            if(m=="2x"&&g=="fsr")return "fsr2";
+            if((m=="2x"||m=="3x"||m=="4x")&&g=="dlss")return "dlss"+m[0];
+            return "auto";
+        }
+        internal static string ModeProfil(){return Mode(Profil());}
+        // Ne pas substituer le générateur. La reconstruction est indépendante du
+        // générateur et reste inchangée quand ce PC dispose du module sélectionné.
+        internal static void Regler(IniVodka ini,string mode,bool dlss,bool fsr) {
+            if(mode=="off"){Gpt.SetGeneration(ini,"","off");return;}
+            if(mode!="fsr2"&&mode!="dlss2"&&mode!="dlss3"&&mode!="dlss4")
+                throw new IOException("Générateur inconnu.");
+            if(!dlss&&!fsr)throw new IOException("Vérifie les composants DLSS et FSR avant de jouer.");
+            var moteur=mode=="fsr2"?"fsr":"dlss";
+            var up=(ini.Valeur("upscaler")??"").ToLowerInvariant();
+            if(!((up=="dlss"&&dlss)||(up=="fsr"&&fsr)))
+                ini.Poser("upscaler",moteur=="dlss"&&dlss?"dlss":fsr?"fsr":"dlss");
+            Gpt.SetGeneration(ini,moteur,mode.Substring(mode.Length-1)+"x");
+        }
         // L'appelant détient le verrou de la partie et a déjà sauvegardé ce profil.
         internal static void Appliquer(string mode,string serie,StringDictionary env) {
-            if(mode=="profil")return;
             if(serie!=OnlineXS.Serie)throw new IOException("Le profil Online a changé.");
             int limite;
             int.TryParse(env["LARP_HNH_FG_MAX"],out limite);
@@ -32,16 +66,16 @@ namespace Hnh {
             var ini=new IniVodka(chemin);
             if(!ini.Existe||ini.Erreur!="")throw new IOException("Impossible de lire les réglages Online.");
             string avant=ini.Texte();
-            if(mode=="off")Gpt.SetGeneration(ini,"","off");
-            else {
-                string moteur=mode.StartsWith("dlss",StringComparison.Ordinal)?"dlss":"fsr";
-                if(ini.Valeur("upscaler")=="off") {
-                    if(env[moteur=="dlss"?"LARP_DLSS_PATH":"LARP_FSR_PATH"]==null)
-                        throw new IOException("Active la reconstruction DLSS ou FSR dans F10 avant la génération.");
-                    ini.Poser("upscaler",moteur);
-                }
-                Gpt.SetGeneration(ini,moteur,mode.Substring(mode.Length-1)+"x");
-            }
+            bool dlss=env["LARP_DLSS_PATH"]!=null,fsr=env["LARP_FSR_PATH"]!=null;
+            if(mode=="profil"){
+                // Les anciens profils RTX 20/30 pouvaient pointer F10 vers DLSS-G
+                // alors que seule la reconstruction DLSS était installée. Corriger
+                // le fournisseur inutilisable, sans jamais allumer la génération.
+                if(Mode(ini)!="off")return;
+                string precedent=ini.Valeur("frame_generator");
+                if(precedent=="dlss"&&(!kit||limite<2)&&fsr)ini.Poser("frame_generator","fsr");
+                else if(precedent=="fsr"&&!fsr&&kit&&limite>=2&&dlss)ini.Poser("frame_generator","dlss");
+            }else Regler(ini,mode,dlss,fsr);
             if(ini.Texte()!=avant)ini.Ecrire();
         }
     }
@@ -50,23 +84,28 @@ namespace Hnh {
         string choixGenerationOnline="profil";
         FrameworkElement ReglageGenerationOnline(bool libre) {
             int limite=Gpt.MaxCard.Value;
-            bool kit=KitStreamline.Ready;
-            var valeurs=GenerationOnline.Choix(limite,kit,RuntimesXS.OptionPrete(OnlineXS.Bin,"fsr"));
+            bool fsr=RuntimesXS.OptionVue(OnlineXS.Bin,"fsr"),dlss=RuntimesXS.OptionVue(OnlineXS.Bin,"dlss");
+            bool kit=KitStreamline.Ready&&(fsr||dlss);
+            string profil=GenerationOnline.ModeProfil();
+            var valeurs=GenerationOnline.Choix(limite,kit,fsr);
             if(!valeurs.Contains(choixGenerationOnline))choixGenerationOnline="profil";
             Func<string,string> nom=v=>v=="profil"?L("Profil","Profile"):v=="off"?L("Sans","Off"):
                 v=="fsr2"?"FSR ×2":"DLSS ×"+v.Substring(4);
             var positions=valeurs.Select(v=>new Position("online-fg-"+v,nom(v),v==choixGenerationOnline,
                 ()=>{if(!onlineOccupe&&!VerrouVersion){choixGenerationOnline=v;Rafraichir();}})).ToArray();
-            string texte=L("Profil garde ton choix F10. Choisir un multiplicateur active aussi Reflex et la reconstruction si elle était coupée. Le pilote confirme les modes disponibles.",
-                "Profile keeps your F10 setting. Choosing a multiplier also enables Reflex and upscaling if off. The driver confirms available modes.");
-            if(limite>=2&&!kit)texte=L("DLSS-G manque. Clique sur « Vérifier DLSS, DLSS-G et FSR ».",
-                "DLSS-G missing. Select “Check DLSS, DLSS-G and FSR”.");
-            else if(limite==2)texte=L("DLSS-G jusqu’à ×2 sur cette carte. Tu peux aussi changer dans F10.",
-                "DLSS-G up to ×2 on this GPU. You can also change it in F10.");
-            else if(limite<2)texte=L("Aucune carte compatible DLSS-G détectée sur ce PC.","No DLSS-G compatible GPU detected on this PC.");
-            return Ui.Pile(Ui.Section(L("Génération d’images en ligne","Online frame generation")),
+            string etat=profil=="auto"?L("Automatique","Automatic"):nom(profil);
+            string texte=L("Profil F10 sur ce PC · ","F10 profile on this PC · ")+etat+L(". Le pilote confirme le multiplicateur en jeu.",". The driver confirms the multiplier in game.");
+            if(limite<2&&fsr)texte+=L(" Utilise FSR ×2 sur cette carte."," Use FSR ×2 on this GPU.");
+            if(!fsr&&limite<2)texte+=L(" Le module FSR manque."," FSR is missing.");
+            if(limite>=2&&!kit)texte+=L(" DLSS-G ou la reconstruction manque."," DLSS-G or upscaling is missing.");
+            if(choixGenerationOnline=="profil"&&profil!="auto"&&!valeurs.Contains(profil))
+                texte+=L(" Ce mode est indisponible ici. Choisis un autre mode."," This mode is unavailable here. Pick another mode.");
+            var section=Ui.Pile(Ui.Section(L("Génération d’images en ligne","Online frame generation")),
                 Briques.Positions("online-framegen",L("Génération d’images","Frame generation"),libre,positions).Marge(0,5,0,6),
-                Ui.Note(texte)).Marge(0,12,0,2);
+                Ui.Note(texte));
+            if(!fsr||limite>=2&&!kit)
+                section.Children.Add(Ui.Rangee(B("xs-fg-reparer",L("Préparer les autres modes","Prepare other modes"),()=>PreparationAuto(true),null,libre)).Marge(0,6,0,0));
+            return section.Marge(0,6,0,2);
         }
     }
 }

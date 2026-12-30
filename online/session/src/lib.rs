@@ -337,6 +337,14 @@ impl Session {
         s
     }
 
+    /// Abandonne une offre qui n'a pas encore changé l'hôte. Après Passe,
+    /// cette instance n'a plus aucun mandat, donc aucun retour en arrière.
+    pub fn annuler_offre_depart(&mut self, a: JoueurId) {
+        if self.etat == Etat::Hote {
+            self.annuler_cession(a);
+        }
+    }
+
     /// 5 a 20 fois par seconde.
     pub fn battre(&mut self, ms: u64) -> Vec<Sortie> {
         let mut s = Vec::new();

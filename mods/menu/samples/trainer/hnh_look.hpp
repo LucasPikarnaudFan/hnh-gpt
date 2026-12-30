@@ -336,13 +336,34 @@ public:
     }
 
     // Relit ce que porte le personnage, et ce qu'il pourrait porter. Faux si le jeu n'a pas fini de charger.
+    // Une instance réservée à l'habillage des répliques Online. Elle garde le
+    // catalogue entre deux joueurs, jamais la tenue du joueur précédent.
+    bool LireReplique(const Ref& ped, bool actualiser) {
+        if (EnCours() || (!replique_ && Valid(ped_))) return false;
+        replique_=true;
+        avant_.clear();
+        if ((actualiser || tout_.empty()) && !LireTout()) return false;
+        return Lire(ped);
+    }
+    void AbandonnerReplique() {
+        if (!replique_) return;
+        Rendre();
+        attente_.clear();
+        echanges_.clear();
+        avant_.clear();
+        porte_.clear();
+        ped_={};
+        doux_=false;
+        fin_=nullptr;
+    }
     bool Lire(const Ref& ped) {
         std::vector<Piece> w = Porter(ped);
         if (w.empty()) return false;
         const bool nouveau = !Same(ped, ped_);
         porte_ = std::move(w);
         ped_ = ped;
-        if (nouveau) sexe_ = LireSexe();
+        if (nouveau || replique_) sexe_ = LireSexe();
+        if (replique_) return !tout_.empty();
         if (toutes_.empty()) {
             if (!LireTout()) { porte_.clear(); return false; }
             for (const Item& i : tout_)
@@ -887,7 +908,10 @@ private:
     }
     void Changer(const Ref& ped, std::uint32_t now, std::vector<Swap> l, bool retour, bool doux = false) {
         if (etape_ || (!doux && !attente_.empty())) { dire(Dit("Apparence : attends la fin du changement d'avant.", "Looks: wait for the last change to finish.")); return; }
-        Relever(ped);
+        if (!Relever(ped) && replique_) {
+            for (const Swap& s : l) Refuser(s.groupe, "ce qu'il porte n'est pas donne");
+            return;
+        }
         perdue_ = false;
         doux_ = doux;
         seul_ = doux && std::all_of(l.begin(), l.end(), [&](const Swap& s) { return s.groupe == l.front().groupe; });
@@ -955,6 +979,7 @@ private:
     std::vector<Item> lesCorps_, lesChoix_, tout_;
     std::unordered_map<std::uint32_t, std::vector<std::size_t>> parPartie_;
     std::uint64_t revision_ = 0;
+    bool replique_ = false;
     mutable std::unordered_map<std::uint32_t, std::vector<garde::Etiquette>> dites_;  // par partie
     std::vector<std::uint32_t> toutes_, lesParties_, lesEtats_;
     std::uint32_t partie_ = 0, sexe_ = 0, faits_ = 0;

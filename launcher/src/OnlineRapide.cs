@@ -122,13 +122,23 @@ namespace Hnh {
                 p.Children.Add(CartePartageOnline());
                 return p;
             }
-            var profil=ProfilAuto();
-            if(acceptee115!=null){
-                p.Children.Add(Ui.Carte(Ui.Section(L("Invitation acceptée","Invitation accepted")),
-                    Ui.Note(L("Après la préparation de ton profil, le launcher rejoindra la partie.","The launcher will join once your profile is ready.")),
-                    Ui.Rangee(B("annuler-invitation",L("Annuler","Cancel"),()=>{acceptee115=null;entreeRapide="";Rafraichir();}))));
-            }
+            var profil=ProfilAuto(false);
             if(!DisponibleAuto)p.Children.Add(profil);
+            else p.Children.Add(Ui.Carte(ReglageGenerationOnline(!VerrouVersion&&!onlineOccupe)));
+            if(acceptee115!=null){
+                var actions=Ui.Rangee();
+                if(reglerInvitation115)
+                    actions.Children.Add(B("rejoindre-apres-reglages",L("Rejoindre avec mes réglages","Join with my settings"),()=>{
+                        if(acceptee115!=null&&DisponibleAuto&&!onlineOccupe&&!VerrouVersion){
+                            reglerInvitation115=false;
+                            TourSocial();
+                        }
+                    },"Principal",DisponibleAuto&&!onlineOccupe&&!VerrouVersion));
+                actions.Children.Add(B("annuler-invitation",L("Annuler","Cancel"),()=>{acceptee115=null;entreeRapide="";Rafraichir();}));
+                p.Children.Add(Ui.Carte(Ui.Section(L("Invitation acceptée","Invitation accepted")),
+                    Ui.Note(reglerInvitation115?L("Vérifie ton mode d’image avant de rejoindre.","Check your graphics settings before joining."):
+                        L("Après la préparation de ton profil, le launcher rejoindra la partie.","The launcher will join once your profile is ready.")),actions));
+            }
             bool libre=acceptee115==null&&DisponibleAuto&&!onlineOccupe&&O.Outil.Present&&O.Allume&&!VerrouVersion;
             var entrer=ActionRapide(false,libre&&entreeRapide.Trim().Length>0);
             string label=L("Code de ton ami","Your friend’s code");
@@ -138,6 +148,17 @@ namespace Hnh {
             });
             champ.IsEnabled=acceptee115==null&&!onlineOccupe;
             champ.KeyDown+=(s,e)=>{if(e.Key==Key.Enter&&entrer.IsEnabled){e.Handled=true;PartirRapide(false);}};
+            var passation=new CheckBox{IsChecked=OnlineXS.Passation,IsEnabled=!onlineOccupe,
+                Content=Ui.Txt(L("Transmettre ou reprendre le salon au départ de l’hôte","Hand over or take over when the host leaves"))};
+            AutomationProperties.SetAutomationId(passation,"online-passation");
+            passation.Click+=(sender,args)=>{
+                try{OnlineXS.Passation=passation.IsChecked==true;}
+                catch(Exception){passation.IsChecked=OnlineXS.Passation;
+                    MessageBox.Show(L("Impossible d’enregistrer ce choix.","Could not save this choice."));}
+            };
+            p.Children.Add(passation.Marge(0,5,0,3));
+            p.Children.Add(Ui.Note(L("Hôte, choisis F4 → Quitter et laisse le jeu ouvert quelques secondes. Le nouveau code apparaît chez ton ami.",
+                                   "Host, choose F4 → Leave and keep the game open for a few seconds. Your friend receives the new code.")));
             p.Children.Add(AvisModsOnline());
             p.Children.Add(Briques.Grille(318,2,
                 Ui.Carte(Ui.Section(L("Chez toi   ·   4 places","Host   ·   4 players")),
@@ -150,7 +171,7 @@ namespace Hnh {
             p.Children.Add(Ui.Rangee(B("perso-direct",L("Mon pseudo","My nickname"),()=>Aller(PagePersoNo),null,!onlineOccupe),
                 B("amis-direct",L("Mes amis","My friends"),()=>Aller(PageAmisNo),null,!onlineOccupe),
                 B("bilan-online",L("Bilan de partie","Session report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null)).Marge(0,6,0,4));
-            p.Children.Add(Ui.Note(L("Bilan automatique sur ce PC après la partie · fluidité, réseau et véhicules.","Saved locally after each session · frame times, network and vehicles.")));
+            p.Children.Add(Ui.Note(L("F ou G pour monter. À l’arrêt, G reprend le volant libre et Maj + G change de place. F4 libère la souris pour les pseudos. À très courte distance, les voitures des joueurs peuvent se traverser.","F or G to enter. At rest, G takes a free wheel, Shift + G switches passenger seats. Use F4 to hover player arrows. Nearby player vehicles may pass through each other.")));
             p.Children.Add(AccordsInvitations());
             p.Children.Add(Ui.Rangee(B("online-options",optionsRapides?L("Masquer les options","Hide options"):L("Plus d’options","More options"),
                 ()=>{optionsRapides=!optionsRapides;Rafraichir();},null,!onlineOccupe),

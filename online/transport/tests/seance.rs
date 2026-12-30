@@ -685,3 +685,90 @@ fn la_campagne_suit_la_main() {
     let c = voir(&SecretKey::generate()).unwrap();
     assert_eq!((c.nom.as_str(), c.membres.len(), c.point.as_str(), c.enregistree), ("Nos soirées", 0, "", 0));
 }
+
+/// Même parcours que le bouton Quitter. Deux changements d'hôte sans recréer la session.
+#[test]
+fn relais1155_chaine_code() {
+    let a = Pc::hote_de(Genre::Code, None);
+    let ancien = a.p.code();
+    let b = Pc::invite(ancien.clone(), "B", &SecretKey::generate());
+    b.attendre("premier invité", |p| p.phase() == DEDANS);
+    let c = Pc::invite(ancien.clone(), "C", &SecretKey::generate());
+    c.attendre("deuxième invité", |p| p.phase() == DEDANS && p.presents().count_ones() == 3);
+    for pc in [&a, &b, &c] { pc.p.autoriser_relais(true); }
+    un_jeton(17, &c, &[&a,&b,&c]);
+    std::thread::sleep(Duration::from_millis(650));
+    let debut = std::time::Instant::now();
+    assert!(a.p.sortir_du_salon());
+    b.attendre("B prend la main", |p| p.phase() == HOTE && p.place() == 0);
+    println!("Première relève en {} ms", debut.elapsed().as_millis());
+    a.attendre("A sort", |p| p.finie());
+    c.attendre("C suit B", |p| p.phase() == DEDANS && p.presents().count_ones() == 2);
+    assert!(!b.p.code().is_empty() && b.p.code()!=ancien);
+    un_jeton(18, &c, &[&b,&c]);
+    b.demande("jetons\tprendre\tn=17");
+    b.recoit("refus\tjeton.pris", "");
+    assert!(b.p.sortir_du_salon());
+    c.attendre("C prend la main", |p| p.phase() == HOTE);
+    b.attendre("B sort",|p| p.finie());
+    let d = Pc::invite(c.p.code(), "D", &SecretKey::generate());
+    d.attendre("D rejoint C", |p| p.phase() == DEDANS);
+    d.recoit("jetons\tpris", "n=17");
+    d.recoit("jetons\tpris", "n=18");
+    un_jeton(19, &d, &[&c,&d]);
+    d.p.quitter();
+    c.p.quitter();
+}
+
+#[test]
+fn relais1155_refus_et_silence() {
+    let [a,b,c]=trois();
+    a.p.autoriser_relais(true);
+    c.p.autoriser_relais(true);
+    un_jeton(7,&b,&[&a,&b,&c]);
+    assert!(a.p.sortir_du_salon());
+    c.attendre("C seul volontaire",|p| p.phase()==HOTE);
+    a.attendre("A sorti", |p| p.finie());
+    b.attendre("B suit",|p| p.phase()==DEDANS && p.presents().count_ones()==2);
+    un_jeton(8,&b,&[&b,&c]);
+    b.p.autoriser_relais(true);
+    std::thread::sleep(Duration::from_millis(500));
+    c.p.quitter(); // Simulation de panne, sans demande de relève.
+    b.recoit("annonce\thote.parti","");
+    assert_ne!(b.p.phase(), HOTE);
+    b.p.quitter();
+}
+
+#[test]
+fn relais1155_aucun_volontaire() {
+    let a = Pc::hote_de(Genre::Code, None);
+    let b = Pc::invite(a.p.code(), "B", &SecretKey::generate());
+    b.attendre("dedans", |p| p.phase()==DEDANS);
+    a.p.autoriser_relais(true);
+    a.attendre("B present", |p| p.presents().count_ones()==2);
+    assert!(a.p.sortir_du_salon());
+    a.attendre("fin bornee",|p| p.finie());
+    b.recoit("annonce\thote.parti","");
+    assert_ne!(b.p.phase(), HOTE);
+    b.p.quitter();
+}
+
+#[test]
+fn relais1155_deux_joueurs_meme_salon() {
+    let a = Pc::hote_de(Genre::Code,None);
+    let b = Pc::invite(a.p.code(),"B",&SecretKey::generate());
+    for pc in [&a,&b] {pc.p.autoriser_relais(true);}
+    b.attendre("dedans",|p| p.phase()==DEDANS);
+    a.attendre("invité accepté",|p| p.presents().count_ones()==2);
+    un_jeton(42,&b,&[&a,&b]);
+    assert!(a.p.sortir_du_salon());
+    b.attendre("hôte", |p| p.phase()==HOTE);
+    a.attendre("ancien parti",|p| p.finie());
+    b.attendre("seul", |p| p.presents().count_ones()==1);
+    let c = Pc::invite(b.p.code(),"C",&SecretKey::generate());
+    c.attendre("entrée",|p| p.phase()==DEDANS);
+    let joueurs=[b,c];
+    se_voient(&joueurs);
+    joueurs[1].recoit("jetons\tpris","n=42");
+    for pc in &joueurs {pc.p.quitter();}
+}
