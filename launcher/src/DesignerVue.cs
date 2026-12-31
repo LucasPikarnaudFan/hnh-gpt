@@ -48,6 +48,20 @@ namespace Hnh {
             }catch(Exception e){Dire(L("Pseudo inchangé. ","Name unchanged. ")+e.Message,"Alerte");}
             finally{ouverturePseudo=false;}
         }
+        // Sans pseudo, les amis liraient « Joueur ». La question se pose donc au moment de jouer, une seule fois, sans changer de page, et le clic du joueur
+        // continue tout seul. « Plus tard » joue quand même.
+        bool pseudoPropose;
+        async Task PseudoPourJouer(){
+            if(pseudoPropose)return;
+            pseudoPropose=true;
+            await PseudoIci();
+        }
+        async Task PseudoIci(){
+            if(question!=null)return;
+            try{await ProposerPseudo(O.Outil,()=>!ferme115&&O.Allume&&Page==PageOnlineNo&&!E.JeuLance);}
+            catch(Exception e){Dire(L("Pseudo inchangé. ","Name unchanged. ")+e.Message,"Alerte");}
+            Rafraichir();
+        }
         internal async Task ProposerPseudo(IOnline outil,Func<bool> autorise){
             var r=await Task.Run(()=>outil.Appeler("moi",null));
             if(!r.Ok)return;
@@ -59,6 +73,7 @@ namespace Hnh {
             string saisie="",aide=L("Tes amis verront ce pseudo en ligne. Tu pourras le modifier dans Mon pseudo.",
                 "Friends will see this name online. Change it later under My name.");
             while(autorise()&&question==null&&!onlineOccupe){
+                pseudoPropose=true;
                 var demande=DemandePseudo(saisie,aide,v=>saisie=v);
                 if(!await demande||String.IsNullOrWhiteSpace(saisie))return;
                 string valeur=saisie.Trim();

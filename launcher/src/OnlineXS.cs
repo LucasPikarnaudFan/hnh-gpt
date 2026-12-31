@@ -83,7 +83,7 @@ namespace Hnh {
             }
         }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1161");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1170");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
@@ -270,6 +270,10 @@ namespace Hnh {
             // Un arrêt brutal laisse son vidage (environ 5 Mo, cinq gardés) à côté des données en ligne. Il ne quitte jamais ce PC et n’entre dans aucun bilan.
             env["LARP_MINIDUMP"]="1";
             Images1161.Poser(env);
+            // Le moteur compte ce qui se voit à l'image (« hnh_image1170 »), pour le bilan. Et il garde le débruiteur quand la caméra saute : sans lui, l'image qui suit
+            // est pleine de grain. Relu deux fois, jamais vu en jeu : « 0 » remet comme avant, sans refaire le moteur.
+            env["LARP_HNH_ARTEFACTS"]="1";
+            env["LARP_HNH_COUPURE"]="1";
             return psi;
         }
         internal static string SauverAvantPartie(string serie) {
@@ -313,6 +317,7 @@ namespace Hnh {
             env["LARP_HNH_RENFORTS"]="0";
             env["LARP_HNH_LATENCE"]="1";
             env["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
+            Leger1170.Poser(psi,partie);        // un PC à court de mémoire reçoit des réglages qui en prennent moins
             Prudence1160.Poser(env,partie);
         }
         internal static string DernierArret="";
@@ -420,8 +425,9 @@ namespace Hnh {
                 Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(code.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             }catch(Exception e)when(e is IOException||e is UnauthorizedAccessException){incomplet=true;}
             // Avant le bilan : il dit aussi ce qui a été baissé pour la prochaine partie.
-            Prudence1160.Fin(partie,suivi,depart,fin,code);
-            RapportOnline1152.TerminerAvecSortie(partie,foyer,serie,suivi,depart,Incident1153.Relever(depart,numero,code),code,fin,incomplet);
+            string categorie=Incident1153.Relever(depart,numero,code);
+            Prudence1160.Fin(partie,suivi,depart,fin,code,categorie);
+            RapportOnline1152.TerminerAvecSortie(partie,foyer,serie,suivi,depart,categorie,code,fin,incomplet);
             Diagnostic115.CompterVoitures(suivi,partie,depart);
             return code;
         }

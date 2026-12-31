@@ -16,6 +16,10 @@ pub type Ms = u64;
 pub const PERIODE: Ms = 20_000;
 /// Une question sans réponse se repose aussitôt : un paquet se perd. Deux de suite : absent.
 const REESSAI: Ms = 300;
+/// Mais une ligne qui change de main (du jeu au launcher, d'une partie à l'autre) refuse aussitôt au lieu de se taire, et revient dans la seconde ou
+/// deux : on insiste jusque-là avant de dire quelqu'un parti.
+const PASSAGE: Ms = 5_000;
+const INSISTER: Ms = 700;
 /// Un absent qui revient questionne tout le monde : le chercher souvent ne servirait à rien.
 const ABSENT: Ms = 45_000;
 const ABSENT_LONGTEMPS: Ms = 120_000;
@@ -24,6 +28,8 @@ const COURTE_ABSENCE: u32 = 6;
 const POUSSER: Ms = 1_500;
 /// Plus un mot depuis ce temps, malgré tout : absent.
 const MUET: Ms = 45_000;
+/// Un ami qu'on croit là sans l'avoir encore entendu soi-même le reste jusqu'à sa réponse, et pas plus longtemps que cela.
+const CROIRE: Ms = 20_000;
 /// Secondes. Une invitation, puis le temps où sa fin reste à l'écran.
 pub const VALABLE: u64 = 600;
 const FINIE: u64 = 30;
@@ -196,10 +202,17 @@ pub enum Action {
 struct Ami {
     nom: String,
     la: Option<Situation>,
+    /// Faute de mieux, et jusqu'à cette heure-là : ce que l'autre programme de ce PC savait de lui, ou « en jeu » quand il sort de ma partie.
+    /// Pour l'écran seulement : aucune invitation ne se ferme là-dessus.
+    croit: Option<(Situation, Ms)>,
+    /// Le Club le voyait quand il est entré dans ma partie, et il ne s'est pas caché depuis. Faux aussi pour qui n'a pas encore accepté d'être mon ami.
+    montre: bool,
     recu: Ms,
     prochaine: Ms,
     en_cours: bool,
     echecs: u32,
+    /// Quand est partie la première des questions restées sans réponse.
+    muet: Ms,
     /// Ce qu'il sait de moi.
     su: Option<Situation>,
     su_a: Ms,
@@ -218,6 +231,15 @@ impl Ami {
         }
         retard
     }
+    /// Où il est : ce qu'il a dit, sinon ce qu'on en croit encore.
+    fn connu(&self, t: Ms) -> Option<&Situation> {
+        self.la.as_ref().or_else(|| self.croit.as_ref().filter(|(_, fin)| t < *fin).map(|(s, _)| s))
+    }
+    /// Où il est ne se sait plus. Vrai : on le savait, ou on le croyait.
+    fn oublier(&mut self) -> bool {
+        let croit = self.croit.take().is_some();
+        self.la.take().is_some() || croit
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -235,6 +257,12 @@ pub struct VueAmi {
     /// Son HNH n'est pas de la même version : nous ne jouons pas ensemble.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autre_version: bool,
+    /// Avec `autre_version` : c'est à lui de mettre à jour. Sinon, c'est à moi.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plus_ancien: bool,
+    /// Il joue avec moi, et le Club ne le voit pas : après la partie, on n'en dira rien de plus.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discret: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VueJoueur {
@@ -402,10 +430,37 @@ impl Cahier {
     pub fn ne_sait_plus(&mut self) {
         let ici = self.heure();
         for a in self.amis.values_mut() {
-            if a.la.take().is_some() {
+            if a.oublier() {
                 a.depuis = ici;
             }
             (a.prochaine, a.en_cours, a.su, a.echecs) = (self.t, false, None, 0);
+        }
+    }
+    /// L'autre programme de ce PC me laisse la ligne : ses amis restent à l'écran tels qu'il les montrait, le temps que chacun me réponde. Repartir
+    /// de rien les dirait tous absents pendant ce temps-là.
+    pub fn reprendre(&mut self, vus: &[VueAmi]) {
+        if !self.visible {
+            return;
+        }
+        let (t, ici, version) = (self.t, self.heure(), self.version);
+        for v in vus {
+            let Some(a) = self.amis.get_mut(&v.id) else { continue };
+            // Il jouait avec moi, et cette partie-là est finie pour moi : il joue, depuis maintenant.
+            let ensemble = v.etat == "dans_la_partie";
+            let ou = match v.etat.as_str() {
+                "launcher" => Some(Ou::Launcher),
+                "en_jeu" if v.partie != Place::Aucune => Some(Ou::Partie),
+                "en_jeu" | "dans_la_partie" if !v.discret => Some(Ou::EnJeu),
+                _ => None,
+            };
+            let version = if v.plus_ancien { 0 } else if v.autre_version { u32::MAX } else { version };
+            let croit = ou.map(|ou| {
+                let s = Situation {
+                    ou, partie: v.partie, joueurs: v.joueurs, hote: v.rejoindre, libre: v.rejoindre, version, ..Situation::default()
+                };
+                (s.propre(), t + CROIRE)
+            });
+            (a.la, a.montre, a.croit, a.depuis, a.prochaine) = (None, croit.is_some(), croit, if ensemble { ici } else { v.depuis }, t);
         }
     }
     /// La liaison au relais s'ouvre ou tombe. Revenue : tout le monde est questionné sans attendre.
@@ -428,10 +483,22 @@ impl Cahier {
             return;
         }
         let avant = std::mem::replace(&mut self.soiree, s.clone());
-        for (q, _) in avant.iter().flat_map(|a| &a.joueurs).filter(|(q, _)| !s.as_ref().is_some_and(|s| s.avec(q))) {
-            // Il ne joue plus avec moi : où est-il ?
+        let (t, ici, version) = (self.t, self.heure(), self.version);
+        for (q, _) in s.iter().flat_map(|s| &s.joueurs).filter(|(q, _)| !avant.as_ref().is_some_and(|a| a.avec(q))) {
+            // Il joue avec moi : ce qu'il disait avant d'entrer ne vaut plus rien, et on ne lui demande plus rien.
             if let Some(a) = self.amis.get_mut(q) {
-                a.prochaine = self.t;
+                a.montre = a.oublier();
+            }
+        }
+        for (q, _) in avant.iter().flat_map(|a| &a.joueurs).filter(|(q, _)| !s.as_ref().is_some_and(|s| s.avec(q))) {
+            // Il ne joue plus avec moi : où est-il ? En jeu, sauf s'il vient de dire autre chose. Sa réponse arrive dans l'instant.
+            if let Some(a) = self.amis.get_mut(q) {
+                a.prochaine = t;
+                if a.la.as_ref().is_none_or(|l| l.ou == Ou::Partie) {
+                    let montre = (a.oublier() || a.montre) && self.visible;
+                    let s = Situation { ou: Ou::EnJeu, version, ..Situation::default() };
+                    (a.croit, a.depuis) = (montre.then_some((s, t + CROIRE)), ici);
+                }
             }
         }
         let Some(s) = s else {
@@ -546,7 +613,7 @@ impl Cahier {
         if !self.visible {
             return Vec::new();
         }
-        self.amis.iter().filter(|(_, a)| a.la.is_some() || a.su.is_some()).map(|(q, _)| (*q, self.ecrire(Dit::Adieu))).collect()
+        self.amis.iter().filter(|(_, a)| a.la.is_some() || a.croit.is_some() || a.su.is_some()).map(|(q, _)| (*q, self.ecrire(Dit::Adieu))).collect()
     }
 
     pub fn reponse(&mut self, qui: &JoueurId, suite: Suite, octets: Option<&[u8]>) {
@@ -584,13 +651,20 @@ impl Cahier {
         let (t, ici) = (self.t, self.heure());
         let Some(a) = self.amis.get_mut(qui) else { return };
         (a.en_cours, a.su) = (false, None);
+        if a.echecs == 0 {
+            a.muet = a.su_a;
+        }
+        if a.echecs == 1 && t < a.muet + PASSAGE && a.connu(t).is_some() {
+            a.prochaine = t + INSISTER;
+            return;
+        }
         a.echecs = a.echecs.saturating_add(1);
         a.prochaine = t + match a.echecs {
             1 => REESSAI,
             n if n <= COURTE_ABSENCE => ABSENT,
             _ => ABSENT_LONGTEMPS,
         };
-        if a.echecs >= 2 && a.la.take().is_some() {
+        if a.echecs >= 2 && a.oublier() {
             a.depuis = ici;
         }
     }
@@ -603,11 +677,11 @@ impl Cahier {
         }
         let debut = ici.saturating_sub(s.depuis);
         // Le même état redit : quelques secondes d'écart ne sont pas une nouvelle.
-        let pareil = a.la.as_ref().is_some_and(|l| (l.ou, l.hote) == (s.ou, s.hote)) && a.depuis.abs_diff(debut) <= 5;
+        let pareil = a.connu(t).is_some_and(|l| (l.ou, l.hote) == (s.ou, s.hote)) && a.depuis.abs_diff(debut) <= 5;
         if !pareil {
             a.depuis = debut;
         }
-        (a.la, a.recu, a.prochaine, a.en_cours, a.echecs) = (Some(s), t, t + PERIODE, false, 0);
+        (a.la, a.croit, a.recu, a.prochaine, a.en_cours, a.echecs) = (Some(s), None, t, t + PERIODE, false, 0);
         self.vus.insert(*qui, ici);
     }
 
@@ -647,7 +721,7 @@ impl Cahier {
         if m.dit == Dit::Adieu {
             let (t, ici) = (self.t, self.heure());
             if let Some(a) = self.amis.get_mut(qui) && !a.en_retard(m.ecrit) {
-                (a.la, a.depuis, a.su, a.echecs, a.prochaine) = (None, ici, None, 2, t + ABSENT);
+                (a.la, a.croit, a.montre, a.depuis, a.su, a.echecs, a.prochaine) = (None, None, false, ici, None, 2, t + ABSENT);
             }
             return Some(self.ecrire(Dit::Recu));
         }
@@ -712,6 +786,9 @@ impl Cahier {
         for a in self.amis.values_mut().filter(|a| a.la.is_some() && !a.en_cours && t > a.recu + MUET) {
             (a.la, a.depuis, a.prochaine) = (None, ici, t);
         }
+        for a in self.amis.values_mut().filter(|a| a.croit.as_ref().is_some_and(|(_, fin)| t >= *fin)) {
+            (a.croit, a.depuis) = (None, ici);
+        }
         let finies: Vec<_> = self.invitations.iter().filter(|i| i.etat == Issue::Attend).filter_map(|i| {
             let trop = ici >= i.quand + if i.partie { VALABLE } else { OUVRIR / 1000 };
             // L'hôte qui m'invitait ne tient plus de partie.
@@ -743,7 +820,7 @@ impl Cahier {
 
     pub fn inviter(&mut self, qui: &JoueurId) {
         let (a, s) = (self.amis.get(qui), &self.soiree);
-        let la = a.and_then(|a| a.la.as_ref());
+        let la = a.and_then(|a| a.connu(self.t));
         let p = match (a, s) {
             (None, _) => &phrases::PAS_AMI,
             _ if !self.visible => &phrases::INVISIBLE,
@@ -820,7 +897,7 @@ impl Cahier {
         if self.invitations.iter().any(|i| (i.id, i.sens, i.etat) == (*qui, Sens::Recue, Issue::Attend)) {
             return self.accepter(qui);
         }
-        let p = match self.amis.get(qui).map(|a| &a.la) {
+        let p = match self.amis.get(qui).map(|a| a.connu(self.t)) {
             None => &phrases::PAS_AMI,
             _ if !self.visible => &phrases::INVISIBLE,
             _ if self.soiree.as_ref().is_some_and(|s| s.avec(qui)) => &phrases::DEJA_ENSEMBLE,
@@ -842,8 +919,9 @@ impl Cahier {
         let joueur = |id: &JoueurId, nom: String| VueJoueur { id: *id, repere: repere(id), nom };
         let mut amis: Vec<_> = self.amis.iter().map(|(q, a)| {
             let ensemble = self.soiree.as_ref().is_some_and(|s| s.avec(q));
-            let s = a.la.clone().unwrap_or_default();
-            let etat = match &a.la {
+            let connu = a.connu(self.t);
+            let s = connu.cloned().unwrap_or_default();
+            let etat = match connu {
                 _ if ensemble => "dans_la_partie",
                 None => "absent",
                 Some(s) if s.ou == Ou::Launcher => "launcher",
@@ -853,8 +931,10 @@ impl Cahier {
             VueAmi {
                 id: *q, repere: repere(q), nom: self.nom_de(q), etat: etat.into(), partie, joueurs, depuis: a.depuis,
                 rejoindre: !ensemble && s.hote && s.libre && s.partie == Place::Ouverte && s.version == self.version,
-                attente: !ensemble && a.la.is_none() && !self.vus.contains_key(q),
-                autre_version: a.la.as_ref().is_some_and(|s| s.version != self.version),
+                attente: !ensemble && connu.is_none() && !self.vus.contains_key(q),
+                autre_version: connu.is_some_and(|s| s.version != self.version),
+                plus_ancien: connu.is_some_and(|s| s.version < self.version),
+                discret: ensemble && connu.is_none() && !a.montre,
             }
         }).collect();
         // Ceux avec qui l'on peut jouer d'abord.

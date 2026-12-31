@@ -6,11 +6,14 @@
 #include "hnh_fr.hpp"
 #include "hnh_langue.hpp"
 #include "hnh_textes.hpp"
+#include "hnh_touches.hpp"
 #include "trainer.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -45,7 +48,9 @@ static_assert(std::size(kConseils) == kNombreDeTouches);
 
 inline bool Enfoncee([[maybe_unused]] int code) {
 #ifdef _WIN32
-    return (GetAsyncKeyState(code) & 0x8000) != 0;
+    static Appuis appuis;  // un seul pour tout le menu : lire une touche efface sa trace pour les autres
+    const auto t = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return appuis.Enfoncee(code, static_cast<std::uint32_t>(t), [](int vk) { return static_cast<int>(GetAsyncKeyState(vk)); });
 #else
     return false;
 #endif
@@ -449,7 +454,7 @@ private:
             for (const Rayon& r : v.rayons)
                 for (const Fiche& x : r.fiches) {
                     const Feature* g = f_.t_.Find(x.id);
-                    if (!g || g->blocked || g->mirror || Jamais(x.id)) continue;
+                    if (!g || g->blocked || g->mirror || g->accordee || Jamais(x.id)) continue;
                     if (g->kind == Kind::Toggle && g->on && !g->duLauncher) allumees_.emplace_back(x.id);
                     else if ((g->kind == Kind::Int || g->kind == Kind::Float) && (x.lien[0] || (x.neutre && !x.vehicule)) && !F::Neutre(*g))
                         valeurs_.emplace_back(x.id, g->kind == Kind::Float ? static_cast<double>(g->f) : g->i);

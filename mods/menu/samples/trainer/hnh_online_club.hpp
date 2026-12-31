@@ -3,8 +3,8 @@
 // dans une partie ou non. Ne connait ni le jeu ni la fenetre : hnh_online_page.hpp le montre et parle pour le joueur.
 // Tout est borne, une ligne inconnue est laissee de cote, et ni pseudo ni identite ne va au journal.
 //   jeu -> bibliotheque : club lister ; club inviter, accepter, refuser, rejoindre, ecarter id ; club ajouter id nom ; club visible oui
-//   bibliotheque -> jeu : club moi id nom visible ; club ami id nom etat partie joueurs depuis rejoindre attente ; club parti id ; club demande id nom ;
-//                         club rencontre id nom ; club invitation id nom sens etat texte texte_en ; club partir id nom ; club fin (la liste est
+//   bibliotheque -> jeu : club moi id nom visible relais (ma partie passe par le relais du Club) ; club ami id nom etat partie joueurs depuis rejoindre attente ; club parti id ; club demande id nom ;
+//                         club rencontre id nom ; club invitation id nom sens etat texte texte_en ; club partir id nom creer (c'est ma partie qui s'ouvre) ; club fin (la liste est
 //                         complete) ; refus club.<raison> texte texte_en
 #pragma once
 #include "hnh_online_lignes.hpp"

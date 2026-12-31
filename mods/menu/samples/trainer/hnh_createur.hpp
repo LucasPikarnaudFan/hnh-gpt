@@ -44,6 +44,10 @@ public:
         while (prochaine_<kChamps && (Parties(prochaine_).empty() || lus_[static_cast<std::size_t>(prochaine_)])) ++prochaine_;
         if (prochaine_<kChamps) Lire(look,ped,qui,prochaine_);
     }
+    // Cette famille est-elle déjà lue, pour ce personnage et cet état de la base ?
+    bool Prete(const Look& look, const Ref& ped, std::uint32_t qui, int champ) const {
+        return champ>0 && champ<kChamps && look.Revision()==revision_ && en_==anglais && Same(ped,ped_) && qui_==qui && lus_[static_cast<std::size_t>(champ)];
+    }
     // Une ligne par famille et par instantané. Le menu la réemploie d'une
     // image à la suivante sans nouvelle lecture de la base ni des étiquettes.
     const Ligne& Lire(const Look& look, const Ref& ped, std::uint32_t qui, int champ) {

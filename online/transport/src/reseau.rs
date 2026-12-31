@@ -178,6 +178,8 @@ pub struct Partie {
     // Les pannes et les réveils de liaison gardent leur sémantique actuelle.
     relais_sortie: AtomicBool,
     depart_voulu: AtomicBool,
+    /// Les etats que ce jeu a donnes : a 30 par seconde au plus, leur rythme dit s'il est fluide.
+    etats: AtomicU32,
     fin: AtomicBool,
     reveil: Notify,
     hasard: AtomicU32,
@@ -192,6 +194,12 @@ pub struct Partie {
     salon: Option<Salon>,
 }
 
+/// Ce qu'un invite dit a la place de son jeton quand l'hote vient de changer : « j'etais deja de la partie, je garde ma place et tout ce que je
+/// montre ». C'est le noyau du neuf qui tranche ; s'il ne me connait pas, je repars de rien.
+const SUITE: [u8; 16] = [0xFF; 16];
+/// Chez un invite, la seule liaison qui serve : celle de l'hote, quelle que soit sa place.
+const MOYEU: usize = 0;
+
 /// Le fil de la seance.
 type Travail = Box<dyn FnOnce(&Arc<Partie>) -> Result<(), String> + Send>;
 
@@ -205,12 +213,24 @@ fn hasard16() -> [u8; 16] {
     std::array::from_fn(|i| cle[i])
 }
 
-/// `HNH_MONDE_PARTAGE=0` : ce jeu garde sa foule pour lui et ne montre pas celle d'un autre. Tout le reste marche comme avant.
+/// `HNH_MONDE_PARTAGE=0` : ce jeu garde sa foule pour lui et ne montre pas celle d'un autre. Chez l'hote : `HNH_PROPRIETAIRE=0`, une voiture vide lui
+/// revient aussitot ; `HNH_ARBITRE_SIEGES=0`, personne ne monte tant que son jeu ne repond pas. Tout le reste marche comme avant.
+/// Et `HNH_SUITE=0` (`changer_d_hote`) : quand l'hote change, ce PC repart de rien.
 fn selon_ce_jeu(mut n: Noyau) -> Noyau {
-    if std::env::var("HNH_MONDE_PARTAGE").is_ok_and(|v| v.trim() == "0") {
+    if coupe("HNH_MONDE_PARTAGE") {
         n.sans_monde();
     }
+    if coupe("HNH_PROPRIETAIRE") {
+        n.vide_a_l_hote();
+    }
+    if coupe("HNH_ARBITRE_SIEGES") {
+        n.sans_arbitre();
+    }
     n
+}
+
+fn coupe(nom: &str) -> bool {
+    std::env::var(nom).is_ok_and(|v| v.trim() == "0")
 }
 
 fn est_une_action(e: &HnhEvenement) -> bool {
@@ -242,7 +262,7 @@ impl Partie {
             phase: AtomicU32::new(if hote { OUVRE } else { REJOINT }),
             statut: Mutex::new(if hote { Statut::Ouvre } else { Statut::Rejoint }),
             code: Mutex::default(),
-            noyau: Mutex::new(hote.then(|| selon_ce_jeu(arbitre.noyau(0)))),
+            noyau: Mutex::new(hote.then(|| selon_ce_jeu(arbitre.noyau(0, 0)))),
             arbitre,
             liens: Mutex::new(std::array::from_fn(|_| Lien::libre(0))),
             heure: Mutex::default(),
@@ -251,6 +271,7 @@ impl Partie {
             parle: AtomicU64::new(0),
             relais_sortie: AtomicBool::new(false),
             depart_voulu: AtomicBool::new(false),
+            etats: AtomicU32::new(0),
             fin: AtomicBool::new(false),
             reveil: Notify::new(),
             hasard: AtomicU32::new(u32::from_le_bytes([secret[0], secret[1], secret[2], secret[3]]) | 1),
@@ -344,6 +365,23 @@ impl Partie {
     pub(crate) fn depart_voulu(&self) -> bool {
         self.depart_voulu.load(SeqCst)
     }
+    pub(crate) fn etats_donnes(&self) -> u32 {
+        self.etats.load(SeqCst)
+    }
+    /// Le jeu se ferme : partir comme avec « Quitter », puis attendre que la main soit passee et le dernier mot parti, `au_plus`. Vrai : tout est dit.
+    pub fn fermer_le_jeu(&self, au_plus: Duration) -> bool {
+        let debut = Instant::now();
+        if !self.finie() && !self.depart_voulu() {
+            self.sortir_du_salon();
+        }
+        while !(self.finie() && matches!(self.phase.load(SeqCst), COUPE | PERDU)) {
+            if debut.elapsed() >= au_plus {
+                return false;
+            }
+            std::thread::sleep(PAS);
+        }
+        true
+    }
     /// Non bloquant. La séance reste en vie pour les derniers échanges.
     pub fn sortir_du_salon(&self) -> bool {
         if self.relais_actif() && self.a_une_seance() && self.est_hote() && self.phase() == HOTE
@@ -385,6 +423,10 @@ impl Partie {
     pub fn place(&self) -> u32 {
         self.avec(|n, _| n.place()).flatten().unwrap_or(0)
     }
+    /// La place de l'hote du moment ; `u32::MAX` : pas en ligne. Etre l'hote est un role, il peut passer a une autre place.
+    pub fn place_hote(&self) -> u32 {
+        self.avec(|n, _| n.place().map(|_| n.chef())).flatten().unwrap_or(u32::MAX)
+    }
     pub fn presents(&self) -> u32 {
         self.avec(|n, _| n.presents()).unwrap_or(0)
     }
@@ -402,6 +444,7 @@ impl Partie {
     pub fn poser_etat(&self, e: &HnhEtat) -> Result<(), Refus> {
         let vu = verrou(&self.heure).etat(e.temps_ms, self.ms_justes());
         self.avec(|n, _| n.poser_etat(e, vu.round() as u64)).unwrap_or(Err(Refus::PAS_EN_LIGNE))?;
+        self.etats.fetch_add(1, SeqCst);
         // Hors des verrous du jeu. Le noyau garde ses limites de débit et
         // décide de l'envoi. Le pas régulier couvre aussi les pertes de signal.
         self.cadence.signaler();
@@ -458,6 +501,26 @@ impl Partie {
         liste.truncate(MONDE_LIRE);
         liste.iter_mut().for_each(|e| self.dater(&mut e.temps_ms, commun, ms));
         liste
+    }
+    /// Ce que mon PC sait montrer. Seul un changement voyage.
+    pub fn dire_budget(&self, mien: HnhBudget) {
+        self.avec(|n, _| n.dire_budget(mien));
+    }
+    /// Combien nous partageons ma rue, et le plus petit budget d'entre nous ; `None` : pas en ligne.
+    pub fn budget(&self) -> Option<(u32, HnhBudget)> {
+        self.avec(|n, ms| n.budget(ms)).flatten()
+    }
+    /// Ce que mon jeu montre vraiment de la foule de mon maitre.
+    pub fn dire_montre(&self, numeros: &[u16]) -> Result<(), Refus> {
+        self.avec(|n, _| n.dire_montre(numeros)).unwrap_or(Err(Refus::PAS_EN_LIGNE))
+    }
+    /// Chez le maitre : ce que cette place montre de ma foule.
+    pub fn montre(&self, place: u32) -> Option<Vec<u16>> {
+        self.avec(|n, _| n.montre(place).map(<[u16]>::to_vec)).flatten()
+    }
+    /// Le rythme et l'age de ce qui est arrive de chaque place depuis l'appel d'avant ; vide : personne d'autre ici.
+    pub fn journal(&self) -> String {
+        self.avec(|n, ms| n.journal(ms)).unwrap_or_default()
     }
     /// Une action que rien ne permet se jette ici, sans un mot : la liaison n'y est pour rien. Sous le verrou du noyau, pour que ce soit
     /// bien l'hote de ce noyau-la qui est juge.
@@ -690,13 +753,15 @@ impl Partie {
         }
     }
 
-    /// La place d'avant si le jeton est bon, sinon la premiere libre de 1 a 3. Revenu a temps, il continue ; sinon il arrive de nouveau.
+    /// La place d'avant si le jeton est bon, sinon la premiere libre de 1 a 3. Revenu a temps, il continue ; sinon il arrive de nouveau. Une seance dit
+    /// elle-meme la place : la 0 peut alors etre celle d'un invite.
     fn placer(&self, conn: &Connection, jeton: [u8; 16], deja_recu: u32, imposee: Option<usize>) -> Result<(usize, u32, [u8; 16], u32), u8> {
         let mut liens = verrou(&self.liens);
         if !self.est_hote() {
             return Err(R_CHANGE);
         }
-        let sienne = (1..JOUEURS).find(|&p| liens[p].prise && jeton != [0; 16] && pareils(&liens[p].jeton, &jeton));
+        let suite = jeton == SUITE;
+        let sienne = (0..JOUEURS).find(|&p| liens[p].prise && !suite && jeton != [0; 16] && pareils(&liens[p].jeton, &jeton));
         let p = imposee.or(sienne).or_else(|| (1..JOUEURS).find(|&p| !liens[p].prise)).ok_or(R_PLEINE)?;
         let l = &mut liens[p];
         if sienne == Some(p) && l.peut_reprendre(deja_recu) {
@@ -704,7 +769,7 @@ impl Partie {
         } else {
             l.fermer_l_ancienne(conn);
             *l = Lien::neuf(l.generation + 1, conn.clone(), hasard16());
-            self.avec(|n, ms| n.arrivee(p as u32, ms));
+            self.avec(|n, ms| if suite { n.retrouver(p as u32, ms) } else { n.arrivee(p as u32, ms) });
         }
         Ok((p, l.generation, l.jeton, l.recu))
     }
@@ -751,7 +816,7 @@ impl Partie {
     async fn saluer_l_hote(&self, conn: Connection) -> Result<(Connection, SendStream, RecvStream, u32), Option<Statut>> {
         let (mut envoi, mut lecture) = conn.open_bi().await.map_err(|_| None)?;
         let (jeton, recu) = {
-            let l = &verrou(&self.liens)[0];
+            let l = &verrou(&self.liens)[MOYEU];
             (l.jeton, l.recu)
         };
         let mut b = [0u8; 44];
@@ -775,12 +840,15 @@ impl Partie {
         if self.salon.is_some() && self.hote_du_moment().0 != *conn.remote_id().as_bytes() {
             return Err(None);
         }
-        let l = &mut liens[0];
+        let l = &mut liens[MOYEU];
         if donne == l.jeton && l.peut_reprendre(deja_recu) {
             l.reprendre(conn.clone(), deja_recu);
         } else {
+            let suite = l.jeton == SUITE;
             *l = Lien::neuf(l.generation + 1, conn.clone(), donne);
-            *verrou(&self.noyau) = Some(selon_ce_jeu(Noyau::invite(self.ms_justes() as u64)));
+            if !(suite && self.avec(|n, ms| n.relier(ms)).is_some()) {
+                *verrou(&self.noyau) = Some(selon_ce_jeu(Noyau::invite(self.ms_justes() as u64)));
+            }
         }
         Ok((conn, envoi, lecture, l.generation))
     }

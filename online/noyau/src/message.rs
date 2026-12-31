@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Le format des messages. En-tete de 8 octets : marque, version, canal, nombre d'elements, numero d'ordre (u32) ;
 //! puis les elements, chacun une sorte (u8) et une taille fixee par sa sorte. Un octet de trop ou de moins : refuse.
-//! Une 1.15 refuse tout le message si elle n'en connait pas un element : 7 a 10, 19 et 20 ne partent que vers qui a dit les connaitre.
+//! Une version refuse tout ce que dit une autre : `VERSION` change a chaque element ajoute ou modifie.
 
 use crate::monde::Identite;
 use crate::octets::{Ecrire, Lecteur};
-use crate::{Canal, G_PIETON, G_VEHICULE, HnhEtat, HnhEvenement, HnhMonde, HnhVehicule, JOUEURS, MESSAGE_MAX, Refus, SANS_CIBLE, regles};
+use crate::{Canal, G_PIETON, G_VEHICULE, HnhBudget, HnhEtat, HnhEvenement, HnhMonde, HnhVehicule, JOUEURS, MESSAGE_MAX, MONDE_LIRE, Refus, SANS_CIBLE, VEHICULES, regles};
 
 const MARQUE: u8 = 0x4E;
-const VERSION: u8 = 1;
+const VERSION: u8 = crate::VERSION as u8;
 pub const ENTETE: usize = 8;
 /// Le plus petit element (les maitres) : sorte + 2 octets.
 const ELEMENT_MIN: usize = 3;
@@ -25,7 +25,8 @@ pub enum Element {
     MonEtat { ordre: u32, etat: HnhEtat },
     /// Hote vers invite.
     Etat { place: u8, generation: u8, ordre: u32, etat: HnhEtat },
-    Vehicule { ordre: u32, vehicule: HnhVehicule },
+    /// `epoque` : elle avance d'un a chaque changement de proprietaire de cette voiture. Une pose d'une epoque passee ne vaut plus rien.
+    Vehicule { ordre: u32, epoque: u8, vehicule: HnhVehicule },
     Ping { id: u32 },
     Pong { id: u32, recu: u32, rendu: u32 },
     Pings([u16; JOUEURS]),
@@ -34,24 +35,32 @@ pub enum Element {
     /// Une entite de la foule, sans ce qui ne change pas : `modele`, `arme` et `habit` sont a zero, `genre` dit seulement pieton ou
     /// vehicule. `temps_ms` ne porte que ses 16 bits bas ; un occupant n'a pas de position, c'est celle de son vehicule.
     Monde(HnhMonde),
-    Accueil { place: u8, presents: u8, generations: [u8; JOUEURS], temps: u32, assis: [(u32, i32); JOUEURS] },
+    /// `chef` : la place de l'hote du moment. `suite` : l'hote a change, tu etais deja la, garde tout ce que tu montres.
+    Accueil { place: u8, chef: u8, suite: bool, presents: u8, generations: [u8; JOUEURS], temps: u32, assis: [(u32, i32); JOUEURS] },
     Presence { presents: u8, generations: [u8; JOUEURS] },
     Evenement(HnhEvenement),
     /// Ce qui ne change pas, dit une fois avant ses etats, puis a chaque changement.
     Identite { maitre: u8, numero: u16, qui: Identite },
     /// Elle n'existe plus, ou n'est plus montree a ce joueur. Numero 0 : toute la foule de ce maitre.
     Disparu { maitre: u8, numero: u16 },
+    /// Ce que le PC de cette place sait montrer. Dit une fois, puis quand il change.
+    Budget { place: u8, budget: HnhBudget },
+    /// La foule de `maitre` que cette place montre vraiment : `combien` numeros, tries, sans double.
+    Montre { place: u8, maitre: u8, combien: u8, numeros: [u16; MONDE_LIRE] },
+    /// Hote vers invite : qui decide de cette voiture, a partir de quelle epoque.
+    Proprietaire { numero: u8, place: u8, epoque: u8 },
 }
 
 impl Element {
     pub fn canal(&self) -> Canal {
         match self {
             Self::Accueil { .. } | Self::Presence { .. } | Self::Evenement(_) | Self::Identite { .. } | Self::Disparu { .. } => Canal::Sur,
+            Self::Budget { .. } | Self::Montre { .. } | Self::Proprietaire { .. } => Canal::Sur,
             _ => Canal::Rapide,
         }
     }
 
-    /// Un element qu'une 1.15 ne connait pas : elle refuserait tout le message.
+    /// Un element de la foule : il ne part que vers un jeu qui a dit partager son monde.
     pub fn est_neuf(&self) -> bool {
         matches!(self, Self::Maitres(_) | Self::Monde(_) | Self::Identite { .. } | Self::Disparu { .. })
     }
@@ -61,7 +70,7 @@ impl Element {
         match self {
             Self::MonEtat { .. } => 77,
             Self::Etat { .. } => 79,
-            Self::Vehicule { .. } => 97,
+            Self::Vehicule { .. } => 98,
             _ => 10,
         }
     }
@@ -84,9 +93,10 @@ impl Element {
                 o.u32(ordre);
                 ecrire_etat(o, &etat);
             }
-            Self::Vehicule { ordre, vehicule } => {
+            Self::Vehicule { ordre, epoque, vehicule } => {
                 o.u8(3);
                 o.u32(ordre);
+                o.u8(epoque);
                 ecrire_vehicule(o, &vehicule);
             }
             Self::Ping { id } => {
@@ -108,9 +118,11 @@ impl Element {
                 o.u16(m);
             }
             Self::Monde(e) => ecrire_monde(o, &e),
-            Self::Accueil { place, presents, generations, temps, assis } => {
+            Self::Accueil { place, chef, suite, presents, generations, temps, assis } => {
                 o.u8(16);
                 o.u8(place);
+                o.u8(chef);
+                o.u8(u8::from(suite));
                 o.u8(presents);
                 o.extend_from_slice(&generations);
                 o.u32(temps);
@@ -148,6 +160,23 @@ impl Element {
                 o.u8(maitre);
                 o.u16(numero);
             }
+            Self::Budget { place, budget: b } => {
+                o.u8(21);
+                o.u8(place);
+                [b.pietons, b.roulent, b.garees, b.betes].iter().for_each(|x| o.u16(*x));
+            }
+            Self::Montre { place, maitre, combien, numeros } => {
+                o.u8(22);
+                o.u8(place | maitre << 2);
+                o.u8(combien);
+                numeros.iter().take(usize::from(combien)).for_each(|n| o.u16(*n));
+            }
+            Self::Proprietaire { numero, place, epoque } => {
+                o.u8(23);
+                o.u8(numero);
+                o.u8(place);
+                o.u8(epoque);
+            }
         }
     }
 
@@ -155,14 +184,15 @@ impl Element {
         Some(match l.u8()? {
             1 => Self::MonEtat { ordre: l.u32()?, etat: regles::etat(lire_etat(l)?)? },
             2 => Self::Etat { place: l.u8()?, generation: l.u8()?, ordre: l.u32()?, etat: regles::etat(lire_etat(l)?)? },
-            3 => Self::Vehicule { ordre: l.u32()?, vehicule: regles::vehicule(lire_vehicule(l)?)? },
+            3 => Self::Vehicule { ordre: l.u32()?, epoque: l.u8()?, vehicule: regles::vehicule(lire_vehicule(l)?)? },
             4 => Self::Ping { id: l.u32()? },
             5 => Self::Pong { id: l.u32()?, recu: l.u32()?, rendu: l.u32()? },
             6 => Self::Pings([l.u16()?, l.u16()?, l.u16()?, l.u16()?]),
             7 => Self::Maitres(l.u16().filter(|m| maitres_justes(*m))?),
             sorte @ 8..=10 => Self::Monde(regles::monde(lire_monde(sorte, l)?)?),
             16 => {
-                let (place, presents, generations, temps) = (l.u8()?, l.u8()?, l.quatre_u8()?, l.u32()?);
+                let (place, chef, suite) = (l.u8()?, l.u8().filter(|c| usize::from(*c) < JOUEURS)?, l.u8().filter(|s| *s < 2)? == 1);
+                let (presents, generations, temps) = (l.u8()?, l.quatre_u8()?, l.u32()?);
                 let mut assis = [(0, 0); JOUEURS];
                 for a in &mut assis {
                     *a = (l.u32()?, l.i32()?);
@@ -170,7 +200,7 @@ impl Element {
                         return None;
                     }
                 }
-                Self::Accueil { place, presents, generations, temps, assis }
+                Self::Accueil { place, chef, suite, presents, generations, temps, assis }
             }
             17 => Self::Presence { presents: l.u8()?, generations: l.quatre_u8()? },
             18 => Self::Evenement(regles::evenement(HnhEvenement {
@@ -192,6 +222,26 @@ impl Element {
                 Self::Identite { maitre: tete & 3, numero, qui }
             }
             20 => Self::Disparu { maitre: l.u8().filter(|m| usize::from(*m) < JOUEURS)?, numero: l.u16()? },
+            21 => Self::Budget {
+                place: l.u8().filter(|p| usize::from(*p) < JOUEURS)?,
+                budget: HnhBudget { pietons: l.u16()?, roulent: l.u16()?, garees: l.u16()?, betes: l.u16()? }.borne(),
+            },
+            22 => {
+                let (tete, combien) = (l.u8().filter(|t| *t < 16)?, l.u8().filter(|n| usize::from(*n) <= MONDE_LIRE)?);
+                let mut numeros = [0; MONDE_LIRE];
+                let mut avant = 0;
+                for n in numeros.iter_mut().take(usize::from(combien)) {
+                    // Tries et sans double : la meme foule s'ecrit toujours pareil.
+                    *n = l.u16().filter(|n| *n > avant)?;
+                    avant = *n;
+                }
+                Self::Montre { place: tete & 3, maitre: tete >> 2, combien, numeros }
+            }
+            23 => Self::Proprietaire {
+                numero: l.u8().filter(|n| (1..=VEHICULES).contains(&usize::from(*n)))?,
+                place: l.u8().filter(|p| usize::from(*p) < JOUEURS)?,
+                epoque: l.u8()?,
+            },
             _ => return None,
         })
     }
@@ -490,6 +540,31 @@ mod tests_monde {
         // Plus vite que ce que les bits portent : arrete, jamais retourne.
         let Some(Element::Monde(r)) = relire(&octets(Element::Monde(HnhMonde { numero: 1, genre: G_VEHICULE, vitesse: [400.0, -400.0, -90.0], cible: SANS_CIBLE, ..HnhMonde::default() }))) else { panic!() };
         assert!(r.vitesse[0] > 102.0 && r.vitesse[1] < -102.0 && r.vitesse[2] < -31.0);
+    }
+
+    #[test]
+    fn budget_montre_et_proprietaire_font_l_aller_retour_et_rien_d_autre_ne_passe() {
+        let budget = Element::Budget { place: 2, budget: HnhBudget { pietons: 24, roulent: 12, garees: 16, betes: 4 } };
+        assert_eq!((octets(budget).len(), relire(&octets(budget)), budget.canal()), (10, Some(budget), Canal::Sur));
+        assert_eq!(relire(&[21, 4, 1, 0, 1, 0, 1, 0, 1, 0]), None, "un cinquieme joueur");
+        // Personne ne dit porter plus que ce qu'un maitre decrit.
+        let Some(Element::Budget { budget: b, .. }) = relire(&[21, 1, 255, 255, 1, 0, 1, 0, 1, 0]) else { panic!() };
+        assert_eq!(b.pietons as usize, crate::MONDE_MAX);
+        for n in [0, 1, 40, MONDE_LIRE] {
+            let mut numeros = [0; MONDE_LIRE];
+            (0..n).for_each(|k| numeros[k] = 3 + 7 * k as u16);
+            let montre = Element::Montre { place: 3, maitre: 1, combien: n as u8, numeros };
+            assert_eq!((octets(montre).len(), relire(&octets(montre))), (3 + 2 * n, Some(montre)));
+        }
+        assert_eq!(relire(&[22, 1, 97]), None, "plus que ce qu'un joueur en lit");
+        for faux in [[22_u8, 1, 2, 5, 0, 5, 0], [22, 1, 2, 6, 0, 5, 0], [22, 1, 2, 0, 0, 5, 0], [22, 16, 2, 4, 0, 5, 0]] {
+            assert_eq!(relire(&faux), None, "deux fois le meme, pas tries, numero zero, tete inconnue : {faux:?}");
+        }
+        let maitre = Element::Proprietaire { numero: 32, place: 3, epoque: 255 };
+        assert_eq!((octets(maitre).len(), relire(&octets(maitre))), (4, Some(maitre)));
+        assert!([[23, 0, 1, 0], [23, 33, 1, 0], [23, 1, 4, 0]].iter().all(|o| relire(o).is_none()));
+        let v = Element::Vehicule { ordre: 9, epoque: 7, vehicule: HnhVehicule { numero: 4, orientation: [0.0, 0.0, 0.0, 1.0], ..HnhVehicule::default() } };
+        assert_eq!((octets(v).len(), relire(&octets(v))), (v.taille(), Some(v)));
     }
 
     #[test]

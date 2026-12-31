@@ -16909,6 +16909,7 @@ impl Meter {
                     w.frames, w.draws, w.cpu_us, w.dropped,
                 );
             }
+            crate::hnh_artefacts::ligne();
             self.intervals_line();
             crate::submitahead::line(std::mem::take(&mut self.submit_frames) as f64);
             crate::deuxetages::line();

@@ -17,6 +17,7 @@ namespace Hnh {
         string fr="",en;            // en : nul pour un refus de hnh-online, que son code traduit
         // (Relu a chaque affichage : la langue a pu changer depuis.)
         internal string Texte {get{return en==null?OnlineRefus.Texte(Code,fr):Langue.L(fr,en);}}
+        internal string Recu {get{return fr;}}      // tel que hnh-online l'a écrit
         internal static OnlineReponse Refus(string code,string fr,string en=null){return new OnlineReponse{Code=code,fr=fr,en=en};}
     }
 
@@ -38,6 +39,7 @@ namespace Hnh {
             // (La commande et le dossier viennent du launcher, jamais d'un autre PC ; les valeurs du joueur passent par l'entree.)
             var depart=new ProcessStartInfo(OnlineFichiers.Programme,"--dossier \""+Online.Racine+"\" "+commande){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,StandardOutputEncoding=new UTF8Encoding(false)};
+            depart.EnvironmentVariables["HNH_EDITION"]=Edition1170.Moi;      // la version que l'autre PC compare à la sienne
             try{
                 // Relu, puis tenu ouvert jusqu'a la reponse : personne ne le change entre son controle et son depart.
                 using(var tenu=OnlineFichiers.Tenir(OnlineFichiers.Programme,OnlineEmpreintes.Programme)){

@@ -3994,6 +3994,7 @@ static OMIT194: [AtomicU64;7] = [const { AtomicU64::new(0) };7];
 fn record_omission194(kind:usize) {
     OMIT194[kind].fetch_add(1,Ordering::Relaxed);
     DROPPED.fetch_add(1,Ordering::Relaxed);
+    crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::Saute);
 }
 
 pub(crate) fn report_omissions194() {
@@ -5468,6 +5469,9 @@ impl State {
         }
         let Some(p) = crate::pipeline::direct_host_pipeline(pipeline, site) else {
             crate::pipeline::gpt196::miss(if pipeline.is_null() {1} else {2});
+            if !pipeline.is_null() {
+                crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::ProgrammeTard);
+            }
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Pipeline);
             return None;

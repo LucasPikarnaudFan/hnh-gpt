@@ -33,15 +33,21 @@ void Volant() {
     r.Asseoir(1, 1, v::kVolant, 1000);
     r.Asseoir(2, 1, 0, 1000);
     CHECK(r.De(1)->foi == 1);
-    CHECK(r.Descendre(1, 5000) == 1 && r.De(1)->foi == 0 && r.De(1)->foiDepuis == 5000);  // plus de conducteur : l'hote
+    CHECK(r.Descendre(1, 5000) == 1 && r.De(1)->foi == 1 && r.De(1)->foiDepuis == 1000);  // 1.17 : plus de conducteur, elle reste au dernier...
+    r.Confier(1, 0, 5500);
+    CHECK(r.De(1)->foi == 0 && r.De(1)->foiDepuis == 5500);  // ... jusqu'a ce que le reseau dise autre chose
     CHECK(r.Descendre(1, 5000) == 0);
     r.Asseoir(2, 1, v::kVolant, 6000);  // le passager prend le volant libre
     CHECK(r.De(1)->foi == 2 && r.De(1)->SiegeDe(2) == v::kVolant && r.De(1)->Libre(0));
-    // changer de voiture : il quitte la premiere, qui revient a l'hote
+    r.Confier(1, 0, 6100);
+    CHECK(r.De(1)->foi == 2);  // quelqu'un conduit : c'est lui, quoi que dise un paquet en retard
+    // changer de voiture : il quitte la premiere, qui roule encore, et c'est lui qui la decrit ; puis elle passe a l'hote
     r.Asseoir(2, 2, v::kVolant, 7000);
-    CHECK(r.De(1)->Vide() && r.De(1)->foi == 0 && r.De(2)->foi == 2 && r.OuEstAssis(2)->numero == 2);
+    CHECK(r.De(1)->Vide() && r.De(1)->foi == 2 && r.De(2)->foi == 2 && r.OuEstAssis(2)->numero == 2);
     HnhVehicule e{};
     e.fait_foi = 2;
+    CHECK(v::Croire(*r.De(1), e, 7050));
+    r.Confier(1, 0, 7060);
     CHECK(!v::Croire(*r.De(1), e, 7100) && !v::Croire(*r.De(1), e, 7000 + v::kPassageMs));  // l'ancien conducteur ne deplace plus la voiture, meme pendant le passage
     e.fait_foi = 0;
     CHECK(v::Croire(*r.De(1), e, 9000));

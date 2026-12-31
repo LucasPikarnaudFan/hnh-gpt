@@ -63,10 +63,11 @@ void FonctionsDesGestes(std::unordered_map<std::uint64_t, Fait>& t) {
         if (a[2] != kTete) return m.Faute("la place d'un os que ce corps n'a pas");
         Rend(r, ve::Plus(e->pos, {0.05f, 0, EnChiffon(m, *e) ? -0.3f : e->corps.bas ? 0.32f : 0.72f}));
     });
-    n("_IS_WEAPON_THROWABLE", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = a[0] == kGrenade; });
+    n("_IS_WEAPON_THROWABLE", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = a[0] == kGrenade || a[0] == kMolotov; });
     n("GET_COORDS_OF_PROJECTILE_TYPE_WITHIN_DISTANCE", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
         if (a[4] % 16 || a[0] != Monde::moi) m.Faute("un projectile cherche ailleurs que chez le joueur, ou range a une mauvaise adresse");
-        if (static_cast<std::uint32_t>(a[2]) != kGrenade || static_cast<std::int32_t>(m.lanceJusqua - m.ms) <= 0) return;
+        const auto sorte = static_cast<std::uint32_t>(a[2]);
+        if ((sorte != kGrenade && sorte != kMolotov) || static_cast<std::int32_t>(m.lanceJusqua - m.ms) <= 0) return;
         Rend(&A<std::uint64_t>(a + 4), m.lance);
         r[0] = 1;
     });

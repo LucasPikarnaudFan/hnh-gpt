@@ -181,6 +181,7 @@ inline constexpr const char* kSpawnChecked = "2026-11-26: ped and object creatio
 #include "hnh_portefeuille.hpp"
 #include "hnh_buckme.hpp"
 #include "hnh_gilet.hpp"
+#include "hnh_personnage.hpp"
 #include "hnh_degats.hpp"
 #include "hnh_armes.hpp"
 #include "hnh_garage.hpp"
@@ -334,120 +335,121 @@ public:
     bool AllureChangee() const { return look_.Lu(ctx_.ped) && (look_.EnCours() ? look_.Arrive() : look_.Touche(ctx_.ped)); }  // il porte, ou va porter, ce que le menu lui met : « Tout eteindre » le laisse
     // Pareil, sans le gilet : le createur ne le propose pas, et l'hote d'une partie peut en donner un.
     bool AllureAuMenu() const { return look_.Touche(ctx_.ped, {hnh::Gilet::kPartie}); }
-    // Le créateur n'est actif que pour un participant authentifié. Le contrat
-    // se limite à l'apparence locale et ne confère aucun droit sur les mods.
-    void CreateurEnLigne(bool actif,bool enMission=false) {
-        if (salonCreateur_!=actif) catalogue_.Oublier();
-        salonCreateur_=actif;
-        missionCreateur_=actif && enMission;
-        if (!actif && essaiCreateur_) {
-            retourCreateur_=true;
-            james_.FinDeSession();
-            corps_.AnnulerEssai(true);
-            // Ce signal arrive avant Tick. Rétablir après la nouvelle lecture
-            // du personnage afin de ne rien appliquer au héros suivant.
-        }
+    // HNH : « Mon personnage » en ligne (hnh_personnage.hpp). Actif des que le joueur est dans la partie, pour Jason et pour Lucia. La page ne passe que
+    // par ces fonctions : son apparence a lui, rien d'autre du menu.
+    // Ce signal arrive avant Tick : il ne pose que des notes, le personnage n'est pas encore relu.
+    void CreateurEnLigne(bool actif, bool enMission = false) {
+        if (salonCreateur_ != actif) catalogue_.Oublier();
+        if (salonCreateur_ && !actif) perso_.ToutRendre(ctx_.nowMs);
+        salonCreateur_ = actif;
+        missionCreateur_ = actif && enMission;
     }
-    static int GroupeCreateur(int champ) {
-        using J=hnh::James;
-        switch(champ) {
-        case 5: return J::Forme;
-        case 6: return J::Sourcils;
-        case 8: return J::Visage;
-        default: return -1;
-        }
+    // Ce qui empeche un changement d'apparence en ce moment. Le choix du joueur, lui, est garde et se met des que rien ne l'empeche.
+    hnh::Personnage::Obstacle ObstaclePerso() {
+        using O = hnh::Personnage::Obstacle;
+        if (!Valid(ctx_.ped)) return O::PasLa;
+        if (Occupe()) return O::Chargement;
+        if (Mort()) return O::Mort;
+        // la partie finie, la mission se lit sur le personnage : sa tenue n'est pas a nous
+        if (missionCreateur_ || (!salonCreateur_ && exists_("HNH_MONEY_POCKETS") && hnh::armes::SacDeMission(ctx_.ped))) return O::Mission;
+        if (ctx_.inVehicle) return O::Voiture;
+        if (!look_.Lu(ctx_.ped) || !perso_.Entier(look_, ctx_.ped, ctx_.nowMs) || !HabitsPossibles()) return O::GardeRobe;
+        return perso_.Reconnaitre(look_, ctx_.ped) < 0 ? O::AutreHeros : O::Rien;
     }
-    bool CreateurAutorise(int champ) {
-        if (!salonCreateur_ || missionCreateur_ || retourCreateur_) return false;
-        const int g=GroupeCreateur(champ);
-        // Le visage complet et ses variantes n'existent que pour le héros
-        // compatible. Les autres pièces passent par le filtre du corps lu.
-        if (g>=0 && corps_.HerosLu()!=hnh::kJason) return false;
-        const char* nom=g>=0 ? hnh::James::Sortes()[static_cast<std::size_t>(g)].option :
-            champ==1 ? "corps.graisse" : champ==3 ? "corps.muscles" :
-            hnh::CatalogueSession::Parties(champ).empty() ? nullptr : "look.wear";
-        const Feature* f=nom ? Find(nom) : nullptr;
-        return f && !f->cachee && !f->blocked && Usable(*f);
+    bool HabitsPossibles() {  // la ligne « Mettre cette piece » : les memes fonctions du jeu
+        const Feature* const f = Find("look.wear");
+        return f && f->available;
     }
-    bool CreateurPret() {
-        return salonCreateur_ && !missionCreateur_ && !essaiCreateur_ && !retourCreateur_ &&
-            Valid(ctx_.ped) && !ctx_.inVehicle && !Occupe() && !Mort() && look_.Lu(ctx_.ped) &&
-            !look_.EnCours() && !AllureAuMenu() && james_.CorpsDeSession(corps_.HerosLu()) && corps_.EssaiPossible();
+    bool CreateurPret() { return salonCreateur_ && ObstaclePerso() == hnh::Personnage::Obstacle::Rien && !look_.EnCours() && !perso_.Travaille(); }
+    const hnh::Personnage& LePerso() const { return perso_; }
+    int HerosPerso() { return Valid(ctx_.ped) && look_.Lu(ctx_.ped) ? perso_.Reconnaitre(look_, ctx_.ped) : -1; }  // 0 Jason, 1 Lucia, -1 personne
+    // Les choix d'un trait, avec leur nom ; le premier est « Origine ». Vide : rien a choisir ici.
+    const hnh::CatalogueSession::Ligne& ChoixCreateur(int champ) {
+        static const hnh::CatalogueSession::Ligne vide;
+        const int rang = HerosPerso();
+        if (!salonCreateur_ || missionCreateur_ || rang < 0 || !HabitsPossibles()) return vide;
+        return LesChoixPerso(champ, rang);
     }
-    hnh::CatalogueSession::Ligne ChoixCreateur(int champ) {
-        using S=hnh::Silhouette;
-        hnh::CatalogueSession::Ligne lignes;
-        if (!look_.Lu(ctx_.ped) || !CreateurAutorise(champ)) return lignes;
-        if (!hnh::CatalogueSession::Parties(champ).empty())
-            return catalogue_.Lire(look_,ctx_.ped,corps_.HerosLu(),champ);
-        lignes.emplace_back(0u,hnh::Dit("Origine","Original"));
-        if (champ==1 || champ==3) {
-            const int curseur=champ==1 ? S::Graisse : S::Muscles;
-            for (int cran=S::Bas(curseur);cran<=S::Haut(curseur);++cran) {
-                const auto code=S::PieceDe(curseur,cran);
-                const auto* i=look_.Trouver(code);
-                if (i && i->part==(champ==1?hnh::kGraisse:hnh::kMuscles))
-                    lignes.emplace_back(code,(cran>0 ? "+" : "")+std::to_string(cran));
-            }
-        } else {
-            const int groupe=GroupeCreateur(champ);
-            const auto& ligne=james_.LaLigne(groupe);
-            for (std::size_t i=1;i<ligne.pieces.size() && i<ligne.textes.size();++i) {
-                const auto code=ligne.pieces[i];
-                if (james_.Essayable(look_,groupe,code)) lignes.emplace_back(code,ligne.textes[i]);
-            }
-        }
-        if (lignes.size()==1) lignes.clear();
-        return lignes;
+    // Pareil pour la page : pendant une mission aussi (le choix attendra), et seulement ce qui est deja lu, pour ne pas alourdir une image.
+    const hnh::CatalogueSession::Ligne* ChoixPrets(int champ) {
+        const int rang = HerosPerso();
+        if (!salonCreateur_ || rang < 0 || !HabitsPossibles()) return nullptr;
+        if (!hnh::CatalogueSession::Parties(champ).empty() && !catalogue_.Prete(look_, ctx_.ped, perso_.Heros(), champ)) return nullptr;
+        return &LesChoixPerso(champ, rang);
     }
-    template<std::size_t N>
-    int EssayerEnLigne(const std::array<std::uint32_t,N>& style) {
-        static_assert(N==13 || N==hnh::CatalogueSession::kChamps);
-        using S=hnh::Silhouette;
-        if (!CreateurPret() || (style[0] && style[0]!=corps_.HerosLu())) return 0;
-        if (!look_.Relever(ctx_.ped) || !look_.LireTout() || AllureAuMenu()) return 0;
-        int n=0, accessoires=0;
-        std::vector<hnh::Look::Swap> lot;
-        for (int champ=1;champ<static_cast<int>(style.size());++champ) {
-            const auto code=style[static_cast<std::size_t>(champ)];
-            if (!code || !CreateurAutorise(champ)) continue;
-            if (!hnh::CatalogueSession::Parties(champ).empty()) {
-                if (catalogue_.Ajouter(look_,ctx_.ped,corps_.HerosLu(),champ,code,lot)) ++accessoires;
-                continue;
-            }
-            if (champ==1 || champ==3) {
-                const int curseur=champ==1 ? S::Graisse : S::Muscles;
-                const int cran=S::Cran(curseur,code);
-                const auto* i=look_.Trouver(code);
-                if (cran==S::kRien || !i || i->part!=(champ==1?hnh::kGraisse:hnh::kMuscles) || !hnh::Look::Connu(code)) continue;
-                corps_.Choisir(look_,ctx_.ped,curseur,cran);
-            } else {
-                const int groupe=GroupeCreateur(champ);
-                const auto& ligne=james_.LaLigne(groupe);
-                const auto it=std::find(ligne.pieces.begin(),ligne.pieces.end(),code);
-                if (it==ligne.pieces.end() || it==ligne.pieces.begin() || !james_.Essayable(look_,groupe,code)) continue;
-                james_.Choisir(look_,ctx_.ped,groupe,static_cast<int>(it-ligne.pieces.begin()),ctx_.nowMs,true);
-            }
-            ++n;
-        }
-        if (!lot.empty() && look_.Ensemble(ctx_.ped,ctx_.nowMs,std::move(lot),[this](bool arret,const std::vector<int>& refus){
-            if (!arret && !refus.empty()) Notify(hnh::Dit("Certains articles sont indisponibles pour cette tenue.",
-                "Some items are unavailable for this outfit."));
-        })) n+=accessoires;
-        if (n) {
-            corps_.DebutEssai();
-            essaiCreateur_=true;
-            pedCreateur_=ctx_.ped;
-        }
-        return n;
-    }
-    bool AnnulerEssaiEnLigne() {
-        if (!salonCreateur_ || missionCreateur_ || !essaiCreateur_ || !Valid(ctx_.ped) || ctx_.inVehicle || Occupe() || Mort()) return false;
-        retourCreateur_=true;
-        james_.FinDeSession();
-        corps_.AnnulerEssai(true);
+    const hnh::CatalogueSession::Ligne& CarruresPerso() { return listesPerso_.Carrures(look_, ctx_.ped, salonCreateur_ ? HerosPerso() : -1); }
+    const hnh::CatalogueSession::Ligne& PartiesPerso() { return listesPerso_.Parties(look_, ctx_.ped, salonCreateur_ ? HerosPerso() : -1); }
+    const hnh::CatalogueSession::Ligne& ModelesPerso(std::uint32_t part) { return listesPerso_.Modeles(look_, ctx_.ped, salonCreateur_ ? HerosPerso() : -1, part); }
+    const hnh::CatalogueSession::Ligne& VariantesPerso(std::uint32_t item) { return listesPerso_.Variantes(look_, ctx_.ped, salonCreateur_ ? HerosPerso() : -1, item); }
+    std::uint64_t RevisionPerso() const { return look_.Revision(); }
+    bool ChargerPersos(const hnh::FichesPerso& f) { return salonCreateur_ && perso_.Charger(f, ctx_.nowMs); }
+    bool ChoisirPerso(hnh::FichePerso f) {
+        if (!salonCreateur_ || HerosPerso() < 0) return false;
+        perso_.Choisir(std::move(f), ctx_.nowMs);
         return true;
     }
+    bool RendrePerso() {
+        if (!salonCreateur_ || HerosPerso() < 0) return false;
+        perso_.Rendre(ctx_.nowMs);
+        return true;
+    }
+    // Le jeu charge et range des vetements en route : la fenetre qui s'ouvre montre ceux d'ici.
+    void RelirePerso() {
+        if (salonCreateur_ && look_.Lu(ctx_.ped) && !look_.EnCours() && !Occupe()) look_.LireTout();
+    }
+    bool LaverPerso() { return salonCreateur_ && ObstaclePerso() == hnh::Personnage::Obstacle::Rien && Maniere("body.wash", -1); }
+    // Les seules lignes du menu que la page fait jouer, une par une, sans toucher a la valeur que le joueur y a mise. -1 : cette valeur-la.
+    bool Maniere(std::string_view id, int valeur) {
+        static constexpr std::string_view kManieres[] = {"body.walk", "body.mood", "body.dirt", "body.wash"};
+        Feature* const f = std::find(std::begin(kManieres), std::end(kManieres), id) == std::end(kManieres) ? nullptr : Find(id);
+        if (!f || !Usable(*f) || !Valid(ctx_.ped)) return false;
+        Feature* const sale = Find("body.dirt");
+        const int avant = f->i, salete = sale ? sale->i : 0;
+        if (valeur >= 0) f->i = std::min(valeur, f->kind == Kind::Choice ? static_cast<int>(f->options.size()) - 1 : f->imax);
+        const bool pris = Call(*f, f->run);
+        f->i = avant;
+        if (sale) sale->i = salete;
+        return pris;
+    }
+    // Tant que la page tient sa tenue, les lignes du menu qui l'habillent ou qui la gardent en solo ne font rien, et le disent : une seule main a la fois.
+    static bool LigneDeTenue(std::string_view id) {
+        static constexpr std::string_view kSeules[] = {"body.wear", "body.back", "look.wear", "look.off", "look.back", "look.allback", "look.james"};
+        return id.starts_with("james.") || id.starts_with("corps.") || std::find(std::begin(kSeules), std::end(kSeules), id) != std::end(kSeules);
+    }
+    bool TenueEnLigne(Feature& f) {
+        if (f.kind == Kind::Toggle) f.on = !f.on;
+        MontrerJames();
+        MontrerCorps();
+        Notify(salonCreateur_ ? hnh::Dit("Ta tenue vient de « Mon personnage » : change-la là-bas, ou reprends d'abord l'apparence de départ.",
+                                         "Your outfit comes from \"My character\": change it there, or restore the starting look first.")
+                              : hnh::Dit("Ta tenue d'avant n'est pas encore revenue. Elle revient seule, à pied et hors mission. Réessaie ensuite.",  // en solo, cette page n'est plus la
+                                         "Your earlier outfit is not back yet. It comes back by itself, on foot and outside missions. Try again then."));
+        return false;
+    }
+    // Un style entier, tout de suite. Rend combien de pieces sont prises ; 0 : rien ne change (un obstacle, un autre heros, rien de charge).
+    template <std::size_t N>
+    int EssayerEnLigne(const std::array<std::uint32_t, N>& style) {
+        static_assert(N == 13 || N == hnh::CatalogueSession::kChamps);
+        if (!CreateurPret() || (style[0] && style[0] != perso_.Heros())) return 0;
+        if (!look_.Relever(ctx_.ped) || !look_.LireTout()) return 0;
+        hnh::FichePerso f = perso_.Choix();
+        f.traits.fill(0);
+        int n = 0;
+        for (int champ = 1; champ < static_cast<int>(style.size()); ++champ) {
+            const std::uint32_t code = style[static_cast<std::size_t>(champ)];
+            if (!code) continue;
+            const auto& liste = ChoixCreateur(champ);
+            if (std::none_of(liste.begin(), liste.end(), [&](const auto& c) { return c.first == code; }) || !hnh::Look::Connu(code)) continue;
+            f.traits[static_cast<std::size_t>(champ)] = code;
+            ++n;
+        }
+        if (!n) return 0;
+        perso_.Choisir(std::move(f), ctx_.nowMs);
+        perso_.Suite(look_, ctx_.ped, ctx_.nowMs, ObstaclePerso());
+        return n;
+    }
+    // Faux, et rien ne bouge : pas maintenant, ou rien a rendre.
+    bool AnnulerEssaiEnLigne() { return perso_.Tient() && ObstaclePerso() == hnh::Personnage::Obstacle::Rien && RendrePerso(); }
     // Une valeur venue d'une ligne ecrite a la main : ramenee dans ses bornes. Faux : ce n'est pas un nombre, rien ne change.
     static bool Fixer(Feature& f, double v) {
         if (!std::isfinite(v)) return false;
@@ -572,7 +574,8 @@ public:
     }
     // HNH : combien de fois les lignes ont ete refaites. Tant que ce nombre ne bouge pas, ce qui est utilisable n'a pas change non plus.
     std::uint32_t Relectures() const { return relectures_; }
-    bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental); }
+    // Ce que l'hote tient ici, ou fait faire en ce moment, ne depend pas de « Montrer les essais » : c'est un choix d'affichage de celui qui recoit.
+    bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental || f.accordee || don_); }
     // Pendant une partie en ligne, selon ce qu'elle permet (hnh_online_page.hpp) : plus rien ne s'allume ni ne part, d'ou que vienne la demande.
     // Eteindre reste toujours possible. Seul un ordre de l'hote passe, une ligne a la fois (Donner, Tenir).
     void Fermer(bool oui) {
@@ -584,10 +587,8 @@ public:
             f.suivre=false;
             if (!f.retourDu) f.due=false;
         }
-        if (!essaiCreateur_) {
-            james_.AnnulerChoixDeSession();
-            corps_.SuspendreChoix();
-        }
+        james_.AnnulerChoixDeSession();
+        corps_.SuspendreChoix();
     }
     bool Ferme() const { return ferme_; }
     bool Fermee(const Feature& f) const { return ferme_ && !don_ && !f.accordee; }
@@ -595,8 +596,15 @@ public:
     // HNH : ce que l'hote d'une partie en ligne fait faire a ce jeu (hnh_online_pouvoirs.hpp). Les memes lignes que le menu solo, choisies une par une
     // dans une liste fermee, sans rouvrir le menu. Attend : pas encore, redemander. PasMaintenant : pas dans cet etat, en voiture ou a pied.
     enum class Don { Fait, Attend, PasMaintenant, Refuse };
-    static constexpr std::string_view kDonnes[] = {"player.heal", "care.armor", "weapon.giveall", "ammo.all", "player.clearwanted", "veh.repair"};
-    static constexpr std::string_view kTenus[] = {"player.god", "player.nodamage", "player.superjump", "player.fastrun", "player.freeze"};
+    static constexpr std::string_view kDonnes[] = {"player.heal", "care.armor", "weapon.giveall", "ammo.all", "player.clearwanted", "veh.repair", "player.extinguish", "player.clean", "player.jump",
+                                                   "player.launch", "player.abilitycharge", "weapon.refill", "veh.clean", "veh.fixtyres", "veh.extinguish", "veh.flip", "veh.stop", "veh.boost", "veh.launch",
+                                                   "veh.opendoors", "veh.closedoors"};
+    static constexpr std::string_view kTenus[] = {"player.god", "player.nodamage", "player.superjump", "player.fastrun", "player.freeze", "player.neverwanted", "player.autoheal", "player.keepvitals",
+                                                  "player.stamina", "player.breath", "player.noragdoll", "player.abilityfull", "player.nogravity", "weapon.infclip", "weapon.autorefill", "weapon.keepdrop",
+                                                  "veh.seatbelt", "veh.god", "veh.autorepair", "veh.nogravity", "world.nocops", "world.notrains", "world.noboats", "time.pause",
+                                                  "world.holdtraffic", "world.holdpeds", "world.holdambient"};
+    static constexpr std::string_view kRegles[] = {"player.maxhealth", "player.regen", "player.moverate", "player.jumpheight", "body.staminaup", "body.staminadown", "veh.power", "veh.maxspeed", "time.clockspeed",
+                                                   "world.traffic", "world.peds"};
     static constexpr float kCourseDonnee = 2.0f;  // ce que le menu met quand on allume « Courir vite » sans rien regler
     bool PretARecevoir() { return Valid(ctx_.ped) && !Occupe() && !Mort(); }
     // Une scene et un mort ne se reconnaissent qu'apres avoir vu, une fois, la camera du jeu et un vivant (Occupe, Mort). En partie, le premier ordre de
@@ -609,20 +617,43 @@ public:
     }
     Don Donner(std::string_view id) {
         Feature* const f = std::find(std::begin(kDonnes), std::end(kDonnes), id) == std::end(kDonnes) ? nullptr : Find(id);
-        if (!f || !Usable(*f)) return Don::Refuse;
+        if (!f || !f->available) return Don::Refuse;
         if (!PretARecevoir()) return Don::Attend;
-        if (id == "veh.repair" && !ctx_.inVehicle) return Don::PasMaintenant;
+        if (id.starts_with("veh.") && !ctx_.inVehicle) return Don::PasMaintenant;
         const bool gilet = id == "care.armor";
-        if (gilet && (gilet_.EnCours() || look_.EnCours() || essaiCreateur_ || !look_.Relever(ctx_.ped) || !look_.LireTout())) return Don::Attend;  // une seule tenue change a la fois
+        if (gilet && (gilet_.EnCours() || look_.EnCours() || (perso_.Travaille() && !ctx_.inVehicle) || !look_.Relever(ctx_.ped) || !look_.LireTout())) return Don::Attend;  // une seule tenue change a la fois ; assis, la sienne attend qu'il descende, pas le gilet
         const Passage p(don_);
         const bool pris = Activate(*f) && (!gilet || gilet_.EnCours() || A::VI_GET_PED_VITAL_MAX(ctx_.ped, hnh::Gilet::kTorse) > 0.0f);  // mis, ou en train : sinon le jeu n'en a pas
         return pris ? Don::Fait : Don::Refuse;
     }
+    // « Soigner » : sa sante, son endurance, et la jauge de son gilet s'il en porte un. Jamais l'autre heros. L'endurance et le gilet sont en plus : leur
+    // refus n'est pas celui du soin.
+    Don Remettre() {
+        const Don d = Donner("player.heal");
+        if (d != Don::Fait) return d;
+        const Passage p(don_);
+        if (Feature* const f = Find("player.stamina"); f && f->available) Call(*f, [](Ctx& c, Feature&) { A::_RESTORE_PED_STAMINA(c.ped, 1.0f); });
+        if (Feature* const f = Find("player.vitals"); f && f->available) Call(*f, [](Ctx& c, Feature&) { RestoreVitals(c.ped); });
+        return d;
+    }
+    // Un effet de la liste, tel qu'il est ici : -1, ce jeu ne l'a pas ; 0, eteint ; 1, allume pour l'hote ; 2, par le joueur lui-meme.
+    int Allumee(std::string_view id) {
+        const Feature* const f = Find(id);
+        return !f || !f->available ? -1 : !f->on ? 0 : f->accordee ? 1 : 2;
+    }
+    // Il se releve, ou sort d'un chargement avec le meme personnage. Ce que le menu redemande sans arret revient seul ; le reste se redit une fois.
+    void Redire(std::string_view id) {
+        Feature* const f = Find(id);
+        if (!f || !f->on || !f->accordee || f->hold != Hold::None || !Usable(*f) || !Valid(ctx_.ped)) return;
+        Call(*f, f->run);
+    }
+    // Ce qui empeche de recevoir en ce moment : 0, rien ; 1, pas encore de personnage ; 2, il est a terre ; 3, une scene.
+    int Empeche() { return !Valid(ctx_.ped) || Charge() ? 1 : Mort() ? 2 : Occupe() ? 3 : 0; }
     // Les etoiles, sans toucher a la valeur que le joueur avait mise sur sa ligne.
     Don Etoiles(int n) {
         Feature* const f = Find("player.setwanted");
         if (n <= 0) return Donner("player.clearwanted");
-        if (!f || !Usable(*f)) return Don::Refuse;
+        if (!f || !f->available) return Don::Refuse;
         if (!PretARecevoir()) return Don::Attend;
         const int avant = std::exchange(f->i, std::min(n, f->imax));
         const bool pris = Call(*f, f->run);
@@ -634,7 +665,7 @@ public:
         Feature* const f = std::find(std::begin(kTenus), std::end(kTenus), id) == std::end(kTenus) ? nullptr : Find(id);
         if (!f) return Don::Refuse;
         if (oui ? f->on : !f->accordee) return Don::Fait;
-        if (oui && !Usable(*f)) return Don::Refuse;
+        if (oui && !f->available) return Don::Refuse;
         if (oui && !PretARecevoir()) return Don::Attend;
         const Passage p(don_);
         f->on = f->accordee = f->duLauncher = oui;  // comme une case de l'appli : « Retrouver mes réglages » ne la garde pas
@@ -642,21 +673,82 @@ public:
         if (!f->on) Reprendre(*f);
         return f->on == oui ? Don::Fait : Don::Refuse;
     }
-    void ToutLacher() { for (const std::string_view id : kTenus) Tenir(id, false); }
-    Don DonnerVoiture(ModelKey modele) {
-        const Feature* const f = Find("spawn.vehicle");
-        if (!modele || !f || !Usable(*f)) return Don::Refuse;
-        if (!PretARecevoir() || SpawnPending()) return Don::Attend;  // une seule creation a la fois
-        if (ctx_.inVehicle) return Don::PasMaintenant;
-        Creer({SHVI_ENTITY_VEHICLE, modele});
+    // Un nombre de F4, pour l'hote ; nul : rendre au joueur le sien, ou celui du jeu. Celui que le joueur reprend lui-meme reste a lui (Reglee).
+    Don Regler(std::string_view id, const float* v) {
+        const auto k = static_cast<std::size_t>(std::find(std::begin(kRegles), std::end(kRegles), id) - std::begin(kRegles));
+        Feature* const f = k == std::size(kRegles) ? nullptr : Find(id);
+        if (!f) return Don::Refuse;
+        Sien& p = siens_[k];
+        if (!v && !p.la) return Don::Fait;
+        if (v && !f->available) return Don::Refuse;
+        if (v && !PretARecevoir()) return Don::Attend;
+        if (v && f->sur == Sur::Vehicule && !ctx_.inVehicle) return Don::PasMaintenant;
+        const Passage passe(don_);
+        if (v) {
+            if (!p.la) p = {true, f->change, f->i, f->f};
+            f->accordee = true;
+            f->suivre = false;
+            Retenir(*f);
+            f->f = std::clamp(*v, f->fmin, f->fmax);
+            f->i = std::clamp(static_cast<int>(std::lround(*v)), f->imin, f->imax);
+            return Envoyer(*f) ? Don::Fait : Don::Refuse;
+        }
+        const Sien avant = std::exchange(p, Sien{});
+        if (!f->accordee && f->change) return Don::Fait;  // le joueur l'a repris
+        f->accordee = false;
+        if (avant.change) {
+            f->i = avant.i;
+            f->f = avant.f;
+        }
+        // A terre : la sante d'avant se rendra avec sa vie, et l'ecrire maintenant le releverait a moitie.
+        if (id == "player.maxhealth" && Valid(ctx_.ped) && Mort() && !f->perdue) {
+            if (!avant.change) f->i = f->i0, f->change = false;
+            Call(*f, [](Ctx& c, Feature& g) { A::SET_PED_MAX_HEALTH(c.ped, g.i); });
+        } else if (!avant.change) Rendre(*f);
+        else if (Valid(ctx_.ped)) Envoyer(*f);
         return Don::Fait;
+    }
+    // Est-il comme l'hote le veut ? Un autre personnage, ou une autre voiture, ne l'a pas encore.
+    bool Reglee(std::string_view id, float v) {
+        const Feature* const f = Find(id);
+        const auto k = static_cast<std::size_t>(std::find(std::begin(kRegles), std::end(kRegles), id) - std::begin(kRegles));
+        if (!f || k == std::size(kRegles) || !siens_[k].la || !f->change) return false;
+        if (!f->accordee) return true;
+        return f->kind == Kind::Float ? std::fabs(f->f - std::clamp(v, f->fmin, f->fmax)) < 0.001f : f->i == std::clamp(static_cast<int>(std::lround(v)), f->imin, f->imax);
+    }
+    void ToutLacher() {
+        for (const std::string_view id : kTenus) Tenir(id, false);
+        for (const std::string_view id : kRegles) Regler(id, nullptr);
+    }
+    // La voiture que l'hote donne : « Fait » seulement quand elle est la. Un refus net du jeu, ou un chargement, et elle est redemandee, trois fois au plus.
+    // `ordre` : son numero ; le meme modele donne deux fois, ce sont deux voitures. `libre` : a cet instant, une creation peut passer.
+    enum class Ou : std::uint8_t { NullePart, EnRoute, La, Ratee };
+    struct Donnee { std::uint32_t ordre = 0; Ou ou = Ou::NullePart; std::uint8_t essais = 0; };
+    static constexpr std::uint8_t kEssaisDonnee = 3;
+    Donnee donnee_;
+    std::uint32_t donne_ = 0;  // celle qui se demande en ce moment
+    Don DonnerVoiture(ModelKey modele, std::uint32_t ordre, bool libre) {
+        const Feature* const f = Find("spawn.vehicle");
+        if (!modele || !f || !f->available) return Don::Refuse;
+        if (ordre != donnee_.ordre) donnee_ = {ordre};
+        if (donnee_.ou == Ou::EnRoute && EnTrain()) return Don::Attend;
+        if (donnee_.ou == Ou::La) return Don::Fait;
+        if (donnee_.essais >= kEssaisDonnee) return Don::Refuse;
+        if (!libre || !PretARecevoir() || SpawnPending()) return Don::Attend;  // une seule creation a la fois
+        if (ctx_.inVehicle) return Don::PasMaintenant;
+        ++donnee_.essais;
+        donnee_.ou = Ou::EnRoute;
+        donne_ = ordre;
+        Creer({SHVI_ENTITY_VEHICLE, modele});
+        donne_ = 0;
+        return donnee_.ou == Ou::EnRoute && !EnTrain() ? Don::Refuse : Don::Attend;  // pas d'endroit pour elle, ou ce jeu n'en fait pas naitre : le menu l'a dit
     }
     ModelKey VoitureChoisie() { return SelectedModel(); }
     // Mon personnage, a pied, pres de quelqu'un. Jamais une voiture : d'autres joueurs peuvent y etre assis. La hauteur est la bonne, seul le decor peut
     // manquer : il attend le sol fige (StepPres), et revient d'ou il vient s'il n'y en a pas.
     Don AllerA(const Vec3& p) {
         const Feature* const f = Find("tp.go");
-        if (!f || !Usable(*f) || !Fini(p) || !exists_("GET_ENTITY_COORDS") || !exists_("FREEZE_ENTITY_POSITION") || !exists_("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD")) return Don::Refuse;
+        if (!f || !f->available || !Fini(p) || !exists_("GET_ENTITY_COORDS") || !exists_("FREEZE_ENTITY_POSITION") || !exists_("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD")) return Don::Refuse;
         if (!PretARecevoir() || ground_.active) return Don::Attend;
         if (ctx_.inVehicle) return Don::PasMaintenant;
         const Vec3 ici = A::GET_ENTITY_COORDS(ctx_.ped, true);
@@ -790,6 +882,7 @@ public:
             Notify(hnh::Dit("Monte d'abord dans un véhicule.", "Get in a vehicle first."));
             return false;
         }
+        if (perso_.Tient() && LigneDeTenue(f.id)) return TenueEnLigne(f);
         f.suivre = false;  // il l'a maintenant
         Retenir(f);
         const bool taken = Envoyer(f);
@@ -1041,6 +1134,8 @@ private:
         }
         return change;
     }
+    struct Sien { bool la = false, change = false; int i = 0; float f = 0; };  // ce que le joueur avait avant que l'hote ne regle un nombre
+    std::array<Sien, std::size(kRegles)> siens_{};
     std::vector<Presence> presences_;
     std::array<bool, 2> regles_{};
     std::uint32_t relectures_ = 0;
@@ -1430,6 +1525,12 @@ private:
     void Repondre(Reponse r, const Vec3& ou = {}) {
         using hnh::Dit;
         retry_.active = false;
+        if (watch_.donnee) {  // celle que l'hote donne : c'est lui qui lit la reponse (DonnerVoiture)
+            if (watch_.donnee != donnee_.ordre) return;
+            donnee_.ou = r == Reponse::Apparu ? Ou::La : Ou::Ratee;
+            if (r != Reponse::Refuse || watch_.task) donnee_.essais = kEssaisDonnee;  // le jeu l'a prise : elle peut encore arriver, et il n'en faut pas deux
+            return;
+        }
         std::string m;
         if (r == Reponse::Apparu) {
             const float loin = std::sqrt(Dist2(ou, A::GET_ENTITY_COORDS(ctx_.ped, true)));
@@ -1734,30 +1835,22 @@ private:
     // HNH : le corps et l'apparence (hnh_look.hpp). Les listes ne sont connues qu'en jeu : le menu se refait quand elles changent.
     void StepLook() {
         if (!exists_("HNH_LOOK_WORN") || !exists_("HNH_LOOK_ITEMS")) return;
-        if (essaiCreateur_) {
-            if (!Same(pedCreateur_,ctx_.ped)) {
-                james_.FinDeSession();
-                corps_.AnnulerEssai(false);
-                essaiCreateur_=retourCreateur_=false;
-            } else if (missionCreateur_ || ctx_.inVehicle || Occupe() || Mort()) return;
-        }
+        perso_.Regarder(ctx_.ped, ctx_.nowMs);
+        const bool perso = salonCreateur_ || !perso_.Dort();  // en solo, une fois tout rendu, la page en ligne ne coute rien
+        const auto obstacle = perso ? ObstaclePerso() : hnh::Personnage::Obstacle::Rien;
+        if (perso) perso_.Couper(look_, obstacle);
         if (look_.EnCours() && Occupe()) return;  // un changement deja demande attend la fin de la cinematique
         const auto debut = std::chrono::steady_clock::now();
-        if (retourCreateur_) look_.AnnulerEssayage();
         look_.Suite(ctx_.ped, ctx_.nowMs);
-        if (retourCreateur_ && !look_.EnCours() && look_.Lu(ctx_.ped)) {
-            james_.FinDeSession();
-            const bool touche=look_.Touche(ctx_.ped);
-            corps_.AnnulerEssai(touche);
-            if (touche) james_.ToutRendre(look_,ctx_.ped,ctx_.nowMs);
-            retourCreateur_=essaiCreateur_=false;
-        }
         gilet_.Suite(look_, ctx_.ped, ctx_.nowMs);
+        if (perso && !gilet_.EnCours()) perso_.Suite(look_, ctx_.ped, ctx_.nowMs, obstacle);
+        else if (!perso && perso_.AVeiller(ctx_.nowMs) && !Occupe()) perso_.Veiller(look_, ctx_.ped, ctx_.nowMs);
         SyncLook();
-        StepJames();
-        StepCorps();
-        if (salonCreateur_ && !missionCreateur_ && !essaiCreateur_ && !ctx_.inVehicle && !look_.EnCours() && look_.Lu(ctx_.ped))
-            catalogue_.Preparer(look_,ctx_.ped,corps_.HerosLu());
+        if (!perso_.Tient()) {  // la page tient ce heros : les autres lignes d'apparence attendent leur tour, sans rien oublier
+            StepJames();
+            StepCorps();
+        }
+        if (salonCreateur_ && !look_.EnCours() && HerosPerso() >= 0) catalogue_.Preparer(look_, ctx_.ped, perso_.Heros());
         // Relire la garde-robe peut prendre une bonne part d'une image : les vingt premieres longues se lisent dans shvi.log.
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - debut).count();
         if (ms < 4.0 || lentes_ >= 20) return;
@@ -1771,7 +1864,9 @@ private:
     void StepJames() {
         james_.Suite(look_, ctx_.ped, ctx_.nowMs);
         if (james_.TakeRelachee()) Find("look.james")->on = false;
-        if (!james_.TakeDirty()) return;
+        if (james_.TakeDirty()) MontrerJames();
+    }
+    void MontrerJames() {
         for (int g = 0; g < hnh::James::kGroupes; ++g) {
             const char* id = hnh::James::Sortes()[static_cast<std::size_t>(g)].option;
             if (!id[0]) continue;
@@ -1786,7 +1881,9 @@ private:
     // HNH : « Muscles », « Graisse » et « Figer ce corps » (hnh_corps.hpp) : les lignes suivent le heros joue.
     void StepCorps() {
         corps_.Suite(look_, ctx_.ped, ctx_.nowMs);
-        if (!corps_.TakeDirty()) return;
+        if (corps_.TakeDirty()) MontrerCorps();
+    }
+    void MontrerCorps() {
         Find("corps.muscles")->i = corps_.Montre(hnh::Silhouette::Muscles);
         Find("corps.graisse")->i = corps_.Montre(hnh::Silhouette::Graisse);
         Find("corps.figer")->on = corps_.Fige();
@@ -1803,6 +1900,9 @@ private:
         if (!A::IS_GAMEPLAY_CAM_RENDERING()) return gameCamera_;
         gameCamera_ = true;
         return false;
+    }
+    const hnh::CatalogueSession::Ligne& LesChoixPerso(int champ, int rang) {
+        return hnh::CatalogueSession::Parties(champ).empty() ? listesPerso_.Trait(look_, ctx_.ped, rang, champ) : catalogue_.Lire(look_, ctx_.ped, perso_.Heros(), champ);
     }
     void SyncLook() {
         if (!look_.TakeDirty()) return;
@@ -2014,6 +2114,7 @@ private:
         int newLogged = 0;
         int dumps = 0, changes = 0;
         std::uint64_t last[12] = {};
+        std::uint32_t donnee = 0;  // HNH : le numero de l'ordre de l'hote qui la donne
     };
     // The task is a script object we do not own; it may be gone. Read it under SEH.
     static bool ReadTaskResult(std::uint64_t task, Ref* out) {
@@ -2038,8 +2139,9 @@ private:
     }
     void StartSpawnWatch(std::uint32_t kind, ModelKey model, const Vec3& pos) {
         if (watch_.active) EndWatch();
-        if (!encore_) Notify(Sorte(kind) + hnh::Dit(" : demandé au jeu…", ": asked the game…"));
+        if (!encore_ && !donne_) Notify(Sorte(kind) + hnh::Dit(" : demandé au jeu…", ": asked the game…"));
         watch_ = SpawnWatch{true, kind, model, demandeA_ + kDelai, ctx_.nowMs + 1000, pos, CountModelNear(kind, model, pos, 30.0f)};
+        watch_.donnee = donne_;
         watch_.loin = std::sqrt(Dist2(pos, A::GET_ENTITY_COORDS(ctx_.ped, true)));
         watch_.known.resize(1024);
         int n = shvi::world_get_all(kind, watch_.known.data(), 1024);
@@ -2735,6 +2837,12 @@ private:
             [this](Ctx& c, Feature& f) { corps_.Choisir(look_, c.ped, S::Graisse, f.i); }).fresh = true;
         Toggle(C::Body, "corps.figer", "Freeze this body", kChange, Hold::None, [this](Ctx& c, Feature& f) { corps_.Figer(look_, c.ped, f.on); }).fresh = true;
         Action(C::Body, "corps.avant", "Body as before", kChange, [this](Ctx& c, Feature&) { corps_.CommeAvant(look_, c.ped, c.nowMs); }).fresh = true;
+        // « Mon personnage » en ligne (hnh_personnage.hpp) : la meme garde-robe, et trois manieres d'une liste fermee.
+        perso_.dire = look_.dire;
+        perso_.noter = look_.noter;
+        perso_.quiJoue = james_.quiJoue;
+        perso_.maniere = [this](const char* id, int v) { return Maniere(id, v); };
+        perso_.rendu = [this] { james_.Ignorer(); };
         // Les mots viennent des scripts du jeu, qui les passent a ces memes fonctions.
         static constexpr const char* kWalks[] = {"normal", "angry", "sad", "nervous", "scared", "injured"};
         ChoiceList(C::Body, "body.walk", "Way of walking", {"_SET_PED_DESIRED_LOCO_MOTION_TYPE", "_CLEAR_PED_DESIRED_LOCO_MOTION_TYPE"},
@@ -2905,7 +3013,8 @@ private:
                {"SET_PED_MOVE_RATE_OVERRIDE", "IS_PED_SPRINTING", "IS_PED_RUNNING", "IS_ENTITY_IN_AIR", "GET_ENTITY_FORWARD_VECTOR",
                 "GET_ENTITY_SPEED_VECTOR", "SET_ENTITY_VELOCITY"},
                Hold::Frame, [this](Ctx& c, Feature& f) {
-                   const float fois = f.accordee ? kCourseDonnee : Find("player.moverate")->f;
+                   const Feature& vitesse = *Find("player.moverate");
+                   const float fois = f.accordee && !vitesse.accordee ? kCourseDonnee : vitesse.f;
                    if (!f.on) { course_ = 0; return; }
                    A::SET_PED_MOVE_RATE_OVERRIDE(c.ped, std::min(fois, 1.15f));
                    if (fois <= 1.15f || c.inVehicle || A::IS_ENTITY_IN_AIR(c.ped)) return;
@@ -2925,7 +3034,7 @@ private:
                {"IS_PED_JUMPING", "IS_ENTITY_IN_AIR", "GET_ENTITY_COORDS", "GET_ENTITY_SPEED_VECTOR", "SET_ENTITY_VELOCITY"}, Hold::Frame,
                [this](Ctx& c, Feature& f) {
                    const Feature& hauteur = *Find("player.jumpheight");
-                   const float metres = f.accordee ? hauteur.f0 : hauteur.f, montee = std::sqrt(2.0f * 9.81f * metres);
+                   const float metres = f.accordee && !hauteur.accordee ? hauteur.f0 : hauteur.f, montee = std::sqrt(2.0f * 9.81f * metres);
                    const std::uint32_t t = std::max(c.nowMs, 1u);
                    if (!f.on || c.inVehicle || !A::IS_PED_JUMPING(c.ped)) {
                        if (saut_.pousse)
@@ -4064,6 +4173,7 @@ public:
         Log("trainer: james : la vraie tete est la : sans barbe en relief, cheveux en frange, la tete ne change pas");
     }
     void SetCorpsFile(std::string path) { corps_.Ouvrir(std::move(path)); }  // HNH : le corps regle de chaque heros (shvi\\hnh_corps.txt)
+    void SetPersoFile(std::string path) { perso_.Ouvrir(std::move(path)); }  // HNH : ce qu'il portait avant la page en ligne, si le jeu s'est arrete avant de le rendre
     void FromLauncher(bool yes) { fromLauncher_ = yes; }
     // HNH : « Mes armes » : son fichier (shvi\\hnh_armes.txt), le clavier (une touche est-elle enfoncee, le jeu est-il devant), le menu
     // ouvert ou non, et ce qui se lit un court instant a l'ecran, menu ferme.
@@ -4192,8 +4302,9 @@ private:
     hnh::James james_;
     hnh::Silhouette corps_;
     hnh::CatalogueSession catalogue_;
-    bool salonCreateur_=false, missionCreateur_=false, essaiCreateur_=false, retourCreateur_=false;
-    Ref pedCreateur_{};
+    hnh::ListesPerso listesPerso_;
+    hnh::Personnage perso_;
+    bool salonCreateur_ = false, missionCreateur_ = false;
     hnh::Degats degats_;
     bool fromLauncher_ = false, gameCamera_ = false;
     bool menuDirty_ = false;

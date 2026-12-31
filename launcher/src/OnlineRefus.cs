@@ -64,9 +64,9 @@ namespace Hnh {
             {"exclu","The host removed you from this session."},
             {"relais.autre","This code goes through a different relay from the one you accepted."},
             {"relais.faux","The relay address is not written correctly."},
-            {"version","The host does not have the same HNH Online version as you. Both of you should update it."},
+            {"version","You two have different HNH versions. Update both launchers, then try again."},
             {"version.fausse","A version number is not written correctly."},
-            {"protocole","This comes from another version of HNH Online. Update HNH on both sides."},
+            {"protocole","You two have different HNH versions. Update both launchers, then try again."},
             {"panne","The network did not open."},
             // Les campagnes
             {"campagne.absente","This campaign is not on this PC."},
@@ -165,6 +165,7 @@ namespace Hnh {
             // (Ce refus se dit sans parler de mods : décision du joueur. Le suivant nommait un bouton que le launcher n'a plus.)
             if(code=="mods.partie"&&!Langue.Anglais)return "Ton jeu et cette partie ne vont pas ensemble. Demande à ton ami d’en créer une nouvelle.";
             if(code=="mods.coupes"&&!Langue.Anglais)return "Tes mods sont coupés pendant cette partie en ligne. Dans « Plus de réglages », prends le profil « Sans mods » : ton profil à toi ne change pas.";
+            if((code=="version"||code=="protocole")&&!Langue.Anglais)return "Vos deux HNH n’ont pas la même version. Mettez vos deux launchers à jour, puis réessayez.";
             if(!Langue.Anglais||code==null||!Codes.TryGetValue(code,out en))return recu;
             var noms=Cites.Matches(recu??"");
             bool manque=false;
@@ -189,7 +190,7 @@ namespace Hnh {
             P(@"« (.+?) » en a besoin, mais il se charge trop tard : c'est à l'hôte de corriger son profil\.","“$1” needs it, but it loads too late: the host has to fix their profile."),
             P(@"« (.+?) » en a besoin, mais il n'est pas dans cette partie, ou trop vieux : c'est à l'hôte de corriger son profil\.","“$1” needs it, but it is not in this session, or it is too old: the host has to fix their profile."),
             P(@"Il faut la même version du jeu chez tous\.","Everyone needs the same game version."),
-            P(@"Vous n'avez pas la même version de HNH\. Si quelque chose cloche, mettez la même\.","You do not have the same HNH version. If something is off, use the same one."),
+            P(@"Vos deux HNH n'ont pas la même version : mettez vos deux launchers à jour\.","You two have different HNH versions: update both launchers."),
             P(@"Vos versions de HNH Online ne se parlent pas : celui qui a la plus ancienne met HNH à jour\.","Your HNH Online versions cannot talk to each other: whoever has the older one updates HNH."),
             P(@"Cette partie utilise une autre API de mods : mets HNH à jour\.","This session uses another mod API: update HNH."),
             P(@"Coupé dans le profil préparé : il ne va pas avec les mods de cette partie\.","Turned off in the prepared profile: it does not go with this session’s mods."),

@@ -2740,6 +2740,7 @@ fn execute_indirect_with(
         crate::pipeline::note_why(format!("unsupported indirect signature {args:?}"));
     }
     INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::Indirect);
     thread_local! {
         static RECENT: [std::cell::Cell<Option<usize>>; 16] = const { [const { std::cell::Cell::new(None) }; 16] };
     }

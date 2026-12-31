@@ -285,6 +285,22 @@ fn vu_presque_au_present() {
     }
 }
 
+/// Une longue route qui perd parfois un paquet n'est pas une ligne bouchée : personne n'y ralentit. Une vraie file s'y voit toujours.
+#[test]
+fn une_perte_sur_une_longue_route_n_est_pas_une_file() {
+    for graine in 0..16 {
+        let mut s = Salle::nouvelle(300 + graine);
+        (s.trajet, s.perte) = ((100.0, 12), 3);
+        s.avancer(20_000);
+        let mut freins = [0; PC];
+        s.avancer_avec(60_000, |s| (0..PC).for_each(|i| freins[i] = freins[i].max(s.noyaux[i].freins())));
+        assert_eq!(freins, [0; PC], "graine {graine} : un frein sans aucune file");
+        s.ligne = Ligne::Retard(600.0);
+        s.avancer(3000);
+        assert!(s.noyaux[0].freins() > 0, "graine {graine} : une vraie file");
+    }
+}
+
 /// Redire ne coûte que sur une ligne qui perd, et y sert toujours : personne ne saccade, de la bonne fibre au mauvais wifi.
 #[test]
 fn les_redites_ne_partent_que_si_la_ligne_perd() {

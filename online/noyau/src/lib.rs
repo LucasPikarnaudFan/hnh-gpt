@@ -9,13 +9,15 @@ mod message;
 mod monde;
 mod noyau;
 mod octets;
+mod partage;
 mod regles;
 mod sieges;
 
 pub use noyau::Noyau;
 pub use sieges::Mot;
 
-pub const VERSION: u32 = 1;
+/// 2 : la 1.17. Deux versions differentes ne jouent pas ensemble : chacune refuse les messages de l'autre des le premier.
+pub const VERSION: u32 = 2;
 pub const JOUEURS: usize = 4;
 pub const VEHICULES: usize = 32;
 /// `HnhEvenement.vers` : tout le monde.
@@ -96,7 +98,36 @@ pub struct HnhEtat {
     pub siege: i32,
 }
 
-/// Un vehicule partage. Celui qui conduit fait foi, sinon l'hote.
+/// Combien de passants, de voitures qui roulent, de voitures garees et de betes un PC sait montrer. Meme disposition que l'en-tete C.
+/// Tout a zero : il ne l'a pas dit.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HnhBudget {
+    pub pietons: u16,
+    pub roulent: u16,
+    pub garees: u16,
+    pub betes: u16,
+}
+
+impl HnhBudget {
+    pub fn dit(&self) -> bool {
+        *self != Self::default()
+    }
+    /// Le plus petit des deux, case par case.
+    pub fn commun(self, autre: Self) -> Self {
+        self.avec(autre, u16::min)
+    }
+    /// Personne ne montre plus que ce qu'un maitre decrit.
+    fn borne(self) -> Self {
+        let plein = MONDE_MAX as u16;
+        self.commun(Self { pietons: plein, roulent: plein, garees: plein, betes: plein })
+    }
+    fn avec(self, b: Self, f: fn(u16, u16) -> u16) -> Self {
+        Self { pietons: f(self.pietons, b.pietons), roulent: f(self.roulent, b.roulent), garees: f(self.garees, b.garees), betes: f(self.betes, b.betes) }
+    }
+}
+
+/// Un vehicule partage. Un seul proprietaire, toujours, dit par l'hote : celui qui conduit ; vide, le dernier qui l'a conduite ; parti, l'hote.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HnhVehicule {

@@ -4,18 +4,18 @@
 use crate::api::{HOTE, JOUEURS};
 use crate::copies::Copies;
 use crate::modules::{self, Assemblage, Permis};
-use crate::reseau::salon::{Cote, Nouvelle, Route, court, hote_du_code};
+use crate::reseau::salon::{Cote, Nouvelle, Route, court, hote_du_code, sans_secret};
 use crate::reseau::{Partie, Reglages};
 use crate::statut::Statut;
 use crate::{identite, ordre, paquets, reprise};
 use hnh_apimods::{Observation, Observations};
 use hnh_campagne::{Campagne, FIN, MODULE as CAMPAGNE};
-use hnh_contrat::{Combat, Entree, Fait, Faire, FicheSession, Genre, Id, JoueurId, Ordre, PROTOCOLE, Paquet, Refus, Reponse, Role, ecrire_ligne};
+use hnh_contrat::{Combat, Entree, Fait, Faire, FicheSession, Genre, Id, JoueurId, Ordre, PLACES_FIXES, PROTOCOLE, Paquet, Refus, Reponse, Role, ecrire_ligne};
 use hnh_session::{Session, Sortie};
 use hnh_social::{Amis, Blocages, bloquer, repere, squelette};
 use iroh::SecretKey;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,6 +38,20 @@ const SORTIS_MAX: usize = 64;
 const PRES_M: f64 = 40.0;
 /// Le reseau attend la seance un peu plus longtemps (`vider`).
 const DERNIERE_COPIE: u64 = 2_000;
+/// L'hote s'en va. En tout ; pour un successeur muet, s'il y en a un autre ; pour une derniere copie de campagne ; et, la main passee, pour apprendre
+/// ou revenir. Ensuite il part quoi qu'il arrive : fermer son jeu n'attend jamais davantage.
+const DEPART: u64 = 1_500;
+const DEPART_REPONSE: u64 = 600;
+const DEPART_COPIE: u64 = 500;
+const DEPART_ADRESSE: u64 = 300;
+/// Entre deux tours de ceux à qui demander.
+const DEPART_RELANCE: u64 = 150;
+/// Un invite redit toutes les deux secondes qu'il peut prendre la suite. Muet depuis ce temps : il ne compte plus.
+const PRET: u64 = 6_000;
+/// Deux retards, ou deux rythmes, qui different de moins que cela se valent.
+const RETARD_PAREIL: u32 = 40;
+const ETATS_PLEINS: u32 = 30;
+const ETATS_PAREILS: u32 = 6;
 
 /// Heberge ou rejoint selon l'ordre du launcher : `texte`, ou sinon le fichier nomme par `HNH_ONLINE_ORDRE`, pris puis efface.
 pub fn ouvrir(texte: Option<&str>, permis: Permis) -> Result<Arc<Partie>, Refus> {
@@ -80,7 +94,7 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
         bloques.extend(b.tous().map(|(q, _)| *q));
     }
     let Permis(permis) = a.permis;
-    let garde = a.racine.clone().map(|r| Garde { racine: r, ordre: o.clone(), faite: false });
+    let garde = a.racine.clone().map(|r| Garde { racine: r, ordre: o.clone(), faite: None });
     let x = o.exigences;
     let (cote, session, premieres) = match o.faire {
         Faire::Creer => {
@@ -101,7 +115,9 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
             let code = o.code.unwrap_or_default();
             let entree = Entree { nom, protocole: PROTOCOLE, jeu: x.jeu, hnh: x.hnh, mods: a.mods };
             let (session, premieres) = Session::rejoindre(moi, entree, hote_du_code(&code)?, a.registre, 0);
-            (Cote::Invite { code, bloques, revient: o.reprise }, session, premieres)
+            // L'adresse d'un ami chez qui la partie continuait : elle est peut-etre finie depuis. On ne la cherche pas un quart d'heure.
+            let revient = o.reprise && !sans_secret(&code);
+            (Cote::Invite { code, bloques, revient }, session, premieres)
         }
     };
     let (avatar, copies, vues) = (a.avatar, a.copies, a.vues);
@@ -119,7 +135,7 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
         let hote = session.hote();
         let mut s = Seance {
             permis, dernier_droit: None, p, session, hote, social, avatar, copies, vues, assis: [None; JOUEURS], carnet: Vec::new(), roles: true, montres: BTreeMap::new(), a_la_porte: BTreeMap::new(),
-            sortis: Vec::new(), passe: None, depart: Depart::default(), garde,
+            sortis: Vec::new(), passe: None, depart: Depart::default(), garde, adresses: BTreeMap::new(), adresse_dite: BTreeSet::new(), anciens_hotes: BTreeSet::new(), arret: None,
         };
         if s.p.est_hote() {
             // Le jeu apprend les regles, et ou en est la campagne qu'il reprend.
@@ -133,23 +149,46 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
     })
 }
 
+/// Ce qu'un invite dit de lui a son hote.
+struct Pret {
+    vu: u64,
+    /// Combien des autres invites il a en ligne directe, et le plus grand de leurs retards.
+    relies: usize,
+    retard: u32,
+    /// Les etats que son jeu donne en une seconde, `ETATS_PLEINS` au plus : en dessous, il rame.
+    etats: u32,
+}
+
+impl Pret {
+    /// Du mieux place au moins bien : qui a tous les autres en ligne directe, le plus court retard, le jeu le plus fluide ; puis la place.
+    fn rang(&self, autres: usize, place: u8) -> (usize, u32, u32, u8) {
+        (autres.saturating_sub(self.relies), self.retard / RETARD_PAREIL, ETATS_PLEINS.saturating_sub(self.etats) / ETATS_PAREILS, place)
+    }
+}
+
 // On garde uniquement les identités authentifiées et déjà admises dans ce salon.
 // Aucune élection par silence. Seul l'hôte sortant initie la passation.
 #[derive(Default)]
 struct Depart {
-    prets: BTreeMap<JoueurId, u64>,
+    prets: BTreeMap<JoueurId, Pret>,
     redire: u64,
+    /// Chez un invite : quand ses etats ont ete comptes, combien il y en avait, et le rythme trouve.
+    compte: (u64, u32, u32),
     debut: Option<u64>,
     fin: Option<u64>,
     exclus: Vec<JoueurId>,
+    /// Pas de nouveau tour avant cet instant.
+    relance: u64,
     offre: Option<(JoueurId, u64, Option<Role>)>,
 }
 
 /// De quoi reprendre cette partie si le jeu s'arrete d'un coup (`reprise`).
 struct Garde {
     racine: PathBuf,
+    /// Celui du launcher.
     ordre: Ordre,
-    faite: bool,
+    /// Celui qui est garde en ce moment.
+    faite: Option<Ordre>,
 }
 
 struct Seance<'a> {
@@ -182,6 +221,13 @@ struct Seance<'a> {
     sortis: Vec<String>,
     /// Chez l'hote : a qui passer la main des que sa derniere copie est arrivee, et au plus tard a cet instant.
     passe: Option<(Option<JoueurId>, u64)>,
+    /// Ou trouver chacun de la partie, dit par lui-meme ; et a qui j'ai dit ou me trouver.
+    adresses: BTreeMap<JoueurId, String>,
+    adresse_dite: BTreeSet<JoueurId>,
+    /// Ceux qui ont tenu cette partie avant l'hote d'aujourd'hui.
+    anciens_hotes: BTreeSet<JoueurId>,
+    /// L'hote vient de changer : depuis quand, et s'il l'avait voulu. Vide une fois la partie repartie.
+    arret: Option<(u64, bool)>,
 }
 
 /// « Je suis arrive en x, y, z », dit par un invite : ce qui compte, c'est ou l'hote le voit. Pas vu : nulle part.
@@ -198,9 +244,11 @@ fn situer(quoi: &mut Value, vu: Option<[f32; 3]>) {
     }
 }
 
-/// Au canal rapide, l'hote est toujours a la place 0. S'il en a une autre dans la liste des joueurs, les deux s'echangent.
-fn place_rapide(place: u8, celle_de_l_hote: u8) -> usize {
+/// La place que le jeu connait : celle de la liste des joueurs, qui ne change jamais. Sans `PLACES_FIXES`, l'hote est toujours a la place 0 : s'il en a
+/// une autre dans la liste, les deux s'echangent.
+fn place_rapide(place: u8, celle_de_l_hote: u8, fixes: bool) -> usize {
     usize::from(match place {
+        p if fixes => p,
         p if p == celle_de_l_hote => 0,
         0 => celle_de_l_hote,
         p => p,
@@ -221,10 +269,14 @@ impl Seance<'_> {
                 continue;
             }
             for _ in 0..256 {
-                let Ok(n) = nouvelles.try_recv() else { break };
+                let Some(n) = self.p.prendre(&mut nouvelles) else { break };
                 self.apprendre(n);
             }
             let ms = self.p.ms();
+            // Un depart ne dure qu'un instant : il avance a chaque pas.
+            if self.p.depart_voulu() {
+                self.suivre_depart(ms);
+            }
             if ms >= battu + BATTRE {
                 battu = ms;
                 self.observer(ms);
@@ -240,7 +292,9 @@ impl Seance<'_> {
                 self.tenir_le_carnet();
                 self.annoncer_les_copies();
                 self.passer_la_main(ms);
-                self.suivre_depart(ms);
+                self.me_dire_pret(ms);
+                self.dire_mon_adresse();
+                self.mesurer_l_arret(ms);
                 self.dire_au_club();
             }
             if ms >= redit + REDIRE {
@@ -282,28 +336,72 @@ impl Seance<'_> {
         self.obeir(s);
     }
 
-    /// Gardee des qu'un ami peut venir, ou que l'hote m'a laisse entrer. L'hote a change en route : la sienne n'est plus la mienne.
+    /// Gardee des qu'un ami peut venir, ou que l'hote m'a laisse entrer. L'hote change en route : elle suit, chez lui ou chez moi.
     fn garder_la_partie(&mut self, vivre: bool) {
+        let neuve = self.garde.as_ref().and_then(|g| self.pour_revenir(&g.ordre));
         let Some(g) = &mut self.garde else { return };
-        let hote = self.p.est_hote();
-        if hote != (g.ordre.faire == Faire::Creer) {
-            self.p.oublier_la_reprise();
-            self.garde = None;
-            return;
-        }
-        let code = if hote { Some(self.p.code()).filter(|c| !c.is_empty()) } else { g.ordre.code.clone().filter(|_| self.p.phase() == crate::api::DEDANS) };
-        if code.is_some() && (!g.faite || code != g.ordre.code) {
-            g.ordre.code = code;
-            g.faite = self.p.garder_la_reprise(&g.racine, &g.ordre);
-        } else if g.faite && vivre {
-            reprise::vivre(&g.racine);
+        match neuve {
+            Some(o) if g.faite.as_ref() != Some(&o) => {
+                if self.p.garder_la_reprise(&g.racine, &o) {
+                    g.faite = Some(o);
+                }
+            }
+            _ if vivre && g.faite.is_some() => reprise::vivre(&g.racine),
+            _ => {}
         }
     }
 
-    /// Une fin voulue, par ce joueur ou par l'hote : rien a reprendre. Une panne, un jeu muet ou un hote disparu : si.
+    /// L'ordre qui me ramene dans cette partie telle qu'elle est maintenant : chez moi avec mon code, ou chez celui qui la tient. Rien : pas encore.
+    fn pour_revenir(&self, o: &Ordre) -> Option<Ordre> {
+        if self.p.est_hote() {
+            let code = Some(self.p.code()).filter(|c| !c.is_empty())?;
+            if o.faire == Faire::Creer {
+                return Some(Ordre { code: Some(code), ..o.clone() });
+            }
+            // J'ai pris la suite : ce que la partie est pour tous, et mes propres versions.
+            let f = self.session.fiche()?;
+            let campagne = self.campagne().and_then(|c| c.id);
+            return Some(Ordre { faire: Faire::Creer, nom: f.nom.clone(), genre: f.genre, places: f.places, regles: f.regles, campagne, code: Some(code), ..o.clone() });
+        }
+        let premier = o.code.as_ref().filter(|c| o.faire == Faire::Rejoindre && hote_du_code(c).is_ok_and(|h| h == self.hote));
+        let code = premier.or_else(|| self.adresses.get(&self.hote)).cloned()?;
+        // Entre chez lui ; ou je m'en vais, et je viens de lui passer la main.
+        let la = self.p.phase() == crate::api::DEDANS || self.p.depart_voulu();
+        la.then(|| Ordre { faire: Faire::Rejoindre, campagne: None, code: Some(code), ..o.clone() })
+    }
+
+    /// Une fin voulue, par ce joueur ou par l'hote : rien a reprendre. Une panne, un jeu muet ou un hote disparu : si. Et la partie que j'ai confiee a un
+    /// ami en partant : elle continue, j'y ai toujours ma place.
     fn finir_la_garde(&mut self) {
-        if !(self.p.phase() == crate::api::PERDU && matches!(self.p.statut(), Statut::Perdu | Statut::JeuMuet | Statut::Panne(_))) {
+        let confiee = self.p.depart_voulu() && !self.p.est_hote() && self.garde.as_ref().is_some_and(|g| g.faite.as_ref().is_some_and(|o| o.faire == Faire::Rejoindre));
+        if !confiee && !(self.p.phase() == crate::api::PERDU && matches!(self.p.statut(), Statut::Perdu | Statut::JeuMuet | Statut::Panne(_))) {
             self.p.oublier_la_reprise();
+        }
+    }
+
+    /// Chacun sait ou trouver les autres : si l'hote change, ou si un jeu s'arrete, on revient sans nouveau code.
+    fn dire_mon_adresse(&mut self) {
+        let hote = self.hote;
+        let la: BTreeSet<JoueurId> = self.session.participants().iter().map(|p| p.id).collect();
+        self.adresses.retain(|q, _| la.contains(q) || *q == hote);
+        if !la.contains(&self.p.moi()) {
+            return;
+        }
+        let neufs: Vec<_> = self.p.vus().into_iter().map(|(q, _)| q).filter(|q| la.contains(q) && !self.adresse_dite.contains(q)).collect();
+        let Some(ici) = (if neufs.is_empty() { None } else { self.p.mon_adresse_dite() }) else { return };
+        for q in neufs {
+            self.p.envoyer(&q, &Paquet::Releve(json!({"k": "adresse1170", "c": ici})));
+            self.adresse_dite.insert(q);
+        }
+    }
+
+    /// L'hote a change, et la partie est repartie : le jeu l'ecrit dans son journal, des nombres seulement.
+    fn mesurer_l_arret(&mut self, ms: u64) {
+        if !matches!(self.p.phase(), HOTE | crate::api::DEDANS) {
+            return;
+        }
+        if let Some((depuis, voulu)) = self.arret.take() {
+            self.ligne("hote", &json!({"k": "releve", "ms": ms.saturating_sub(depuis), "voulu": voulu, "moi": self.p.est_hote()}));
         }
     }
 
@@ -339,36 +437,66 @@ impl Seance<'_> {
         }
     }
 
+    /// Chez un invite : son hote sait qu'il peut prendre la suite, et comment il va.
+    fn me_dire_pret(&mut self, ms: u64) {
+        let present = |q: &JoueurId| self.session.participants().iter().any(|p| p.id == *q && p.present);
+        if !self.p.relais_actif() || self.p.est_hote() || ms < self.depart.redire || !present(&self.p.moi()) {
+            return;
+        }
+        let retards: Vec<u32> = self.p.retards().into_iter().filter(|(q, _)| *q != self.hote && present(q)).map(|(_, r)| r).collect();
+        let (depuis, avant, _) = self.depart.compte;
+        if ms >= depuis + 1_000 {
+            let donnes = self.p.etats_donnes();
+            let par_s = u64::from(donnes.wrapping_sub(avant)) * 1_000 / (ms - depuis);
+            self.depart.compte = (ms, donnes, u32::try_from(par_s).unwrap_or(ETATS_PLEINS).min(ETATS_PLEINS));
+        }
+        let mot = json!({"k": "pret1155", "relies": retards.len(), "retard": retards.iter().max().copied().unwrap_or(0), "etats": self.depart.compte.2});
+        self.p.envoyer(&self.hote, &Paquet::Releve(mot));
+        self.depart.redire = ms + 2_000;
+    }
+
     /// L'ancien hôte s'efface seulement après validation de la copie par la Session.
     /// Les délais bornent l'attente de la file réseau, jamais le fil du jeu.
     fn suivre_depart(&mut self, ms: u64) {
-        if !self.p.depart_voulu() {
-            if self.p.relais_actif() && !self.p.est_hote() && ms >= self.depart.redire
-                && self.session.participants().iter().any(|p| p.id == self.p.moi() && p.present) {
-                self.p.envoyer(&self.hote, &Paquet::Releve(json!({"k":"pret1155"})));
-                self.depart.redire = ms + 2_000;
-            }
-            return;
-        }
         let debut = *self.depart.debut.get_or_insert(ms);
-        // Une seule relève. Le vieux salon ne reçoit plus de nouvelles entrées.
+        // Une seule relève.
         if !self.p.est_hote() {
-            // Le Passe est déjà envoyé. Laisser le nouvel hôte rétablir les liaisons,
-            // y compris celle de l'ancien hôte qui va à présent sortir en invité.
+            // Le Passe est écrit, mais écrit n'est pas lu : ce PC part une fois entré chez le nouvel hôte, la preuve que quelqu'un tient la partie. Il lui
+            // reste à savoir où revenir ; il le sait presque toujours déjà. Dans tous les cas, il part à la fin du délai.
             let depuis = *self.depart.fin.get_or_insert(ms);
-            if (self.p.phase() == crate::api::DEDANS && ms >= depuis + 500) || ms >= depuis + 2500 {
+            let entre = self.session.dedans();
+            if entre && (self.adresses.contains_key(&self.hote) || ms >= depuis + DEPART_ADRESSE) || ms >= debut + DEPART {
+                self.garder_la_partie(false);
                 self.p.quitter();
             }
             return;
         }
         if debut == ms {
             self.passe = None;
+            // Une offre faite à la main attendait peut-être une réponse : ce départ la remplace.
+            let tous: Vec<_> = self.session.participants().iter().map(|q| q.id).collect();
+            tous.into_iter().for_each(|q| self.session.annuler_offre_depart(q));
             self.enregistrer(FIN);
             self.annoncer_les_copies();
         }
         if let Some((qui, limite, ancien)) = self.depart.offre {
             let present = self.session.participants().iter().any(|q| q.id == qui && q.present);
+            // Il a dit oui, et la partie est en route : il a tout le temps qui reste. Il a dit non : au suivant, tout de suite.
+            let limite = match self.session.main_proposee(&qui) {
+                Some(true) => debut + DEPART,
+                Some(false) => limite,
+                None => ms,
+            };
             if ms < limite && present { return; }
+            if ms >= debut + DEPART {
+                // Il répond trop lentement pour ce PC, pas pour la partie : elle est à lui dès qu'il lira ce mot. Ce PC ne la tient plus.
+                let s = self.session.leguer(qui, ms);
+                self.obeir(s);
+                if self.session.hote() != self.p.moi() {
+                    self.depart.offre = None;
+                    return;
+                }
+            }
             self.session.annuler_offre_depart(qui);
             self.depart.offre = None;
             if let Some(role) = ancien && self.session.participants().iter().any(|j| j.id == qui) {
@@ -376,25 +504,35 @@ impl Seance<'_> {
                 self.obeir(s);
             }
         }
-        if ms >= debut + 9_000 || self.depart.exclus.len() >= JOUEURS - 1 {
+        if ms >= debut + DEPART {
             self.p.quitter();
             return;
         }
-        if ms < debut + DERNIERE_COPIE && self.copies.as_ref().is_some_and(Copies::en_route) { return; }
+        if ms < debut + DEPART_COPIE && self.copies.as_ref().is_some_and(Copies::en_route) { return; }
         // Un invité par code en partie libre peut tenir CE salon, jamais acquérir
         // une campagne. Les campagnes restent réservées à leurs membres désignés.
         let libre = self.session.fiche().is_some_and(|f| f.campagne.is_none() && f.genre != Genre::Publique)
             && self.campagne().and_then(|c| c.id).is_none();
-        let candidat = self.session.participants().iter().filter(|j| {
+        let la = self.session.participants().iter().filter(|j| j.present && j.id != self.p.moi()).count();
+        let mut candidats: Vec<_> = self.session.participants().iter().filter(|j| {
             j.id != self.p.moi() && j.present && !self.depart.exclus.contains(&j.id)
             && (j.role.droits().heberger || (libre && j.role == Role::Invite))
-            && self.depart.prets.get(&j.id).is_some_and(|t| ms.saturating_sub(*t) <= 6_000)
-        }).min_by_key(|j| (!j.role.droits().heberger, j.place)).map(|j| (j.id, j.role));
-        let Some((qui, role)) = candidat else {
-            if ms >= debut + 2600 { self.p.quitter(); }
+        }).filter_map(|j| {
+            let p = self.depart.prets.get(&j.id).filter(|p| ms.saturating_sub(p.vu) <= PRET)?;
+            Some((p.rang(la - 1, j.place), j.id, j.role))
+        }).collect();
+        candidats.sort_by_key(|c| c.0);
+        // Personne n'a encore dit qu'il pouvait : celui qui vient d'entrer va le dire. Tous ont été sollicités, et il reste du temps : on recommence.
+        let Some(&(_, qui, role)) = candidats.first() else {
+            if ms >= self.depart.relance {
+                self.depart.exclus.clear();
+            }
             return;
         };
         self.depart.exclus.push(qui);
+        self.depart.relance = ms + DEPART_RELANCE;
+        // Chacun sait où joindre les autres avant que ce PC ne puisse plus le leur dire.
+        self.tenir_le_carnet();
         let ancien = (!role.droits().heberger).then_some(role);
         if ancien.is_some() {
             let s = self.session.repondre_a(qui, true, Role::Membre, ms);
@@ -411,7 +549,8 @@ impl Seance<'_> {
                 envoyee = true;
             }
         }
-        let limite = if envoyee { (ms + 5_000).min(debut + 9_000) } else { ms };
+        // Le dernier à qui demander a tout le temps qui reste.
+        let limite = if !envoyee { ms } else if candidats.len() > 1 { (ms + DEPART_REPONSE).min(debut + DEPART) } else { debut + DEPART };
         self.depart.offre = Some((qui, limite, ancien));
         self.obeir(s);
     }
@@ -421,6 +560,7 @@ impl Seance<'_> {
         let s = match n {
             Nouvelle::Relie(qui) => self.session.relie(qui, ms),
             Nouvelle::Delie(qui) => {
+                self.adresse_dite.remove(&qui);
                 self.depart.prets.remove(&qui);
                 if self.hote == qui { self.depart.redire = 0; }
                 self.ne_frappe_plus(&qui);
@@ -431,7 +571,15 @@ impl Seance<'_> {
             }
             Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "pret1155" => {
                 if self.p.est_hote() && de != self.p.moi() && self.session.participants().iter().any(|q| q.present && q.id == de) {
-                    self.depart.prets.insert(de, ms);
+                    let n = |cle: &str| mot[cle].as_u64().and_then(|v| u32::try_from(v).ok());
+                    let (relies, retard) = (n("relies").map_or(0, |v| v as usize), n("retard").unwrap_or(u32::MAX));
+                    self.depart.prets.insert(de, Pret { vu: ms, relies, retard, etats: n("etats").unwrap_or(0).min(ETATS_PLEINS) });
+                }
+                return;
+            }
+            Nouvelle::Paquet(de, Paquet::Releve(mot)) if mot["k"] == "adresse1170" => {
+                if let Some(ici) = mot["c"].as_str().filter(|c| self.session.participants().iter().any(|q| q.id == de) && self.p.adresse_juste(&de, c)) {
+                    self.adresses.insert(de, ici.to_owned());
                 }
                 return;
             }
@@ -477,11 +625,17 @@ impl Seance<'_> {
             self.p.couper(&self.hote, Refus::nouveau("hote.change", "L'hôte de cette partie a changé : demande-lui son nouveau code."));
             return false;
         }
+        // Ma porte connait aussi celui qui est entre depuis mon dernier battement : il vient frapper chez le neuf, et c'est peut-etre moi.
+        self.tenir_le_carnet();
+        self.anciens_hotes.insert(self.hote);
+        self.anciens_hotes.remove(&hote);
+        self.arret.get_or_insert((self.p.ms(), true));
         (self.hote, self.assis, self.roles) = (hote, [None; JOUEURS], true);
         self.carnet.clear();
         self.depart.prets.clear();
         self.depart.redire = 0;
-        self.p.changer_d_hote(hote);
+        let place = self.places().find(|(_, q)| *q == hote).map_or(u32::MAX, |(p, _)| p as u32);
+        self.p.changer_d_hote(hote, place);
         self.dire_mes_droits();
         true
     }
@@ -659,8 +813,12 @@ impl Seance<'_> {
             }
             ("hote", "oui" | "non") => Ok(self.session.repondre_a(self.session.hote(), k == "oui", Role::Membre, ms)),
             ("hote", "ceder") => {
-                let place = nombre("place", 0, 0, JOUEURS as u64 - 1)?;
-                let a = if place == 0 { None } else { Some(self.a_la_place(place).ok_or_else(personne)?) };
+                // La place 0 nomme un joueur comme une autre. Aucune place, la mienne, ou la 0 et personne n'y est : a qui peut la prendre.
+                let place = nombre("place", u64::from(self.p.place()), 0, JOUEURS as u64 - 1)?;
+                let a = self.a_la_place(place);
+                if a.is_none() && place != 0 {
+                    return Err(personne());
+                }
                 let a = a.filter(|q| *q != self.p.moi());
                 if !self.p.est_hote() {
                     return Ok(self.session.ceder(a, ms));
@@ -732,7 +890,7 @@ impl Seance<'_> {
     fn places(&self) -> impl Iterator<Item = (usize, JoueurId)> + '_ {
         let (l, hote) = (self.session.participants(), self.session.hote());
         let celle_de_l_hote = l.iter().find(|p| p.id == hote).map_or(0, |p| p.place);
-        l.iter().map(move |p| (place_rapide(p.place, celle_de_l_hote), p.id))
+        l.iter().map(move |p| (place_rapide(p.place, celle_de_l_hote, PLACES_FIXES), p.id))
     }
 
     /// Ce que le genre de la partie repond a la place de l'hote ; rien : a lui de dire. Un exclu ou un bloque n'arrive pas jusqu'ici.
@@ -740,6 +898,10 @@ impl Seance<'_> {
         // L'hôte l'a invité par le Club, ou lui a ouvert sa partie : il a déjà dit oui.
         if self.p.le_club().is_some_and(|c| c.attendu(qui)) {
             return Some(Ok(Role::Invite));
+        }
+        // Il a tenu cette partie avant moi : il y revient chez lui.
+        if self.anciens_hotes.contains(qui) {
+            return Some(Ok(Role::Membre));
         }
         match self.session.fiche()?.genre {
             Genre::Code => Some(Ok(Role::Invite)),
@@ -784,8 +946,8 @@ impl Seance<'_> {
         }
         if self.p.est_hote() {
             // Avant d'envoyer `Admis` : celui qui le recoit demande aussitot sa place.
-            let mut assis = [None; JOUEURS];
-            self.places().filter(|(p, _)| (1..JOUEURS).contains(p)).for_each(|(p, q)| assis[p] = Some(q));
+            let (mut assis, moi) = ([None; JOUEURS], self.p.moi());
+            self.places().filter(|(p, q)| *p < JOUEURS && *q != moi).for_each(|(p, q)| assis[p] = Some(q));
             self.p.asseoir(&self.assis, &assis);
             self.assis = assis;
         }
@@ -808,6 +970,10 @@ impl Seance<'_> {
                     self.p.envoyer(&vers, &paquet);
                 }
                 Sortie::Fermer { vers, refus } => {
+                    // Meme edition, mais pas les memes fichiers : mon joueur l'apprend comme si la porte l'avait vu.
+                    if refus.code == "version" && self.p.est_hote() {
+                        self.p.dire_l_autre_version();
+                    }
                     self.ne_frappe_plus(&vers);
                     self.p.couper(&vers, court(&refus));
                 }
@@ -830,7 +996,8 @@ impl Seance<'_> {
                         self.annoncer(&refus);
                     }
                 }
-                Sortie::Demande { de, .. } if self.p.est_hote() && self.p.depart_voulu() => {
+                // Celui qui entre sans que l'hote ait a repondre entre encore : il suivra la main avec les autres.
+                Sortie::Demande { de, .. } if self.p.est_hote() && self.p.depart_voulu() && !matches!(self.d_office(&de), Some(Ok(_))) => {
                     let refus = Refus::nouveau("hote.change", "Transmission en cours. Rejoins avec le code du nouvel hôte.");
                     self.p.renvoyer(&de, refus);
                 }
@@ -841,8 +1008,15 @@ impl Seance<'_> {
                         self.a_la_porte.insert(de, l);
                     }
                     Some(Ok(role)) => {
+                        let revenu = self.anciens_hotes.contains(&de);
                         let s = self.session.repondre_a(de, true, role, self.p.ms());
                         self.obeir(s);
+                        if revenu {
+                            self.ligne("hote", &json!({"k": "retour"}));
+                        }
+                        if self.p.depart_voulu() {
+                            self.tenir_le_carnet();
+                        }
                     }
                     Some(Err(refus)) => {
                         self.p.envoyer(&de, &Paquet::Ferme(refus.clone()));
@@ -965,9 +1139,31 @@ mod essais {
         }
     }
 
+    /// La liaison d'abord, la fluidite ensuite, la place pour finir. Un petit ecart ne decide de rien.
+    #[test]
+    fn le_mieux_place() {
+        let rang = |place, (relies, retard, etats)| Pret { vu: 0, relies, retard, etats }.rang(2, place);
+        let premier = |gens: [(usize, u32, u32); 3]| (1..=3u8).min_by_key(|&i| rang(i, gens[usize::from(i) - 1])).unwrap();
+        assert_eq!(premier([(2, 20, 30), (2, 20, 30), (2, 20, 30)]), 1, "egaux : la place");
+        assert_eq!(premier([(1, 5, 30), (2, 35, 12), (1, 5, 30)]), 2, "relie a tous, meme s'il rame");
+        assert_eq!(premier([(2, 180, 30), (2, 170, 30), (2, 30, 14)]), 3, "le plus court retard");
+        assert_eq!(premier([(2, 20, 9), (2, 35, 29), (2, 20, 11)]), 2, "a liaison egale, le jeu le plus fluide");
+        assert_eq!(premier([(2, 38, 27), (2, 2, 30), (2, 2, 30)]), 1, "un ecart sans importance");
+        // Un vieux programme ne dit rien de lui : apres tous ceux qui parlent, mais il compte.
+        assert_eq!(premier([(0, u32::MAX, 0), (2, 300, 5), (0, u32::MAX, 0)]), 2);
+        assert_eq!(premier([(0, u32::MAX, 0), (0, u32::MAX, 0), (0, u32::MAX, 0)]), 1);
+    }
+
     #[test]
     fn l_hote_est_toujours_a_la_place_zero() {
-        assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, 0)), [0, 1, 2, 3]);
-        assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, 2)), [2, 1, 0, 3]);
+        assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, 0, false)), [0, 1, 2, 3]);
+        assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, 2, false)), [2, 1, 0, 3]);
+    }
+
+    #[test]
+    fn une_place_ne_change_jamais() {
+        for hote in 0..4 {
+            assert_eq!([0, 1, 2, 3].map(|p| place_rapide(p, hote, true)), [0, 1, 2, 3]);
+        }
     }
 }

@@ -440,6 +440,16 @@ void Lancer(const Reseau& r) {
         CHECK(m.eclatsVus - vues[k] == (k == 1 ? 0 : deux) && (k == 1 || !deux || ve::Long(ve::Moins(m.eclatVu, s.P(1).monde.eclat)) < 1.0f));
     }
     CHECK(SansSuite(s, r.joueurs) == 0 && s.Fautes("la grenade"));
+    // un cocktail Molotov : le meme bras. Ses flammes, jamais : dans ce jeu elles brulent pour de vrai, et celles du lanceur comptent deja
+    s.Joueur(1).arme = kMolotov;
+    s.Passe(2500);
+    for (int k = 0; k < r.joueurs; ++k) vues[k] = s.P(k).monde.eclatsVus;
+    const Depuis feu = Ici(s);
+    Grenade(s, 3);
+    s.Passe(r.delai + 300);
+    CHECK(Partout(s, r, 1, kGLancer, feu, deux, 3 * deux, "le bras qui lance un Molotov"));
+    for (int k = 0; k < r.joueurs; ++k) CHECK(s.P(k).monde.eclatsVus == vues[k]);
+    CHECK(SansSuite(s, r.joueurs) == 0 && s.Fautes("le Molotov"));
     s.Joueur(1).arme = kPoing;
     s.Passe(2500);
     Finir(s, r, "la fin des grenades");
@@ -524,6 +534,184 @@ void ChoisirUnGeste(const Reseau& r) {
     CHECK(Partout(s, r, 1, kGChoisi, d, 0, 0, "un geste refuse"));
     Finir(s, r, "la fin des gestes choisis");
 }
+
+// ------------------------------------------------------------------ au pire moment
+// Son script ne se tait que quand l'essai le demande (Monde::Trou), et a l'instant voulu. Redemande apres un trou : le hasard n'en ajoute pas d'autre.
+void Calme(Monde& m) { m.passage = Passage::kTrous, m.script = m.histoire, m.changeA = m.ms + 600000u; }
+// Deux sauts de suite se voient tous les deux, meme si le menu ne passe pas entre les deux, ou s'il a vu le premier en retard. Trouve par « vie » (soiree 53) :
+// le second passait pour la suite du premier.
+void DeuxSauts(const Reseau& r) {
+    const Memoires memoire(2);
+    const auto soiree = Debut(r);
+    Soiree& s = *soiree;
+    Monde& m = s.P(1).monde;
+    const int moins = r.renvoi ? 1 : 2;
+    for (const bool court : {true, false}) {
+        Calme(m);  // il ne passe ni a l'arrivee du premier, ni au depart du second
+        s.P(1).marche = court ? 4.0f : 0.0f;
+        s.Passe(1500);
+        Depuis d = Ici(s);
+        Fait(s, 1, kGSaut, 700);
+        s.Passe(640);
+        s.P(1).marche = 0;
+        s.Passe(20);
+        m.Trou(300);
+        s.Passe(200);
+        CHECK(m.sansPassage);
+        Fait(s, 1, kGSaut, 700);
+        s.Passe(150);
+        Calme(m);
+        s.Passe(r.delai + 750);
+        CHECK(Partout(s, r, 1, kGSaut, d, moins, 2, "deux sauts, et un trou entre les deux"));
+        // il ne passe pas au depart du premier
+        s.P(1).marche = court ? 4.0f : 0.0f;
+        s.Passe(1500);
+        d = Ici(s);
+        m.Trou(300);
+        Fait(s, 1, kGSaut, 700);
+        s.Passe(350);
+        Calme(m);
+        s.Passe(430);
+        s.P(1).marche = 0;
+        s.Passe(70);
+        Fait(s, 1, kGSaut, 700);
+        s.Passe(r.delai + 900);
+        CHECK(Partout(s, r, 1, kGSaut, d, moins, 2, "deux sauts, le premier vu en retard"));
+    }
+    // et chez celui dont le menu ne passait pas : il voit le premier en retard, juste avant d'apprendre le second
+    Calme(m), Calme(s.P(0).monde);
+    s.Passe(1500);
+    const Depuis d = Ici(s);
+    s.P(0).muet = true;
+    Fait(s, 1, kGSaut, 700);
+    s.Passe(600);
+    s.P(0).muet = false;
+    s.Passe(150);
+    Fait(s, 1, kGSaut, 700);
+    s.Passe(r.delai + 1200);
+    CHECK(Partout(s, r, 1, kGSaut, d, moins, 2, "deux sauts, montres en retard"));
+    Finir(s, r, "la fin des deux sauts");
+}
+// Et un seul saut n'en fait jamais deux, ou que tombe le trou ; ni quand son jeu s'arrete un instant pendant qu'il est en l'air.
+void UnSeulSaut(const Reseau& r) {
+    const Memoires memoire(2);
+    const auto soiree = Debut(r);
+    Soiree& s = *soiree;
+    Monde& m = s.P(1).monde;
+    for (const bool court : {false, true})
+        for (const std::uint32_t quand : {0u, 100u, 200u, 300u, 400u, 500u, 600u}) {
+            Calme(m);
+            s.P(1).marche = court ? 1.5f : 0.0f;
+            s.P(1).tourne = court ? 1.0f : 0.0f;  // en rond : il reste avec les autres
+            s.Passe(1000);
+            const Depuis d = Ici(s);
+            Fait(s, 1, kGSaut, 700);
+            s.Passe(quand);
+            m.Trou(300);
+            s.Passe(350);
+            Calme(m);
+            s.Passe(r.delai + 700);
+            CHECK(Partout(s, r, 1, kGSaut, d, 1, 1, "un seul saut, et un trou"));
+        }
+    s.P(1).marche = s.P(1).tourne = 0;
+    for (const std::uint32_t quand : {150u, 250u, 350u}) {
+        Calme(m);
+        s.Passe(1500);
+        const Depuis d = Ici(s);
+        Fait(s, 1, kGSaut, 700);
+        s.Passe(quand);
+        m.Arreter(true);
+        s.Passe(1300);
+        m.Arreter(false);
+        s.Passe(r.delai + 900);
+        CHECK(Partout(s, r, 1, kGSaut, d, 1, 1, "un seul saut, et son jeu s'arrete au milieu"));
+    }
+    Finir(s, r, "la fin du saut seul");
+}
+// Son jeu sauvegarde un instant : le coup de poing qu'il recoit alors compte a la reprise, une fois. S'il s'arrete plus longtemps, jamais (CoupsPendantEchap).
+void FrapperPendantUneSauvegarde() {
+    const Reseau& r = kReseaux[1];
+    const Memoires memoire(2);
+    const auto soiree = Debut(r);
+    Soiree& s = *soiree;
+    s.Poser(1, {100, 61.1f, 30});
+    s.Passe(3000);
+    for (const std::uint32_t duree : {900u, 3500u, 1500u}) {
+        const int vie = s.Joueur(1).sante, deja = s.P(1).monde.blessures, un = duree < 2000;
+        s.P(1).monde.Arreter(true);
+        s.Passe(300);
+        s.Frapper(0, 1, 15);
+        s.Passe(duree - 300);
+        CHECK(s.Joueur(1).sante == vie);
+        s.P(1).monde.Arreter(false);
+        s.Passe(2000);
+        CHECK(s.Joueur(1).sante == vie - 15 * un && s.P(1).monde.blessures == deja + un);
+    }
+    Finir(s, r, "la fin des sauvegardes");
+}
+
+#ifdef HNH_BANC_TOUCHES
+// Une touche, sur un Windows imite, relue toutes les huit millisecondes sauf pendant les silences : chaque appui compte une fois.
+void TaperDansUnSilence() {
+    LesTouches doigts;
+    trainer::hnh::Appuis appuis;
+    std::uint32_t t = 0xFFFFFC00u;  // l'horloge repasse par zero en route
+    bool avant = false;
+    int comptes = 0;
+    const auto lire = [&](int vk) { return appuis.Enfoncee(vk, t, [&](int k) { return doigts.Lire(k); }); };
+    const auto passe = [&](std::uint32_t duree) {
+        for (std::uint32_t k = 0; k < duree; k += 8, t += 8) {
+            const bool ici = lire('G');
+            comptes += ici && !avant, avant = ici;
+        }
+    };
+    passe(500);
+    CHECK(comptes == 0);
+    doigts.insert('G'), t += 120, doigts.erase('G'), t += 120;  // tout entiere dans un silence
+    passe(500);
+    CHECK(comptes == 1 && !avant);
+    for (int n = 0; n < 60; ++n) doigts.insert('G'), passe(32);  // tenue deux secondes : Windows la repete trente fois par seconde
+    CHECK(comptes == 2 && avant);
+    doigts.insert('G'), doigts.erase('G');  // une derniere repetition, et le doigt se leve
+    passe(500);
+    CHECK(comptes == 2 && !avant);
+    doigts.insert('G'), t += 100, doigts.erase('G'), t += 5000;  // tapee quand personne ne la lisait (F4 ouvert, une autre fenetre devant) : trop vieille
+    passe(500);
+    CHECK(comptes == 2);
+    doigts.insert(0x10), doigts.insert('G'), t += 90, doigts.erase('G'), doigts.erase(0x10), t += 100;  // Maj et G, dans le meme silence
+    CHECK(lire('G') && lire(0x10));
+    passe(500);
+    doigts.insert('G'), t += 90, doigts.erase('G'), t += 100;  // puis G toute seule
+    CHECK(lire('G') && !lire(0x10));
+    passe(500);
+    CHECK(comptes == 4 && !avant);
+}
+// Il tape G pendant que son menu ne passe pas : il monte quand meme, et n'en redescend pas.
+void TaperG() {
+    const auto soiree = std::make_unique<Soiree>();
+    Soiree& s = *soiree;
+    Arrivent(s);
+    Monde& m = s.P(1).monde;
+    s.Poser(0, Porte(s.P(0).monde.etres[10], -1.6f)), s.Poser(1, Porte(m.etres[10])), s.Poser(2, {104, 90, 30}), s.Poser(3, {90, 95, 30});
+    s.Passe(2000);
+    s.P(0).monde.Monter(Monde::moi, 10, ve::kVolant);
+    s.Passe(2000);
+    const int n = Dedans(s, 0, ve::kVolant);
+    Calme(m);
+    s.Passe(500);
+    CHECK(n && !m.Moi().dans);
+    m.Trou(300);
+    s.Passe(50);
+    m.touches.insert('G');
+    s.Passe(120);
+    m.touches.erase('G');
+    CHECK(m.sansPassage);
+    s.Passe(2500);
+    CHECK(Dedans(s, 1, 0) == n);
+    s.Passe(3000);
+    CHECK(Dedans(s, 1, 0) == n && s.Pareil("G dans un silence") && s.Fautes("G dans un silence"));
+}
+#endif
 
 // ------------------------------------------------------------------ ce qui ne doit pas arriver
 // Trop loin, mort, au volant, ou revenu d'un chargement : aucun ordre, et rien de vieux n'est rejoue.
@@ -663,6 +851,8 @@ void LesGestes() {
         q::Sauter(r);
         q::Frapper(r);
 #ifdef HNH_BANC_GESTES
+        q::DeuxSauts(r);
+        q::UnSeulSaut(r);
         q::FrapperSansLire(r);
         q::LeMenuSeTait(r);
         q::DegainerEtTirer(r);
@@ -678,7 +868,12 @@ void LesGestes() {
 #endif
     }
 #ifdef HNH_BANC_GESTES
+    q::FrapperPendantUneSauvegarde();
     q::JamaisATort();
+#endif
+#if defined(HNH_BANC_GESTES) && defined(HNH_BANC_TOUCHES)
+    q::TaperDansUnSilence();
+    q::TaperG();
 #endif
 }
 

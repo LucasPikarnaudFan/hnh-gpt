@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// HNH en ligne : trois lectures dans la memoire du jeu, jamais une ecriture. Elles evitent trois facons connues de le fermer :
+// HNH en ligne : quatre lectures dans la memoire du jeu, jamais une ecriture. Elles evitent quatre facons connues de le fermer :
 //   - la table des references de 16 octets : une case par entite que le menu liste ; pleine, le jeu s'arrete (lu : 0xd3bb32, puis int3 a 0xd3bbef) ;
 //   - la table des voitures « pas finies » : cent cases et aucun controle ; au-dela, le jeu ecrit sur son propre verrou et se fige (lu : 0x20a34a0,
 //     la table est a +0x3290, le verrou a +0x3458) ;
 //   - les morceaux d'un personnage : au loin, le jeu le simplifie et lui en retire. SET_ENTITY_HEALTH, SET_ENTITY_AS_MISSION_ENTITY,
 //     SET_PED_CAN_RAGDOLL, SET_PED_INTO_VEHICLE, CLEAR_PED_TASKS_IMMEDIATELY et tous les ordres TASK_ lisent alors le morceau 0x12 (ou 3) sans
-//     regarder s'il est la (lu : 0x4befb14, 0x1c97b64, 0x4e59124, 0x1a5f97d). DELETE_PED regarde, et ne fait rien : il faut le rendre au jeu.
+//     regarder s'il est la (lu : 0x4befb14, 0x1c97b64, 0x4e59124, 0x1a5f97d). DELETE_PED regarde, et ne fait rien : il faut le rendre au jeu ;
+//   - la « place d'avant » : SET_ENTITY_COORDS_NO_OFFSET l'ecrit chez l'entite qu'il pose, puis chez chacun de ses occupants, siege apres siege, sans
+//     regarder s'ils l'ont (lu : 0x1e18e8e, puis 0x1e190ce et 0x1e1903a). Voir SePose, tout en bas.
 // Chaque lecture verifie d'abord les octets du programme (jeu 1.0.2.1, 1794606036) : une autre version repond « inconnu », et l'appelant reste prudent.
 // Et aucune n'est crue sur parole, car un « non » faux figerait la copie d'un ami sous mes yeux (Image, une fois par image) :
 //   - mon personnage est toujours entier. S'il ne l'est pas, la lecture des morceaux est muette, jusqu'a trois secondes de suite de « oui » ;
@@ -30,6 +32,7 @@ struct Imitees {
     int referencesLibres = -1, voituresEnCours = -1;
     bool (*simplifie)(const shvi_entity_ref&) = nullptr;
     bool (*ment)(const shvi_entity_ref&, bool vrai) = nullptr;  // ce que la lecture repond a la place du vrai : simplifie, ou non
+    bool (*sansPlace)(const shvi_entity_ref&) = nullptr;  // qui n'a pas de « place d'avant » ; sans reponse, le pire : tout personnage simplifie
 };
 inline Imitees& Essai() { static Imitees e; return e; }
 
@@ -45,6 +48,9 @@ struct Garde {
     int demande = 0;                             // combien d'entites on a voulu lister la derniere fois
     unsigned entiers = 0, simplifies = 0, ignores = 0;  // les reponses : oui, non, et « non » tout pres
     float presNon = 1e9f;                        // le « non » cru le plus proche
+    bool posesMuettes = false;                   // la meme precaution pour la « place d'avant »
+    std::uint32_t posesOuiA = 0;
+    unsigned poses = 0, posesNon = 0;            // demandes de pose, et celles refusees
 };
 inline Garde& G() { static Garde g; return g; }
 template <class... X> inline void Dire(const char* forme, X... x) {
@@ -152,6 +158,24 @@ inline Avis MorceauxLus(const shvi_entity_ref& ped, std::initializer_list<std::u
     }
     return Avis::kOui;
 }
+// Cette entite a-t-elle une « place d'avant » ? Le meme calcul que le jeu (0x4e29d60), pour une personne comme pour une voiture : ce morceau est range
+// par sorte d'entite, et sa colonne est lue, pas supposee.
+inline Avis PlaceLue(const shvi_entity_ref& e) {
+    if (Essai().sansPlace) return Essai().sansPlace(e) ? Avis::kNon : Avis::kOui;
+    if (Essai().simplifie) return Essai().simplifie(e) ? Avis::kNon : Avis::kOui;
+    static const std::uint64_t sortes = Designe(0x4e29d65, 0x488D15, 0xabbf3b0);
+    const std::uint32_t moi = sortes ? Interne(e) : 0;
+    if (!moi) return Avis::kInconnu;
+    const std::uint64_t sorte = sortes + 0x238ull * (moi >> 17 & 0x1Fu);
+    std::uint32_t largeur = 0;
+    std::uint64_t carte = 0;
+    std::uint8_t colonne = 0xFF;
+    std::uint16_t place = 0xFFFF;
+    if (!Lire(sorte + 0x14, largeur) || !Lire(sorte + 0x68, colonne) || largeur > 4096) return Avis::kInconnu;
+    if (!largeur || colonne == 0xFF) return Avis::kNon;
+    if (!Lire(sorte + 0x20, carte) || !carte || !Lire(carte + 2ull * (static_cast<std::uint64_t>(moi & 0x1FFFFu) * largeur + colonne), place)) return Avis::kInconnu;
+    return place == 0xFFFF ? Avis::kNon : Avis::kOui;
+}
 struct Quatre { float x, y, z, w; };
 inline bool Place(const shvi_entity_ref& r, float (&p)[3]) {
     const auto v = shvi::invoke<Quatre>(shvi::sdk::EngineHash("GET_ENTITY_COORDS"), r.lo, r.hi, false);
@@ -191,6 +215,14 @@ inline void Image(const shvi_entity_ref& moi, std::uint32_t t) {
         if (!g.ouiA) g.ouiA = t ? t : 1;
         if (t - g.ouiA >= 3000u) { g.muette = false; Dire("hnh_tables morceaux : mon personnage est lu entier, lecture crue"); }
     }
+    if (existe && PlaceLue(moi) == Avis::kNon) {  // la mienne est toujours la : un « non » sur moi rend toute cette lecture muette
+        g.posesOuiA = 0;
+        if (!g.posesMuettes) Dire("hnh_tables poses : ma place d'avant n'est pas lue, lecture muette");
+        g.posesMuettes = true;
+    } else if (g.posesMuettes) {
+        if (!g.posesOuiA) g.posesOuiA = t ? t : 1;
+        if (t - g.posesOuiA >= 3000u) { g.posesMuettes = false; Dire("hnh_tables poses : ma place d'avant est lue, lecture crue"); }
+    }
     // Fausse seulement si le jeu n'y survivrait pas : aux trois quarts pleine, elle peut dire vrai pendant des heures.
     std::uint32_t la = 0, pris = 0;
     Veiller(g.references, Essai().referencesLibres >= 0 ? !Essai().referencesLibres : References(la, pris) && pris >= la, "references", t);
@@ -199,9 +231,9 @@ inline void Image(const shvi_entity_ref& moi, std::uint32_t t) {
     g.dit = true;  // une fois par partie : sans cette ligne, on ne saurait jamais si ces lectures marchent
     std::uint32_t places = 0, prises = 0;
     const bool su = References(places, prises);
-    Dire("hnh_tables jeu=%d references=%d/%d voitures=%d moi=%s entiers=%u simplifies=%u des=%dm ignores=%u", Base() != 0, su ? static_cast<int>(prises) : -1,
+    Dire("hnh_tables jeu=%d references=%d/%d voitures=%d moi=%s entiers=%u simplifies=%u des=%dm ignores=%u poses=%s", Base() != 0, su ? static_cast<int>(prises) : -1,
          su ? static_cast<int>(places) : -1, VoituresEnCours(), g.muette ? "non" : "oui", g.entiers, g.simplifies, g.presNon < 1e8f ? static_cast<int>(g.presNon) : -1,
-         g.ignores);
+         g.ignores, g.posesMuettes ? "muettes" : PlaceLue(moi) == Avis::kOui ? "lues" : "inconnues");
 }
 // Tout pres de moi, un « non » est une erreur de lecture. Sa distance n'est demandee au jeu que pour un « non ».
 inline bool ToutPres(const shvi_entity_ref& ped) {
@@ -228,6 +260,29 @@ inline bool Entier(const shvi_entity_ref& ped, bool pres) {
     if (ToutPres(ped)) return ++g.ignores, pres;
     if (!g.simplifies++) Dire("hnh_tables premier personnage simplifie, a %d m", g.presNon < 1e8f ? static_cast<int>(g.presNon) : -1);
     return false;
+}
+
+// Peut-on poser cette entite ailleurs par SET_ENTITY_COORDS_NO_OFFSET (cinq metres au plus par ordre) ? A demander juste avant chaque pose, dans la meme
+// image. Un « non » compte a toute distance : la fonction du jeu n'a aucun controle. Sans reponse, une voiture vide ou une personne se pose comme en
+// 1.16.1, et une voiture occupee seulement si `pres` : assez pres de moi pour que personne n'y soit simplifie.
+// `vide` : non des que quelqu'un y est assis (HNH_COPIE_POSEE=0).
+inline bool SePose(const shvi_entity_ref& e, bool voiture, bool pres, bool vide = false) {
+    Garde& g = G();
+    const auto avis = [&g](const shvi_entity_ref& r) { return g.posesMuettes ? Avis::kInconnu : PlaceLue(r); };
+    ++g.poses;
+    if (avis(e) == Avis::kNon) return ++g.posesNon, false;
+    if (!voiture) return true;
+    // Les memes places que le jeu : celles du modele (0x4db6280). L'autre compte en donne trop a une deux places, et peut en oublier a un bus.
+    const auto modele = shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("GET_ENTITY_MODEL"), e.lo, e.hi);
+    const int lues = modele ? shvi::invoke<int>(shvi::sdk::EngineHash("GET_VEHICLE_MODEL_NUMBER_OF_SEATS"), modele) : 0;
+    const int places = lues >= 1 && lues <= 16 ? lues : 16;
+    for (int siege = -1; siege < places - 1; ++siege) {
+        const auto lui = shvi::invoke<shvi_entity_ref>(shvi::sdk::EngineHash("GET_PED_IN_VEHICLE_SEAT"), e.lo, e.hi, siege);
+        if (!lui.lo && !lui.hi) continue;
+        if (vide) return ++g.posesNon, false;
+        if (const Avis a = avis(lui); a == Avis::kNon || (a == Avis::kInconnu && !pres)) return ++g.posesNon, false;
+    }
+    return true;
 }
 
 }  // namespace hnh_online::tables

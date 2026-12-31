@@ -253,7 +253,8 @@ namespace Hnh {
             if(s.Lien==Lien.Relie&&s.Amis>0)return Dit("Doux",L("Aucun ami connecté","No friend online"),L("Crée une partie : tes amis la verront dès qu’ils ouvriront leur launcher.","Create a session: your friends will see it as soon as they open their launcher."),0,suite);
             // (Pas relié : le launcher ne sait pas qui joue, il ne dit donc pas que personne ne joue.)
             return Dit("Doux",s.Lien==Lien.Inconnu||s.Lien==Lien.Relie?L("Personne ne joue en ce moment","Nobody is playing right now"):L("Prêt à jouer","Ready to play"),
-                suite.Length>0?L("La partie de ton ami est peut-être encore ouverte.","Your friend’s session may still be open."):L("Crée une partie, ou rejoins un ami.","Create a session, or join a friend."),0,suite);
+                // (Rien à ajouter : les deux grands boutons sont juste au-dessus.)
+                suite.Length>0?L("La partie de ton ami est peut-être encore ouverte.","Your friend’s session may still be open."):"",0,suite);
         }
         static string Patience(Situation s,string phrase){
             return s.Secondes<Long?phrase:L("C’est plus long que d’habitude. Regarde la fenêtre du jeu ; s’il est bloqué, ferme-le et recommence.","This is taking longer than usual. Look at the game window; if it is stuck, close it and start again.");
@@ -279,15 +280,6 @@ namespace Hnh {
         internal static string Arret(string dit){
             int i=(dit??"").IndexOf(" · ",StringComparison.Ordinal);
             return i<0?dit??"":dit.Substring(i+3);
-        }
-
-        // ---------- Le monde partagé ----------
-
-        // 0 : chacun ses passants ; 1 : les mêmes passants ; 2 : les mêmes passants et la même circulation.
-        internal static string Monde(int niveau){
-            return niveau>=2?L("Mêmes PNJ et même circulation pour tous : oui","Same people and same traffic for everyone: yes"):
-                niveau==1?L("Mêmes PNJ pour tous : oui. Circulation : chacun la sienne.","Same people for everyone: yes. Traffic: each player has their own."):
-                L("Mêmes PNJ et même circulation pour tous : non","Same people and same traffic for everyone: no");
         }
     }
 }

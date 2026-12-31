@@ -40,6 +40,8 @@ struct Api {
   decltype(&::hnh_online_quitter) quitter = nullptr;
   decltype(&::hnh_online_phase) phase = nullptr;
   decltype(&::hnh_online_place) place = nullptr;
+  // Facultative (1.17) : la place de l'hote du moment. Sans elle, l'hote est la place 0, et passer la main change la place de chacun.
+  std::uint32_t (*place_hote)() = nullptr;
   decltype(&::hnh_online_presents) presents = nullptr;
   decltype(&::hnh_online_ping_ms) ping_ms = nullptr;
   decltype(&::hnh_online_envoyer_etat) envoyer_etat = nullptr;
@@ -53,6 +55,12 @@ struct Api {
   decltype(&::hnh_online_maitres) maitres = nullptr;
   decltype(&::hnh_online_envoyer_monde) envoyer_monde = nullptr;
   decltype(&::hnh_online_lire_monde) lire_monde = nullptr;
+  // Facultatives (1.17) : un seul monde, a la taille du plus petit PC. Nulles, chacun montre ce qu'il peut, comme avant.
+  decltype(&::hnh_online_dire_budget) dire_budget = nullptr;
+  decltype(&::hnh_online_budget) budget = nullptr;
+  decltype(&::hnh_online_dire_montre) dire_montre = nullptr;
+  decltype(&::hnh_online_montre) montre = nullptr;
+  decltype(&::hnh_online_journal) journal = nullptr;  // le service recu, en une ligne pour le journal
 };
 
 // Une ligne au journal du menu : un refus, une fonction absente, une arrivee. Jamais a chaque image.
@@ -71,6 +79,7 @@ inline bool Est(const char* sorte, std::uint64_t modele) {
 struct Contexte {
   const Api* api = nullptr;                  // nul : pas de partie en ligne, personne ne fait rien
   std::uint32_t ma_place = 0, presents = 0, temps_ms = 0;
+  std::uint32_t hote = 0;                    // ecrit par la page : la place de l'hote du moment. C'est un role : il change de mains, et personne ne change de place
   // Diagnostic uniquement local, remis à zéro à la création du contexte de partie.
   unsigned conflits=0, doublons=0, corrections=0;
   shvi_entity_ref moi{};                     // mon personnage (Ped) : une poignee du jeu fait 16 octets ; {0, 0} : aucune
@@ -94,6 +103,9 @@ inline void (*&AvantEffacer())(const shvi_entity_ref&) { static void (*f)(const 
 // Pose par « vehicules », appele par « pantins » au moment de rendre au jeu une copie simplifiee. Vrai : elle est assise dans une voiture partagee,
 // « vehicules » la rendra avec elle ; rendue seule, elle deviendrait un passant au volant, et partirait avec. Nul : rien a faire.
 inline bool (*&GarderAssise())(const shvi_entity_ref&, std::uint64_t) { static bool (*f)(const shvi_entity_ref&, std::uint64_t) = nullptr; return f; }
+
+// Je tiens la partie : c'est mon jeu qui juge et qui repond.
+inline bool JeTiens(const Contexte& c) { return c.ma_place == c.hote; }
 
 // Qui fait vivre la foule autour de ce joueur. Inconnu : lui-meme.
 inline std::uint32_t Maitre(const Contexte& c, std::uint32_t place) {

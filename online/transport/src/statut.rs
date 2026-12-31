@@ -52,7 +52,10 @@ impl Statut {
             CodeMalEcrit => ("Ce code est incomplet ou mal recopié. Recopie-le en entier.".into(), "This code is incomplete or mistyped. Copy all of it again.".into()),
             CodeRefuse => ("L'hôte ne reconnaît pas ce code. Demande-lui le code du jour.".into(), "The host does not know this code. Ask for the current one.".into()),
             Pleine => ("La partie est pleine : 4 joueurs au plus.".into(), "The game is full: 4 players at most.".into()),
-            AutreVersion => ("L'hôte n'a pas la même version que toi. Mettez le jeu à jour tous les deux.".into(), "The host runs another version. Update the game on both PCs.".into()),
+            AutreVersion => (
+                "Vos deux HNH n'ont pas la même version. Mettez vos deux launchers à jour, puis réessayez.".into(),
+                "You and the host run different HNH versions. Update both launchers, then try again.".into(),
+            ),
             Introuvable => ("Je ne trouve pas l'hôte. Vérifie que sa partie est ouverte.".into(), "The host cannot be found. Check that the game is still open.".into()),
             HoteParti => ("L'hôte a fermé la partie.".into(), "The host closed the game.".into()),
             Perdu => ("La liaison avec l'hôte est perdue.".into(), "The connection to the host is lost.".into()),

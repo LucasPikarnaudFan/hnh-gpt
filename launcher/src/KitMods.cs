@@ -24,7 +24,7 @@ namespace Hnh {
         // Ne jamais déployer le kit du paquet dans le dossier du joueur.
         internal static string Racine {get{return Path.Combine(Gpt.Root,"Mods");}}
         // Contenu Online versionné. L'ancien kit solo et son retour restent intacts.
-        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1161");}}
+        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1170");}}
         internal static void InstallerOnline(){
             for(int i=0;i<PaquetPublic.Mods.Length;i++){
                 string l=PaquetPublic.Mods[i],chemin=l.Substring(66);
@@ -197,7 +197,7 @@ namespace Hnh {
                 proc.WaitForExit();Task.WaitAll(a,b);
                 try{Ecrire(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(proc.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));}
                 catch(IOException){}catch(UnauthorizedAccessException){}
-                if(enLigne)Prudence1160.Fin(partie,Path.Combine(OnlinePartie.DossierMenu,"shvi","shvi.log"),debut,DateTime.UtcNow,proc.ExitCode);
+                if(enLigne)Prudence1160.Fin(partie,Path.Combine(OnlinePartie.DossierMenu,"shvi","shvi.log"),debut,DateTime.UtcNow,proc.ExitCode,Incident1153.Relever(debut,proc.Id,proc.ExitCode));
                 if(proc.ExitCode==DemarrageJeu.Point)arret(partie,proc.Id);
                 return proc.ExitCode;
             }

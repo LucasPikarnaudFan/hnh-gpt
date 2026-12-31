@@ -228,8 +228,8 @@ impl Profils {
         let api = e.api_mods.0 == API_MODS.0 && e.api_mods <= API_MODS;
         [
             ("jeu", "Le jeu", self.jeu.clone(), e.jeu.clone(), true, "Il faut la même version du jeu chez tous."),
-            // Le meme protocole les fait se parler ; deux versions de HNH ensemble restent a verifier, on le dit sans fermer la porte.
-            ("hnh", "HNH", self.hnh.clone(), e.hnh.clone(), false, "Vous n'avez pas la même version de HNH. Si quelque chose cloche, mettez la même."),
+            // Deux versions de HNH ne jouent pas ensemble : chacune montrerait un autre monde que l'autre.
+            ("hnh", "HNH", self.hnh.clone(), e.hnh.clone(), true, "Vos deux HNH n'ont pas la même version : mettez vos deux launchers à jour."),
             ("protocole", "HNH Online", PROTOCOLE.to_string(), e.protocole.to_string(), true, "Vos versions de HNH Online ne se parlent pas : celui qui a la plus ancienne met HNH à jour."),
             ("api_mods", "L'API des mods", moi.clone(), if api { moi } else { eux }, true, "Cette partie utilise une autre API de mods : mets HNH à jour."),
         ]

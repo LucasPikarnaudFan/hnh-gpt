@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 struct Etat {
     garde: Garde,
     places: [Option<JoueurId>; JOUEURS],
+    /// La place de l'hote : il n'est pas dans la table des places.
+    hote: usize,
     ici: [[f32; 3]; JOUEURS],
     /// Ceux qu'un autre joueur peut blesser, d'apres les regles de la partie.
     blessables: [bool; JOUEURS],
@@ -21,7 +23,7 @@ pub struct Arbitre(Arc<Mutex<Etat>>);
 
 impl Default for Arbitre {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(Etat { garde: Garde::nouvelle(|_| false), places: [None; JOUEURS], ici: [[0.0; 3]; JOUEURS], blessables: [false; JOUEURS] })))
+        Self(Arc::new(Mutex::new(Etat { garde: Garde::nouvelle(|_| false), places: [None; JOUEURS], hote: 0, ici: [[0.0; 3]; JOUEURS], blessables: [false; JOUEURS] })))
     }
 }
 
@@ -29,11 +31,16 @@ impl Arbitre {
     fn etat(&self) -> MutexGuard<'_, Etat> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    /// Un coeur d'hote qui demande son avis a la garde.
-    pub fn noyau(&self, ms: u64) -> Noyau {
-        let mut n = Noyau::hote(ms);
-        n.juger_par(Box::new(self.clone()));
+    /// Un coeur d'hote qui demande son avis a la garde, a cette place.
+    pub fn noyau(&self, place: u32, ms: u64) -> Noyau {
+        let mut n = Noyau::hote_a(place, ms);
+        self.juger(&mut n);
         n
+    }
+    /// Ce coeur-la tient la partie a partir d'ici : il demande son avis a la garde.
+    pub fn juger(&self, n: &mut Noyau) {
+        self.etat().hote = n.chef() as usize;
+        n.juger_par(Box::new(self.clone()));
     }
     // Ici seuls les invités sont observés. Même un hôte habituel est jugé comme les autres quand il rejoint.
     /// Qui n'a plus sa place, ou change d'hote, n'a plus rien de ce que l'hote avait allume chez lui.
@@ -78,7 +85,7 @@ impl Juge for Arbitre {
         let mut s = self.etat();
         let (de, vers) = (e.de as usize, e.vers as usize);
         // L'hote qui tire n'est pas dans la table des places : un nom a lui, jamais celui d'un invite.
-        let tireur = if de == 0 { Some(JoueurId([0; 32])) } else { s.places.get(de).copied().flatten() };
+        let tireur = if de == s.hote { Some(JoueurId([0; 32])) } else { s.places.get(de).copied().flatten() };
         let (Some(tireur), Some(Some(victime)), Some(true)) = (tireur, s.places.get(vers).copied(), s.blessables.get(vers).copied()) else { return };
         let distance = (0..3).map(|k| (e.pos[k] - s.ici[vers][k]).powi(2)).sum::<f32>().sqrt();
         s.garde.coup(&tireur, &victime, &Coup { suite: e.a as u32, de_pres: e.a >> 32 == GENRE_COUP, force: e.force, distance }, ms);
@@ -92,6 +99,8 @@ impl Juge for Arbitre {
             (2 | 3, _) => Geste::Soigner,
             (5, 0 | 1) => Geste::Proteger(e.a == 1),
             (13, _) => Geste::Proteger(false),
+            // L'etat voulu (1.17) : les deux premiers bits sont l'invincible. Un ami qui revient l'est de nouveau, sans attendre.
+            (0x20, a) => Geste::Proteger(a & 0x3 != 0),
             _ => return,
         };
         self.geste(e.vers, geste, ms);
@@ -165,10 +174,13 @@ mod essais {
         assert_eq!(apres(&|_| {}), [B, C], "sans ordre, les deux se voient");
         assert_eq!(apres(&|t| t.ordre(&[1], 5, 1)), [C], "lui seul");
         assert_eq!(apres(&|t| t.ordre(&[1, 2], 5, 1)), [], "tout le monde");
+        assert_eq!(apres(&|t| t.ordre(&[1], 0x20, 0x7)), [C], "l'etat voulu, avec l'invincible dedans");
+        assert_eq!(apres(&|t| t.ordre(&[1, 2], 0x20, 0xF_0000_0000_000C)), [B, C], "et sans lui");
         assert_eq!(apres(&|t| [1, 4, 6, 7, 8, 9, 10, 11, 12].iter().for_each(|n| t.ordre(&[1, 2], *n, 1))), [B, C], "les autres actions n'y changent rien");
         for (quoi, eteindre) in [
             ("il l'eteint", &(|t: &mut Table| t.ordre(&[1], 5, 0)) as &dyn Fn(&mut Table)),
             ("il arrete tout", &|t| t.ordre(&[1, 2], 13, 0)),
+            ("il ne le veut plus", &|t| t.ordre(&[1], 0x20, 0x4)),
             ("B s'en va", &|t| t.a.depart(1, t.ms)),
             ("sa place change de main, puis il revient", &|t| [[None, Some(C), None, None], ASSIS].iter().for_each(|l| t.a.asseoir(l))),
             ("l'hote change", &|t| [[None; JOUEURS], ASSIS].iter().for_each(|l| t.a.asseoir(l))),

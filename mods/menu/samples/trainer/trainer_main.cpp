@@ -49,7 +49,7 @@ void OnKey(std::uint32_t vk, int isDown, void* user) {
 
 // HNH : les touches de « Mes armes », menu ferme : le moteur ne nous donne que celles du menu.
 #ifdef _WIN32
-bool ToucheBasse(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool ToucheBasse(int vk) { return trainer::hnh::Enfoncee(vk); }  // tapee pendant un silence du script, elle compte aussi (hnh_touches.hpp)
 bool JeuDevant() {
     DWORD qui = 0;
     const HWND devant = GetForegroundWindow();

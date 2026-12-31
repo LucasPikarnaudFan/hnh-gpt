@@ -33,7 +33,7 @@ namespace Hnh {
                 case "vodka.exe":return "processus du moteur";
                 case "trainer.asi":return "menu Online";
                 case "hnh_online.dll":return "module réseau HNH";
-                case "nvwgf2umx.dll":case "nvldumdx.dll":case "atidxx64.dll":case "amdxx64.dll":case "igd12umd64.dll":return "pilote graphique";
+                case "nvwgf2umx.dll":case "nvldumdx.dll":case "nvgpucomp64.dll":case "atidxx64.dll":case "amdxx64.dll":case "amdxc64.dll":case "igd12umd64.dll":return "pilote graphique";
                 case "d3d12core.dll":case "d3d12.dll":case "dxgi.dll":case "vulkan-1.dll":return "interface graphique";
                 case "ntdll.dll":case "kernelbase.dll":case "ucrtbase.dll":return "bibliothèque système";
                 default:return "module non classé";

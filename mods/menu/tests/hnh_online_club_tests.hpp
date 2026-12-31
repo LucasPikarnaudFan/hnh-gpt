@@ -802,6 +802,114 @@ void ClubUneFois() {
     TENIR(b);
 }
 
+// L'hote s'arrete d'un coup : ce que son ami lit, en phrases entieres, et ce qu'il peut faire.
+void ClubHotePerdu() {
+    const std::string reste = " La partie en est restée à ce que tu as vu en dernier.", absent = "L'hôte ne revient pas." + reste, parti = "L'hôte a quitté la partie." + reste;
+    const std::string seul = " Tu peux continuer de ton côté : ce sera une version à part, la sienne ne changera pas.\"";
+    Banc b;
+    b.Parler(false);
+    b.Entendre({kMoiClub, UnAmi("id-hote", "Ana", "dans_la_partie"), "club\tfin"});
+    b.Entendre({"annonce\thote.perdu\ttexte=\"L'hôte ne répond plus. La partie est en pause, on l'attend.\""});
+    CHECK(b.Message() == "L'hôte ne répond plus. La partie est en pause, on l'attend." && b.Nom("online.pause") == "L'hôte ne répond plus");
+    g_f.phase = HNH_REJOINT;
+    b.Image(300);
+    b.Entendre({"annonce\thote.absent\ttexte=\"" + absent + seul});
+    CHECK(b.Message() == absent + " F4 pour choisir.");
+    // 1.17 : sans campagne, son monde ne s'arrete pas. Une phrase, et deux choix : l'attendre, ou continuer sans lui.
+    CHECK(b.Nom("online.pause") == "L'hôte ne revient pas" && b.Aide("online.pause").find("Tu restes dans le monde : tu peux bouger et jouer en attendant. Ton histoire n'a pas bougé.") == 0);
+    CHECK(b.Nom("online.pause.attendre") == "Attendre l'hôte" && b.Aide("online.pause.attendre").find("La partie reprend toute seule quand il revient.") == 0);
+    CHECK(b.Nom("online.pause.seul") == "Continuer sans lui" && b.Valeur("online.pause.seul") == "Continuer");
+    TENIR(b);
+    // il est parti : quelqu'un prend la suite, et rien n'est a choisir ; ou personne ne le peut
+    b.Entendre({"annonce\thote.parti\ttexte=\"L'hôte a quitté la partie. Quelqu'un d'autre prend la suite.\""});
+    CHECK(b.Message() == "L'hôte a quitté la partie. Quelqu'un d'autre prend la suite.");
+    b.Entendre({"annonce\thote.parti\ttexte=\"" + parti + seul});
+    CHECK(b.Message() == parti + " F4 pour choisir.");
+    const std::string mot(200, 'a');  // une seule phrase, trop longue : coupee, comme avant
+    b.Entendre({"annonce\tessai\ttexte=\"" + mot + ". Fin.\""});
+    CHECK(fen::Lettres(b.Message()) <= 131 && b.Message().find("…") != std::string::npos);
+    // fenetre fermee : a l'ecran, rien n'est coupe non plus
+    b.Dire("ferme");
+    b.Entendre({"annonce\thote.absent\ttexte=\"" + absent + seul});
+    CHECK(b.AEcran() == absent + " F4 pour choisir.");
+}
+
+// Une partie sur ce PC ou sur le reseau de la maison : y inviter un ami la ferme, et une autre s'ouvre par Internet. Le joueur le lit d'abord ; rien ne se
+// ferme sans son appui.
+void ClubInviterFerme() {
+    const std::string dici = kMoiClub + " relais=false", partir = "club\tpartir\tid=\"a1\" nom=\"Éloïse\" creer=true";
+    const std::string lit = "Inviter Éloïse ferme cette partie et en ouvre une par Internet.";
+    const auto muet = [] { return std::none_of(g_f.demandes.begin(), g_f.demandes.end(), [](const std::string& d) { return d.rfind("club\t", 0) == 0; }); };
+    {
+        Banc b;
+        Camera(true);
+        b.Parler(true);
+        b.Entendre({dici, UnAmi("a1", "Éloïse", "launcher"), "club\tfin"});
+        b.Attendre(3, 300);
+        const std::string e = Rangee(b, "Éloïse");
+        const int ordres = g_f.ordres, quittes = g_f.quittes;
+        CHECK(b.Valeur(e) == "Inviter" && b.Aide(e.c_str()).find("Cette partie se ferme et une autre s'ouvre par Internet.") == 0);
+        TENIR(b);
+        g_f.demandes.clear();
+        b.Dire("agir\t" + e);
+        CHECK(muet() && b.Message() == lit + " Appuie encore pour confirmer." && b.Valeur(e) == "Confirmer");
+        TENIR(b);
+        b.Attendre(30, 300);  // il change d'avis : rien n'est parti, et le bouton redevient « Inviter »
+        CHECK(muet() && b.Valeur(e) == "Inviter" && g_f.quittes == quittes && b.Partie().Active());
+        b.Dire("agir\t" + e);
+        g_f.demandes.clear();
+        b.Dire("agir\t" + e);
+        CHECK(b.Demande() == "club\tinviter\tid=\"a1\"" && b.Message() == "Ta partie s'ouvre, puis on invite Éloïse…");
+        CHECK(g_f.quittes == quittes);
+        b.Entendre({partir});  // il l'a dit : celle-ci se ferme, l'autre s'ouvre
+        b.Attendre(4, 300);
+        CHECK(g_f.ordres == ordres + 1 && g_f.quittes == quittes + 1);
+    }
+    // demande faite dans le launcher, ou avant de savoir par ou passe ma partie : elle ne se ferme pas, et la phrase dit comment le vouloir
+    for (bool ouverte : {true, false}) {
+        Banc b;
+        Camera(true);
+        b.Parler(true);
+        b.Entendre({kMoiClub, UnAmi("a1", "Éloïse", "launcher"), "club\tfin"});
+        b.Attendre(3, 300);
+        const int ordres = g_f.ordres, quittes = g_f.quittes;
+        if (!ouverte) b.Dire("ferme");
+        g_f.demandes.clear();
+        b.Entendre({partir});
+        CHECK(b.Demande() == "club\tannuler\tid=\"a1\"");  // sinon ma prochaine partie l'inviterait encore
+        b.Entendre({"club\tinvitation\tid=\"a1\" nom=\"Éloïse\" sens=\"envoyee\" etat=\"expiree\" texte=\"Invitation annulée. Tu peux inviter Éloïse de nouveau.\""});
+        CHECK(ouverte ? b.Message() == lit + " Appuie sur « " + b.Valeur(Rangee(b, "Éloïse")) + " » si tu es d'accord." : b.AEcran() == lit + " F4 pour choisir.");  // la phrase nomme le bouton tel qu'il est
+        b.Attendre(3, 300);
+        CHECK(g_f.ordres == ordres && g_f.quittes == quittes && b.Partie().Active());
+        if (!ouverte) continue;
+        CHECK(!b.La("online.depart") && b.Valeur(Rangee(b, "Éloïse")) == "Confirmer");
+        TENIR(b);
+        g_f.demandes.clear();
+        b.Dire("agir\t" + Rangee(b, "Éloïse"));
+        CHECK(b.Demande() == "club\tinviter\tid=\"a1\"");
+        b.Entendre({partir});
+        b.Attendre(4, 300);
+        CHECK(g_f.ordres == ordres + 1 && g_f.quittes == quittes + 1);
+    }
+    {   // par le relais : un appui, comme toujours
+        Banc b;
+        b.Parler(true);
+        b.Entendre({kMoiClub + " relais=true", UnAmi("a1", "Éloïse", "launcher"), "club\tfin"});
+        CHECK(b.Aide(Rangee(b, "Éloïse").c_str()) == "Il reçoit ton invitation tout de suite.");
+        g_f.demandes.clear();
+        b.Dire("agir\t" + Rangee(b, "Éloïse"));
+        CHECK(b.Demande() == "club\tinviter\tid=\"a1\"" && b.Message() == "Invitation pour Éloïse…");
+    }
+    for (bool anglais : {false, true}) {  // le plus long des noms, et quelqu'un joue deja avec moi : tout tient, jusqu'a ce qu'il faut faire
+        Banc b(anglais);
+        b.Parler(true);
+        b.Entendre({dici, UnAmi("a3", "Un pseudo de vingt-quatre", "launcher"), "club\tfin"});
+        b.Dire("agir\t" + Rangee(b, "Un pseudo"));
+        CHECK(b.Message().ends_with(anglais ? "Press again to confirm." : "Appuie encore pour confirmer."));
+        TENIR(b);
+    }
+}
+
 // Le modele du Club seul : borne, et rien d'inconnu ne le derange.
 void ClubBornes() {
     using C = hnh_online::Club;
@@ -848,8 +956,10 @@ void LeClub() {
     ClubApres();
     ClubReel();
     ClubUneFois();
+    ClubHotePerdu();
+    ClubInviterFerme();
     ClubBornes();
-    std::printf("HNH Club : liste, rangees fixes, invitations, viser, partir, solo, cartes, etats, gestes, droits, annonces, nom de la fenetre, partie quittee, places, une seule fois, bornes\n");
+    std::printf("HNH Club : liste, rangees fixes, invitations, viser, partir, solo, cartes, etats, gestes, droits, annonces, nom de la fenetre, partie quittee, places, une seule fois, hote perdu, inviter ferme, bornes\n");
 }
 
 // Les pages a regarder : ce que la fenetre recoit dans chaque scene, pour les images dessinees hors jeu (« --club dossier »).

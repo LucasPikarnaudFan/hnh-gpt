@@ -79,7 +79,7 @@ inline void Comparer(const Rue& hote,const Rue& ici,Compte& bilan) {
 
 struct Requete { Id ordre=0; U instant=0; bool attend=false; };
 struct Session {
-    U place=HNH_JOUEURS,masque=0,lecture=0,rapport=0,attendus=0;
+    U place=HNH_JOUEURS,chef=0,masque=0,lecture=0,rapport=0,attendus=0;
     bool lu=false,complet=false;
     Id suite=0;
     Requete envoyee{};
@@ -92,9 +92,9 @@ struct Session {
         suite=numero; // aucune ancienne réponse ne sera acceptée après une migration
     }
     void Suivre(const Contexte& c) {
-        if(place==c.ma_place && masque==c.presents)return;
+        if(place==c.ma_place && chef==c.hote && masque==c.presents)return;
         Effacer();
-        place=c.ma_place;masque=c.presents;rapport=c.temps_ms;
+        place=c.ma_place;chef=c.hote;masque=c.presents;rapport=c.temps_ms;
     }
     void Annuler(){lot={};attendus=0;complet=false;envoyee.attend=false;}
     bool Recevoir(const Contexte& c,const HnhEvenement& e) {
@@ -105,22 +105,22 @@ struct Session {
         if(e.vers!=place || e.de>=HNH_JOUEURS || e.force!=0.f || !e.b || !Proches(c,e.de))return rejet();
         const auto t=c.temps_ms;
         const auto vide=!e.a && e.pos[0]==0.f && e.pos[1]==0.f && e.pos[2]==0.f;
-        if(!place) {
+        if(place==c.hote) {
             // Le noyau Rust réécrit 'de' selon la liaison (noyau.rs, trancher).
             // Une requête ne donne au serveur aucun modèle ou lieu à rechercher.
             auto& q=requetes[e.de];
             if(e.numero!=kQuestion || !vide || (q.ordre && (e.b<=q.ordre || t-q.instant<800u)))return rejet();
             q={e.b,t,true};++bilan.demandes;return true;
         }
-        // Réponse individuelle de la place zéro sur le canal fiable, dans l'ordre.
-        if(e.de || !envoyee.attend || complet || e.b!=envoyee.ordre || t-envoyee.instant>kDelai)return rejet();
+        // Réponse individuelle de l'hôte sur le canal fiable, dans l'ordre.
+        if(e.de!=c.hote || !envoyee.attend || complet || e.b!=envoyee.ordre || t-envoyee.instant>kDelai)return rejet();
         const U n=(e.numero>>4)&7u,i=e.numero&15u;
         if(!(e.numero&128u) || n>kNombre || i!=lot.n || (i && n!=attendus))return rejet();
         if(!n) {
             if(i || !vide)return rejet();
         } else {
             const auto v=Lire(e.pos);
-            if(!e.a || i>=n || !Finie(v) || Ecart2(v,Lire(c.etat[0].pos))>24.f*24.f ||
+            if(!e.a || i>=n || !Finie(v) || Ecart2(v,Lire(c.etat[c.hote].pos))>24.f*24.f ||
                Ecart2(v,Lire(c.etat[place].pos))>24.f*24.f)return rejet();
             lot.Ajouter({e.a,v});
             if(lot.n!=i+1u)return rejet();
@@ -134,8 +134,8 @@ struct Session {
         Suivre(c);
         const auto t=c.temps_ms;
         if(place>=HNH_JOUEURS)return;
-        if(place) {
-            if(!Proches(c,0)){Annuler();return;}
+        if(place!=c.hote) {
+            if(!Proches(c,c.hote)){Annuler();return;}
             if(envoyee.attend && t-envoyee.instant>kDelai){++bilan.rejetes;Annuler();}
             if(complet){
                 ++bilan.lots;bilan.recus+=lot.n;
@@ -147,7 +147,7 @@ struct Session {
                 Annuler();
             }
             if(envoyee.ordre && t-envoyee.instant<kPeriode)return;
-            HnhEvenement q{};q.sorte=HNH_EV_MESSAGE;q.de=place;q.vers=0;q.numero=kQuestion;
+            HnhEvenement q{};q.sorte=HNH_EV_MESSAGE;q.de=place;q.vers=c.hote;q.numero=kQuestion;
             if(!++suite)++suite;
             q.b=suite;
             envoyee={suite,t,envoyer(q)};
@@ -155,7 +155,7 @@ struct Session {
             return;
         }
         bool travail=false;
-        for(U j=1;j<HNH_JOUEURS;++j) {
+        for(U j=0;j<HNH_JOUEURS;++j) {
             auto& q=requetes[j];
             if(q.attend && (t-q.instant>600u || !Proches(c,j)))q.attend=false;
             travail=travail||q.attend;
@@ -167,14 +167,14 @@ struct Session {
             for(auto& q:requetes)q.attend=false;
             ++bilan.indispo;return;
         }
-        for(U j=1;j<HNH_JOUEURS;++j) {
+        for(U j=0;j<HNH_JOUEURS;++j) {
             auto& q=requetes[j];
             if(!q.attend)continue;
             q.attend=false;
             Rue choix{};
             for(U k=0;k<rue.n && choix.n<kNombre;++k){
                 const auto& v=rue.civils[k];
-                if(Ecart2(v.position,Lire(c.etat[0].pos))<=20.f*20.f &&
+                if(Ecart2(v.position,Lire(c.etat[c.hote].pos))<=20.f*20.f &&
                    Ecart2(v.position,Lire(c.etat[j].pos))<=20.f*20.f)choix.Ajouter(v);
             }
             for(U i=0;i<choix.n || i==0;++i){

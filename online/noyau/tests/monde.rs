@@ -7,8 +7,8 @@ use std::f64::consts::TAU;
 use hnh_noyau::*;
 
 /// La taille de chaque sorte d'element, comptee ici a part du code : l'essai lit les messages comme un inconnu.
-const TAILLES: [(u8, usize); 15] =
-    [(1, 77), (2, 79), (3, 97), (4, 5), (5, 13), (6, 9), (7, 3), (8, 22), (9, 26), (10, 12), (16, 43), (17, 6), (18, 49), (19, 20), (20, 4)];
+const TAILLES: [(u8, usize); 17] =
+    [(1, 77), (2, 79), (3, 98), (4, 5), (5, 13), (6, 9), (7, 3), (8, 22), (9, 26), (10, 12), (16, 45), (17, 6), (18, 49), (19, 20), (20, 4), (21, 10), (23, 4)];
 /// Ce qu'une 1.15 refuse.
 const NEUFS: [u8; 6] = [7, 8, 9, 10, 19, 20];
 
@@ -190,7 +190,7 @@ impl Ville {
                 self.octets_foule[de][vers] += TAILLES.iter().find(|t| t.0 == sorte).unwrap().1 as u64;
             }
             match sorte {
-                2 | 3 if (de, vers) == (0, 1) => *self.redits.entry((sorte, if sorte == 2 { reste[0] & 3 } else { reste[8] })).or_default() += 1,
+                2 | 3 if (de, vers) == (0, 1) => *self.redits.entry((sorte, if sorte == 2 { reste[0] & 3 } else { reste[9] })).or_default() += 1,
                 19 => _ = self.nommes[de][vers].insert((reste[0] & 3, u16::from_le_bytes([reste[1], reste[2]]))),
                 20 if reste[1..3] == [0, 0] => self.nommes[de][vers].retain(|n| n.0 != reste[0] & 3),
                 20 => _ = self.nommes[de][vers].remove(&(reste[0] & 3, u16::from_le_bytes([reste[1], reste[2]]))),
@@ -1278,7 +1278,7 @@ fn seul_qui_decide_d_une_voiture_la_casse() {
 
 /// Un message ecrit a la main : ce que notre code n'enverrait jamais.
 fn brut(canal: Canal, ordre: u32, elements: &[Vec<u8>]) -> Vec<u8> {
-    let mut m = vec![0x4E, 1, if canal == Canal::Sur { 2 } else { 1 }, elements.len() as u8];
+    let mut m = vec![0x4E, VERSION as u8, if canal == Canal::Sur { 2 } else { 1 }, elements.len() as u8];
     m.extend(ordre.to_le_bytes());
     elements.iter().for_each(|e| m.extend(e));
     m
@@ -1390,8 +1390,8 @@ fn messages_faux_ou_hostiles() {
         let taille = v.alea(60) as usize;
         let mut m: Vec<u8> = (0..taille).map(|_| v.alea(256) as u8).collect();
         if m.len() > 8 && k % 2 == 0 {
-            m[..4].copy_from_slice(&[0x4E, 1, 1 + (k % 4 / 2) as u8, 1 + (k % 3) as u8]);
-            m[8] = [7, 8, 9, 10, 19, 20][k as usize % 6];
+            m[..4].copy_from_slice(&[0x4E, VERSION as u8, 1 + (k % 4 / 2) as u8, 1 + (k % 3) as u8]);
+            m[8] = [7, 8, 9, 10, 19, 20, 21, 22, 23][k as usize % 9];
         }
         let canal = if k % 4 / 2 == 1 { Canal::Sur } else { Canal::Rapide };
         let (l0, l2) = (v.ici(0), v.ici(2));

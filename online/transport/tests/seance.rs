@@ -21,6 +21,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "seance/releve.rs"]
+mod releve;
+
 const LOCAL: Reglages = Reglages { local: true, perte: 0, retard_ms: 0, silence_ms: 0 };
 
 /// Des jetons uniques : le premier qui demande l'a.
@@ -410,8 +413,9 @@ fn droits_uniquement_pendant_hebergement() {
         a.demande("hote\tceder\tplace=1");
         b.recoit("hote\tpropose", "");
         b.demande("hote\toui");
-        b.attendre("relève", |p| p.phase() == HOTE && p.place() == 0);
-        a.attendre("ex-hôte invité", |p| p.phase() == DEDANS && p.place() == 1);
+        // Personne ne change de place : être l'hôte est un rôle.
+        b.attendre("relève", |p| p.phase() == HOTE && (p.place(), p.place_hote()) == (1, 1));
+        a.attendre("ex-hôte invité", |p| p.phase() == DEDANS && (p.place(), p.place_hote()) == (0, 1));
         a.recoit("droits\tmoi", "mods=false");
         // Jusqu'à la confirmation de la relève A pouvait encore recevoir un rappel.
         // Après la révocation, aucun rappel ne peut rétablir les droits d'un invité.
@@ -522,9 +526,9 @@ fn passer_la_main() {
     h.demande("hote\tceder\tplace=1");
     b.recoit("hote\tpropose", "nom=\"A");
     b.demande("hote\toui");
-    b.attendre("hote", |p| p.phase() == HOTE && p.place() == 0);
+    b.attendre("hote", |p| p.phase() == HOTE && (p.place(), p.place_hote()) == (1, 1));
     for pc in [h, c] {
-        pc.attendre("chez le nouvel hote", |p| p.phase() == DEDANS && p.presents() == 0b111);
+        pc.attendre("chez le nouvel hote", |p| p.phase() == DEDANS && p.place_hote() == 1 && p.presents() == 0b111);
     }
     assert!(h.p.code().is_empty() && b.p.code() != vieux);
     se_voient(&trois);
@@ -701,7 +705,7 @@ fn relais1155_chaine_code() {
     std::thread::sleep(Duration::from_millis(650));
     let debut = std::time::Instant::now();
     assert!(a.p.sortir_du_salon());
-    b.attendre("B prend la main", |p| p.phase() == HOTE && p.place() == 0);
+    b.attendre("B prend la main", |p| p.phase() == HOTE && (p.place(), p.place_hote()) == (1, 1));
     println!("Première relève en {} ms", debut.elapsed().as_millis());
     a.attendre("A sort", |p| p.finie());
     c.attendre("C suit B", |p| p.phase() == DEDANS && p.presents().count_ones() == 2);

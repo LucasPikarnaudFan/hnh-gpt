@@ -807,9 +807,35 @@ impl Session {
         if !self.suivi(ms) || self.releve.listes.len() > 1 {
             return self.garder_la_partie("Les autres ne suivent pas encore tous : réessaie dans un instant.", s);
         }
+        // Il refuserait en silence, et plus personne ne tiendrait la partie.
+        if !self.peut_heberger(&de) {
+            return self.garder_la_partie("Il ne peut plus prendre la suite.", s);
+        }
         s.push(Sortie::Enregistrer { motif: "Passage de relais".into(), etat: Box::new(self.registre.instantane()) });
         self.descendre(de, true, ms, s);
         self.releve.passee = Some(de);
+    }
+
+    /// Entre chez mon hote : il tient la partie, et il m'y a repris.
+    pub fn dedans(&self) -> bool {
+        self.etat == Etat::Dedans
+    }
+
+    /// Ou en est la main proposee a ce joueur ; vrai : il a dit oui, la partie est en route. Rien : elle ne lui est plus proposee.
+    pub fn main_proposee(&self, a: &JoueurId) -> Option<bool> {
+        self.releve.cession.as_ref().filter(|c| c.a == *a).map(|c| c.gelee)
+    }
+
+    /// L'hote s'en va, et n'a plus le temps d'attendre la reponse : tout ce qu'il a juge est deja parti vers ce joueur, dans l'ordre, et la suite est a
+    /// lui des qu'il la lit. Ce PC ne juge plus rien ensuite, meme si l'autre ne la lit jamais : jamais deux hotes.
+    pub fn leguer(&mut self, a: JoueurId, ms: u64) -> Vec<Sortie> {
+        let mut s = Vec::new();
+        if self.etat == Etat::Hote && !self.releve.auto && self.present(&a) && self.peut_heberger(&a) && self.main_proposee(&a).is_some() {
+            s.push(Sortie::Enregistrer { motif: "Passage de relais".into(), etat: Box::new(self.registre.instantane()) });
+            self.descendre(a, true, ms, &mut s);
+            self.releve.passee = Some(a);
+        }
+        s
     }
 
     /// Un autre a ete choisi pendant ma coupure. Ma version part au coffre avant toute chose.

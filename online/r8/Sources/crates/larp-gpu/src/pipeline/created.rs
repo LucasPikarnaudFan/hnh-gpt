@@ -1123,6 +1123,11 @@ pub(super) fn pc43_scan(list:&[Listed],width:usize,keep:impl Fn(&str)->bool+Sync
     })
 }
 impl Listed {
+    /// HNH (`super::make::hnh_juste`): a compute program, as `Pending::computes` has it.
+    pub(super) fn computes(&self) -> bool {
+        matches!(self.shaders.as_slice(), [("compute", _)])
+    }
+
     pub(crate) fn graphics(&self) -> Option<Arc<GraphicsState>> {
         let stream = self.state.as_ref()?;
         if let Some(state) = stream.decoded.borrow().upgrade() {

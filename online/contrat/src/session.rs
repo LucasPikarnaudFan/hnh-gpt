@@ -79,10 +79,17 @@ pub enum Combat {
     PvpLibre,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Regles {
     pub combat: Combat,
     pub passif_permis: bool,
+}
+
+/// La partie que l'on ouvre sans rien choisir : on peut se blesser des l'ouverture, et qui ne veut pas se met en passif.
+impl Default for Regles {
+    fn default() -> Self {
+        Self { combat: Combat::TirAllie, passif_permis: true }
+    }
 }
 
 /// Qui doit avoir ce mod.

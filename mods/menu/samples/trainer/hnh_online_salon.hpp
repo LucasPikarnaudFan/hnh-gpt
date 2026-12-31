@@ -34,6 +34,18 @@ struct CleDePorte {
 };
 enum class EtatDePorte { Fermee, Ouverte, Verrouillee };
 
+// Une phrase de la bibliotheque, trop longue pour sa place : les phrases entieres qui tiennent. Coupee au milieu, elle s'arretait juste avant ce que le
+// joueur peut faire. Une seule phrase, plus longue que sa place, se coupe comme avant.
+inline std::string EnPhrases(std::string_view texte, std::size_t lettres) {
+    std::string r = lignes::Montrable(texte, lettres);
+    if (r == lignes::Montrable(texte, lettres + 1)) return r;  // elle tient
+    std::size_t fin = 0;
+    for (std::size_t k = 0; k + 1 < r.size(); ++k)
+        if ((r[k] == '.' || r[k] == '!' || r[k] == '?') && r[k + 1] == ' ') fin = k + 1;
+    if (fin) r.resize(fin);
+    return r;
+}
+
 class Salon {
 public:
     static constexpr std::uint32_t kPlaces = 32;  // plus que le mouvement n'en montre aujourd'hui (HNH_JOUEURS)
@@ -147,6 +159,7 @@ public:
     bool PourMoi(const Point& p, std::uint32_t ma_place) const { return !p.groupe || p.groupe == GroupeDe(Identite(ma_place)); }
     const Mission& LaMission() const { return mission_; }
     const std::string& Phrase() const { return phrase_; }
+    bool Abregee() const { return abregee_; }  // la fin de Phrase() n'a pas tenu
     const std::map<std::string, Defi>& Defis() const { return defis_; }  // par module : « mod:<id> »
     const std::string& DernierDefi() const { return dernierDefi_; }
     const Monde& LeMonde() const { return monde_; }
@@ -207,10 +220,7 @@ public:
         // Une demande partie toute seule a croise sa reponse : c'est deja compte, le joueur n'a rien a en savoir.
         if (l.Est("refus", "mission.deja") || l.Est("refus", "point.deja") || l.Est("refus", "etape.passee")) return Quoi::Rien;
         if (l.module == "annonce") Pauser(l.k);
-        if (l.module == "refus" || l.module == "annonce") {
-            phrase_ = lignes::Montrable(l.Texte("texte"), 110);
-            return phrase_.empty() ? Quoi::Rien : l.module == "refus" ? Quoi::Refus : Quoi::Annonce;
-        }
+        if (l.module == "refus" || l.module == "annonce") return Phraser(l, l.module == "refus" ? Quoi::Refus : Quoi::Annonce);
         if (l.Est("etat", "neuf")) return Oublier(), Quoi::Rien;
         if (l.module == "social") return Social(l, ma_place);
         if (l.module == "mission") return UneMission(l, ma_place);
@@ -222,6 +232,11 @@ public:
     }
 
 private:
+    Quoi Phraser(const lignes::Ligne& l, Quoi quoi) {
+        phrase_ = EnPhrases(l.Texte("texte"), 110);
+        abregee_ = phrase_ != lignes::Montrable(l.Texte("texte"), lignes::kLigneMax);
+        return phrase_.empty() ? Quoi::Rien : quoi;
+    }
     // Les faits seulement : ceux qui valent encore suivent. Les participants reviennent d'eux-memes toutes les deux secondes ; ce qui a ete dit et ceux
     // qui attendent a la porte ne sont pas des faits.
     void Oublier() {
@@ -355,10 +370,7 @@ private:
         std::uint32_t n = 0;
         const std::string qui = UneIdentite(l, "joueur");
         // Une phrase de l'hote (« Point de reprise. », « Mission ratée »...) : dite telle quelle.
-        const auto dite = [&] {
-            phrase_ = lignes::Montrable(l.Texte("texte"), 110);
-            return phrase_.empty() ? Quoi::Rien : Quoi::Annonce;
-        };
+        const auto dite = [&] { return Phraser(l, Quoi::Annonce); };
         if (l.k == "proposee") {
             m = {};
             m.phase = Mission::Proposee;
@@ -510,7 +522,7 @@ private:
     Monde monde_;
     std::array<std::uint32_t, kPlaces> recherches_{};
     std::vector<std::string> prets_, passifs_;
-    bool redite_ = false, hoteRefuse_ = false;
+    bool redite_ = false, hoteRefuse_ = false, abregee_ = false;
     Pause pause_ = Pause::Non;
     Droits droits_ = Droits::Inconnus;
     std::string phrase_, suite_, dernierDefi_;

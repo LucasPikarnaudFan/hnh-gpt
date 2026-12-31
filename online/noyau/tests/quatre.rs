@@ -470,7 +470,7 @@ impl Tricheur {
     fn message(&mut self, canal: Canal, element: &[u8]) -> Vec<u8> {
         self.0 += 1;
         let c = if canal == Canal::Rapide { 1 } else { 2 };
-        [&[0x4E, 1, c, 1][..], &self.0.to_le_bytes(), element].concat()
+        [&[0x4E, VERSION as u8, c, 1][..], &self.0.to_le_bytes(), element].concat()
     }
     fn evenement(&mut self, e: HnhEvenement) -> Vec<u8> {
         let mots = [e.sorte, e.de, e.vers, e.numero, e.pos[0].to_bits(), e.pos[1].to_bits(), e.pos[2].to_bits(), e.force.to_bits()];
@@ -489,7 +489,8 @@ impl Tricheur {
     fn vehicule(&mut self, v: &HnhVehicule) -> Vec<u8> {
         let nombres = v.pos.iter().chain(&v.orientation).chain(&v.vitesse).chain(&v.rotation).chain([&v.volant, &v.gaz, &v.frein]);
         let mut o = vec![3];
-        o.extend((1_000_000 + self.0).to_le_bytes().into_iter().chain(v.temps_ms.to_le_bytes()).chain(v.numero.to_le_bytes()).chain(v.modele.to_le_bytes()));
+        // Epoque zero : personne n'a encore conduit cette voiture.
+        o.extend((1_000_000 + self.0).to_le_bytes().into_iter().chain([0]).chain(v.temps_ms.to_le_bytes()).chain(v.numero.to_le_bytes()).chain(v.modele.to_le_bytes()));
         o.extend(nombres.flat_map(|x| x.to_le_bytes()).chain(v.moteur.to_le_bytes()).chain(v.caisse.to_le_bytes()));
         o.extend(v.drapeaux.to_le_bytes().into_iter().chain(v.fait_foi.to_le_bytes()));
         self.message(Canal::Rapide, &o)
@@ -753,7 +754,7 @@ fn cent_mille_messages_au_hasard() {
         if n % 4 == 0 {
             octets = (0..h.sous(1300)).map(|_| h.suivant() as u8).collect::<Vec<_>>();
             if n % 8 == 0 && octets.len() > 4 {
-                octets[..4].copy_from_slice(&[0x4E, 1, if canal == Canal::Rapide { 1 } else { 2 }, h.suivant() as u8 % 12]);
+                octets[..4].copy_from_slice(&[0x4E, VERSION as u8, if canal == Canal::Rapide { 1 } else { 2 }, h.suivant() as u8 % 12]);
             }
         } else {
             let v = &vrais[h.sous(vrais.len() as u64) as usize];

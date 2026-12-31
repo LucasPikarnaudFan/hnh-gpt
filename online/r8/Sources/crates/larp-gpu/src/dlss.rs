@@ -1993,6 +1993,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let (title_color, title_depth, title_vectors) = (color, depth, vectors);
     let dispatch = ctx.dispatches.fetch_add(1, Relaxed) + 1;
     if reset {
+        crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::Coupure);
         crate::rr::reset_guides(Some(crate::queue::presented() + 1));
     }
     crate::list::with_state(title_list, |list, state| {

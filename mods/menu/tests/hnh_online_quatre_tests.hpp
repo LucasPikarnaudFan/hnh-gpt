@@ -6,6 +6,10 @@
 // sous le joueur, un autre joueur rendu invincible, une fonction que personne n'a prevue. A la fin de la soiree, cette liste doit etre vide.
 #pragma once
 #include "../samples/trainer/hnh_online.hpp"
+#if __has_include("../samples/trainer/hnh_touches.hpp")
+#include "../samples/trainer/hnh_touches.hpp"
+#define HNH_BANC_TOUCHES 1
+#endif
 
 #include <algorithm>
 #include <array>
@@ -35,27 +39,38 @@ using ve::V3;
 
 constexpr int kPcs = static_cast<int>(HNH_JOUEURS);
 constexpr std::uint32_t kTous = 0xFFFFFFFFu;
+constexpr std::uint64_t kBateau = 0xB0A70000CAFE0006ull;  // 1.17 : un bateau libre ; pour les essais d'avant, un modele que ce jeu n'a pas
+bool& AvecBateau() { static bool oui = false; return oui; }
 constexpr std::uint64_t kModeles[kPcs] = {0x6B13B6B43F959856ull, 0x51C0BA9A11112222ull, 0x7E0C33D455556666ull, 0x2A40C11A77778888ull};  // qui chacun joue
 constexpr std::uint64_t kHistoire = 0x4892BE1F9E76DE37ull, kRouge = 0x4A107770FE63D53Aull, kVerte = 0x1D06D681CAFE0001ull, kTaxi = 0x3C2A55E0CAFE0002ull, kPassant = 0x5C14EDFA0BAD0001ull;
 constexpr std::uint64_t kChien = 0xD06D06D00BAD0006ull;  // un animal : un personnage aussi, pour les fonctions du jeu
 constexpr std::uint64_t kObjet = 0x0B1E70000BAD0002ull, kInconnu = 0xDEAD5E1100BAD003ull;  // un objet ; un modele que ce jeu n'a pas
 constexpr std::uint64_t kHelicoptere = 0x8E11C0CACAFE0005ull;  // rien ne le porte : lache en l'air, il tombe
 constexpr std::uint64_t kDeux = 0x2D02E5C0CAFE0003ull, kCamion = 0x6CA10000CAFE0004ull;  // une deux places, dont l'ancien compte ment ; un vehicule long
-constexpr int Places(std::uint64_t modele) { return modele == kDeux ? 1 : 3; }  // sans le volant
+// 1.17 (« voitures ») : une moto (deux places), un velo (une seule), un bateau (quatre). Le jeu les reconnait par la sorte de leur fiche (lu dans le programme :
+// 7 et 8 pour les deux-roues, 9 a 11 pour les bateaux). Leurs mesures sont celles de vrais engins : une hypothese.
+constexpr std::uint64_t kUneMoto = 0x3070E5C0CAFE0006ull, kUnVelo = 0xBE10E5C0CAFE0007ull, kUnBateau = 0xBA7EA0C0CAFE0008ull;
+constexpr bool UnDeuxRoues(std::uint64_t modele) { return modele == kUneMoto || modele == kUnVelo; }
+constexpr int Places(std::uint64_t modele) { return modele == kDeux || modele == kUneMoto ? 1 : modele == kUnVelo ? 0 : 3; }  // sans le volant
+struct Mesures { float large = 1.0f, longue = 2.3f; };  // la moitie, en metres
+constexpr Mesures MesuresDe(std::uint64_t modele) {
+    return modele == kUneMoto ? Mesures{0.42f, 1.1f} : modele == kUnVelo ? Mesures{0.28f, 0.9f} : modele == kUnBateau ? Mesures{1.3f, 3.6f} : modele == kCamion ? Mesures{1.3f, 5.0f} : Mesures{};
+}
 constexpr float kRoule = 55.0f;  // metres par seconde : ce que le jeu connait a toutes ses voitures
-constexpr std::uint32_t kPoing = 0xA2719263u, kPistolet = 0x1B06D571u, kRoquettes = 0xB1CA77B1u, kGrenade = 0x93E220BDu;
+constexpr std::uint32_t kPoing = 0xA2719263u, kPistolet = 0x1B06D571u, kRoquettes = 0xB1CA77B1u, kGrenade = 0x93E220BDu, kMolotov = 0x24B17070u;
 
 // Ce que le jeu a dans ses archives. Une fonction de creation qui recoit autre chose que ce qu'elle attend l'arrete net : ici, c'est une faute.
 enum class Sorte { kRien, kPersonnage, kVoiture, kObjet };
 Sorte Quoi(std::uint64_t m) {
+    if (m == kBateau && AvecBateau()) return Sorte::kVoiture;
     for (const std::uint64_t k : kModeles) if (m == k || m == (k ^ 0xFFFF)) return Sorte::kPersonnage;
     if (m == kPassant || m == kChien) return Sorte::kPersonnage;
     if (m == kObjet) return Sorte::kObjet;
-    const bool voiture = m == kHistoire || m == kRouge || m == kVerte || m == kTaxi || m == kDeux || m == kCamion || m == kHelicoptere || (m >= 0x77 && m < 0x77 + kPcs) || (m >= 0xC0DE0000ull && m <= 0xC0DE0008ull);
+    const bool voiture = m == kHistoire || m == kRouge || m == kVerte || m == kTaxi || m == kDeux || m == kCamion || m == kHelicoptere || UnDeuxRoues(m) || m == kUnBateau || (m >= 0x77 && m < 0x77 + kPcs) || (m >= 0xC0DE0000ull && m <= 0xC0DE0008ull);
     return voiture ? Sorte::kVoiture : Sorte::kRien;
 }
 bool UnCiel(std::uint64_t t) { return t == 0xCF3A0F21u || t == 0x54A69840u; }
-bool UneArme(std::uint64_t a) { return a == kPoing || a == kPistolet || a == kRoquettes || a == kGrenade; }
+bool UneArme(std::uint64_t a) { return a == kPoing || a == kPistolet || a == kRoquettes || a == kGrenade || a == kMolotov; }
 
 // ================================================================== 1.16.1 : a qui est chaque chose
 // Le menu n'a pas de script a lui : il passe juste apres l'appel d'un script du jeu, sur le fil du processeur qu'il suit (TickGate, gta6_mode.h), et il a
@@ -97,6 +112,17 @@ struct Corps {
     std::vector<std::uint32_t> donnes;             // chaque coup qu'une copie a refait
 };
 
+// 1.17 : le jeu dur (hnh_online_dur_quatre_tests.hpp). Eteint, rien ne change pour les essais d'avant.
+struct Dur;
+struct Etre;
+struct Monde;
+void RoulerDur(Monde&, std::uint64_t, Etre&, std::uint32_t image, float s);
+void MarcherDur(Monde&, std::uint64_t, Etre&, float s);
+// 1.17 : les deux-roues, les bateaux et l'eau (hnh_online_engins_jeu_tests.hpp). Rien pour les autres modeles.
+void AvantDeRouler(Monde&, std::uint64_t, Etre&, std::uint32_t image, float s);
+void Flotter(Monde&, Etre&, float s);
+void DansLEau(Monde&, std::uint64_t, Etre&, std::uint32_t image, float s);
+
 // ================================================================== le jeu imite
 struct Etre {
     bool visible = true;
@@ -106,10 +132,12 @@ struct Etre {
     int siege = ve::kAucunSiege, sante = 200, plein = 200;
     V3 pos, vit;
     float cap = 0, lacet = 0;
+    float tangage = 0, roulis = 0;  // 1.17 : le nez leve, le cote penche ; zero dans le jeu plat d'avant
     bool va = false, tire = false;  // va : il marche vers `but`
     V3 but;
     float allure = 0, cadence = 1;
     std::uint32_t sortA = 0, arme = kPoing, lanceA = 0;  // lanceA : quand on lui a donne sa vitesse
+    bool saute = false;                         // l'ordre de sortir le fait sauter : il n'attend pas que la voiture s'arrete
     int places = 3;  // sans le volant
     std::uint64_t approche=0;
     int versSiege=ve::kAucunSiege;
@@ -133,6 +161,13 @@ struct Etre {
     std::deque<Action> actions;  // 1.16.1 : ses gestes, du plus vieux au plus neuf (Monde::Faire)
     float sol = 0;               // la hauteur d'ou il a saute
     bool enLAir = false;
+    V3 poussee;                  // 1.17 : la vitesse que le menu vient de lui donner ; elle vaut pour l'image qui suit
+    std::uint32_t pousseA = 0;
+    float versCap = 0;           // il se tourne vers la, si l'essai veut que cela prenne du temps
+    bool seTourne = false;
+    float base = 30, chute = 0;  // la hauteur de son bassin, debout la ou il est ne ; et sa vitesse quand il tombe
+    bool tombe = false;          // ne d'ici : rien ne dit encore qu'il est debout sur le sol
+    bool couche = false, ancre = false, nage = false;  // 1.17 : un deux-roues tombe que personne n'a releve ; un bateau amarre ; quelqu'un dans l'eau
     Corps corps;
     const Action* EnTrain(int geste, std::uint32_t ms) const {  // il fait ce geste en ce moment
         for (auto i = actions.rbegin(); i != actions.rend(); ++i)
@@ -153,13 +188,27 @@ struct Tache {
     std::uint32_t pretA = 0;
     int createur = 0;      // 1.16.1 : le script ou elle a ete demandee
     bool refusee = false;  // il n'avait pas le droit : elle finit sans personne
+    bool pieds = false;    // 1.17 : sa case 10, « cette hauteur est celle du sol » : le jeu y ajoute celle du bassin (0x4bed6ff)
     std::uint32_t etatA = 0;
+};
+// Le clavier du joueur, comme Windows le dit (GetAsyncKeyState) : la touche est en bas ; et elle a ete appuyee depuis la derniere fois qu'on l'a lue.
+struct LesTouches {
+    std::set<int> basses, tapees;
+    void insert(int t) { basses.insert(t), tapees.insert(t); }
+    void erase(int t) { basses.erase(t); }
+    void clear() { basses.clear(); }
+    std::size_t count(int t) const { return basses.count(t); }
+    LesTouches& operator=(std::initializer_list<int> l) { basses = l, tapees.insert(l); return *this; }  // celles-la, et aucune autre
+    int Lire(int t) { return (basses.count(t) ? 0x8000 : 0) | (tapees.erase(t) ? 1 : 0); }
 };
 struct Monde {
     std::map<std::uint64_t, Etre> etres;
     std::deque<Tache> taches;
     std::map<std::uint64_t, std::uint32_t> charges;  // les modeles demandes, et depuis quand
-    std::set<int> touches;
+    LesTouches touches;
+#ifdef HNH_BANC_TOUCHES
+    trainer::hnh::Appuis appuis;  // ce que le menu de ce PC en retient
+#endif
     std::vector<std::string> fautes, journal;  // journal : ce que le menu y ecrit
     std::uint64_t suivant = 100, sorte = 0x50;
     static constexpr std::uint64_t moi = 1;
@@ -226,6 +275,8 @@ struct Monde {
     bool renverser = false;                            // elle fait tomber celui qu'elle touche, et lui prend de la vie
     // Un jeu qui s'arrete (minidump de 13:54:51, 0xC0000005) : il n'y a plus ni image, ni message, ni sortie propre, et les autres restent.
     std::string ferme;                                 // le jeu de ce PC s'est arrete, et pourquoi
+    std::shared_ptr<Dur> dur;                          // 1.17 : le jeu dur ; vide pour les essais d'avant
+    std::uint32_t pasAuPlus = 0;                       // 1.17 : une image plus longue que cela : le monde n'avance que de ce temps-la
     // Prudence, pas une cause. Temoin de 13:54:50 : voiture nee, conducteur exclusif a 0 ms d'age, poussee a 145 ms, copie assise a 192 ms, fin a 578 ms. L'agent
     // « crash » a prouve ou le jeu tombe (une paire de contact sol et voiture videe pendant son releve, jeu+0x115465), pas ce qui l'a provoque ; la meme
     // faute est arrivee a 01:13:36, dix secondes apres le dernier ordre de siege. Ces gestes trop tot sont donc comptes et dits, sans fermer le jeu.
@@ -291,6 +342,19 @@ struct Monde {
         if (!e.enLAir) e.pos.z = std::max(enBas, e.pos.z - 9 * s);
     }
 
+    // ---- 1.17 (« corps ») : une personne a pied. Lu dans le programme, ou vu dans la partie (partage\faux-jeu-corps.md).
+    float (*terrain)(float x, float y) = nullptr;  // le sol, quand un essai en veut un vrai : on y monte, on y tombe, et on bute contre ses murs
+    bool inertie = false;                          // il faut un quart de seconde pour prendre son allure, et une demi-seconde pour un demi-tour sur place
+    bool freine = false;                           // mesure par VI:MP : a moins de cinq metres de son but, il ralentit deja
+    float tenue = 1;                               // ce que le jeu garde d'une vitesse ecrite a quelqu'un qui marche. On ne le sait pas encore ; 0 : rien
+    std::uint32_t calculs = 5;                     // une image sur tant, un calcul d'animation attend : poser cette personne a ce moment fige le vrai jeu
+    bool (*fige)(Monde&, std::uint64_t) = nullptr;  // celui-la, le jeu l'a simplifie : il ne bouge plus
+    int poses = 0;                                 // combien de personnes le menu a posees
+    bool Calcul(std::uint64_t id) const { return calculs && (ms / 8 + id * 7) % calculs == 0; }
+    float Appui(std::uint64_t, const Etre&, bool&) const;  // ces trois-la : hnh_online_corps1170_jeu_tests.hpp
+    void Marcher(std::uint64_t, Etre&, const V3& vitesseAvant, std::uint32_t image, float s);
+    void Tomber(std::uint64_t, Etre&, const V3& etait, float s);
+
     void Faute(const std::string& f) { if (fautes.size() < 40) fautes.push_back(f); }
     int Lignes(const char* mot) const {  // combien de lignes du journal disent cela
         return static_cast<int>(std::count_if(journal.begin(), journal.end(), [mot](const std::string& l) { return l.find(mot) != std::string::npos; }));
@@ -343,14 +407,19 @@ struct Monde {
             for (auto& [id, x] : etres) if (x.dans == v) Descendre(id);
         }
     }
+    float mer = 0;                       // 1.17 : au-dela de ce y, c'est l'eau ; 0 : il n'y en a pas
+    int chutes = 0, traverses = 0;       // tombes d'un deux-roues ; passes au travers d'un pont
     void Descendre(std::uint64_t qui) {
         Etre& e = etres[qui];
+        const auto bateau = etres.find(e.dans);
+        const bool parDessus = bateau != etres.end() && bateau->second.modele == kUnBateau;
         e.dans = 0;
         e.approche=0; e.entreA=0;
         e.siege = ve::kAucunSiege;
         e.sortA = 0;
         e.vit = {};
-        e.pos.x -= 1.5f;
+        if (parDessus) e.pos = ve::Plus(bateau->second.pos, {-1.9f * std::cos(bateau->second.cap), -1.9f * std::sin(bateau->second.cap), 0});  // par-dessus bord, a gauche
+        else e.pos.x -= 1.5f;
     }
     // 1.16.1 : cette voiture, pendant cette image, passe sur quelqu'un a pied : il tombe deux secondes et demie, et perd de la vie selon l'allure. Une copie a qui
     // le menu a interdit de tomber (SET_PED_CAN_RAGDOLL) reste debout, mais elle est touchee quand meme. Les voitures du jeu, elles, s'arretent devant les gens.
@@ -358,7 +427,7 @@ struct Monde {
         const std::uint64_t volant = Assis(id, ve::kVolant);
         const float n = ve::Long({v.vit.x, v.vit.y, 0});
         if (n < 3 || v.mort || (!v.aNous && volant != moi)) return;
-        const float large = v.modele == kCamion ? 1.6f : 1.3f, longue = v.modele == kCamion ? 5.3f : 2.6f;
+        const float large = MesuresDe(v.modele).large + 0.3f, longue = MesuresDe(v.modele).longue + 0.3f;
         for (auto& [qui, e] : etres) {
             if (e.voiture || e.dans || e.mort || (e.heurteA && ms - e.heurteA < 1500) || (volant != moi && qui != moi && !e.aNous)) continue;
             if (const auto f = ecartes.find({qui, id}); f != ecartes.end() && f->second == image) continue;  // le menu vient de les ecarter l'un de l'autre
@@ -461,7 +530,7 @@ struct Monde {
     void Percuter(std::uint64_t id, const Etre& v, std::uint32_t image, float s) {
         const float n = ve::Long(v.vit);
         if (!v.aNous || v.mort || n < 1 || DuJeu(Assis(id, ve::kVolant))) return;
-        const float large = v.modele == kCamion ? 1.3f : 1.0f, longue = v.modele == kCamion ? 5.0f : 2.3f;
+        const float large = MesuresDe(v.modele).large, longue = MesuresDe(v.modele).longue;
         for (const auto& [qui, p] : etres) {
             if (p.voiture || p.dans || p.mort || (qui != moi && !p.aNous)) continue;
             const V3 d = ve::Moins(p.pos, ve::Plus(v.pos, ve::Fois(v.vit, s)));
@@ -472,11 +541,12 @@ struct Monde {
     }
     // Le temps passe : les creations arrivent, chacun avance. Une seconde de jeu est trente fois plus courte, comme dans GTA.
     void Avance(std::uint32_t dt) {
-        const std::uint32_t avant = ms;
+        const std::uint32_t avant = ms, image = ms;
         ms += dt;
         LeTemps();  // une poignee rendue pendant l'image d'avant : le minuteur du jeu ne la recompte qu'ici (0x22264D0)
         if (arret) return Geler(dt);
         if (echelle < 1) dt = Lentement(dt);
+        if (pasAuPlus && dt > pasAuPlus) Retarder(dt - pasAuPlus), dt = pasAuPlus;
         horloge += dt;
         Passer();
         const float s = static_cast<float>(dt) / 1000.0f;
@@ -487,6 +557,7 @@ struct Monde {
                 const std::uint64_t id = Naitre(suivant++, t.voiture, t.modele, t.pos, t.cap);
                 etres[id].aNous = true;
                 etres[id].createur = t.createur;
+                if (!t.voiture) etres[id].tombe = true, etres[id].base = std::fabs(t.pos.z - 30) < 4 ? 30 : t.pos.z - (t.pieds ? 1 : 0);
                 if (transparence && !t.voiture) etres[id].alpha = 0, etres[id].alphaA = ms + transparence;
                 if (jeunesse && t.voiture)
                     for (const auto& [qui, e] : etres) if (!e.voiture && !e.dans && !e.mort && ve::Long(ve::Moins(e.pos, t.pos)) < 1.6f) ++prudences["nait sur quelqu'un"];
@@ -511,6 +582,7 @@ struct Monde {
         if (severe) severe(*this, dt);
         for (auto& [id, e] : etres)
             if (e.voiture) {
+                if (dur) { RoulerDur(*this, id, e, avant, s); continue; }
                 if (sourde && !DuJeu(Assis(id, ve::kVolant)) && ve::Long(ve::Moins(e.pos, Moi().pos)) > 30) e.vit = {};
                 if (ms - e.lanceA > 300 && !DuJeu(Assis(id, ve::kVolant))) e.lacet = 0, e.vit = ve::Fois(e.vit, std::max(0.0f, 1.0f - 2.0f * s));  // personne ne la pousse : elle s'arrete
                 e.cap += e.lacet * s;
@@ -523,11 +595,14 @@ struct Monde {
                 if (renverser) Renverser(id, e, avant, s);
                 if (e.modele == kHelicoptere && !DuJeu(Assis(id, ve::kVolant))) e.vit.z -= 9.8f * s;
                 Percuter(id, e, avant, s);
+                AvantDeRouler(*this, id, e, avant, s);
                 e.pos = ve::Plus(e.pos, ve::Fois(e.vit, s));
+                Flotter(*this, e, s);
                 if (e.modele == kHelicoptere && e.pos.z < 30) e.pos.z = 30, e.vit.z = std::max(0.0f, e.vit.z);  // le sol
             }
         for (auto& [id, e] : etres) {
             if (e.voiture) continue;
+            if (dur) MarcherDur(*this, id, e, s);
             if (e.approche && e.entreA && static_cast<std::int32_t>(ms-e.entreA)>=0) {
                 if (!e.mort && !pasAssis && etres.count(e.approche) && !Assis(e.approche,e.versSiege))
                     Monter(id,e.approche,e.versSiege);
@@ -548,27 +623,39 @@ struct Monde {
                 e.pos = v.pos;
                 e.vit = v.vit;
                 e.cap = v.cap;
+                e.nage = false;
                 continue;
             }
+            const V3 vitesseAvant = e.vit, etait = e.pos;
             if (id != moi) {
                 e.vit = {};
                 if (e.va && !e.mort) {
                     const V3 d{e.but.x - e.pos.x, e.but.y - e.pos.y, 0};
-                    const float n = ve::Long(d), v = (e.allure >= 2.5f ? 7.0f : e.allure >= 1.5f ? 4.0f : 1.5f) * e.cadence;
+                    const float n = ve::Long(d), v = (e.allure >= 2.5f ? 7.0f : e.allure >= 1.5f ? 4.0f : 1.5f) * e.cadence * (freine ? std::clamp(0.25f + n * 0.15f, 0.25f, 1.0f) : 1.0f);
                     if (n < v * s + 0.05f) e.va = false;
                     else {
                         e.vit = ve::Fois(d, v / n);
                         e.cap = std::atan2(-d.x, d.y);
                     }
                 }
+                Marcher(id, e, vitesseAvant, image, s);
             }
             const float avant = e.pos.y;
             e.pos = ve::Plus(e.pos, ve::Fois(e.vit, s));
             if (bord != 0 && id != moi) AuBord(e, avant, s);
+            Tomber(id, e, etait, s);
+            if (mer != 0) DansLEau(*this, id, e, image, s);
         }
     }
 };
 Monde* g_m = nullptr;
+bool LireTouche(int t) {  // la meme lecture que le menu (trainer::hnh::Enfoncee), sur le clavier de ce PC
+#ifdef HNH_BANC_TOUCHES
+    return g_m->appuis.Enfoncee(t, g_m->ms, [](int vk) { return g_m->touches.Lire(vk); });
+#else
+    return (g_m->touches.Lire(t) & 0x8000) != 0;
+#endif
+}
 std::uint64_t g_nom = 0;
 std::vector<std::uint64_t> g_cases;
 alignas(16) std::uint64_t g_rendu[4];
@@ -584,6 +671,22 @@ template <class T> T& A(const std::uint64_t* a) { return *reinterpret_cast<T*>(s
 bool TropLoin(Monde& m, const Etre& e, const std::uint64_t* a) {
     const auto simple = hnh_online::tables::Essai().simplifie;
     return simple ? simple({a[0], a[1]}) : ve::Long(ve::Moins(e.pos, m.Moi().pos)) > 90;
+}
+// 1.17, lu dans le programme (0x1e18e8e, puis 0x1e190ce) : poser une entite ecrit une « place d'avant » chez elle et chez chacun de ses occupants, sans regarder s'ils
+// l'ont. Simplifie, un personnage est suppose l'avoir perdue ; HNH_BANC_PLACE=garde : il la garde. Les deux doivent passer.
+bool PlacesGardees() { static const bool oui = [] { const char* v = std::getenv("HNH_BANC_PLACE"); return v && *v == 'g'; }(); return oui; }
+bool SansPlace(Monde& m, const Etre& e, const std::uint64_t* a) {
+    return !PlacesGardees() && !e.voiture && a[0] != Monde::moi && TropLoin(m, e, a);
+}
+bool PlacePerdue(Monde& m, const Etre& e, const std::uint64_t* a) {  // chez elle, ou chez l'un de ses occupants
+    bool oui = SansPlace(m, e, a);
+    for (const auto& [id, x] : m.etres) {
+        if (!e.voiture || x.voiture || x.dans != a[0]) continue;
+        const Ref r = m.De(id);
+        const std::uint64_t b[2] = {r.lo, r.hi};
+        oui = oui || SansPlace(m, x, b);
+    }
+    return oui;
 }
 // Combien sont assis dans cette voiture ; ou combien de ceux-la le jeu a simplifies.
 int Dedans(Monde& m, std::uint64_t voiture, bool simplifies) {
@@ -612,6 +715,8 @@ Etre* Siege80(Monde& m, const std::uint64_t* a) {
     if (e && !e->voiture && a[0] != Monde::moi && hnh_online::ModeStable() && TropLoin(m, *e, a)) m.Faute("un ordre de siege a quelqu'un de simplifie : le vrai jeu s'arrete");
     return e;
 }
+#include "hnh_online_corps1170_jeu_tests.hpp"  // 1.17 : une personne a pied
+#include "hnh_online_engins_jeu_tests.hpp"  // 1.17 : les deux-roues, les bateaux et l'eau
 void Bouge(Monde& m, const std::uint64_t* a) {  // la voiture que je conduis, ou un taxi : personne ne la deplace a ma place
     if (Etre* e = E(m, a); e && e->voiture && m.DuJeu(m.Assis(a[0], ve::kVolant))) ++m.maVoiture;
 }
@@ -681,23 +786,33 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         });
         n("CLEAR_ENTITY_LAST_DAMAGE_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->par = 0; });
         n("SET_ENTITY_COORDS_NO_OFFSET", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            if (PoserQuelquun(m, a)) return;  // 1.17
             APied(m, a, "deplace");
             Bouge(m, a);
             if (a[0] == Monde::moi) m.Faute("le joueur est deplace");
             Etre* e = E(m, a);
             if (!e) return;
-            if (m.Moi().dans == a[0] && ve::Long(ve::Moins(Vec(a + 2), e->pos)) > 100) m.Faute("le joueur est emporte a plus de cent metres");
-            if (e->voiture && hnh_online::ModeStable() && std::any_of(m.etres.begin(), m.etres.end(), [&](const auto& x) { return x.second.dans == a[0]; }))
-                m.Faute("une voiture occupee est deplacee d'un coup en mode stable");
+            // 1.17, lu dans le programme (1A3A9DF) : deplacee de plus de cinq metres d'un coup, une voiture donne un ordre a chacun de ses occupants, sans regarder s'il
+            // est entier ; si l'un d'eux est simplifie, le jeu s'arrete. Par petits pas, rien : c'est ainsi qu'une copie est tenue a sa place. La mienne, jamais.
+            const float saut = ve::Long(ve::Moins(Vec(a + 2), e->pos));
+            if (e->voiture && m.Moi().dans == a[0]) m.Faute("la voiture ou je suis assis est posee");
+            static const bool posees = [] { const char* v = std::getenv("HNH_COPIE_POSEE"); return !v || *v != '0'; }();
+            if (e->voiture && hnh_online::ModeStable() && Dedans(m, a[0], false)) {
+                if (!posees) m.Faute("une voiture occupee est deplacee d'un coup en mode stable");
+                else if (saut > 5) m.Faute(Dedans(m, a[0], true) ? "une voiture est posee a plus de cinq metres avec quelqu'un de simplifie dedans : le vrai jeu s'arrete"
+                                                                  : "une voiture occupee est posee a plus de cinq metres d'un coup");
+            }
+            if (hnh_online::ModeStable() && PlacePerdue(m, *e, a)) m.Faute("une place d'avant manque : le vrai jeu s'arrete");
             e->pos = Vec(a + 2), e->va = false;
         });
-        n("SET_ENTITY_HEADING", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); if (Etre* e = E(m, a)) e->cap = shvi_u2f(a[2]); });
+        n("SET_ENTITY_HEADING", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); QuiConque(m, a, "tourne"); if (Etre* e = E(m, a)) e->cap = shvi_u2f(a[2]); });
         // Lu dans le programme du jeu (0x3C25EB6, 0x2080950, 0x4E44170) : tourner une voiture la remet a la vitesse du sol, donc a zero.
         n("SET_ENTITY_ROTATION", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); if (Etre* e = E(m, a)) { e->cap = Vec(a + 2).z; if (e->voiture) e->vit = {}; } });
         n("SET_ENTITY_VELOCITY", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             Bouge(m, a);
             Etre* e = E(m, a);
             if (!e) return;
+            if (PousserQuelquun(m, a, *e)) return;  // 1.17
             if (ve::Long(Vec(a + 2)) > 0.1f) m.TropJeune(*e, "est poussee");
             e->vit = Vec(a + 2), e->lanceA = m.ms;
             // Vu le 31/12 a 13:54:50 : la copie neuve etait poussee 47 ms avant que l'ami y soit assis.
@@ -817,7 +932,12 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("TASK_STAND_STILL", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { APied(m, a, "arret"); if (Etre* e = E(m, a)) e->va = false; });
         n("TASK_TURN_PED_TO_FACE_COORD", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             APied(m, a, "demi-tour");
-            if (Etre* e = E(m, a)) { const V3 d = ve::Moins(Vec(a + 2), e->pos); e->cap = std::atan2(-d.x, d.y); e->va = false; }
+            if (Etre* e = E(m, a)) {
+                const V3 d = ve::Moins(Vec(a + 2), e->pos);
+                e->va = false;
+                if (m.inertie && a[0] != Monde::moi) { e->versCap = std::atan2(-d.x, d.y), e->seTourne = true; return; }  // 1.17
+                e->cap = std::atan2(-d.x, d.y);
+            }
         });
         n("TASK_JUMP", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { APied(m, a, "saut"); if (Etre* e = E(m, a)) m.Faire(*e, kGSaut, 700); });
         n("SET_PED_MOVE_RATE_OVERRIDE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->cadence = shvi_u2f(a[2]); });
@@ -842,6 +962,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("_0x6241EB3F464A92E9", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = a[0] == kHelicoptere; });       // un helicoptere ?
         n("REQUEST_MODEL", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             if (Quoi(a[0]) == Sorte::kRien) m.Faute("un modele que le jeu n'a pas est demande");
+            if (m.passage == Passage::kTrous && !m.Droit()) return m.Faute("un modele est demande sans droit : refuse, et perdu");
             ++m.modeles;
             m.charges.emplace(a[0], m.ms);
         });
@@ -901,7 +1022,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("GET_VEHICLE_MODEL_NUMBER_OF_SEATS", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { if (Quoi(a[0]) == Sorte::kVoiture) r[0] = static_cast<std::uint64_t>(Places(a[0]) + 1); });
         n("GET_MODEL_DIMENSIONS", [](Monde&, const std::uint64_t* a, std::uint64_t*) {
             if (Quoi(a[0]) != Sorte::kVoiture) return;
-            const float large = a[0] == kCamion ? 1.3f : 1.0f, longue = a[0] == kCamion ? 5.0f : 2.3f;
+            const float large = MesuresDe(a[0]).large, longue = MesuresDe(a[0]).longue;
             float *bas = &A<float>(a + 1), *haut = &A<float>(a + 2);
             bas[0] = -large, bas[1] = -longue, bas[2] = -0.6f;
             haut[0] = large, haut[1] = longue, haut[2] = 0.9f;
@@ -927,7 +1048,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             m.TropJeune(*v, "recoit une copie assise");
             m.Monter(a[0], a[2], static_cast<int>(a[4]));
         });
-        n("TASK_LEAVE_ANY_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = Siege80(m, a); e && e->dans) { if (e->mort) m.Faute("un mort recoit l'ordre de sortir"); else e->sortA = m.ms + 600; } });
+        n("TASK_LEAVE_ANY_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = Siege80(m, a); e && e->dans) { if (e->mort) m.Faute("un mort recoit l'ordre de sortir"); else e->saute = (a[3] & 4096u) != 0, e->sortA = m.ms + 600; } });
         n("IS_ENTITY_DEAD", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->mort; });
         n("GET_VEHICLE_ENGINE_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = shvi_f2u(e->moteur); });
         n("GET_VEHICLE_BODY_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = shvi_f2u(e->caisse); });
@@ -1055,6 +1176,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("VI_RAISE_PLAYER_WANTED_LEVEL", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { m.etoiles = std::max(m.etoiles, static_cast<int>(a[2])); });  // elle ne descend jamais
         n("SET_CLOCK_TIME", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { m.heure = static_cast<float>(a[0] * 3600 + a[1] * 60 + a[2]); });
         FonctionsDesGestes(t);
+        FonctionsDesEngins(t);
         return t;
     }();
     return f;
@@ -1163,6 +1285,8 @@ shvi_api Interface() {
         t.voiture = ou == 0xFFFFFF01u;
         t.modele = c[0];
         t.pos = Vec(c + (t.voiture ? 4 : 1));
+        t.pieds = !t.voiture && (c[10] & 0xFF);
+        if (t.pieds) t.pos.z += 1;  // 1.17 : lu a 0x4bed6ff et 0x4bed743. L'ami et le passant naissaient un metre trop haut
         // Mesure par VI:MP : une voiture demandee a moins de trois metres de quelqu'un ne finit jamais de naitre.
         if (t.voiture) for (const auto& [id, e] : g_m->etres)
             if (!e.voiture && !e.dans && ve::Long(ve::Moins(e.pos, t.pos)) < 3) { g_m->Faute("une voiture est demandee a moins de trois metres de quelqu'un"); break; }
@@ -1201,27 +1325,42 @@ shvi_api Interface() {
     return a;
 }
 
+#include "hnh_online_dur_quatre_tests.hpp"  // 1.17 : le jeu aussi dur que le vrai
+
 // ================================================================== la fausse bibliotheque du reseau : les regles du noyau, 40 ms de trajet
 // L'hote relaie et verifie. Les etats arrivent parfois dans le desordre, ou pas du tout ; les evenements arrivent toujours, une fois, dans l'ordre.
 template <class T> struct Dit { std::uint32_t quand = 0; T quoi{}; };
 struct Siege { std::uint32_t vehicule = 0; int siege = 0; };
-struct Voiture { std::deque<Dit<HnhVehicule>> dits; std::uint32_t maj = 0, repos = 0; };
+struct Voiture { std::deque<Dit<HnhVehicule>> dits; std::uint32_t maj = 0, repos = 0, dite = 0; };
+struct Proprio { int place = 0, epoque = 0; };      // 1.17 : qui decide d'une voiture (partage.rs) ; personne n'en a rien dit : l'hote
 struct Poste {
     bool ouvert = false, coupe = false, connu = false;  // connu : l'hote m'a donne ma place
+    int chef = 0;  // 1.17 : la place de l'hote, vue de ce PC
     std::uint32_t phase = HNH_COUPE, presents = 0, fois = 0, jetonsA = 0, degatsA = 0;
     std::array<Siege, kPcs> assis{};
     std::array<std::deque<Dit<HnhEtat>>, kPcs> etats;
     std::map<std::uint32_t, Voiture> voitures;
+    std::map<std::uint32_t, Proprio> proprio;
     std::map<std::uint32_t, Dit<HnhVehicule>> miennes;
     std::deque<HnhEvenement> file;
     std::string raison;  // ce que dit `statut` ; quitter l'efface, comme le vrai
     double jetons = 400, degats = 2000;
 };
+// 1.17 : l'hote est un role, il change de mains et les places restent. `p[0]`, ecrit tel quel : le poste de l'hote du moment ; `p[k]` : celui de la place k.
+struct Postes : std::array<Poste, kPcs> {
+    int chef = 0;
+    Poste& operator[](int&& k) { return data()[k ? k : chef]; }
+    template <class T> Poste& operator[](const T& k) { return data()[static_cast<std::size_t>(k)]; }
+    const Poste& operator[](int&& k) const { return data()[k ? k : chef]; }
+    template <class T> const Poste& operator[](const T& k) const { return data()[static_cast<std::size_t>(k)]; }
+};
 struct Cable {
+    std::array<std::uint32_t, kPcs> trajet{};                                     // 1.17 : l'aller de chaque PC a l'hote ; 0 : kTrajet
+    std::uint32_t Trajet(int k) const { return trajet[static_cast<std::size_t>(k)] ? trajet[static_cast<std::size_t>(k)] : kTrajet; }
     std::uint32_t kTrajet = 40, gigue = 12;                                       // un aller, et ce qui s'y ajoute au hasard ; un essai peut les changer
     std::uint32_t ms = 1000;                                                      // l'heure vraie, que personne ne lit
     std::array<std::uint32_t, kPcs> decalage{50000, 123456789, 0xFFFFFFFFu - 30000, 77};  // l'horloge de chaque PC ; celle du troisieme repasse par zero
-    std::array<Poste, kPcs> p;
+    Postes p;
     std::multimap<std::uint32_t, std::function<void()>> route;
     std::array<HnhEvenement, 3> monde{};                                          // derniers meteo, heure et mission : redits a qui arrive
     std::map<std::int32_t, int> refus;                                            // chaque refus d'un evenement, par nombre
@@ -1244,7 +1383,7 @@ struct Cable {
     // Vers un PC ; le message se perd si sa liaison a change entre-temps.
     template <class F> void Vers(int k, F f, std::uint32_t retard = 0) {
         const std::uint32_t fois = p[k].fois;
-        Dans(kTrajet + retard, [this, k, fois, f] { if (p[k].ouvert && !p[k].coupe && p[k].fois == fois) f(p[k]); });
+        Dans(Trajet(k) + retard, [this, k, fois, f] { if (p[k].ouvert && !p[k].coupe && p[k].fois == fois) f(p[k]); });
     }
     void Avance() {
         ++ms;
@@ -1269,7 +1408,28 @@ struct Cable {
         for (int k = 0; k < kPcs; ++k) if (q.assis[k].vehicule == numero && q.assis[k].siege == -1) return k;
         return -1;
     }
-    static std::uint32_t Autorite(const Poste& q, std::uint32_t numero) { return static_cast<std::uint32_t>(std::max(0, Conducteur(q, numero))); }
+    // Le conducteur ; vide, le dernier ; parti, ou son jeu n'en dit plus rien, l'hote. L'hote seul le decide, et tous l'apprennent dans l'ordre.
+    static bool AuDernier() { const char* v = std::getenv("HNH_PROPRIETAIRE"); return !v || *v != '0'; }  // 0 : vide, elle est a l'hote, comme en 1.16.1
+    static std::uint32_t Autorite(const Poste& q, std::uint32_t numero) { const auto i = q.proprio.find(numero); return static_cast<std::uint32_t>(i == q.proprio.end() ? q.chef : i->second.place); }
+    static void Apprendre(Poste& q, std::uint32_t numero, const Proprio& dit) {
+        Proprio& a = q.proprio[numero];
+        if (dit.epoque > a.epoque) a = dit, q.miennes.erase(numero);
+    }
+    void Confier(std::uint32_t numero, int place) {
+        Poste& h = p[0];
+        Proprio& a = h.proprio[numero];
+        if (a.place == place) return;
+        a = {place, a.epoque + 1};
+        h.miennes.erase(numero);
+        if (const auto f = h.voitures.find(numero); f != h.voitures.end()) f->second.dite = ms;
+        for (int j = 0; j < kPcs; ++j) if (j != p.chef && La(h, static_cast<std::uint32_t>(j))) Vers(j, [numero, a](Poste& q) { Apprendre(q, numero, a); }, Fiable(j));
+    }
+    void Volants(const std::array<Siege, kPcs>& avant) {  // changement_de_volant
+        const std::array<Siege, kPcs>* const tables[] = {&avant, &p[0].assis};
+        for (const auto* t : tables) for (const Siege& s : *t) if (s.vehicule && s.siege == -1) {
+            if (const int c = Conducteur(p[0], s.vehicule); c >= 0) Confier(s.vehicule, c); else if (!AuDernier()) Confier(s.vehicule, p.chef);
+        }
+    }
     static void Asseoir(Poste& q, const HnhEvenement& e) {
         const Mot m = Lire(e.b);
         if (e.sorte == HNH_EV_DESCENDRE && e.vers == kTous) {  // comme noyau.rs : une sortie tardive ne libere pas la place accordee depuis
@@ -1277,7 +1437,7 @@ struct Cable {
             if (m.bon && m.joueur == e.de && (!e.numero || e.numero == s.vehicule) && (m.siege == -100 || (m.siege == s.siege && e.numero))) s = {};
             return;
         }
-        if (e.sorte != HNH_EV_MONTER || e.de || !e.numero || e.numero > HNH_VEHICULES || !m.bon || !m.reponse || !m.accorde || m.siege < -1 || !La(q, m.joueur)) return;
+        if (e.sorte != HNH_EV_MONTER || static_cast<int>(e.de) != q.chef || !e.numero || e.numero > HNH_VEHICULES || !m.bon || !m.reponse || !m.accorde || m.siege < -1 || !La(q, m.joueur)) return;
         for (Siege& s : q.assis) if (s.vehicule == e.numero && s.siege == m.siege) s = {};
         q.assis[m.joueur] = {e.numero, m.siege};
     }
@@ -1293,19 +1453,21 @@ struct Cable {
         }
     }
     void DirePresents(int sauf) {
-        for (int k = 1; k < kPcs; ++k)
-            if (k != sauf && La(p[0], static_cast<std::uint32_t>(k))) Vers(k, [k, presents = p[0].presents](Poste& q) { Presents(q, k, presents); });
+        for (int k = 0; k < kPcs; ++k)
+            if (k != p.chef && k != sauf && La(p[0], static_cast<std::uint32_t>(k))) Vers(k, [k, presents = p[0].presents](Poste& q) { Presents(q, k, presents); });
     }
-    void Arrivee(int k) {
+    void Arrivee(int k, Siege garde = {}) {
         if (!p[0].connu) return;
         if (La(p[0], static_cast<std::uint32_t>(k))) Depart(k);
         Poste& h = p[0];
         h.presents |= 1u << k;
         h.etats[static_cast<std::size_t>(k)].clear();
-        h.assis[static_cast<std::size_t>(k)] = {};
+        h.assis[static_cast<std::size_t>(k)] = garde;
         h.file.push_back(Mouvement(HNH_EV_ARRIVEE, static_cast<std::uint32_t>(k)));
-        Vers(k, [k, presents = h.presents, assis = h.assis, dits = monde](Poste& q) {
+        Vers(k, [k, presents = h.presents, assis = h.assis, dits = monde, proprio = h.proprio, chef = p.chef](Poste& q) {
+            q.proprio = proprio;
             q.connu = true;
+            q.chef = chef;
             q.phase = HNH_DEDANS;
             q.presents = 1u << k;
             q.assis = assis;
@@ -1320,7 +1482,10 @@ struct Cable {
         if (!La(h, static_cast<std::uint32_t>(k))) return;
         h.presents &= ~(1u << k);
         h.etats[static_cast<std::size_t>(k)].clear();
+        const auto avant = h.assis;
         h.assis[static_cast<std::size_t>(k)] = {};
+        Volants(avant);
+        for (const auto& [n, a] : std::map<std::uint32_t, Proprio>(h.proprio)) if (a.place == k) Confier(n, p.chef);  // ses voitures restent la : l'hote les reprend
         h.file.push_back(Mouvement(HNH_EV_DEPART, static_cast<std::uint32_t>(k)));
         DirePresents(k);
     }
@@ -1350,9 +1515,57 @@ struct Cable {
         p[0].presents = 1;
     }
 
+    // 1.17 : la partie passe chez k, et personne ne change de place (« serveur » : prendre_la_suite, suivre). Le nouvel hote garde sa table : voitures,
+    // sieges, ciel. Les autres se relient a lui l'un apres l'autre ; d'ici la, leur bibliotheque dit « rejoint ». `oubli` : son reseau a perdu les sieges.
+    int suivant = -1;       // qui prend la suite quand l'hote s'en va ; -1 : personne, et sa partie finit avec lui
+    bool oubli = false;
+    float lui[3] = {};      // ou est l'hote
+    void Succeder(int k, std::uint32_t delai = 60) {
+        const int ancien = p.chef;
+        p.chef = k;
+        Poste& h = p[k];
+        ++h.fois;
+        h.chef = k, h.connu = true, h.coupe = false, h.phase = HNH_HOTE, h.presents = 1u << k;
+        if (oubli) h.assis = {};
+        for (auto& [n, f] : h.voitures) if (!h.proprio.count(n)) h.proprio[n] = {ancien, 0};
+        for (auto& [n, a] : h.proprio) if (!p[a.place].ouvert || (a.place == ancien && Conducteur(h, n) != ancien)) a = {k, a.epoque + 1};
+        for (int j = 0; j < kPcs; ++j) {
+            if (j == k) continue;
+            if (!p[j].ouvert) { h.assis[static_cast<std::size_t>(j)] = {}; continue; }
+            const std::uint32_t fois = ++p[j].fois;
+            p[j].phase = HNH_REJOINT, p[j].connu = false, p[j].chef = k;
+            Dans(delai + 45 * static_cast<std::uint32_t>(j), [this, j, fois] {
+                if (!p[j].ouvert || p[j].fois != fois) return;
+                const Siege garde = p[0].assis[static_cast<std::size_t>(j)];
+                Arrivee(j, garde);
+            });
+        }
+    }
+    // Son jeu s'arrete net : rien n'est dit a personne. Les autres le croient la quatre secondes, puis leur liaison tombe.
+    void Planter(int k) {
+        const std::uint32_t fois = p[k].fois + 1;
+        p[k] = Poste{};
+        p[k].fois = fois;
+        if (k != p.chef) return Dans(4000, [this, k] { Depart(k); });
+        for (int j = 0; j < kPcs; ++j)
+            if (j != k && p[j].ouvert) Dans(4000, [this, j, vu = p[j].fois] { if (p[j].fois == vu) p[j].connu = false, p[j].phase = HNH_REJOINT; });
+    }
+    // Quitter, quand la partie sait changer de mains.
+    bool Partir(int k) {
+        if (k != p.chef && !p.chef) return false;
+        if (k == p.chef && (suivant < 0 || !p[suivant].ouvert)) return false;
+        const std::uint32_t fois = p[k].fois + 1;
+        p[k] = Poste{};
+        p[k].fois = fois;
+        if (k == p.chef) Succeder(suivant);
+        else Dans(kTrajet, [this, k] { Depart(k); });
+        return true;
+    }
+
     // ---- ce que le jeu appelle
     std::int32_t Heberger(int k) {
         if (k) return -4;
+        p.chef = 0;
         const std::uint32_t fois = p[0].fois + 1;
         p[0] = Poste{};
         p[0].fois = fois;
@@ -1372,11 +1585,11 @@ struct Cable {
         return 0;
     }
     void Quitter(int k) {
-        if (!p[k].ouvert) return;
+        if (!p[k].ouvert || Partir(k)) return;
         const std::uint32_t fois = p[k].fois;
         p[k] = Poste{};
         p[k].fois = fois + 1;
-        if (k) Dans(kTrajet, [this, k] { Depart(k); });
+        if (k) Dans(Trajet(k), [this, k] { Depart(k); });
         else for (int j = 1; j < kPcs; ++j) Vers(j, [](Poste& q) { q.phase = HNH_PERDU; q.raison = "L'hote a ferme la partie."; });
     }
     static bool Borne(const float* v, int n, float max) {
@@ -1387,9 +1600,9 @@ struct Cable {
         Poste& m = p[k];
         if (!Borne(e.pos, 3, 50000) || !Borne(e.vitesse, 3, 500) || !Borne(&e.cap, 1, 100000) || !Borne(e.vise, 3, 50000) || e.sante > 1000 || e.armure > 1000 || e.siege < -1 || e.siege > 15) { ++mauvais; return; }
         if (!m.connu) return;
-        if (k == 0) return Relayer(0, ms, e);
+        if (k == p.chef) return std::memcpy(lui, e.pos, sizeof(lui)), Relayer(k, ms, e);
         if (m.coupe || De(100) < perte) return;  // deux sur cent se perdent, plus dans SeBattre
-        Dans(kTrajet + De(gigue), [this, k, vu = ms, e, fois = m.fois] { if (p[k].fois == fois && La(p[0], static_cast<std::uint32_t>(k))) Relayer(k, vu, e); });
+        Dans(Trajet(k) + De(gigue), [this, k, vu = ms, e, fois = m.fois] { if (p[k].fois == fois && La(p[0], static_cast<std::uint32_t>(k))) Relayer(k, vu, e); });
     }
     static bool Ranger(Poste& q, int de, std::uint32_t vu, const HnhEtat& e) {
         auto& d = q.etats[static_cast<std::size_t>(de)];
@@ -1402,14 +1615,14 @@ struct Cable {
         const Siege s = p[0].assis[static_cast<std::size_t>(de)];  // `vehicule` et `siege` viennent de la table de l'hote, jamais du jeu
         e.vehicule = s.vehicule;
         e.siege = s.siege;
-        if (de && !Ranger(p[0], de, vu, e)) return;
-        for (int j = 1; j < kPcs; ++j)
-            if (j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= perte) Vers(j, [de, vu, e](Poste& q) { if (La(q, static_cast<std::uint32_t>(de))) Ranger(q, de, vu, e); }, De(gigue));
+        if (de != p.chef && !Ranger(p[0], de, vu, e)) return;
+        for (int j = 0; j < kPcs; ++j)
+            if (j != p.chef && j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= perte) Vers(j, [de, vu, e](Poste& q) { if (La(q, static_cast<std::uint32_t>(de))) Ranger(q, de, vu, e); }, De(gigue));
     }
     // Comme lissage.rs : un peu en arriere, entre les deux etats qui encadrent cet instant. Apres le dernier : 250 ms de prolongation, puis
     // immobile, puis plus rien au bout d'une seconde. Une teleportation ne s'etale pas.
-    static std::uint32_t Retard(int k, std::uint32_t de) { return k && de ? 145 : 100; }  // d'un invite a un autre, deux trajets
-    template <class T, class F> static bool Lisser(const std::deque<Dit<T>>& d, std::uint32_t quand, T* rendu, F&& entre) {
+    std::uint32_t Retard(int k, std::uint32_t de) const { return k != p.chef && static_cast<int>(de) != p.chef ? 145 : 100; }  // d'un invite a un autre, deux trajets
+    template <class T, class F> static bool Lisser(const std::deque<Dit<T>>& d, std::uint32_t quand, T* rendu, F&& entre, bool reste = false) {  // `reste` : une voiture ne disparait pas parce qu'on se tait
         if (d.empty()) return false;
         std::size_t k = d.size() - 1;
         while (k && static_cast<std::int32_t>(d[k].quand - quand) > 0) --k;
@@ -1419,11 +1632,11 @@ struct Cable {
         if (k + 1 < d.size()) {
             const T& b = d[k + 1].quoi;
             const auto duree = static_cast<float>(d[k + 1].quand - d[k].quand);
-            if (duree > 1000) return false;
+            if (duree > 1000) return reste;
             if (ve::Long(ve::Moins(ve::De(b.pos), ve::De(rendu->pos))) <= 10 + 0.2f * duree) entre(*rendu, b, static_cast<float>(depuis) / duree);
             return true;
         }
-        if (depuis > 1000) return false;
+        if (depuis > 1000 && !reste) return false;
         for (int i = 0; i < 3; ++i) rendu->pos[i] += rendu->vitesse[i] * static_cast<float>(std::min(depuis, 250)) / 1000.0f;
         if (depuis > 250) {
             for (float& v : rendu->vitesse) v = 0;
@@ -1450,11 +1663,16 @@ struct Cable {
         const float norme = std::sqrt(v.orientation[0] * v.orientation[0] + v.orientation[1] * v.orientation[1] + v.orientation[2] * v.orientation[2] + v.orientation[3] * v.orientation[3]);
         if (!v.numero || !Borne(v.pos, 3, 50000) || !Borne(v.vitesse, 3, 500) || !Borne(v.rotation, 3, 200) || !Borne(commandes, 3, 1.001f) || !(norme >= 0.5f && norme <= 2.0f) || v.moteur > 1000 || v.caisse > 1000) { ++mauvais; return; }
         if (!m.connu) return;
-        m.miennes[v.numero] = {ms, v};
+        // Vide, et le jeu de son dernier conducteur n'en dit plus rien : celui de l'hote la decrit, elle est a lui (noyau.rs, poser_vehicule).
+        if (const auto f = m.voitures.find(v.numero); k == p.chef && static_cast<int>(Autorite(m, v.numero)) != k && Conducteur(m, v.numero) < 0 && f != m.voitures.end() && ms - f->second.dite >= 1500) Confier(v.numero, k);
         if (Autorite(m, v.numero) != static_cast<std::uint32_t>(k)) return;
-        if (k == 0) return Deposer(0, ms, v);
+        m.miennes[v.numero] = {ms, v};
+        if (k == p.chef) return Deposer(k, ms, v);
+        HnhVehicule sienne = v;  // ce que j'en dis, je le garde : quand elle passe a un autre, elle part d'ou je l'ai laissee (garder_la_mienne)
+        sienne.fait_foi = static_cast<std::uint32_t>(k);
+        Ranger(m, ms, ms, sienne);
         if (m.coupe || De(100) < perte) return;
-        Dans(kTrajet + De(gigue), [this, k, vu = ms, v, fois = m.fois] { if (p[k].fois == fois) Deposer(k, vu, v); });
+        Dans(Trajet(k) + De(gigue), [this, k, vu = ms, v, fois = m.fois] { if (p[k].fois == fois) Deposer(k, vu, v); });
     }
     static bool Ranger(Poste& q, std::uint32_t maintenant, std::uint32_t vu, const HnhVehicule& v) {
         if (!q.voitures.count(v.numero) && q.voitures.size() >= HNH_VEHICULES) return false;
@@ -1464,15 +1682,21 @@ struct Cable {
         f.dits.push_back({vu, v});
         if (f.dits.size() > 40) f.dits.pop_front();
         f.maj = maintenant;
-        f.repos = maintenant + 300;
+        f.repos = maintenant + (v.fait_foi ? 1500 : 300);
         return true;
     }
     void Deposer(int de, std::uint32_t vu, HnhVehicule v) {
         if (Autorite(p[0], v.numero) != static_cast<std::uint32_t>(de)) return;  // seul celui qui fait foi est ecoute
         v.fait_foi = static_cast<std::uint32_t>(de);
         if (!Ranger(p[0], ms, vu, v)) return;
-        for (int j = 1; j < kPcs; ++j)
-            if (j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= perte) Vers(j, [this, vu, v](Poste& q) { Ranger(q, ms, vu, v); }, De(gigue));
+        p[0].voitures[v.numero].dite = ms;
+        DireLaVoiture(de, vu, v);
+    }
+    // Une pose d'une epoque passee ne vaut rien ; d'une plus neuve, elle apprend le changement a qui ne le sait pas encore.
+    void DireLaVoiture(int sauf, std::uint32_t vu, const HnhVehicule& v) {
+        for (int j = 0; j < kPcs; ++j)
+            if (j != p.chef && j != sauf && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= perte)
+                Vers(j, [this, vu, v, a = p[0].proprio[v.numero]](Poste& q) { Apprendre(q, v.numero, a); if (q.proprio[v.numero].epoque == a.epoque) Ranger(q, ms, vu, v); }, De(gigue));
     }
     void Reposer() {  // l'hote : une voiture sans conducteur, et que son jeu ne decrit pas, reste la pour tout le monde
         for (auto it = p[0].voitures.begin(); it != p[0].voitures.end();) {  // une epave ou plus personne n'est assis ne revient plus
@@ -1484,11 +1708,12 @@ struct Cable {
             HnhVehicule v = f.dits.back().quoi;
             for (float* x : {v.vitesse, v.rotation}) x[0] = x[1] = x[2] = 0;
             v.volant = v.gaz = 0;
-            Deposer(0, ms, v);
+            v.fait_foi = Autorite(p[0], n);
+            if (Ranger(p[0], ms, ms, v)) DireLaVoiture(p.chef, ms, v);
             f.repos = ms + 200;
         }
-        for (int j = 1; j < kPcs; ++j)
-            for (auto it = p[j].voitures.begin(); it != p[j].voitures.end();) it = ms - it->second.maj > 5000 ? p[j].voitures.erase(it) : std::next(it);
+        for (int j = 0; j < kPcs; ++j)
+            if (j != p.chef) for (auto it = p[j].voitures.begin(); it != p[j].voitures.end();) it = ms - it->second.maj > 5000 ? p[j].voitures.erase(it) : std::next(it);
     }
     std::int32_t LireVehicules(int k, HnhVehicule* la, std::uint32_t max) {
         const Poste& m = p[k];
@@ -1508,7 +1733,7 @@ struct Cable {
                          float s = 0;
                          for (int i = 0; i < 4; ++i) s += a.orientation[i] * b.orientation[i];
                          for (int i = 0; i < 4; ++i) a.orientation[i] += ((s < 0 ? -b.orientation[i] : b.orientation[i]) - a.orientation[i]) * t;
-                     })) continue;
+                     }, true)) continue;
             v.fait_foi = foi;
             v.temps_ms = quand + decalage[static_cast<std::size_t>(k)];
             la[n++] = v;
@@ -1524,11 +1749,12 @@ struct Cable {
     }
     static std::int32_t Controler(const Poste& q, HnhEvenement& e) {
         if (e.sorte == HNH_EV_ARRIVEE || e.sorte == HNH_EV_DEPART) return -4;
-        if ((e.sorte == HNH_EV_METEO || e.sorte == HNH_EV_HEURE) && e.de) return -4;
-        if ((e.sorte == HNH_EV_MONTER || e.sorte == HNH_EV_MISSION) && e.de) e.vers = 0;
+        const bool invite = static_cast<int>(e.de) != q.chef;
+        if ((e.sorte == HNH_EV_METEO || e.sorte == HNH_EV_HEURE) && invite) return -4;
+        if ((e.sorte == HNH_EV_MONTER || e.sorte == HNH_EV_MISSION) && invite) e.vers = static_cast<std::uint32_t>(q.chef);
         if (e.vers == e.de || (e.vers != kTous && !La(q, e.vers))) return -5;
         const Mot m = Lire(e.b);
-        if (m.bon && e.sorte == HNH_EV_MONTER && e.de && (m.reponse || m.accorde || m.joueur != e.de)) return -4;
+        if (m.bon && e.sorte == HNH_EV_MONTER && invite && (m.reponse || m.accorde || m.joueur != e.de)) return -4;
         if (m.bon && e.sorte == HNH_EV_DESCENDRE && m.joueur != e.de) return -4;
         return 0;
     }
@@ -1537,16 +1763,19 @@ struct Cable {
         if (const std::int32_t r = Controler(h, e)) return r;
         if (e.sorte == HNH_EV_DEGATS) {
             const auto ou = [&](std::uint32_t k) -> const float* { return h.etats[k].empty() ? nullptr : h.etats[k].back().quoi.pos; };
-            const float *a = e.de ? ou(e.de) : miens, *b = e.vers ? ou(e.vers) : miens;
+            const auto chef = static_cast<std::uint32_t>(p.chef);
+            const float *a = e.de != chef ? ou(e.de) : lui, *b = e.vers != chef ? ou(e.vers) : lui;
             if (e.vers != kTous && (!a || !b || ve::Long(ve::Moins(ve::De(a), ve::De(b))) > (e.a >> 32 == 1 ? 30.0f : 600.0f))) return -6;
             if (!Prendre(p[e.de].degats, p[e.de].degatsA, 2000, 1000, e.force)) return -7;
         }
+        const auto avant = h.assis;
         Asseoir(h, e);
-        if (!e.de && e.vers == kTous && e.sorte >= HNH_EV_METEO && e.sorte < HNH_EV_METEO + 3) monde[e.sorte - HNH_EV_METEO] = e;
+        Volants(avant);
+        if (static_cast<int>(e.de) == p.chef && e.vers == kTous && e.sorte >= HNH_EV_METEO && e.sorte < HNH_EV_METEO + 3) monde[e.sorte - HNH_EV_METEO] = e;
         ++passes[e.sorte];
         for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
             if (k == e.de || (e.vers != kTous && e.vers != k) || !La(h, k)) continue;
-            if (!k) h.file.push_back(e);
+            if (static_cast<int>(k) == p.chef) h.file.push_back(e);
             else Vers(static_cast<int>(k), [e](Poste& q) { Asseoir(q, e); q.file.push_back(e); }, Fiable(static_cast<int>(k)));
         }
         return 0;
@@ -1558,10 +1787,10 @@ struct Cable {
         if (!m.connu) r = -1;
         else if (e.sorte < 1 || e.sorte > 13 || (e.vers != kTous && e.vers >= HNH_JOUEURS) || !Borne(e.pos, 3, 50000) || !std::isfinite(e.force) || e.force < 0 || e.force > 1000) r = -2;
         else if (!Prendre(m.jetons, m.jetonsA, 400, 200, 1)) r = -3;
-        else if (!k) r = Trancher(e);
+        else if (k == p.chef) r = Trancher(e);
         else if (r = Controler(m, e); !r) {
             Asseoir(m, e);
-            Dans(kTrajet + Fiable(kPcs + k), [this, e, fois = m.fois] { if (p[e.de].fois == fois && La(p[0], e.de)) Trancher(e); });
+            Dans(Trajet(k) + Fiable(kPcs + k), [this, e, fois = m.fois] { if (p[e.de].fois == fois && La(p[0], e.de)) Trancher(e); });
         }
         if (r) ++refus[r];
         return r;
@@ -1571,6 +1800,7 @@ struct Cable {
 Cable* g_c = nullptr;
 int g_qui = 0;  // le PC dont c'est le tour
 
+bool& PlaceDeLHote() { static bool oui = true; return oui; }  // faux : une bibliotheque d'avant la 1.17, ou l'hote est toujours la place 0
 const std::map<std::string, void*>& Bibliotheque() {
     static const std::map<std::string, void*> f = {
         {"hnh_online_version", reinterpret_cast<void*>(+[]() -> std::uint32_t { return HNH_ONLINE_VERSION; })},
@@ -1581,7 +1811,10 @@ const std::map<std::string, void*>& Bibliotheque() {
         {"hnh_online_phase", reinterpret_cast<void*>(+[]() -> std::uint32_t { return g_c->p[g_qui].phase; })},
         {"hnh_online_place", reinterpret_cast<void*>(+[]() -> std::uint32_t { return static_cast<std::uint32_t>(g_qui); })},
         {"hnh_online_presents", reinterpret_cast<void*>(+[]() -> std::uint32_t { return g_c->p[g_qui].presents; })},
-        {"hnh_online_ping_ms", reinterpret_cast<void*>(+[](std::uint32_t) -> std::uint32_t { return 80; })},
+        {"hnh_online_ping_ms", reinterpret_cast<void*>(+[](std::uint32_t j) -> std::uint32_t {
+             const auto& t = g_c->trajet;
+             return t[1] || t[2] || t[3] ? 2 * ((g_qui ? g_c->Trajet(g_qui) : 0) + (j && j < HNH_JOUEURS ? g_c->Trajet(static_cast<int>(j)) : 0)) : 80;
+         })},
         {"hnh_online_envoyer_etat", reinterpret_cast<void*>(+[](const HnhEtat* e) { if (!g_qui) std::memcpy(g_c->miens, e->pos, sizeof(g_c->miens)); g_c->EnvoyerEtat(g_qui, *e); })},
         {"hnh_online_envoyer_vehicule", reinterpret_cast<void*>(+[](const HnhVehicule* v) { g_c->EnvoyerVehicule(g_qui, *v); })},
         {"hnh_online_envoyer_evenement", reinterpret_cast<void*>(+[](const HnhEvenement* e) -> std::int32_t { return g_c->EnvoyerEvenement(g_qui, *e); })},
@@ -1594,15 +1827,23 @@ const std::map<std::string, void*>& Bibliotheque() {
              file.pop_front();
              return 1;
          })},
+        {"hnh_online_place_hote", reinterpret_cast<void*>(+[]() -> std::uint32_t { const auto& q = g_c->p[g_qui]; return q.ouvert ? static_cast<std::uint32_t>(q.chef) : kTous; })},
         {"hnh_online_statut", reinterpret_cast<void*>(+[](char* b, std::uint32_t n, std::int32_t) -> std::int32_t { return std::snprintf(b, n, "%s", g_c->p[g_qui].raison.c_str()); })},
     };
     return f;
 }
 
 // ================================================================== quatre PC
+// 1.17 : la partie d'un PC peut etre celle de son menu F4 entier (hnh_online_menu_vie_tests.hpp) ; sinon une partie seule, comme avant.
+std::function<std::shared_ptr<hnh_online::Partie>(Monde&)>& UneAutrePartie() { static std::function<std::shared_ptr<hnh_online::Partie>(Monde&)> f; return f; }
+std::shared_ptr<hnh_online::Partie> SaPartie(Monde& m) { return UneAutrePartie() ? UneAutrePartie()(m) : std::make_shared<hnh_online::Partie>(); }
+void (*&AussiAChacun())(int) { static void (*f)(int) = nullptr; return f; }  // et les memoires que ce menu a en plus
+
 struct Pc {
     Monde monde;
-    hnh_online::Partie partie;
+    std::shared_ptr<hnh_online::Partie> laPartie = SaPartie(monde);
+    hnh_online::Partie& partie = *laPartie;
+    std::function<void()> menu;                     // une image du menu entier, a la place de la partie seule
     pa::Tout pantins;
     ve::Memoire vehicules;
     co::Moteur<co::JeuReel> combat;
@@ -1621,6 +1862,10 @@ struct Pc {
     hnh_online::noms::Memoire noms;                  // et ses pseudos
 };
 struct Trace { std::uint32_t quand = 0; V3 pos; };
+#if __has_include("../samples/trainer/hnh_online_placement.hpp")
+#define HNH_BANC_CORPS 1
+const bool g_repos = (hnh_online::placement::Essai().repos = +[](const Ref& r) -> int { return !g_m || !g_m->Lui(r) ? -1 : g_m->Calcul(r.lo) ? 0 : 1; }, true);  // ce que la memoire du jeu dirait
+#endif
 
 struct Soiree {
     Cable cable;
@@ -1628,6 +1873,7 @@ struct Soiree {
     std::array<std::deque<Trace>, kPcs> traces;     // ou chaque joueur etait vraiment
     std::array<bool, kPcs> seul{};                  // un personnage du jeu le conduit : pour les autres, il est au volant
     std::array<bool, kPcs> dort{};                  // 1.16.1 : ce PC n'est pas de la soiree, son jeu ne tourne meme pas
+    std::function<std::uint32_t(int)> rythme;       // 1.17 : combien de temps dure la prochaine image de ce PC ; vide : pas, et quatre de plus au hasard
     std::function<void(int)> apres;                 // 1.16.1 : l'oeil (hnh_online_vie_tests.hpp) regarde, juste apres chaque image de chacun
     bool mesurer = false;
     float pireAPied = 0, pireAssis = 0;             // l'ecart au chemin du vrai joueur
@@ -1637,8 +1883,9 @@ struct Soiree {
     // Le temps d'un tour, la memoire des morceaux est celle de ce PC : dans la vraie vie, chacun a la sienne.
     struct Chez {
         Pc& p;
-        Chez(Soiree& s, int k) : p(*s.pc[static_cast<std::size_t>(k)]) { Echanger(); Carte(); g_m = &p.monde; g_c = &s.cable; g_qui = k; }
-        ~Chez() { Echanger(); Carte(); }
+        const int lui;
+        Chez(Soiree& s, int k) : p(*s.pc[static_cast<std::size_t>(k)]), lui(k) { Echanger(); Carte(); g_m = &p.monde; g_c = &s.cable; g_qui = k; if (AussiAChacun()) AussiAChacun()(k); }
+        ~Chez() { Echanger(); Carte(); if (AussiAChacun()) AussiAChacun()(lui); }
         void Carte() { std::swap(hnh_online::carte::M(), p.carte); std::swap(hnh_online::reperes::M(), p.lieux); std::swap(hnh_online::reperes::LAttente(), p.attente); std::swap(hnh_online::noms::M(), p.noms); }  // les points de sa carte
         Chez(const Chez&) = delete;
         Chez& operator=(const Chez&) = delete;
@@ -1646,6 +1893,11 @@ struct Soiree {
     };
 
     Soiree() {
+        hnh_online::tables::Essai().sansPlace = [](const Ref& r) {  // ce que le menu lit dans la memoire du jeu avant de poser (tables::SePose)
+            const std::uint64_t a[2] = {r.lo, r.hi};
+            const Etre* e = g_m ? E(*g_m, a) : nullptr;
+            return e && SansPlace(*g_m, *e, a);
+        };
         const std::uint32_t pas[kPcs] = {16, 33, 22, 40};  // soixante images par seconde chez l'hote, vingt-cinq chez le dernier
         for (int k = 0; k < kPcs; ++k) {
             pc[k] = std::make_unique<Pc>();
@@ -1660,7 +1912,7 @@ struct Soiree {
             p.vu = p.prochaine = cable.ms;
             p.partie.Brancher({[] { return true; }, [] { return true; }, [](const char* n) -> void* {
                                    const auto it = Bibliotheque().find(n);
-                                   return it == Bibliotheque().end() ? nullptr : it->second;
+                                   return it == Bibliotheque().end() || (!PlaceDeLHote() && it->first == "hnh_online_place_hote") ? nullptr : it->second;
                                }});
         }
     }
@@ -1687,7 +1939,7 @@ struct Soiree {
         Monde& m = p.monde;
         const std::uint32_t dt = cable.ms - p.vu;
         p.vu = cable.ms;
-        p.prochaine = cable.ms + p.pas + cable.De(5);  // aucune image ne dure exactement comme la precedente
+        p.prochaine = cable.ms + (rythme ? rythme(k) : p.pas + cable.De(5));  // aucune image ne dure exactement comme la precedente
 
         if (!m.ferme.empty()) return;                  // 1.16.1 : son jeu s'est ferme
         Etre& e = m.Moi();
@@ -1714,8 +1966,9 @@ struct Soiree {
             if (m.echap && !m.arret && m.Permis(1)) m.sansMarche = m.tenues.count(Commande("INPUT_MOVE_UD")) != 0, m.sansGaz = m.tenues.count(Commande("INPUT_VEH_CAR_ACCELERATE")) != 0;
             return;
         }
+        if (p.menu) return p.menu();
         if (p.partie.Active()) {
-            p.partie.Clavier(p.fenetre ? nullptr : +[](int t) { return g_m->touches.count(t) != 0; });
+            p.partie.Clavier(p.fenetre ? nullptr : &LireTouche);
             p.partie.Tour(p.charge ? Ref{} : m.De(Monde::moi), m.ms);
         } else if (p.partie.AFinir()) p.partie.Finir(m.ms);
         if (mesurer) Mesurer(k);
@@ -1725,9 +1978,12 @@ struct Soiree {
         for (int j = 0; j < kPcs; ++j) {
             Etre* e = j == k ? nullptr : P(k).monde.Lui(Vue(k).pantin[j]);
             if (!e || traces[static_cast<std::size_t>(j)].size() < 600) continue;
+            // Un passager est ou est la voiture de son conducteur ; chez lui, elle a jusqu'a un dixieme de seconde de retard sur la vraie, et sur les autres copies (1.17).
+            const auto* f = e->dans ? P(j).vehicules.registre.OuEstAssis(j) : nullptr;
+            const int chemin = f && f->Conducteur() >= 0 && f->Conducteur() < kPcs ? f->Conducteur() : j;
             float d = 1e9f;
             std::uint32_t retard = 0;
-            for (const Trace& t : traces[static_cast<std::size_t>(j)])
+            for (const Trace& t : traces[static_cast<std::size_t>(chemin)])
                 if (const float x = ve::Long(ve::Moins(t.pos, e->pos)); x < d - 0.01f) { d = x; retard = cable.ms - t.quand; }
             float& pire = e->dans ? pireAssis : pireAPied;
             pire = std::max(pire, d);
@@ -1770,9 +2026,10 @@ struct Soiree {
     void Appuyer(int k) {
         P(k).monde.touches.insert('G');
         Passe(120);
-        // Script a trous : le menu peut ne pas passer pendant un quart de seconde. Le joueur garde le doigt sur la touche jusqu'a ce qu'il passe.
-        if (P(k).monde.passage == Passage::kTrous) Jusque(400, [&] { return !P(k).monde.sansPassage; }), Passe(60);
         P(k).monde.touches.erase('G');
+        // Script a trous : le menu peut ne pas etre passe pendant tout ce temps. Le joueur leve le doigt quand meme (avant, ce banc le gardait appuye jusqu'a ce que
+        // le menu passe) ; on laisse seulement au menu le temps de repasser.
+        if (P(k).monde.passage == Passage::kTrous) Jusque(400, [&] { return !P(k).monde.sansPassage; }), Passe(60);
     }
     void Poser(int k, const V3& ou) { Etre& e = Joueur(k); e.pos = ou; e.vit = {}; P(k).marche = 0; }
     // Mon joueur donne un coup au personnage d'un autre, chez lui.
@@ -1792,11 +2049,13 @@ struct Soiree {
         const auto& l = P(k).vehicules.laissees;
         return P(k).monde.ANous(false) - static_cast<int>(std::count_if(l.begin(), l.end(), [](const auto& x) { return x.ped.lo != 0; }));
     }
-    // Les amis montres chez lui, ou au volant a plus de 72 m de lui : ceux-la n'ont pas de copie, seulement leur voiture.
+    // Au-dela de cette distance, un ami au volant peut ne pas avoir de copie, seulement sa voiture : 72 m, ou 60 quand le jeu a refuse une pose (VideAuLoin).
+    float VideDes(int k) { return P(k).vehicules.refusVu ? 60.0f : 72.0f; }
+    // Les amis montres chez lui, et ceux-la.
     int Montres(int k) {
         int n = P(k).monde.ANous(false);
         for (int j = 0; j < kPcs; ++j)
-            n += j != k && P(k).pantins.corps[static_cast<std::size_t>(j)].rouleLaBas && Joueur(j).dans && ve::Long(ve::Moins(Joueur(j).pos, Joueur(k).pos)) > 72;
+            n += j != k && P(k).pantins.corps[static_cast<std::size_t>(j)].rouleLaBas && Joueur(j).dans && ve::Long(ve::Moins(Joueur(j).pos, Joueur(k).pos)) > VideDes(k);
         return n;
     }
     // `marche` : ce joueur-la marche encore ; l'essai juge sa place lui-meme, un peu plus tard.
@@ -1823,7 +2082,7 @@ struct Soiree {
                 const bool ailleurs = pris && pris != Monde::moi && m.DuJeu(pris);
                 if (la && auLoin && n && loin > 295 && (!v.lo || !m.Lui(v))) continue;  // sa voiture ne nait qu'a moins de 300 m, et sa copie avec
                 std::string faux;
-                if (la && !e && auLoin && n && v.lo && m.Lui(v)) {  // il conduit la-bas : sa voiture est la, a sa place, et sa copie ne naitra qu'a son retour
+                if (la && !e && hnh_online::ModeStable() && loin > VideDes(k) && n && v.lo && m.Lui(v)) {  // il conduit la-bas : sa voiture est la, a sa place, et sa copie ne naitra qu'a son retour
                     if (const float d = ve::Long(ve::Moins(m.Lui(v)->pos, vrai.pos)); d > assis) faux = "sa voiture sans conducteur est a " + std::to_string(d) + " m de sa place";
                 } else if (la != (e != nullptr)) faux = la ? "il manque" : "il est reste";
                 else if (!la) continue;
@@ -2277,7 +2536,7 @@ void Recharger(Soiree& s, int k, bool muet) {
     p.charge = p.muet = false;
     s.Passe(5000);
     CHECK(s.Joueur(k).sante == 200 && p.monde.blessures == blessures && p.monde.balles <= balles + 1 && !s.Joueur(1).dans);
-    CHECK(!s.Joueur(k).dans && s.Pareil("une autre sauvegarde") && s.Fautes("une autre sauvegarde") && p.monde.ANous(false) == 3);
+    CHECK(!s.Joueur(k).dans && s.Pareil("une autre sauvegarde") && s.Fautes("une autre sauvegarde") && s.Montres(k) == 3);
 }
 
 // Il change de personnage : son corps est refait, a sa place, meme en voiture.
@@ -2925,6 +3184,9 @@ void Encore(Soiree& s) {
     for (int k : {3, 1, 2, 0}) {
         s.Quitter(k);
         s.Passe(k || !hnh_online::ModeStable() ? 1200 : 4500);
+        // Le corps d'un ami, a deux cents metres, ne s'efface pas : il est rendu au jeu, qui le range en 0,8 s, et la fin de partie l'apprend des que le script le
+        // permet (PartirAuLoin). Elle seule est attendue : tout est ensuite verifie comme d'habitude.
+        if (s.P(k).monde.passage == Passage::kTrous) s.Jusque(1400, [&] { return !s.P(k).partie.AFinir(); });
         CHECK(s.Propre(k, "a la fin de la partie d'apres") && s.Pareil("chacun son tour"));
     }
     CHECK(s.Fautes("la fin de la partie d'apres") && s.cable.mauvais == 0);
@@ -3374,8 +3636,8 @@ void SeBattre() {
         CHECK(m.Vus("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD") == static_cast<int>(s.P(k).pantins.vises));
         CHECK(m.Vus("TASK_STAND_STILL") + m.Vus("TASK_TURN_PED_TO_FACE_COORD") + m.Vus("TASK_GO_TO_COORD_ANY_MEANS") + m.Vus("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD") < 3 * secondes);
         CHECK(m.Vus("SET_PED_CAN_RAGDOLL") <= 3 * 8 && m.Vus("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER") <= 3 * 8 && m.Vus("SET_PED_RELATIONSHIP_GROUP_HASH") <= 3 * 8);
-        const int lignes = m.Lignes("hnh_combat1160 vises=");
-        CHECK(vise ? lignes >= 1 && lignes <= 1 + static_cast<int>(secondes / 10) : !lignes);
+        const int lignes = m.Lignes("hnh_combat1170 regle=1 ");
+        CHECK(lignes >= 1 && lignes <= 1 + static_cast<int>(secondes / 10));  // 1.17 : a tous les niveaux, le bilan du launcher la lit
         // au niveau 0, aucune des fonctions rouvertes par la 1.16 n'est appelee, pas une fois, sauf celle qui coupe la chute ; au niveau 1, aucune balle
         for (const char* nom : {"TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD", "_TOGGLE_PLAYER_PED_FLINCH", "IS_PLAYER_FREE_AIMING", "IS_PLAYER_TARGETTING_ANYTHING", "IS_WEAPON_A_GUN",
                                 "SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT", "SET_ENTITY_ONLY_DAMAGED_BY_PLAYER", "GET_GAMEPLAY_CAM_ROT", "GET_GAMEPLAY_CAM_COORD", "IS_ENTITY_ON_SCREEN"})
@@ -3383,7 +3645,7 @@ void SeBattre() {
         for (const char* nom : {"SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY", "GET_CURRENT_PED_WEAPON_ENTITY_INDEX", "GET_ENTITY_BONE_INDEX_BY_NAME", "GET_WORLD_POSITION_OF_ENTITY_BONE"})
             CHECK(tire ? k == 2 || m.Vus(nom) : !m.Vus(nom));  // le joueur 3 n'a vu tirer que par la vitre d'une voiture : pas d'arme en main ou lire le canon
         CHECK(tire && k != 1 ? m.Vus("SET_IK_TARGET") <= 9 * m.gestes : !m.Vus("SET_IK_TARGET"));  // le bras : niveau 2 seulement, et neuf images par coup au plus
-        CHECK(m.Vus("SET_ENTITY_COORDS_NO_OFFSET") == 0 || k);  // jamais un personnage pose d'un coup ; une voiture, chez les autres, peut l'etre
+        CHECK(m.Vus("SET_ENTITY_COORDS_NO_OFFSET") == m.poses || k);  // chez l'hote, jamais une voiture posee d'un coup ; quelqu'un, depuis la 1.17 (PoserQuelquun), l'est quand ses pas ne suffisent pas
     }
 
     // un ami a deux cents metres : aucun ordre, aucune sante ecrite (Fautes) ; il est refait a sa place, de moins en moins souvent
@@ -3442,6 +3704,7 @@ void SeBattre() {
 }  // namespace quatre
 #include "hnh_online_voitures_quatre_tests.hpp"  // quatre dans la meme voiture : les scenarios de la 1.16.0
 #include "hnh_online_voitures1161_tests.hpp"  // naitre, monter, renverser, revenir : un jeu imite plus severe (1.16.1)
+#include "hnh_online_deux_roues_tests.hpp"  // les motos, les velos et les bateaux (1.17) ; seulement quand un essai le demande : tests\DeuxRoues1161.cpp
 #include "hnh_online_corps_quatre_tests.hpp"  // les corps des autres quand la soiree tourne mal
 #include "hnh_online_ecrase_quatre_tests.hpp"  // une voiture arrive, et n'ecrase personne
 #include "hnh_online_gestes_quatre_tests.hpp"  // 1.16.1 : ce que fait un joueur a pied se voit chez les autres
@@ -3452,6 +3715,7 @@ namespace quatre {
 // L'hote passe la main, en voiture, a celui qui est assis a cote de lui. Le nouvel hote ne sort pas de la partie, mais il change de place (de 1 a 0) : ce que
 // son PC savait de la place 0, c'etait l'autre. Il n'est donc pas pris pour le conducteur, meme si la main est passee pendant un court chargement chez lui.
 void LaMainPasse(bool charge) {
+    struct Avant { Avant() { PlaceDeLHote() = false; } ~Avant() { PlaceDeLHote() = true; } } const avant;  // les places changent avec l'hote : la bibliotheque d'avant
     const auto soiree = std::make_unique<Soiree>();
     Soiree& s = *soiree;
     SeVoir(s);

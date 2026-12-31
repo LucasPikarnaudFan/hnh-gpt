@@ -27,6 +27,7 @@ use statut::Statut;
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 struct Salle {
     partie: Option<Arc<Partie>>,
@@ -193,14 +194,25 @@ pub extern "C" fn hnh_online_quitter() {
     garde((), || {
         salle(|s| {
             if let Some(p) = s.partie.take() {
-                let passe_la_main = p.sortir_du_salon();
+                // Avant de partir : la main passee, la seance garde de quoi revenir chez celui qui l'a prise.
                 p.oublier_la_reprise();
-                if passe_la_main {
+                if p.sortir_du_salon() {
                     s.sortante = Some(p);
                 }
             }
             s.dernier = Statut::Coupe;
         })
+    })
+}
+
+/// Le jeu se ferme pour de bon : comme `hnh_online_quitter`, puis attend que la main soit passee et le dernier mot parti, `ms_max` au plus (deux
+/// secondes, quoi qu'on demande). 1 : tout est dit, ou il n'y avait pas de partie ; 0 : le temps a manque. Le moteur l'appelle, jamais le fil du jeu.
+#[unsafe(no_mangle)]
+pub extern "C" fn hnh_online_fermer(ms_max: u32) -> i32 {
+    garde(0, || {
+        let Some(p) = salle(|s| s.partie.clone().or_else(|| s.sortante.clone())) else { return 1 };
+        hnh_online_quitter();
+        i32::from(p.fermer_le_jeu(Duration::from_millis(u64::from(ms_max.min(2_000)))))
     })
 }
 
@@ -211,6 +223,11 @@ pub extern "C" fn hnh_online_phase() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn hnh_online_place() -> u32 {
     garde(0, || partie().map_or(0, |p| p.place()))
+}
+/// La place de l'hote du moment, qui peut changer en cours de partie ; `0xFFFFFFFF` : pas en ligne.
+#[unsafe(no_mangle)]
+pub extern "C" fn hnh_online_place_hote() -> u32 {
+    garde(u32::MAX, || partie().map_or(u32::MAX, |p| p.place_hote()))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn hnh_online_presents() -> u32 {
@@ -327,6 +344,71 @@ pub unsafe extern "C" fn hnh_online_lire_monde(liste: *mut HnhMonde, au_plus: u3
         n as i32
     })
 }
+
+// ---- un seul monde, a la taille du plus petit PC (1.17) ----
+
+/// # Safety
+/// `mien` : un `HnhBudget` lisible, ou nul.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_dire_budget(mien: *const HnhBudget) {
+    garde((), || {
+        if let (false, Some(p)) = (mien.is_null(), partie()) {
+            p.dire_budget(unsafe { mien.read_unaligned() });
+        }
+    })
+}
+/// 2 a 4 : combien partagent ma rue, moi compris ; 0 : je suis seul ; -1 : pas en ligne.
+/// # Safety
+/// `commun` : la place d'un `HnhBudget`, ou nul.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_budget(commun: *mut HnhBudget) -> i32 {
+    garde(-1, || {
+        let Some((combien, b)) = partie().and_then(|p| p.budget()) else { return -1 };
+        if !commun.is_null() {
+            unsafe { commun.write_unaligned(b) };
+        }
+        combien as i32
+    })
+}
+/// 0 : pris ; -1 : pas en ligne ; -2 : hors bornes, rien n'est pris.
+/// # Safety
+/// `numeros` : `n` nombres lisibles, ou nul si `n` vaut zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_dire_montre(numeros: *const u16, n: u32) -> i32 {
+    garde(Refus::HORS_BORNES.0, || {
+        let Some(p) = partie() else { return Refus::PAS_EN_LIGNE.0 };
+        if n as usize > MONDE_LIRE || n > 0 && numeros.is_null() {
+            return Refus::HORS_BORNES.0;
+        }
+        let lus: Vec<u16> = (0..n as usize).map(|i| unsafe { numeros.add(i).read_unaligned() }).collect();
+        p.dire_montre(&lus).map_or_else(|r| r.0, |()| 0)
+    })
+}
+/// Combien cette place en montre, meme si `au_plus` est plus petit ; -1 : pas encore dit, ou ce n'est pas ma foule.
+/// # Safety
+/// `numeros` : la place de `au_plus` nombres, ou nul.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_montre(place: u32, numeros: *mut u16, au_plus: u32) -> i32 {
+    garde(-1, || {
+        let Some(liste) = partie().and_then(|p| p.montre(place)) else { return -1 };
+        let ecrits = if numeros.is_null() { 0 } else { au_plus as usize };
+        for (i, x) in liste.iter().take(ecrits).enumerate() {
+            unsafe { numeros.add(i).write_unaligned(*x) };
+        }
+        liste.len() as i32
+    })
+}
+/// Le service recu depuis l'appel d'avant, en une ligne ; 0 : rien a dire.
+/// # Safety
+/// `texte` a `taille` octets.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_journal(texte: *mut c_char, taille: u32) -> i32 {
+    garde(0, || {
+        let ligne = partie().map(|p| p.journal()).unwrap_or_default();
+        unsafe { poser_texte(&ligne, texte, taille) }
+    })
+}
+
 /// # Safety
 /// `suivant` : la place d'un `HnhEvenement`, ou nul (rien n'est alors retire de la file).
 #[unsafe(no_mangle)]

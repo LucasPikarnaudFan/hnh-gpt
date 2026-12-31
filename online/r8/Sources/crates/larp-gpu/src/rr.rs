@@ -467,6 +467,7 @@ pub(crate) struct Guides {
 
 fn fallback(why: &str) -> Option<Guides> {
     FELL_BACK.fetch_add(1, Relaxed);
+    crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::SansDebruiteur);
     static LAST: Mutex<String> = Mutex::new(String::new());
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if *last != why {

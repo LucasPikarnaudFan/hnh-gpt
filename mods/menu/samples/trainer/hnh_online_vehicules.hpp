@@ -5,6 +5,7 @@
 // tests/hnh_online_vehicules_tests.hpp), puis ce qui touche au jeu (essaye a quatre par tests/hnh_online_quatre_tests.hpp).
 #pragma once
 #include "hnh_online_contexte.hpp"
+#include "hnh_online_fidele.hpp"    // une copie est la ou est la vraie (1.17)
 #if __has_include("hnh_online_tables.hpp")
 #include "hnh_online_tables.hpp"  // celui de « monde » : les voitures que le jeu n'a pas finies, les personnages qu'il a simplifies
 #define HNH_ONLINE_TABLES 1
@@ -12,6 +13,7 @@
 #include "hnh_online_degats.hpp"    // ce qui casse sur une voiture, dit d'une seule facon (1.16.1, famille HD)
 #include "hnh_online_registre.hpp"  // ce qui part : un seul registre pour les personnages et les voitures (1.16.1)
 #define HNH_VOITURES_1161 1
+#define HNH_VOITURES_1170 1
 
 #include <shvi/shvi.hpp>
 
@@ -24,6 +26,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "hnh_online_sieges.hpp"  // s'asseoir : les durees et les comptes (1.17)
 
 // La foule partagee (hnh_online_monde.hpp, inclus tout en bas) : une de ses copies qu'un joueur prend n'est plus a elle.
 namespace hnh_online::monde {
@@ -172,12 +176,15 @@ public:
     // Chez l'hote : `joueur` demande ce siege de cette voiture. Le numero rendu n'est pas toujours celui qu'il propose : deux joueurs qui prennent
     // la meme voiture garee, chacun dans son monde, sont dans la meme.
     struct Reponse { std::uint32_t numero = 0; bool oui = false; };
-    Reponse Juger(int joueur, std::uint32_t numero, std::uint64_t modele, const V3& pos, int siege, int passagers) const {
+    Reponse Juger(int joueur, std::uint32_t numero, std::uint64_t modele, const V3& pos, int siege, int passagers, float pareil = kPareilM) const {
         if (!numero || numero > HNH_VEHICULES || !modele || !Fini(pos) || joueur < 0 || joueur >= static_cast<int>(HNH_JOUEURS)) return {numero, false};
         if (siege < kVolant || siege >= std::min(passagers, kSieges - 1)) return {numero, false};
+        // 1.17 : le reseau l'y a deja assis, et personne n'a encore dit quelle voiture c'est (l'hote vient de changer, apres une longue attente) :
+        // il le dit. Sinon chacun prenait un numero neuf, et l'ancien restait dans la rue, en double.
+        if (const Fiche* muette = De(numero); muette && !muette->modele && muette->SiegeDe(joueur) == siege) return {numero, true};
         const Fiche* f = De(numero);
         if (!f || f->Ailleurs(modele, pos)) {  // un numero neuf, ou qui a deja servi a une autre voiture
-            if (const std::uint32_t la = DejaPartagee(modele, pos)) f = De(numero = la);
+            if (const std::uint32_t la = DejaPartagee(modele, pos, pareil)) f = De(numero = la);
             else {  // un numero a lui, ou la voiture qu'il conduisait quand sa liaison s'est coupee : il a roule depuis
                 const bool sien = numero % HNH_JOUEURS == static_cast<std::uint32_t>(joueur) || (f && f->modele == modele && f->dernier == joueur);
                 return {numero, sien && (!f || f->Vide(joueur))};
@@ -186,9 +193,8 @@ public:
         const int la = f->Occupant(siege);
         return {numero, la == kPersonne || la == joueur};
     }
-    std::uint32_t DejaPartagee(std::uint64_t modele, const V3& pos) const {  // la plus proche de ce modele, a moins d'un metre et demi
+    std::uint32_t DejaPartagee(std::uint64_t modele, const V3& pos, float loin = kPareilM) const {  // la plus proche de ce modele, a moins d'un metre et demi (PareilM)
         std::uint32_t n = 0;
-        float loin = kPareilM;
         for (const Fiche& f : fiches_)
             if (f.numero && !f.detruite && f.modele == modele)  // une epave n'est pas la voiture neuve qui l'a remplacee au meme endroit
                 if (const float d = Long(Moins(f.pos, pos)); d < loin) { loin = d; n = f.numero; }
@@ -246,11 +252,23 @@ public:
         }
         return vieux;
     }
+    // Une voiture vide : le reseau dit a qui elle est (`fait_foi`), le meme pour tous. Son dernier conducteur, l'hote s'il est parti ou s'il n'en dit plus rien.
+    void Confier(std::uint32_t numero, int place, std::uint32_t ms) {
+        Fiche* const f = De(numero);
+        if (f && f->Conducteur() == kPersonne && f->foi != place) { f->foi = place; f->foiDepuis = ms; }
+    }
     void Vider() { fiches_ = {}; }
+    // 1.17 : l'hote est un role. Quand il change, les voitures vides de l'ancien sont a celui qui tient la partie, des cette image.
+    bool Hote(int place, std::uint32_t ms) {
+        const int ancien = std::exchange(hote_, place);
+        if (ancien == place) return false;
+        for (Fiche& f : fiches_) if (f.numero && f.Conducteur() == kPersonne && f.foi == ancien) f.foi = place, f.foiDepuis = ms;
+        return true;
+    }
 
 private:
     static void Foi(Fiche& f, std::uint32_t ms) {
-        const int foi = f.Conducteur() == kPersonne ? 0 : f.Conducteur();  // personne au volant : l'hote
+        const int foi = f.Conducteur() == kPersonne ? f.foi : f.Conducteur();  // personne au volant : elle reste au dernier, jusqu'a ce que le reseau dise autre chose (Confier)
         if (foi != f.foi) { f.foi = foi; f.foiDepuis = ms; }
         if (f.Conducteur() != kPersonne) f.dernier = f.Conducteur();
         if (f.Vide()) f.videDepuis = ms;
@@ -260,11 +278,13 @@ private:
         if (!f.numero) {
             f = Fiche{};
             f.numero = numero;
+            f.foi = hote_;
             f.assis.fill(kPersonne);
         }
         return f;
     }
     std::array<Fiche, HNH_VEHICULES + 1> fiches_{};
+    int hote_ = 0;
 };
 
 // ------------------------------------------------------------------ faire suivre sa copie
@@ -365,9 +385,9 @@ inline constexpr const char* kBesoins[] = {
     "DELETE_VEHICLE", "SET_VEHICLE_AS_NO_LONGER_NEEDED", "IS_PED_DEAD_OR_DYING", "CLEAR_PED_TASKS_IMMEDIATELY"};
 inline constexpr int kToucheMonter = 'G';  // toujours disponible comme raccourci passager
 inline constexpr std::uint32_t kActionMonter=0xCEFD9220u; // INPUT_ENTER, trainer_data.inc. INPUT_VEH_EXIT n'est jamais neutralise.
-// L'animation d'entree a deux secondes et demie pour aboutir (elle en avait quatre et demie, puis la place etait rendue et le joueur restait
-// dehors). Passe ce temps, ou si la voiture roule, il est pose directement sur le siege que l'hote lui a donne.
-inline constexpr std::uint32_t kPorteMs=2500, kDelaiJeuMs=4500, kDirectMs=350;
+// L'animation d'entree a deux secondes et demie pour aboutir (kPorteMs), et va au bout tant qu'il avance (sieges::kGesteMs) ; le jeu l'assied alors lui-meme
+// (kDelaiJeuMs). Bloquee, arretee, ou si la voiture roule : il est pose directement sur le siege que l'hote lui a donne.
+inline constexpr std::uint32_t kPorteMs=2500, kDelaiJeuMs=4000, kDirectMs=350;
 inline constexpr int kDirects=3;
 // La copie du conducteur s'assied d'abord : tant que son siege est vide, le jeu y glisse un passager. Passe ce temps, les autres montent quand meme.
 inline constexpr std::uint32_t kConducteurMs=2000, kExclusifMs=2000;
@@ -385,7 +405,7 @@ inline constexpr float kLente = 60.0f, kRapide = 120.0f;        // m/s : la vite
 inline constexpr int kMoteurBas = 300;                          // sur mille : plus bas, la copie pourrait prendre feu, puis sauter, d'elle-meme
 inline constexpr float kSautM = 100.0f;                         // la voiture ou je suis assis saute plus loin que cela : je n'y vais pas, je descends
 inline constexpr std::uint32_t kReponseMs = 1500, kRedemanderMs = 250, kAbandonMs = 20000, kOrphelineMs = 600000;
-inline constexpr std::uint32_t kRasseoirMs = 1000, kPatienceMs = 10000, kSortieMs = 2000, kEvenementMs = 1500, kPresenterMs = 3000;
+inline constexpr std::uint32_t kPatienceMs = 10000, kSortieMs = 2000, kEvenementMs = 1500, kPresenterMs = 3000;
 inline constexpr std::uint32_t kOublieeMs = 1500, kRepresenterMs = 20000, kRefuseMs = 10000;
 inline constexpr int kEssais = 5;
 
@@ -617,38 +637,46 @@ struct GuidageRoute {
 };
 
 // Une copie neuve, du 31 decembre : poussee 100 ms apres sa naissance, 47 ms avant que l'ami y soit assis, elle est passee sur l'hote, et son jeu s'est arrete
-// 386 ms plus tard. Depuis la 1.16.1, une etape apres l'autre, et elle ne roule qu'a la derniere (Installer).
+// 386 ms plus tard. Le jeu la finit d'abord ; puis elle est a sa place tout de suite, et n'est lancee qu'avec quelqu'un au volant (FaireSuivre).
 enum class Etape : std::uint8_t {
-    kRoule,       // elle suit son conducteur
+    kRoule,       // elle est tenue a sa place ; ou elle est a moi, et je dis ou elle est
     kNee,         // le jeu la prepare encore : aucun ordre
-    kPlacer,      // vide, elle est mise a sa vraie place
-    kConducteur,  // le conducteur s'assied
+    kPlacer,      // a moi, nee un peu a cote de sa place : elle y est mise avant que je dise ou elle est (Placer)
 };
 struct Copie {
     Etape etape=Etape::kRoule;
     bool EnChantier() const { return etape==Etape::kNee || etape==Etape::kPlacer; }  // personne n'y touche, personne n'y monte
-    std::uint32_t etapeA=0, conduiteA=0;            // depuis quand ; et depuis quand son conducteur y est assis
-    int essaisPlace=0;                              // les images ou sa place etait prise : le menu peut ne pas passer pendant tout le delai
+    std::uint32_t etapeA=0;                         // depuis quand
+    fidele::Tenue tenue;                            // comment elle est tenue a sa place (hnh_online_fidele.hpp)
+    std::array<Ref,6> voisines{};                   // les voitures d'ici qui ne la touchent pas, et la derniere recherche (Voisines)
+    std::uint32_t voisinesA=0;
+    bool voisinesToutes=false;
+    std::array<Ref,4> dessous{};                    // ceux sur qui elle vient d'etre posee (Dessous)
+    std::uint32_t manqueA=0;                        // pas encore nee ici : depuis quand
+    std::uint32_t refusA=0;                         // le jeu s'arreterait si on la posait : depuis quand (Refusee)
+    float refusM=0;                                 // et a quelle distance de moi, la premiere fois
+    std::uint32_t accordDe=0;                       // cet accord de l'hote, et ou elle etait a ce moment-la (Creer)
+    V3 accordOu;
     V3 cible, vraie;                                // ou elle devrait etre a cette image, et sa vraie vitesse : ce que l'ami en dit
     std::uint32_t cibleA=0, renverseA=0;            // quand ; et la derniere fois qu'elle m'a renverse
     V3 sens;                                        // l'avant de la vraie : dans un virage, la copie tourne un peu apres elle
     std::uint32_t poseDe=0, poseVueA=0;             // la derniere pose recue, et quand elle a change : son jeu s'est peut-etre ferme
     V3 passeDe, passeA;                             // le dernier bout de chemin de la vraie, tel qu'il a ete recu : rien n'y est devine
-    std::uint32_t passeQuand=0, toucheA=0;          // quand il a ete recu ; quand la vraie m'a touche
+    std::uint32_t passeDeA=0;                       // l'instant ou elle etait a `passeDe` ; a `passeA`, c'etait `poseDe`
+    V3 vitDe;                                       // et sa vitesse a cet instant ; a `passeA`, c'est `vraie`
+    std::uint32_t passeQuand=0, toucheA=0, toucheDepuis=0;  // quand il a ete recu ; quand la vraie m'a touche, et depuis quand
     float toucheFort=0;                             // et a quelle allure
-    int menePar=kPersonne;                          // le conducteur deja vu assis, ici, et depuis quel accord de l'hote
+    std::uint32_t attendueA=0;                      // un ami la conduit, et elle n'est pas nee ici : depuis quand
+    int menePar=kPersonne;                          // elle est a sa place pour ce conducteur, depuis cet accord de l'hote : il peut s'y asseoir
     std::uint32_t meneDepuis=0;
-    std::uint32_t suiviA=0, silenceA=0;             // la derniere pose suivie ; et la derniere fois que son conducteur a reparle apres s'etre tu
-    std::uint32_t revenueA=0;                       // la derniere fois qu'elle a ete remise a sa place apres une coupure (Revenir)
+    std::uint32_t suiviA=0;                         // la derniere pose suivie
     GuidageRoute route;
     Elan elan;
     Stationnement garee;
     V3 commande{};           // la derniere vitesse donnee, pour voir ce que le jeu en a garde
     bool dirigee=false;
     Poursuite suivi;
-    ProgressionRoute progression;
-    Ref obstacle{};
-    std::uint32_t obstacleA=0, rechercheA=0, naissance=0;
+    std::uint32_t naissance=0;
     bool suspendue=false;
     std::uint32_t vueA=0, derniereVue=0, freinA=0, dernierePose=0;
     std::uint64_t vuModele=0;
@@ -668,7 +696,7 @@ struct Copie {
     float direction=0;
     bool braque=false, vitesseImposee=false;
     bool faite = false, lancee = false, detruite = false;  // faite : creee par nous, a effacer en partant
-    std::uint32_t envoi = 0, pose = 0, lu = 0, decrite = 0;  // decrite : la derniere fois qu'un autre joueur a dit ou elle est
+    std::uint32_t envoi = 0, pose = 0, lu = 0, proposeeA = 0, decrite = 0;  // decrite : la derniere fois qu'un autre joueur a dit ou elle est
     Quat q;
     V3 tourne, vitesse;
     std::uint64_t modele = 0;  // de la voiture d'ici : si elle disparait, sa poignee peut en designer une autre, qui n'est pas a nous
@@ -678,18 +706,16 @@ struct Copie {
     float auPlus = 0;        // le plus que ce jeu lui connait ; 0 : pas encore demande
     Butee butee;
     Barre barre;
-    bool rejointe=false, enRetard=false;            // rejointe : elle a deja ete a sa place ; avant, son retard n'est pas une mesure
-    std::uint32_t perdueDepuis=0, reveilA=0;        // a plus de 25 m de sa place depuis ; loin de moi, la seule vitesse ne la fait pas partir
-    std::uint32_t replacerA=0, replaceeA=0;         // perdue avec du monde dedans : ils descendent, elle est replacee vide, ils se rasseyent
+    static constexpr std::uint32_t perdueDepuis=0, replacerA=0;  // plus jamais perdue, ni a replacer (1.17) ; AsseoirLesAutres les lit encore
     bool remplacer=false;                           // l'un d'eux est simplifie, aucun ordre ne l'en sort : elle s'en va avec lui, une autre nait
     std::uint32_t ailleursA=0;                      // sa place dite n'est pas celle de son conducteur (AvecLui)
     int volant=-1;                                  // avion ou helicoptere (Volant) ; -1 : pas encore demande
-    bool chargeLoin=false;                          // le jeu charge le sol autour d'elle
+    int genre=-1;                                   // 0 : une voiture, 1 : un deux-roues, 2 : un bateau ; -1 : pas encore demande
+    bool ancreLevee=false;                          // un bateau : son ancre d'ici a ete levee quand un ami en a pris la barre
     Ref exclusif{};                                 // le conducteur que personne ici ne peut arracher
     std::uint32_t exclusifA=0, exclusifFin=0;       // exclusifFin : il n'a plus le volant, et sa copie n'est pas encore sortie
     std::uint32_t viderA=0, viderLoin=0;            // prise a la circulation : ses passants en descendent
     int vider=0;
-    std::uint32_t encombreA=0;                      // pas encore nee, sa place est prise : depuis quand ; les autres passent devant
     std::uint32_t detruiteA=0, diteA=0, jalonA=0;   // `detruite` : plus personne dedans, puis rendue au jeu ; diteA : je l'annonce detruite depuis
 };
 // Une creation, tenue pour que le jeu ne la jette pas. remplace : le modele annonce est refuse, une autre voiture nait a sa place.
@@ -702,15 +728,18 @@ struct Attente {
     std::uint32_t arriveeA = 0;  // abandonnee, puis arrivee : gardee trois secondes avant d'etre rendue
     std::uint32_t vueA = 0;      // sa poignee est la, et le jeu n'a pas encore dit qu'elle est finie : depuis quand
     std::uint32_t script = 0;    // le script du jeu qui l'a demandee : elle sera a lui
+    int ami = kPersonne;         // nee d'avance (`numero` 0) : pour qui, et la place de sa voiture
+    V3 la;
+    float cap = 0;
 };
 // Une copie trop jeune pour etre rendue au jeu : elle l'est plus tard, si c'est encore la meme.
-// jusqua : nee d'avance pour un ami qui va y monter (Prevenir), elle l'attend jusque-la.
+// jusqua : nee d'avance pour un ami qui va y monter (Prevenir), elle l'attend jusque-la. ami : lequel ; ailleursA : il en conduit une autre depuis.
 // La copie d'un ami tient encore le volant, et rien ne peut la retirer a cette image : sa reserve reste jusque-la. Sans elle, le jeu me ferait l'en arracher.
 struct Reservee { Ref v, qui; std::uint32_t depuis=0; };
-struct Retenue { Ref ref{}; std::uint64_t modele=0; std::uint32_t naissance=0, jusqua=0; V3 ou; float cap=0; bool posee=false; std::uint32_t attendA=0; };
+struct Retenue { Ref ref{}; std::uint64_t modele=0; std::uint32_t naissance=0, jusqua=0; V3 ou; float cap=0; bool posee=false; std::uint32_t attendA=0, ailleursA=0; int ami=kPersonne; };
 // La voiture ou un ami est en train de monter, et que personne d'autre n'a : il le dit quand il part vers la portiere. Elle nait ici pendant ce temps-la, a sa
 // vraie place. Sans cela, l'ami etait assis chez lui une seconde avant que sa voiture existe ici, et on le voyait debout a cote de rien.
-struct Annoncee { std::uint64_t modele=0; V3 pos; float cap=0; std::uint32_t quand=0; bool faite=false, demandee=false; };
+struct Annoncee { std::uint64_t modele=0; V3 pos; float cap=0; std::uint32_t quand=0; bool faite=false; };
 inline constexpr std::uint32_t kFamilleAnnonce=0x484E0000u;  // « HN », dans HNH_EV_MESSAGE ; un jeu qui ne la connait pas n'en fait rien
 inline constexpr std::uint32_t kAnnonceMs=9000;              // il n'y est toujours pas : elle s'en va
 // L'etat d'une voiture partagee (hnh_online_degats.hpp) : ce que je lis de la mienne et ce que j'en ai dit ; ce qu'un autre dit de la sienne, et ce qui en est
@@ -727,7 +756,7 @@ struct Usure {
 };
 inline constexpr std::uint32_t kUsureMs=160, kDemandeMs=250, kMureMs=3200, kPorteOuverteMs=1500;
 // Ce que ce jeu sait d'un modele : ses places sans le volant, sa demi-largeur et sa demi-longueur en metres.
-struct Gabarit { std::uint64_t modele=0; int passagers=-1; float large=0, longue=0; };
+struct Gabarit { std::uint64_t modele=0; int passagers=-1; float large=0, longue=0; bool deuxRoues=false, velo=false, bateau=false; };
 // Il a appuye pour monter. Un refus, un message perdu ou une portiere bloquee ne l'obligent pas a appuyer de nouveau.
 struct Envie { std::uint32_t numero=0, depuis=0; int essais=0; unsigned rates=0; bool direct=false; };
 // Le personnage d'un autre joueur, et le siege ou il doit etre ici.
@@ -736,8 +765,7 @@ struct Assise {
     std::uint32_t numero = 0, quand = 0, sortiA = 0, evenementA = 0;  // son dernier evenement passe devant ses etats, qui ont du retard
     int siege = kAucunSiege, essais = 0;
     bool sort = false, monte = false, placeVue = false;
-    Ref aQuitter{};
-    std::uint32_t vueDansAutre=0, sortieDemandee=0;
+    std::uint32_t sortieDemandee=0;
     std::uint32_t regardeA=0, oublieeA=0;  // a pied la-bas, encore assise ici, et personne ne s'en occupe : depuis quand
     Ref derniereVoiture{}; // une copie rendue au jeu ne disparait pas immediatement
     std::uint32_t libereA=0, stableDepuis=0;
@@ -746,6 +774,10 @@ struct Assise {
     bool aVerifier=false;
     std::uint32_t conducteurA=0, passantA=0; // il attend que le conducteur soit assis ; un passant doit lui laisser la place
     int passants=0;
+    // 1.17 : la derniere pose, le dernier geste coupe, un siege lu vide, assis chez lui, le jeu joue encore le geste, sa voiture d'ici est ailleurs
+    std::uint32_t ordreA=0, coupeA=0, perduA=0, yEstA=0, joueA=0, ailleursA=0;
+    int sorties=0;                           // les ordres de sortir restes sans effet
+    sieges::Attente attente{};
     // Une ligne par transition, sans identité, numéro de siège ou position.
     std::array<std::uint32_t,9> traces{};
     void Trace(std::uint32_t t,unsigned i) {
@@ -758,36 +790,36 @@ struct Assise {
         if(!placeVue || physique!=ici || aVerifier) Trace(t,5);
         placeVue=true;physique=ici;aVerifier=false;monte=false;essais=0;
     }
-    bool Relire(std::uint32_t t) const {
-        return !aVerifier || t-relireA>=120u;
-    }
-    bool Reessayer(std::uint32_t t) const {
-        if(!essais) return true;
-        const auto pause=essais<kEssais ? (essais<=2 ? 550u : kRasseoirMs) : kPatienceMs;
-        return t-quand>=pause;
-    }
+    bool PeutPoser(std::uint32_t t) const { return !ordreA || t-ordreA>=(essais<kEssais ? sieges::kOrdreMs : kPatienceMs); }
 };
 struct Portiere {
     Ref ped{}, voiture{};
     std::uint32_t numero=0, depuis=0;
     int siege=kAucunSiege;
     bool direct=false;                                    // sans animation : Maj+G, ou la voiture roule
+    std::uint32_t joueA=0, avanceA=0;                     // le jeu disait encore qu'il entre ; il avancait encore
+    V3 la{};
     std::uint32_t animeA=0, annuleA=0, directA=0, passantA=0;
     int directs=0;
 };
 enum class Bouge { kNon, kSiDedans, kOui, kPassagerDirect };  // kSiDedans : je change de siege ; ressorti entre-temps, on ne me remet pas dedans
+struct Moment { std::uint32_t quand=0; V3 ou, vit; };  // quelqu'un, a cet instant : sa place et sa vitesse
 struct Memoire {
     Registre registre;
     std::array<Copie, HNH_VEHICULES + 1> copies{};
     std::array<Assise, HNH_JOUEURS> assises{};
+    sieges::Bilan bilanSieges{};
     std::vector<HnhVehicule> recus;
     std::vector<Ref> autour;
     std::vector<V3> gens;                           // les personnages autour d'une voiture qui va naitre
     std::array<std::uint32_t, HNH_JOUEURS> renait{};  // la copie de ce joueur, restee trop loin de moi, a ete refaite pres de lui : quand
     std::array<bool, HNH_JOUEURS> simplifie{};      // la copie de ce joueur a perdu des morceaux : aucun ordre
     std::array<std::uint32_t, HNH_JOUEURS> tenteA{};  // il conduit au loin : la derniere fois que son corps a ete redemande (TenterAuLoin)
+    bool refusVu=false;                             // une pose a ete refusee dans cette partie (Refusee)
+    float partirM=65.f;                             // des lors, plus loin de moi, un ami au volant n'a plus de corps ici (VideAuLoin)
+    struct Refaite { std::uint32_t quand=0, fois=0; };
+    std::array<Refaite,HNH_VEHICULES+1> refaites{}; // remplacees apres un refus : la derniere fois, et combien de suite
     struct Laissee { Ref ped{}, voiture{}; std::uint64_t modele=0; };
-    std::array<std::uint32_t, HNH_VEHICULES + 1> refaiteA{};  // la derniere fois qu'une neuve a remplace celle restee trop loin
     const Contexte* ici=nullptr;                    // celui de la partie en cours, pour ce que « pantins » demande hors de `tour`
     std::array<Laissee, 6> laissees{};              // simplifiees dans une voiture lointaine, et remplacees : elles y restent assises, sans ordre
     Ref moi{};                                      // mon personnage, a ce passage : lui est toujours entier
@@ -806,18 +838,23 @@ struct Memoire {
     int verifie = 0;                                // -1 : une fonction manque, tout est coupe
     bool touche = false, commence = false, collisionParPaire = false;
     std::array<Annoncee,HNH_JOUEURS> annoncees{};   // celles ou un ami va monter
-    std::array<std::uint32_t,HNH_VEHICULES+1> presse{};  // celles qu'une neuve remplace apres un silence (Revenir) : son conducteur est connu
+    std::array<std::uint32_t,HNH_VEHICULES+1> aLuiA{};  // chez l'hote : accordee a celui qui l'avait annoncee, donc que personne d'autre n'a (Juger)
+    std::array<std::uint32_t,HNH_VEHICULES+1> presse{};  // celles qu'une neuve remplace : son conducteur est connu, elle n'attend pas
     Ref vise{};                                     // celle dont j'ouvre la portiere, depuis quand, et si je l'ai dit
     std::uint32_t viseA = 0;
     bool viseDite = false;
     std::array<Usure,HNH_VEHICULES+1> usures{};     // ce qui est casse, ouvert, allume
     std::array<std::uint32_t,HNH_JOUEURS> redireA{};  // il vient d'arriver : tout lui redire
+    bool redirePlace=false;                           // 1.17 : l'hote vient de changer. Ma place, redite une fois a celui qui tient la partie maintenant
     std::uint32_t usureTour = 0;
     bool usure = false, parQui = false, oublierQui = false, sireneMuette = false;
     bool chocs = false;                             // une copie lancee me renverse (HNH_VOITURES_1160)
     std::uint32_t chocA = 0, renverseA = 0;         // la derniere image regardee, et le dernier choc
+    std::array<Moment,32> miens{};                  // en selle : ou j'etais, ces dernieres images (Renverser)
+    std::uint32_t mienAu=0;
     bool effacer = false;                           // les copies vides s'effacent, au lieu d'etre laissees au jeu (HNH_VOITURES_1160)
     bool volants = false;                           // la hauteur des avions et des helicopteres est suivie (HNH_VOITURES_1160)
+    bool sortes = false, ancre = false, desarconner = false;  // les motos, les velos et les bateaux se reconnaissent ; une ancre se leve ; on tombe d'une moto (HNH_VOITURES_1160)
     bool toucheF=false, controleEntree=false, actionEntree=false, animationEntree=false;
     bool cibleEntree=false, arretEntree=false;
     Portiere entree;
@@ -828,13 +865,19 @@ struct Memoire {
     std::uint32_t sansSiegeDepuis=0;
     int siegeDemande = kAucunSiege;
     unsigned conflits=0, doublons=0, corrections=0;
-    std::uint32_t traceSiege=0,traceObstacle=0;
+    std::uint32_t traceSiege=0;
     LimitesRoute limites{};
-    unsigned blocages=0,degagements=0,attentes=0,posesAgees=0;
-    unsigned contactsVehicules=0, rattrapages=0, retraitsOccupes=0, etatsRejetes=0, posesEnvoyees=0;
-    // Les voitures conduites par les autres, vues d'ici, en millisecondes : a moins de trois metres de leur place, ou la vitesse donnee
-    // perdue. Le pire ecart. Ni identite, ni position.
-    struct Conduites { float total=0, pres=0, perdue=0, pire=0; unsigned renonce=0; } conduites{};
+    unsigned blocages=0,attentes=0,posesAgees=0;
+    unsigned contactsVehicules=0, retraitsOccupes=0, etatsRejetes=0, posesEnvoyees=0;
+    // Les voitures des autres, vues d'ici depuis dix secondes (hnh_voitures1170) : l'ecart a leur vraie place, sa part en hauteur, ce qu'il a fallu poser ou
+    // porter, et les naissances. Ni identite, ni position.
+    struct Releve {
+        std::array<bool,HNH_VEHICULES+1> vues{};
+        double ms=0, ecart=0, hauteur=0;
+        float pire=0, pireHauteur=0;
+        unsigned poses=0, bloquees=0, naissances=0, retardees=0, retard=0, manquantes=0, refus=0;
+        float refusM=1e9f;                          // le refus le plus proche de moi
+    } releve{};
     std::uint32_t dernierContactLog=0;
     std::uint32_t releveA=0;
     Ref aReprendre{};
@@ -842,7 +885,7 @@ struct Memoire {
     std::uint32_t maintenant=0;                     // l'heure de ce passage, pour les jalons
     // Fonctions facultatives : sans elles, on fait comme en 1.15.9.
     bool placesParModele=false, conducteurExclusif=false, gardeEjection=false, gardeTache=false, dimensions=false;
-    bool deMission=false, deGroupe=false, aLEcran=false, reveil=false, chargerLoin=false;
+    bool deMission=false, deGroupe=false;
     std::array<Gabarit,24> gabarits{};
     unsigned gabaritSuivant=0;
     std::vector<Retenue> retenues;                  // elles survivent a la partie, comme les orphelines ; la liste grandit : aucune ne part avant l'heure
@@ -858,7 +901,6 @@ struct Memoire {
     int refuseFois=0;
     int refusCreations=0;                           // refus de creation de suite : attendre 3 s, puis 10 s, puis 30 s
     std::uint32_t refusCreationA=0;
-    bool encombree=false;                           // une place encombree se compte une fois, pas a chaque essai
     Envie envie{};
     V3 demandeOu{};                                 // la position envoyee avec ma demande : l'hote la redit, c'est elle qui la reconnait
     std::uint32_t mortDepuis=0, mortRouleA=0, epaveDepuis=0, epaveSortieA=0, gardeA=0, gardeDebut=0;
@@ -874,7 +916,7 @@ inline Memoire& M() { static Memoire m; return m; }
 //  chez celui qui monte : 10 pas de reponse, 11 refus recu, 12 trop loin ou partie, 13 le jeu ne l'assied pas, 14 plus de place, 15 demande non partie.
 inline void Refus(std::uint32_t t,unsigned raison) {
     auto& m=M();
-    ++m.refus;
+    ++m.refus;++m.bilanSieges.refus;m.bilanSieges.raison=raison;
     if(raison>=m.raisons.size() || (m.raisons[raison] && t-m.raisons[raison]<1000u)) return;
     m.raisons[raison]=t?t:1;
     Noter("hnh_siege_refus1160 raison=%u",raison);
@@ -901,7 +943,8 @@ inline void Orienter(const Ref& r, const Quat& q) {
     const V3 a = EnAngles(q);
     if (M().unite == Unite::kInconnue) return Jeu("SET_ENTITY_HEADING", r.lo, r.hi, a.z);
     const V3 b = M().unite == Unite::kDegres ? Fois(a, kDeg) : a;
-    Jeu("SET_ENTITY_ROTATION", r.lo, r.hi, XY(b), b.z, 2, true);
+    // Jamais vrai : l'ordre passerait aussi a ceux qui y sont assis, et lirait leur morceau 0x12 sans regarder s'il est la.
+    Jeu("SET_ENTITY_ROTATION", r.lo, r.hi, XY(b), b.z, 2, false);
 }
 inline void Lancer(const Ref& r, const V3& v) { Jeu("SET_ENTITY_VELOCITY", r.lo, r.hi, XY(v), v.z); }
 inline int MonSiege(const Ref& ped, const Ref& veh, int passagers) {
@@ -924,12 +967,27 @@ inline Gabarit GabaritDe(const Ref& v) {
         alignas(16) float mini[8]={}, maxi[8]={};
         Jeu("GET_MODEL_DIMENSIONS",g.modele,shvi_p2u(mini),shvi_p2u(maxi));
         const float large=(maxi[0]-mini[0])/2, longue=(maxi[1]-mini[1])/2;
-        if(std::isfinite(large) && std::isfinite(longue) && large>0.3f && large<3.f && longue>0.6f && longue<15.f) { g.large=large;g.longue=longue; }
+        if(std::isfinite(large) && std::isfinite(longue) && large>(m.sortes ? 0.1f : 0.3f) && large<3.f && longue>0.6f && longue<15.f) { g.large=large;g.longue=longue; }  // un velo fait un demi-metre de large : il passait pour une voiture
     }
-    if(g.modele && g.passagers>0) { m.gabarits[m.gabaritSuivant]=g;m.gabaritSuivant=(m.gabaritSuivant+1)%static_cast<unsigned>(m.gabarits.size()); }
+    if(m.sortes && g.modele) {  // lu dans le programme : la sorte de la fiche du modele, 7 et 8 pour les deux-roues, 9 a 11 pour les bateaux ; faux s'il ne le connait pas
+        g.deuxRoues=Jeu<bool>("_0xDEDA33888CCE42E0",g.modele);
+        g.velo=g.deuxRoues && Jeu<bool>("_0xD7CA5AE9D45F5198",g.modele);
+        g.bateau=!g.deuxRoues && Jeu<bool>("IS_THIS_MODEL_A_BOAT",g.modele);
+    }
+    if(g.modele && (g.passagers>0 || (m.sortes && places==1))) { m.gabarits[m.gabaritSuivant]=g;m.gabaritSuivant=(m.gabaritSuivant+1)%static_cast<unsigned>(m.gabarits.size()); }
     return g;
 }
 inline int Passagers(const Ref& v) { return GabaritDe(v).passagers; }
+// Deux voitures du meme modele a moins de kPareilM sont la meme, chacune dans son monde. Deux motos garees cote a cote tiennent dans cette distance : a moins
+// de 1,8 fois leur demi-largeur seulement, elles seraient l'une dans l'autre. Sans cela, l'ami qui montait sur la seconde etait refuse : elle passait pour celle
+// du premier. Mesure sur une copie deja la, jamais sur un modele que ce jeu n'a peut-etre pas.
+inline float PareilM(const Contexte& c,std::uint64_t modele) {
+    if(M().sortes) for(const Ref& v:c.vehicule) if(Vivant(v) && Modele(v)==modele) {
+        const auto g=GabaritDe(v);
+        return g.deuxRoues ? std::clamp(g.large*1.8f,0.5f,kPareilM) : kPareilM;
+    }
+    return kPareilM;
+}
 inline V3 VitesseDe(const Ref& v) { return Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false)); }
 // De ce point a la carrosserie, a plat. Le milieu d'un camion est a six metres de sa portiere : la distance au milieu ne dit rien.
 inline float DistanceCarrosserie(const Ref& v,const V3& ici) {
@@ -946,7 +1004,7 @@ inline bool HabitacleValide(const Ref& v) {
     if (!Vivant(v) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) return false;
     const auto moteur=Jeu<float>("GET_VEHICLE_ENGINE_HEALTH",v.lo,v.hi);
     const auto caisse=Jeu<float>("GET_VEHICLE_BODY_HEALTH",v.lo,v.hi);
-    return std::isfinite(moteur) && std::isfinite(caisse) && moteur>0.05f && caisse>0.0f;
+    return std::isfinite(moteur) && std::isfinite(caisse) && caisse>0.0f && (moteur>0.05f || (M().sortes && GabaritDe(v).velo));  // un velo n'a pas de moteur
 }
 inline bool PeutMonter(const Ref& ped,const Ref& v) {
     if (!Vivant(ped) || Meme(ped,v) || Jeu<bool>("IS_PED_DEAD_OR_DYING",ped.lo,ped.hi,true) || !HabitacleValide(v)) return false;
@@ -973,11 +1031,12 @@ inline bool EstEntier(const Ref& ped, float limite=kOrdreM) {
 #endif
     return !ModeStable() || (Quelquun(m.moi) && Long(Moins(Ou(ped),Ou(m.moi)))<=limite);
 }
-inline void Sortir(const Ref& ped, const char* qui) {
+inline void Sortir(const Ref& ped, const char* qui, bool saute = false) {
     if (!EstEntier(ped)) return;
     Jalonner(qui);
-    Jeu("TASK_LEAVE_ANY_VEHICLE", ped.lo, ped.hi, 0, 0);
+    Jeu("TASK_LEAVE_ANY_VEHICLE", ped.lo, ped.hi, 0, saute ? sieges::kSauter : 0);
 }
+inline bool EnMarche(const Ref& v) { static const bool oui = Niveau("HNH_SIEGES_SAUT", 1, 1) > 0; return oui && Vivant(v) && Long(VitesseDe(v)) > sieges::kSauteAllure; }
 inline bool Asseoir(const Ref& ped, const Ref& veh, int siege, const char* qui="asseoir ami") {
     // Dernier controle apres une animation ou un changement d'occupation de la portiere.
     if (!EstEntier(ped) || !PeutMonter(ped,veh) || siege<kVolant || siege>=Passagers(veh) || Quelquun(SurSiege(veh,siege))) return false;
@@ -985,8 +1044,8 @@ inline bool Asseoir(const Ref& ped, const Ref& veh, int siege, const char* qui="
     Jeu("SET_PED_INTO_VEHICLE", ped.lo, ped.hi, veh.lo, veh.hi, siege);
     return true;
 }
-inline bool Etranger(const Contexte& c, const Ref& la) {  // un personnage du jeu : ni moi, ni un des autres joueurs
-    return Quelquun(la) && !Meme(la, c.moi) && std::none_of(std::begin(c.pantin), std::end(c.pantin), [&la](const Ref& p) { return Meme(p, la); });
+inline bool Etranger(const Contexte& c, const Ref& la) {  // un personnage du jeu : ni moi, ni un des autres joueurs, ni un conducteur de la rue qui attend, transparent, d'etre efface
+    return Quelquun(la) && !Meme(la, c.moi) && std::none_of(std::begin(c.pantin), std::end(c.pantin), [&la](const Ref& p) { return Meme(p, la); }) && !registre::DeLaRue(la);
 }
 // Un passant de la ville : lui seul laisse sa place, comme lors d'un vol normal. Un personnage de mission la garde toujours, et si le jeu ne sait
 // pas dire lequel c'est, personne n'y touche.
@@ -1010,7 +1069,7 @@ inline bool CopieLoin(std::uint32_t j) { return j<HNH_JOUEURS && M().simplifie[j
 inline constexpr float kTenterM=250.f;
 inline bool TenterAuLoin(std::uint32_t j,std::uint32_t t) {
     auto& m=M();
-    if (!m.ici || !m.effacer || !ModeStable() || j>=HNH_JOUEURS || (m.tenteA[j] && t-m.tenteA[j]<60000u)) return false;
+    if (!m.ici || !m.effacer || m.refusVu || !ModeStable() || j>=HNH_JOUEURS || (m.tenteA[j] && t-m.tenteA[j]<60000u)) return false;
 #if defined(HNH_ONLINE_TABLES)
     if (!hnh_online::tables::Entier(m.moi,false)) return false;  // cette version du jeu ne se laisse pas lire : on ne saurait pas s'il est encore entier
 #else
@@ -1020,7 +1079,7 @@ inline bool TenterAuLoin(std::uint32_t j,std::uint32_t t) {
     if (!f || f->Conducteur()!=static_cast<int>(j)) return false;
     const Ref v=m.ici->vehicule[f->numero];
     const auto& k=m.copies[f->numero];
-    if (!Vivant(v) || !k.faite || k.detruite || k.replacerA || k.etape!=Etape::kRoule || t-k.naissance<kMureMs || !(Long(Moins(Ou(v),Ou(m.moi)))<=kTenterM) || Quelquun(SurSiege(v,kVolant))) return false;
+    if (!Vivant(v) || !k.faite || k.detruite || k.etape!=Etape::kRoule || t-k.naissance<kMureMs || !(Long(Moins(Ou(v),Ou(m.moi)))<=kTenterM) || Quelquun(SurSiege(v,kVolant))) return false;
     m.tenteA[j]=t?t:1;
     Noter("hnh_veh1161 etape=au_loin");
     return true;
@@ -1037,6 +1096,8 @@ inline void RangerLaissees(const Contexte& c,bool toutes=false) {
         if (la && (!toutes || attend) && aNous && !EstEntier(l.ped,kOrdreRetourM)) continue;
         if (la && !ScriptPeut()) continue;  // pas depuis ce script : il resterait la
         if (la) hnh_online::pantins::Supprimer(l.ped,l.modele);
+        // Le registre l'a trouvee simplifiee, et nous l'a rendue (GarderLaissee) : l'oublier ici la laisserait au volant, invisible, pour toujours.
+        if (const auto* f=la ? registre::De(l.ped) : nullptr; f && f->retirer && f->tenue) continue;
         l={};
     }
 #else
@@ -1099,6 +1160,15 @@ inline void Ecarter(const Ref& ped,const Ref& v) {
 inline bool APortee(const V3& a,const V3& b,float lim) {
     return Fini(a) && Fini(b) && Long(Moins(a,b))<=lim;
 }
+// Debout sur le pont d'un bateau, c'est la coque qui le porte : sans contact, il passait au travers. Dans l'eau, il est plus bas qu'elle.
+inline bool SurLePont(const Ref& ped,const Ref& v) {
+    if (!M().sortes) return false;
+    const auto g=GabaritDe(v);
+    if (!g.bateau) return false;
+    const V3 d=Moins(Ou(ped),Ou(v));
+    const Quat q=Orientation(v);
+    return Fini(d) && d.z>0.6f && d.z<6.f && std::fabs(Scalaire(d,Droite(q)))<g.large+0.2f && std::fabs(Scalaire(d,Devant(q)))<g.longue+0.2f;
+}
 inline bool ProtegerPortieres(const Contexte& c,const Ref& v,const Fiche& f,const V3& pos) {
     if (!M().collisionParPaire || !Fini(pos)) return false;
     bool proche=false;
@@ -1112,7 +1182,7 @@ inline bool ProtegerPortieres(const Contexte& c,const Ref& v,const Fiche& f,cons
         // La copie qui marche vers la portiere peut encore etre plus loin que l'etat recu.
         if (!local && c.frais[j] && !APortee(De(c.etat[j].pos),pos,10.0f) && place==kAucunSiege) continue;
         if (!Vivant(ped) || !APortee(Ou(ped),pos,4.0f)) continue;
-        Ecarter(ped,v);
+        if (!SurLePont(ped,v)) Ecarter(ped,v);
         proche=true;
     }
     return proche;
@@ -1237,8 +1307,8 @@ inline bool PartanteLa(const V3& la) {
         return f.retirer && registre::Voiture(f.sorte) && Vivant(f.r) && Long(Moins(Ou(f.r),la))<6.f;
     });
 }
-// De la naissance d'une copie a son premier metre (Installer).
-inline constexpr std::uint32_t kPreteMs=250, kPreteSansMs=800, kPreteAuPlusMs=3000, kPlacerMs=400, kAssisMs=200, kSansConducteurMs=2500;
+// Le temps que le jeu met a finir une voiture neuve (Prete).
+inline constexpr std::uint32_t kPreteMs=250, kPreteSansMs=800, kPreteAuPlusMs=3000;
 // Vide, saine, et le jeu a fini de la preparer : elle s'efface. Rendue au jeu, l'ancienne restait la, a cote de la neuve, et l'ami se voyait en double.
 // Occupee, en morceaux, ou au premier niveau de prudence : rendue, comme avant.
 inline bool Effacable(const Ref& r) { return !RetraitPrudent(r) && (!ModeStable() || M().effacer) && !Meme(SaVoiture(M().moi),r); }
@@ -1288,10 +1358,16 @@ inline void Reprendre(Copie& k,const Ref& v) {
     for(auto& r:M().retenues) if(Quelquun(r.ref) && Meme(r.ref,v)) { k.faite=true;k.naissance=r.naissance;r=Retenue{};return; }
 }
 // Son numero revient avant qu'elle soit rendue : c'est elle, meme si la copie de l'ami n'a pas fini d'en sortir.
-inline Ref EnAttente(const Contexte& c,std::uint64_t modele,const V3& pos) {
+// `ami` : celui qui la conduit. Celle qui est nee d'avance pour lui passe d'abord, meme s'il a deja roule : une autre naissait, et il y en avait deux. Vide,
+// elle est posee a sa place des la premiere image (FaireSuivre).
+inline Ref EnAttente(const Contexte& c,std::uint64_t modele,const V3& pos,int ami=kPersonne) {
+    const auto bonne=[&c,modele](const Retenue& r) {
+        return Quelquun(r.ref) && r.modele==modele && Vivant(r.ref) && Modele(r.ref)==modele && !Lequel(c,r.ref) && !Jeu<bool>("IS_ENTITY_DEAD",r.ref.lo,r.ref.hi);
+    };
+    if(ami!=kPersonne) for(const auto& r:M().retenues)
+        if(r.jusqua && r.ami==ami && bonne(r) && APortee(Ou(r.ref),pos,60.f) && !RetraitPrudent(r.ref)) return r.ref;
     for(const auto& r:M().retenues)
-        if(Quelquun(r.ref) && r.modele==modele && Vivant(r.ref) && Modele(r.ref)==modele && !Lequel(c,r.ref) &&
-           !Jeu<bool>("IS_ENTITY_DEAD",r.ref.lo,r.ref.hi) && (APortee(Ou(r.ref),pos,kAdopterM) || (r.jusqua && APortee(r.ou,pos,kAdopterM)))) return r.ref;
+        if(bonne(r) && (APortee(Ou(r.ref),pos,kAdopterM) || (r.jusqua && APortee(r.ou,pos,kAdopterM)))) return r.ref;
     return {};
 }
 inline void Reserver(const Ref& v,const Ref& qui);
@@ -1365,7 +1441,7 @@ inline bool finir(std::uint32_t t) {
         Ref faite{};
         const int la = Arrivee(o, &faite, t);
         if (la > 0) {  // arrivee apres coup : trois secondes d'age, puis rendue
-            if (!o.arriveeA) o.arriveeA = t ? t : 1;
+            if (!o.arriveeA) o.arriveeA = t ? t : 1, registre::VoitureNee(faite);
             if (t - o.arriveeA < kJeuneMs || !ScriptPeut()) { reste = true; continue; }
             Effacer(faite);
         }
@@ -1438,7 +1514,7 @@ inline Ref DejaLa(const Contexte& c, std::uint64_t modele, const V3& pos, const 
     }
     return mieux;
 }
-// Tout le monde a moins de quinze metres de la : moi, les copies des joueurs, et les passants. Lu quand une voiture va naitre, jamais a chaque image.
+// Tout le monde a moins de trente metres de la : moi, les copies des joueurs, et les passants. Lu quand une voiture va naitre, jamais a chaque image.
 inline const std::vector<V3>& Gens(const V3& la) {
     auto& m=M();
     static_assert(sizeof(Ref)==16);
@@ -1448,14 +1524,13 @@ inline const std::vector<V3>& Gens(const V3& la) {
     for(int k=0;k<n;++k) {
         if(!Vivant(liste[k])) continue;
         const V3 p=Ou(liste[k]);
-        if(APortee(p,la,15.f)) m.gens.push_back(p);
+        if(APortee(p,la,30.f)) m.gens.push_back(p);
     }
     return m.gens;
 }
-// A moins de trois metres de quelqu'un ou d'une voiture, la creation ne finit jamais. Le personnage de l'ami est souvent debout juste la, a la
-// portiere : la voiture nait alors un peu plus loin sur son axe, et sa vitesse la ramene. Les voitures listees par DejaLa servent encore.
+// A moins de trois metres de quelqu'un ou d'une voiture, la creation ne finit jamais. Le personnage de l'ami est souvent debout juste la, a la portiere.
 inline bool LibrePourNaitre(const std::vector<V3>& gens,const V3& p,const V3& cap,bool voitures) {
-    bool libre=true;
+    bool libre=!PartanteLa(p);
     for(std::size_t k=0;k<gens.size() && libre;++k) libre=std::fabs(gens[k].z-p.z)>2.5f || Long(Plan(Moins(gens[k],p)))>=kPresM;
     if(voitures) for(const Ref& r : M().autour) {
         if(!libre) break;
@@ -1465,14 +1540,19 @@ inline bool LibrePourNaitre(const std::vector<V3>& gens,const V3& p,const V3& ca
     }
     return libre;
 }
-inline bool OuNaitre(const HnhVehicule& e, bool roule, V3& ou) {
-    const Quat q=Norme({e.orientation[0], e.orientation[1], e.orientation[2], e.orientation[3]});
-    const V3 cap=Devant(q);
-    const auto& gens=Gens(De(e.pos));
-    for(const float d : {0.f,-4.5f,4.5f,-6.f,6.f,-7.5f,7.5f,-9.f}) {
-        const V3 p=Plus(De(e.pos),Fois(cap,d));
-        if(LibrePourNaitre(gens,p,cap,d!=0.f || roule)) { ou=p;return true; }
+// Une place prise ne retarde plus rien. Elle attendait qu'on la libere : le 31 decembre, la voiture d'un ami a manque quatre-vingt-huit secondes chez l'hote.
+// Elle nait au premier endroit libre : sa place (`prise` : une autre voiture y est), son axe, autour, jusqu'a vingt-quatre metres, ou au pire quelques metres
+// au-dessus. Un quart de seconde plus tard, le jeu l'a finie, et elle est posee a sa place (FaireSuivre). Les voitures listees par DejaLa servent encore.
+inline bool OuNaitre(const HnhVehicule& e, bool prise, V3& ou) {
+    const V3 la=De(e.pos), cap=Devant(Norme({e.orientation[0], e.orientation[1], e.orientation[2], e.orientation[3]}));
+    const auto& gens=Gens(la);
+    const auto essayer=[&](const V3& p,bool voitures) { if(!LibrePourNaitre(gens,p,cap,voitures)) return false; ou=p;return true; };
+    for(const float d : {0.f,-4.5f,4.5f,-6.f,6.f,-7.5f,7.5f,-9.f}) if(essayer(Plus(la,Fois(cap,d)),d!=0.f || prise)) return true;
+    for(const float r : {5.f,8.f,12.f,18.f,24.f}) for(int k=0;k<8;++k) {
+        const float a=0.785398f*static_cast<float>(k)+std::atan2(cap.y,cap.x);
+        if(essayer(Plus(la,{r*std::cos(a),r*std::sin(a),0.f}),true)) return true;
     }
+    for(const float z : {5.f,8.f,11.f}) if(essayer(Plus(la,{0.f,0.f,z}),true)) return true;
     return false;
 }
 inline bool PoseRecente(std::uint32_t t, std::uint32_t recu) {
@@ -1507,7 +1587,6 @@ inline void Commander(Contexte& c,std::uint64_t modele,std::uint64_t annonce,std
     a[10] = shvi_f2u(-1.0f) << 32;
     std::uint64_t tache = 0, epingle = 0;
     Noter("hnh_veh1157 etape=demande");
-    m.encombree=false;
     m.creeA=c.temps_ms;
     Jalonner("creer voiture");
     const std::uint32_t script=registre::Script();
@@ -1533,15 +1612,39 @@ inline void Adopter(Contexte& c,std::uint32_t numero,const Ref& la) {
     c.vehicule[numero]=la;
     k.naissance=c.temps_ms;
     Reprendre(k,la);
-    // De ce monde, elle est prete et a sa place. A nous, elle vient peut-etre de naitre.
-    if (ModeStable()) k.etape=k.faite && c.temps_ms-k.naissance<kJeuneMs ? Etape::kNee : Etape::kConducteur, k.etapeA=c.temps_ms;
+    if (ModeStable() && k.faite) k.etape=Etape::kNee,k.etapeA=c.temps_ms;  // a nous, elle vient peut-etre de naitre ; de ce monde, elle est prete
 }
 inline void PlacerAvance(Contexte& c);
 inline bool FouleLaFait(std::uint64_t modele,const V3& ou);
+// Celle qui l'attendait n'attend plus personne : il en conduit une autre, il part vers une autre, ou il a quitte la partie. Elle s'en va des que le jeu l'a
+// finie (RendreRetenues). Elle restait la neuf secondes, vide, a cote de la vraie. Un autre ami a annonce la meme : elle est pour lui.
+inline void NePlusAttendre(const Contexte& c) {
+    auto& m=M();
+    const auto t=c.temps_ms;
+    const auto laMeme=[t](const Annoncee& a,const Retenue& r) { return a.quand && t-a.quand<kAnnonceMs && a.modele==r.modele && APortee(a.pos,r.ou,kAdopterM); };
+    for (auto& r:m.retenues) {
+        if (!Quelquun(r.ref) || !r.jusqua || r.ami<0 || r.ami>=static_cast<int>(HNH_JOUEURS)) continue;
+        const auto j=static_cast<std::size_t>(r.ami);
+        auto& sienne=m.annoncees[j];
+        const Fiche* const f=m.registre.OuEstAssis(r.ami);
+        // Son etat le dit aussi : un accord d'avant, pas encore efface, ne suffit pas.
+        const bool ailleurs=f && c.frais[j] && c.etat[j].vehicule==f->numero && Quelquun(c.vehicule[f->numero]) && !Meme(c.vehicule[f->numero],r.ref);
+        if (!ailleurs) r.ailleursA=0; else if (!r.ailleursA) r.ailleursA=t?t:1;
+        const bool uneAutre=sienne.quand && t-sienne.quand<kAnnonceMs && !laMeme(sienne,r);
+        if ((c.presents>>j&1u) && !uneAutre && !(r.ailleursA && t-r.ailleursA>=400u)) continue;
+        if (laMeme(sienne,r)) sienne={};
+        r.ailleursA=0;
+        const auto suivant=std::find_if(m.annoncees.begin(),m.annoncees.end(),[&](const Annoncee& a) { return laMeme(a,r); });
+        if (suivant!=m.annoncees.end()) { r.ami=static_cast<int>(suivant-m.annoncees.begin());continue; }
+        r.jusqua=0;r.ami=kPersonne;
+        Noter("hnh_veh1161 etape=plus_attendue");
+    }
+}
 inline void Preparer(Contexte& c) {
     auto& m=M();
     if (!ModeStable() || !m.effacer) return;
     const auto t=c.temps_ms;
+    NePlusAttendre(c);
     PlacerAvance(c);
     for (std::uint32_t j=0;j<HNH_JOUEURS;++j) {
         auto& a=m.annoncees[j];
@@ -1563,10 +1666,12 @@ inline void Preparer(Contexte& c) {
         Vers(e.pos,a.pos);
         e.orientation[0]=q.x;e.orientation[1]=q.y;e.orientation[2]=q.z;e.orientation[3]=q.w;
         V3 ou;
-        if (bloque || !OuNaitre(e,false,ou) || TropDeVoitures() || PartanteLa(ou)) continue;
-        a.faite=a.demandee=true;
+        if (bloque || TropDeVoitures() || !OuNaitre(e,false,ou)) continue;
+        a.faite=true;
         Noter("hnh_veh1161 etape=avance");
-        return Commander(c,a.modele,a.modele,0,ou,a.cap);
+        Commander(c,a.modele,a.modele,0,ou,a.cap);
+        if (m.creation.epingle) m.creation.ami=static_cast<int>(j),m.creation.la=a.pos,m.creation.cap=a.cap;
+        return;
     }
 }
 inline void Creer(Contexte& c, const HnhVehicule& e) {
@@ -1576,13 +1681,7 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
         const int qui=f ? f->Conducteur() : kPersonne;
         const bool ok=qui==kPersonne || (qui>=0 && qui<HNH_JOUEURS && (c.presents&(1u<<qui)) &&
             (qui==static_cast<int>(c.ma_place) || (c.frais[qui] && (c.etat[qui].drapeaux&HNH_VIVANT) &&
-             PoseRecente(c.temps_ms,e.temps_ms) && PoseRecente(c.temps_ms,c.etat[qui].temps_ms) &&
-#ifdef HNH_ONLINE_PANTINS
-             (Vivant(c.pantin[qui]) || hnh_online::pantins::RouleLaBas(static_cast<std::uint32_t>(qui)))
-#else
-             Vivant(c.pantin[qui])
-#endif
-             )));
+             PoseRecente(c.temps_ms,e.temps_ms) && PoseRecente(c.temps_ms,c.etat[qui].temps_ms))));  // sans attendre son corps : l'un ou l'autre nait d'abord
         // À l'arrivée, l'état véhicule peut précéder l'événement des sièges.
         // On attend aussi les premières données du propriétaire, même si la
         // liste fiable ne mentionne pas encore de conducteur.
@@ -1591,12 +1690,12 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
         auto& k=m.copies[e.numero];
         if (AvecLui(c,qui,De(e.pos))) k.ailleursA=0;
         else if (!k.ailleursA) k.ailleursA=c.temps_ms?c.temps_ms:1;
-        const bool avec=!k.ailleursA || c.temps_ms-k.ailleursA>=5000u;
+        const bool avec=!k.ailleursA || c.temps_ms-k.ailleursA>=1500u;
         // L'hote vient d'accorder cette place : c'est sur, un dixieme de seconde suffit. Sinon l'ami attendait debout a cote de rien.
         const bool accordee=(f && f->accordeA && c.temps_ms-f->accordeA<6000u) || (m.presse[e.numero] && c.temps_ms-m.presse[e.numero]<6000u);
         if(!k.Confirmer(c.temps_ms,e.modele,qui,ok && origine && avec,accordee ? 100u : 320u) || c.temps_ms-m.debut<850u) return;
 #ifdef HNH_ONLINE_PANTINS
-        if(hnh_online::pantins::EnCreation(c.temps_ms))return;
+        if(hnh_online::pantins::EnCreation(c.temps_ms))return hnh_online::pantins::Attendre(c.temps_ms);
 #endif
     }
     if (!e.modele || (e.modele == m.refuse && c.temps_ms - m.refuseA < kRefuseMs)) return;
@@ -1613,18 +1712,22 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
         m.refuse = e.modele;
         m.refuseA = c.temps_ms;
         Noter("vehicules : numero %u, le modele 0x%llX n'est pas une voiture de ce jeu : %s", e.numero, static_cast<unsigned long long>(e.modele), modele ? "une autre la remplace" : "elle ne sera pas montree");
-        if (!modele) { m.copies[e.numero].encombreA=c.temps_ms?c.temps_ms:1;return; }
+        if (!modele) return;
     }
     const auto cap=Devant(Norme({e.orientation[0], e.orientation[1], e.orientation[2], e.orientation[3]}));
     const auto* fiche=m.registre.De(e.numero);
     const bool vole=fiche && fiche->accordeA && c.temps_ms-fiche->accordeA<6000u;
-    Ref la=EnAttente(c,modele,De(e.pos));
+    Ref la=EnAttente(c,modele,De(e.pos),fiche ? fiche->Conducteur() : kPersonne);
     if (!Quelquun(la)) la=DejaLa(c,modele,De(e.pos),cap,bloque,vole ? kAdopterM : kPareilM);
+    // Il a demarre des qu'il s'est assis : la sienne, ici, est encore a la place de sa demande. Cherchee la aussi, sinon il y en avait deux.
+    if (const auto& x=m.copies[e.numero]; !Quelquun(la) && vole && m.effacer && x.accordDe==fiche->accordeA && Long(Moins(x.accordOu,De(e.pos)))>2.f) {
+        bool rien=false;
+        la=DejaLa(c,modele,x.accordOu,cap,rien,kAdopterM);
+    }
     // Le message « je la prends » peut arriver juste apres la voiture : en faire naitre une autre tout de suite en laisserait deux.
     if (!Quelquun(la) && vole && c.temps_ms-fiche->accordeA<1500u && hnh_online::monde::Attendue(modele,e.pos)) return;
     if (Quelquun(la)) {
         ++m.doublons; ++c.doublons;
-        m.encombree=false;
         if (m.effacer) m.creeA=c.temps_ms-400u;  // rien n'est ne : la voiture suivante n'attend pas une demi-seconde
         Noter("hnh_veh1157 etape=reprise");
         const int passants=SesPassants(c,la);
@@ -1634,20 +1737,8 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
         if (modele!=e.modele) m.copies[e.numero].pour=e.modele;
         return;
     }
-    // Une voiture qui roule peut naitre un peu derriere ; une voiture garee attend que sa place se libere.
-    const bool roule=fiche && !fiche->Vide();
     V3 ou=De(e.pos);
-    if (bloque ? !roule || !OuNaitre(e,true,ou) : !OuNaitre(e,false,ou)) {
-        if(!m.traceObstacle || c.temps_ms-m.traceObstacle>=2500u) {
-            m.traceObstacle=c.temps_ms;
-            Noter("hnh_veh1157 etape=encombre");
-        }
-        if(!std::exchange(m.encombree,true)) { ++m.doublons; ++c.doublons; }  // une place prise se compte une fois
-        m.copies[e.numero].encombreA=c.temps_ms?c.temps_ms:1;
-        if (m.effacer && roule) m.creeA=c.temps_ms-350u;  // l'ami roule : sa place change a chaque image
-        return;
-    }
-    if (TropDeVoitures() || PartanteLa(ou)) return;  // le jeu finit d'abord celles qu'il a, et celle d'avant s'en va d'abord
+    if (TropDeVoitures() || !OuNaitre(e,bloque || (fiche && !fiche->Vide()),ou)) return;  // le jeu finit d'abord celles qu'il a
     Commander(c,modele,e.modele,e.numero,ou,EnAngles(Norme({e.orientation[0], e.orientation[1], e.orientation[2], e.orientation[3]})).z);
 }
 inline void FinirCreation(Contexte& c) {
@@ -1670,17 +1761,19 @@ inline void FinirCreation(Contexte& c) {
     if (la > 0) {
         m.refusCreations=0;
         if (!Vivant(faite) || Lequel(c,faite) || Meme(SaVoiture(c.moi),faite)) { Lacher(m.creation); return; }
+        registre::VoitureNee(faite);
         if (ModeStable() && m.effacer) registre::Naitre(Morceau::kVehicules,faite,Modele(faite),m.creation.script,registre::kPersonne,registre::Sorte::kVoiture);  // si l'histoire repart, elle est reprise
         if (!ModeStable() && ScriptPeut()) Jeu("SET_ENTITY_AS_MISSION_ENTITY", faite.lo, faite.hi, true, true);
         const Fiche* f = n ? m.registre.De(n) : nullptr;
         if (!n && Modele(faite)==m.creation.modele && !Jeu<bool>("IS_ENTITY_DEAD",faite.lo,faite.hi)) {  // un ami va y monter
             Retenir(faite,c.temps_ms,c.temps_ms+kAnnonceMs);
-            for (auto& a:m.annoncees) if (std::exchange(a.demandee,false) && a.modele==m.creation.modele && APortee(a.pos,Ou(faite),12.f))
-                for (auto& r:m.retenues) if (Meme(r.ref,faite)) r.ou=a.pos,r.cap=a.cap;
+            for (auto& r:m.retenues) if (Meme(r.ref,faite)) r.ou=m.creation.la,r.cap=m.creation.cap,r.ami=m.creation.ami;
         } else if (f && f->modele == m.creation.modele && !Quelquun(c.vehicule[n]) &&
             (!ModeStable() || (!Jeu<bool>("IS_ENTITY_DEAD",faite.lo,faite.hi) &&
             (m.creation.remplace || Modele(faite)==m.creation.modele) &&
             (f->Conducteur()==kPersonne || (c.presents&(1u<<f->Conducteur())))))) {
+            const auto attendu=m.copies[n].manqueA ? c.temps_ms-m.copies[n].manqueA : 0u;
+            ++m.releve.naissances;m.releve.retardees+=attendu>2000u;m.releve.retard=std::max(m.releve.retard,attendu);
             c.vehicule[n] = faite;
             m.copies[n] = Copie{};
             m.copies[n].faite = true;
@@ -1699,13 +1792,10 @@ inline void Rendre(Contexte& c, std::uint32_t numero) {  // cette copie ne sert 
     Ref r = c.vehicule[numero];
     Copie& k = m.copies[numero];
     if (UneAutre(k, r)) r = {};
-    if ((Quelquun(k.exclusif) || k.chargeLoin) && Vivant(r)) {
-        if (Quelquun(k.exclusif)) {
-            const auto place=std::find_if(m.reservees.begin(),m.reservees.end(),[](const Reservee& x) { return !Quelquun(x.v); });
-            if (m.effacer && ModeStable() && !ScriptPeut() && place!=m.reservees.end() && Meme(SurSiege(r,kVolant),k.exclusif)) *place={r,k.exclusif,c.temps_ms};
-            else Reserver(r,Ref{});
-        }
-        if (k.chargeLoin) Jeu("SET_ENTITY_LOAD_COLLISION_FLAG",r.lo,r.hi,false);
+    if (Quelquun(k.exclusif) && Vivant(r)) {
+        const auto place=std::find_if(m.reservees.begin(),m.reservees.end(),[](const Reservee& x) { return !Quelquun(x.v); });
+        if (m.effacer && ModeStable() && !ScriptPeut() && place!=m.reservees.end() && Meme(SurSiege(r,kVolant),k.exclusif)) *place={r,k.exclusif,c.temps_ms};
+        else Reserver(r,Ref{});
     }
     const bool attendre=m.fin && m.effacer && ModeStable() && k.faite && Vivant(r) && !Meme(SaVoiture(c.moi),r) && RetraitPrudent(r) && !Jeu<bool>("IS_ENTITY_DEAD",r.lo,r.hi);
     if (k.faite && Vivant(r) && (c.temps_ms-k.naissance<kJeuneMs || !ScriptPeut() || attendre)) Retenir(r,k.naissance);  // trop jeune, ou pas maintenant : plus tard
@@ -1737,7 +1827,6 @@ inline void Lier(Contexte& c, const HnhEvenement& e) {
     m.copies[e.numero].naissance = copie.naissance;
     m.copies[e.numero].pour = copie.pour;
     m.copies[e.numero].exclusif = copie.exclusif;
-    m.copies[e.numero].chargeLoin = copie.chargeLoin;
     m.copies[e.numero].etape = copie.etape;
     m.copies[e.numero].etapeA = copie.etapeA;
     Reprendre(m.copies[e.numero],v);
@@ -1777,7 +1866,14 @@ inline bool Entrer(Contexte& c,const Fiche& f,Portiere& a) {
     if (!a.direct) {
         const auto vit=VitesseDe(a.voiture);
         const bool partie=t-a.animeA>=300u && Long(vit)>kAllureDirecte+1.f;
-        if (t-a.animeA<kPorteMs && !partie) return true;
+        if (EntreEncore(a.ped)) a.joueA=t?t:1;
+        const bool renonce=a.joueA && t-a.joueA>=sieges::kRenonceMs;  // le jeu a joue son geste, puis s'est arrete sans m'asseoir
+        // Bloque, ou encore en train de jouer ? Le jeu ne le dit pas : IS_PED_GETTING_INTO_A_VEHICLE et GET_VEHICLE_PED_IS_ENTERING posent la meme question (la
+        // tache 157, lue a 2146630 pour les deux), vraie du premier pas au siege, meme contre un mur. Son corps, lui, avance ou n'avance plus.
+        if (const V3 ou=Ou(a.ped); !a.avanceA || Long(Moins(ou,a.la))>sieges::kAvanceM) { a.la=ou;a.avanceA=t?t:1; }
+        const bool avance=t-a.avanceA<sieges::kAvanceMs;
+        if (t-a.animeA<(avance ? sieges::kGesteMs : kPorteMs) && !partie && !renonce) return true;
+        Noter("hnh_geste1170 coupe_ms=%u immobile_ms=%u joue=%u partie=%u",t-a.animeA,t-a.avanceA,EntreEncore(a.ped) ? 1u : 0u,partie ? 1u : 0u);
         AnnulerPorte(a.ped,a.voiture);
         a.direct=true;a.annuleA=t?t:1;
         return true;  // la mise en place attend l'image suivante
@@ -1806,6 +1902,7 @@ inline bool EnTrainDeMonter(Contexte& c,const Ref& enCours) {
     const Ref sur=valide ? SurSiege(a.voiture,a.siege) : Ref{};
     if (valide && Meme(sur,c.moi)) {
         m.assises[moi].Trace(t,5);
+        m.bilanSieges.moi=std::max(m.bilanSieges.moi,t-(m.envie.numero ? m.envie.depuis : a.depuis));  // de mon appui a mon siege
         m.placeConfirmee=a.voiture; m.sansSiegeDepuis=0; m.envie={}; a={}; return false;
     }
     unsigned raison=12;
@@ -1856,10 +1953,11 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
         if (e.numero != m.demandeNumero) Lier(c, e);  // non, mais il a reconnu la voiture : elle est a nous deux
         m.demande = {};
         m.demandeA = t;  // MoiEtMaVoiture cherchera un siege libre, sans insister
-        if (c.ma_place) Refus(t,11);
+        if (!JeTiens(c)) Refus(t,11);
         return;
     }
     m.assises[w.joueur].Trace(t,1);
+    if (moi) m.redirePlace=false;
     if (mienne) Lier(c, e);
     else if (const Ref v = c.vehicule[e.numero]; !moi && Vivant(v) && !Meme(SaVoiture(c.moi), v) && (Annonce(c, v) != e.a || Redonne(e, v)))
         Rendre(c, e.numero);  // ce numero vient d'etre redonne a une autre voiture
@@ -1869,7 +1967,11 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
     m.registre.Accorder(w.joueur, e.numero, e.a, De(e.pos), w.siege, t);
     if (!moi && ModeStable() && m.effacer && !Quelquun(c.vehicule[e.numero])) {  // nee d'avance : elle prend ce numero tout de suite
         m.annoncees[static_cast<std::size_t>(w.joueur)]={};
-        if (const Ref la=EnAttente(c,e.a,De(e.pos)); Quelquun(la) && !m.creation.epingle) { Adopter(c,e.numero,la);Noter("hnh_veh1161 etape=attendait"); }
+        auto& n=m.creation;
+        const Ref la=EnAttente(c,e.a,De(e.pos),w.siege==kVolant ? w.joueur : kPersonne);
+        if (Quelquun(la) && !(n.epingle && n.numero==e.numero)) { Adopter(c,e.numero,la);Noter("hnh_veh1161 etape=attendait"); }
+        // Pas encore nee : elle naitra avec ce numero. Elle arrivait apres l'accord, une autre etait deja demandee, et il y en avait deux.
+        else if (n.epingle && !n.numero && n.modele==e.a && n.ami!=kPersonne && (n.ami==w.joueur || APortee(n.la,De(e.pos),kAdopterM))) n.numero=e.numero;
     }
     Exclusif(c, e.numero);  // le volant a pu changer de main
     const Ref v = c.vehicule[e.numero];
@@ -1906,13 +2008,27 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
     m.aReprendre={};
     m.changement={};
 }
+// Chez l'hote. Il l'a dit en partant vers la portiere (Prevenir) : ni partagee, ni copie d'une voiture de la rue. Ce n'est donc pas celle qu'un autre vient de
+// prendre quinze metres plus loin (MemePrise) : prise pour elle, il en devenait passager, et la sienne l'y trainait. Sauf s'il fait vivre la rue des autres :
+// ils ont alors leur copie de la sienne. Garee au meme endroit chez les deux, c'est toujours une seule voiture (Registre::DejaPartagee).
+inline bool SeulALAvoir(const Contexte& c,int joueur,const HnhEvenement& e) {
+    const auto j=static_cast<std::uint32_t>(joueur);
+    const Annoncee& dite=M().annoncees[j];
+    if (!dite.quand || c.temps_ms-dite.quand>=kAnnonceMs || dite.modele!=e.a || !APortee(dite.pos,De(e.pos),kAdopterM)) return false;
+    for (std::uint32_t q=0;q<HNH_JOUEURS;++q) if (q!=j && (c.presents>>q&1u) && hnh_online::Maitre(c,q)==j) return false;
+    return true;
+}
 // Chez l'hote : son jeu decide, et le dit a tous ; un refus ne va qu'a celui qui demandait.
 inline void Juger(Contexte& c, const HnhEvenement& e, Mot w) {
     // Combien de sieges elle a, c'est la mienne qui le sait, si je l'ai : lui a pu en dire trop.
     if (const Ref v = c.vehicule[e.numero]; Vivant(v) && Modele(v) == e.a) w.passagers = std::min(w.passagers, Passagers(v));
-    auto r = M().registre.Juger(w.joueur, hnh_online::monde::MemePrise(c, w.joueur, e.numero, e.a, e.pos), e.a, De(e.pos), w.siege, w.passagers);
+    auto r = M().registre.Juger(w.joueur, hnh_online::monde::MemePrise(c, w.joueur, e.numero, e.a, e.pos), e.a, De(e.pos), w.siege, w.passagers, PareilM(c,e.a));
     // Une demande peut viser un numero qui vient d'etre reunifie. Sur le PC hote, un
     // siege physique pris par le joueur local prime aussi pendant un retard d'enregistrement.
+    // Reunifie a tort (MemePrise) : lui, ou celui qui conduit l'autre, est seul a avoir la sienne. Elle garde alors son numero.
+    const bool aLui=SeulALAvoir(c,w.joueur,e);
+    if (const auto dite=M().aLuiA[r.numero]; r.numero!=e.numero && (aLui || (dite && c.temps_ms-dite<kAnnonceMs)))
+        r=M().registre.Juger(w.joueur, e.numero, e.a, De(e.pos), w.siege, w.passagers, PareilM(c,e.a));
     const auto* connue=M().registre.De(r.numero);
     const bool meme=connue && !connue->Ailleurs(e.a,De(e.pos));
     const Ref locale=c.vehicule[r.numero];
@@ -1948,11 +2064,12 @@ inline void Juger(Contexte& c, const HnhEvenement& e, Mot w) {
     HnhEvenement dit = e;
     w.reponse = true;
     w.accorde = r.oui;
-    dit.de = 0;
+    dit.de = c.hote;
     dit.vers = r.oui ? 0xFFFFFFFFu : static_cast<std::uint32_t>(w.joueur);
     dit.numero = r.numero;
     dit.b = Ecrire(w);
-    if ((r.oui || w.joueur) && !Poster(c, dit)) return;  // pas parti : rien n'est accorde ici non plus, il redemandera
+    if ((r.oui || w.joueur != static_cast<int>(c.hote)) && !Poster(c, dit)) return;  // pas parti : rien n'est accorde ici non plus, il redemandera
+    if (r.oui && aLui && r.numero==e.numero) M().aLuiA[r.numero]=c.temps_ms?c.temps_ms:1;
     Repondu(c, dit, w);
 }
 // Je veux ce siege. `numero` nul : personne ne partage encore cette voiture, elle prend un numero a moi, ou celui qu'elle avait.
@@ -1967,28 +2084,28 @@ inline void Demander(Contexte& c, const Ref& v, std::uint32_t numero, int siege,
     if (hnh_online::monde::EstUneCopie(v)) hnh_online::monde::Prendre(c,v);  // une voiture de la foule du maitre : elle devient partagee
     const Mot w{siege, static_cast<int>(c.ma_place), Passagers(v)};
     HnhEvenement e{};
-    e.sorte = HNH_EV_MONTER; e.de = c.ma_place; e.numero = numero; e.a = Annonce(c, v); e.b = Ecrire(w);  // vers : 0, l'hote
+    e.sorte = HNH_EV_MONTER; e.de = c.ma_place; e.numero = numero; e.a = Annonce(c, v); e.b = Ecrire(w); e.vers = c.hote;
     Vers(e.pos, Ou(v));
     ++m.demandes;
-    if (c.ma_place && !Poster(c, e)) { m.assises[c.ma_place].Trace(c.temps_ms,7);Refus(c.temps_ms,15);return; }
+    if (!JeTiens(c) && !Poster(c, e)) { m.assises[c.ma_place].Trace(c.temps_ms,7);Refus(c.temps_ms,15);return; }
     m.assises[c.ma_place].Trace(c.temps_ms,0);
     m.demandeOu = De(e.pos);
     m.demande = v;
     m.demandeNumero = numero;
     m.siegeDemande = siege;
     m.bouge = bouge;
-    if (!c.ma_place) Juger(c, e, w);
+    if (JeTiens(c)) Juger(c, e, w);
 }
 
 inline void Dire(Contexte& c, Fiche& f, const Ref& v) {  // je fais foi : ou il est, vingt-cinq fois par seconde ; gare, deux fois
     Copie& k = M().copies[f.numero];
     const bool conduit = f.Conducteur() == static_cast<int>(c.ma_place);
     if (k.auteur!=static_cast<int>(c.ma_place) || k.suspendue || k.dirigee!=conduit){
-        k.suspendue=false;k.dirigee=conduit;k.freinA=0;k.obstacle={};k.progression={};
+        k.suspendue=false;k.dirigee=conduit;k.freinA=0;
         k.route={};k.ecartDepuis=0;k.dernierePose=0;k.sortieProposee=false;
-        k.auteur=static_cast<int>(c.ma_place); k.envoi=0; k.suivi={}; k.trajet={}; k.braque=false; k.vitesseImposee=false;
+        k.auteur=static_cast<int>(c.ma_place); k.envoi=0; k.suivi={}; k.trajet={}; k.braque=false; k.vitesseImposee=false;k.tenue={};
     }
-    if (!f.modele || !EmettrePose(c.temps_ms,k.envoi,conduit)) return;
+    if (!f.modele || !EmettrePose(c.temps_ms,k.envoi,conduit || Long(k.vitesse) > 0.1f)) return;  // lachee en marche : jusqu'a l'arret, chez tous au meme endroit
     const float dt = k.envoi ? static_cast<float>(c.temps_ms - k.envoi) / 1000.0f : 0.0f;
     const Quat q = Orientation(v);
     const V3 vit = Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR", v.lo, v.hi, false));
@@ -2017,6 +2134,22 @@ inline void Dire(Contexte& c, Fiche& f, const Ref& v) {  // je fais foi : ou il 
     k.q = q;
     k.vitesse = vit;
     if (Fini(De(e.pos)) && Fini(vit) && c.api->envoyer_vehicule) { c.api->envoyer_vehicule(&e); if (conduit) ++M().posesEnvoyees; }
+}
+// Chez l'hote : une voiture vide, a un ami, et bien a sa place ici. Le reseau n'ecoute ceci que si le jeu de cet ami n'en dit plus rien depuis une seconde et
+// demie (il est parti loin, il charge) : elle est alors a moi, la ou tous la voient, et quelqu'un en repond de nouveau.
+inline void Proposer(Contexte& c, const Fiche& f, const Ref& v) {
+    Copie& k = M().copies[f.numero];
+    if (!f.modele || f.detruite || k.detruite || k.EnChantier() || !c.api->envoyer_vehicule || (k.proposeeA && c.temps_ms - k.proposeeA < 500u) || !Vivant(v)) return;
+    k.proposeeA = c.temps_ms ? c.temps_ms : 1;
+    HnhVehicule e{};
+    e.temps_ms = c.temps_ms; e.numero = f.numero; e.modele = f.modele; e.fait_foi = c.ma_place;
+    Vers(e.pos, Ou(v));
+    if (!Fini(De(e.pos)) || Long(Moins(De(e.pos), f.pos)) > 1.0f) return;  // pas encore a sa place : elle y serait dite a cote
+    const Quat q = Orientation(v);
+    e.orientation[0] = q.x; e.orientation[1] = q.y; e.orientation[2] = q.z; e.orientation[3] = q.w;
+    e.moteur = EnMille(Jeu<float>("GET_VEHICLE_ENGINE_HEALTH", v.lo, v.hi));
+    e.caisse = EnMille(Jeu<float>("GET_VEHICLE_BODY_HEALTH", v.lo, v.hi));
+    c.api->envoyer_vehicule(&e);
 }
 // Une copie est solide : lancee sur quelqu'un, elle le blesse pour de vrai, quoi que dise la case de l'hote. Elle ne va donc jamais plus vite que ce que
 // ce jeu connait a cette voiture (un tiers de marge : un moteur ameliore, une descente), ni que le trajet que les etats recus dessinent.
@@ -2066,68 +2199,8 @@ inline void Contacts(Contexte& c) {
         position[n]=ici; voitures[n]=v; numeros[n++]=f->numero;
     }
 }
-// Il arrive que le joueur distant roule sur une chaussée libre alors qu'une
-// automobile vide est garée ici. Ne traiter que l'obstacle local, jamais le
-// véhicule du joueur, le sol, une voiture occupée ou une voiture du salon.
-inline void Degager(Contexte& c,Copie& k,const Ref& v,const V3& ici,const V3& but,bool permis,std::uint32_t recu) {
-    auto& m=M();
-    const auto t=c.temps_ms;
-    const auto admissible=[&](const Ref& autre) {
-        if(!Vivant(autre) || Meme(v,autre) || Lequel(c,autre) || Meme(SaVoiture(c.moi),autre) ||
-           Meme(m.entree.voiture,autre) || Meme(m.demande,autre) || RetraitPrudent(autre))return false;
-        const auto vit=Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",autre.lo,autre.hi,false));
-        return Fini(vit) && Long(vit)<1.5f;
-    };
-    if(Quelquun(k.obstacle)){
-        if(!permis || t-k.obstacleA>1250u || !Vivant(k.obstacle) ||
-           !APortee(ici,Ou(k.obstacle),6.f) || !admissible(k.obstacle)) k.obstacle={};
-        else { Ecarter(v,k.obstacle);return; }
-    }
-    if(!k.progression.Observer(t,recu,ici,but,permis) || (k.rechercheA && t-k.rechercheA<1200u)) return;
-    k.rechercheA=t;
-    ++m.blocages;
-    for(const auto& r:Autour()) {
-        if(Meme(r,v) || !Vivant(r) || !DansLePassage(ici,but,Ou(r)) || !admissible(r)) continue;
-        k.obstacle=r;k.obstacleA=t;
-        Ecarter(v,r);++m.degagements;
-        break;
-    }
-}
-// Hors de vue : ni ici ni la-bas a moins de `loin` metres de moi, et pas a l'ecran ; au-dela de 150 m, une voiture n'est plus qu'un point.
-inline bool HorsDeVue(const Contexte& c,const Ref& v,const V3& ici,const V3& but,float loin) {
-    const auto moi=Ou(c.moi);
-    if (APortee(ici,moi,loin) || APortee(but,moi,loin)) return false;
-    return (!APortee(ici,moi,150.f) && !APortee(but,moi,150.f)) || (M().aLEcran && !Jeu<bool>("IS_ENTITY_ON_SCREEN",v.lo,v.hi));
-}
-// A plus de trente metres de moi, le jeu endort une voiture que personne d'ici ne conduit : la vitesse donnee se perd. Le reveiller, et lui faire
-// charger le sol autour d'elle, au plus une fois par seconde. Jamais un deplacement : quelqu'un y est assis.
-inline void Reveiller(Contexte& c,Copie& k,const Ref& v,const V3& ici,float distance,float force) {
-    auto& m=M();
-    const bool pres=APortee(ici,Ou(c.moi),25.f);
-    if (k.chargeLoin && pres) { k.chargeLoin=false;Jeu("SET_ENTITY_LOAD_COLLISION_FLAG",v.lo,v.hi,false); }
-    if (pres || distance<3.f || force>=1.f || (k.reveilA && c.temps_ms-k.reveilA<1000u)) return;
-    k.reveilA=c.temps_ms?c.temps_ms:1;
-    Jalonner("reveiller copie");
-    if (m.chargerLoin && !k.chargeLoin) { k.chargeLoin=true;Jeu("SET_ENTITY_LOAD_COLLISION_FLAG",v.lo,v.hi,true); }
-    if (m.reveil) Jeu("ACTIVATE_PHYSICS",v.lo,v.hi);
-}
-// Perdue depuis plus de quatre secondes, avec du monde dedans, et hors de vue. Une voiture occupee ne se deplace jamais d'un coup : ses copies en
-// descendent (AsseoirLesAutres), elle est replacee vide, puis elles s'y rasseyent. Vrai : c'est en cours, ne rien lui pousser.
-// Sous mes yeux aussi, quand il le faut : son conducteur est pres de moi, et la voiture qui le montre est restee a plus de quarante metres, derriere un mur
-// ou la ou il avait quitte la partie. Il restait invisible a cote de moi. Vide, une seconde ; quelqu'un dedans, dix secondes.
-inline bool MemeSousMesYeux(const Contexte& c,const Copie& k,const Fiche& f,const Ref& v,const V3& ici,const V3& but) {
-    const auto moi=Ou(c.moi);
-    if (f.Conducteur()<0 || !k.perdueDepuis || c.temps_ms-k.perdueDepuis<1000u || APortee(ici,moi,kAvecLuiM) || APortee(but,moi,5.f) ||
-        APortee(ici,but,kAvecLuiM) || !AvecLui(c,f.Conducteur(),but)) return false;
-    if (c.temps_ms-k.perdueDepuis>=10000u) return true;
-    for (int s=kVolant;s<Passagers(v);++s) if (Quelquun(SurSiege(v,s))) return false;
-    return true;
-}
-// Et seulement si la place est vide, telle qu'elle y sera, dans le sens ou il la conduit. Elle tombait sur un passant, sur l'ami qui attend a la portiere,
-// et le nez d'un camion sur moi. Pas vide : comme hors de mes yeux, une autre nait a cote. Ceux qui y sont inscrits ne comptent pas : leurs copies
-// attendent debout, la, qu'elle arrive.
-// `naissance` : elle vient de naitre pres de nous, et sa place est a une portiere de la : je peux etre debout tout a cote, et une autre voiture garee contre.
-inline bool PlaceVide(const Contexte& c,const Fiche& f,const Ref& v,const V3& but,const V3& cap,bool naissance=false) {
+// Nee d'avance, elle n'est posee que si la place est vide : je peux etre debout tout a cote, et une autre voiture garee contre.
+inline bool PlaceVide(const Contexte& c,const Ref& v,const V3& but,const V3& cap) {
     const auto g=GabaritDe(v);
     const float h=std::hypot(cap.x,cap.y);
     if (!(h>=0.1f)) return false;
@@ -2135,40 +2208,21 @@ inline bool PlaceVide(const Contexte& c,const Fiche& f,const Ref& v,const V3& bu
         const auto d=Moins(la,but);
         return std::fabs(d.z)<3.f && std::fabs(d.x*cap.y-d.y*cap.x)<(g.large+cote)*h && std::fabs(d.x*cap.x+d.y*cap.y)<(g.longue+devant)*h;
     };
-    if (naissance ? !Meme(SaVoiture(c.moi),v) && touche(Ou(c.moi),0.45f,0.45f) : touche(Ou(c.moi),2.f,2.f)) return false;
+    if (!Meme(SaVoiture(c.moi),v) && touche(Ou(c.moi),0.45f,0.45f)) return false;
     Ref liste[256];
     const int n=std::clamp(shvi::world_get_all(SHVI_ENTITY_PED,liste,256),0,256);
-    for (int k=0;k<n;++k) {
-        bool sien=!Vivant(liste[k]);
-        for (int j=0;j<static_cast<int>(HNH_JOUEURS) && !sien;++j) sien=f.SiegeDe(j)!=kAucunSiege && Meme(c.pantin[j],liste[k]);
-        if (!sien && touche(Ou(liste[k]),0.4f,0.4f)) return false;
-    }
+    for (int k=0;k<n;++k) if (Vivant(liste[k]) && touche(Ou(liste[k]),0.4f,0.4f)) return false;
     for (const auto& autre:Autour()) {
         if (Meme(autre,v) || !Vivant(autre)) continue;
         const auto la=Ou(autre);
-        if (naissance) {
-            if (!APortee(la,but,25.f)) continue;
-            const auto ga=GabaritDe(autre);
-            const auto sien=Devant(Orientation(autre));
-            const float n=std::hypot(sien.x,sien.y);
-            const float droit=n>0.1f ? std::fabs(sien.x*cap.x+sien.y*cap.y)/(n*h) : 0.f, travers=n>0.1f ? std::fabs(sien.x*cap.y-sien.y*cap.x)/(n*h) : 1.f;
-            if (touche(la,0.15f+ga.large*droit+ga.longue*travers,0.15f+ga.longue*droit+ga.large*travers)) return false;
-        } else if (APortee(la,but,5.f) || (APortee(la,but,25.f) && touche(la,1.f,GabaritDe(autre).longue))) return false;
+        if (!APortee(la,but,25.f)) continue;
+        const auto ga=GabaritDe(autre);
+        const auto sien=Devant(Orientation(autre));
+        const float n=std::hypot(sien.x,sien.y);
+        const float droit=n>0.1f ? std::fabs(sien.x*cap.x+sien.y*cap.y)/(n*h) : 0.f, travers=n>0.1f ? std::fabs(sien.x*cap.y-sien.y*cap.x)/(n*h) : 1.f;
+        if (touche(la,0.15f+ga.large*droit+ga.longue*travers,0.15f+ga.longue*droit+ga.large*travers)) return false;
     }
     return true;
-}
-// Sa place exacte est prise, souvent par un passant ou une voiture qui n'existent qu'ici : la premiere libre a cote, sur son axe et derriere d'abord. Elle
-// partait sinon de la ou elle etait nee, douze metres derriere l'ami, et le rattrapait tout droit, a travers les gens. Jamais plus loin que `auPlus`.
-inline bool PlaceProche(const Contexte& c,const Fiche& f,const Ref& v,const V3& but,const V3& cap,float auPlus,V3& la) {
-    const float h=std::hypot(cap.x,cap.y);
-    if (!(h>=0.1f)) return false;
-    static constexpr struct { float devant, cote; } kEssais_[]={{-3.f,0.f},{3.f,0.f},{0.f,2.6f},{0.f,-2.6f},{-6.f,0.f},{6.f,0.f},{-9.f,0.f}};
-    for (const auto& x:kEssais_) {
-        if (std::hypot(x.devant,x.cote)>=auPlus) continue;
-        la=Plus(but,Plus(Fois(cap,x.devant),Fois(V3{cap.y/h,-cap.x/h,0.f},x.cote)));
-        if (PlaceVide(c,f,v,la,cap,true)) return true;
-    }
-    return false;
 }
 // Nee d'avance, un peu a cote : vide et prete, elle est posee a sa place une fois, avant que l'ami soit assis.
 inline void PlacerAvance(Contexte& c) {
@@ -2179,155 +2233,179 @@ inline void PlacerAvance(Contexte& c) {
         if (FinieConnue() ? age<kPreteMs || PasFinie(r.ref) : age<kPreteSansMs) continue;
         const Quat q=DesAngles({0,0,r.cap});
         if (Long(Plan(Moins(r.ou,Ou(r.ref))))<0.35f) { r.posee=true;continue; }
-        Fiche vide;
-        vide.assis.fill(kPersonne);
-        if (RetraitPrudent(r.ref) || !PlaceVide(c,vide,r.ref,r.ou,Devant(q),true)) continue;  // personne a aucune place : la poser deplacerait aussi un corps simplifie (0x1a3a9e4)
+        if (RetraitPrudent(r.ref) || !PlaceVide(c,r.ref,r.ou,Devant(q))) continue;  // personne a aucune place : la poser deplacerait aussi un corps simplifie (0x1a3a9e4)
         r.posee=true;
+        if (!tables::SePose(r.ref,true,true)) continue;  // vide, mais le jeu peut dire non pour elle aussi
         Jalonner("placer voiture");
         Jeu("SET_ENTITY_COORDS_NO_OFFSET",r.ref.lo,r.ref.hi,XY(r.ou),r.ou.z,false,false,false,-1.0f);
         if (Vivant(r.ref)) Lancer(r.ref,V3{});
         return;
     }
 }
-inline bool Replacer(Contexte& c,Copie& k,const Ref& v,const V3& ici,const V3& but,bool permis,bool vue) {
-    const auto t=c.temps_ms;
-    if (!k.replacerA) {
-        if (!permis || !k.perdueDepuis || t-k.perdueDepuis<4000u || (k.replaceeA && t-k.replaceeA<12000u)) return false;
-        bool occupee=false;
-        for (int s=kVolant;s<Passagers(v) && !occupee;++s) occupee=Quelquun(SurSiege(v,s));
-        if (!occupee || !(vue || HorsDeVue(c,v,ici,but,40.f))) return false;
-        k.replacerA=k.replaceeA=t?t:1;
-        Noter("hnh_veh1160 etape=replacer");
-        Lancer(v,V3{});
-        k.vitesseImposee=false;k.route={};
-        return true;
-    }
-    if (permis && k.perdueDepuis && t-k.replacerA<3000u) return true;
-    k.replacerA=0;  // revenue en vue, retrouvee, ou quelqu'un n'en sort pas : ils se rasseyent, elle repart a la poursuite
-    return false;
-}
-// De sa naissance a son premier metre (Etape). Vrai : elle peut rouler. Tant que c'est faux, personne ne la pousse : ni moi, ni sa vitesse d'avant.
-inline bool Installer(Contexte& c,Copie& k,const Fiche& f,const HnhVehicule& e,const Ref& v) {
-    auto& m=M();
-    const auto t=c.temps_ms, age=t-k.naissance;
-    const auto passer=[&k,t](Etape s) { k.etape=s;k.etapeA=t?t:1;k.conduiteA=0;k.essaisPlace=0; };
-    if (k.etape==Etape::kNee) {
-        const bool prete=FinieConnue() ? age>=kPreteMs && !PasFinie(v) : age>=kPreteSansMs;
-        if (!prete && age<kPreteAuPlusMs) return false;
-        if (!prete) Noter("hnh_veh1161 etape=pas_finie");
-        passer(Etape::kPlacer);
-    }
-    if (k.etape==Etape::kPlacer) {
-        const auto q=Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]});
-        const V3 allure=De(e.vitesse), ici=Ou(v), but=Long(allure)>3.f ? Plus(De(e.pos),Fois(allure,0.25f)) : De(e.pos), ecart=Moins(but,ici);  // le temps qu'il s'asseye
-        bool vide=!Meme(SaVoiture(c.moi),v);
-        for (int s=kVolant;s<Passagers(v) && vide;++s) vide=!Quelquun(SurSiege(v,s));
-        const V3 vise=Devant(q), cap=Devant(Orientation(v));
-        const float devie=std::fabs(std::atan2(cap.x*vise.y-cap.y*vise.x,cap.x*vise.x+cap.y*vise.y))*kDeg;  // le cap seul : la pente est a la route
-        const bool loin=Long(Plan(ecart))>0.35f || std::fabs(ecart.z)>1.2f || devie>8.f;
-        // Le menu peut ne pas passer pendant tout ce delai : cinq images au moins ou l'on a regarde.
-        if (loin && vide && m.effacer && Fini(but) && (t-k.etapeA<kPlacerMs || k.essaisPlace<5)) {
-            V3 la=but;
-            if (!PlaceVide(c,f,v,but,vise,true) &&  // quelqu'un y est encore : a l'image suivante ; puis, juste a cote
-                (++k.essaisPlace<4 || !PlaceProche(c,f,v,but,vise,Long(Plan(ecart))-1.f,la))) return false;
-            Jalonner("placer voiture");
-            Jeu("SET_ENTITY_COORDS_NO_OFFSET",v.lo,v.hi,XY(la),la.z,false,false,false,-1.0f);
-            if (!Vivant(v)) return false;
-            if (EcartDeg(Orientation(v),q)>3.f) Orienter(v,q);  // nee dans le bon sens : un ordre de moins
-            if (Vivant(v)) Lancer(v,V3{});
-            ProtegerPortieres(c,v,f,la);  // l'ami attend debout, a sa portiere
-            k.rejointe=true;
-        } else if (loin) Noter("hnh_veh1161 etape=pas_placee");
-        passer(Etape::kConducteur);
-        return false;  // le jeu a une image pour la poser
-    }
-    if (k.etape==Etape::kRoule) {
-        // Elle roulait sans lui : au loin, il n'avait pas de corps. Il en a un, debout : elle s'arrete, il s'assied, elle repart. Une seule fois.
-        // Pareil s'il revient apres une coupure, ou si un autre prend le volant : elle est peut-etre restee loin derriere lui. Vide, elle est posee a sa place.
-        const int p=f.Conducteur();
-        if ((k.menePar==p && k.meneDepuis==f.accordeA) || p<0 || p>=static_cast<int>(HNH_JOUEURS) || p==static_cast<int>(c.ma_place) || !(c.presents>>p&1u) ||
-            CopieLoin(static_cast<std::uint32_t>(p)) || !Vivant(c.pantin[p])) return true;
-        k.menePar=p;k.meneDepuis=f.accordeA;
-        bool vide=!Meme(SaVoiture(c.moi),v);
-        if (Quelquun(SurSiege(v,kVolant)) || !vide) return true;
-        for (int s=0;s<Passagers(v) && vide;++s) vide=!Quelquun(SurSiege(v,s));
-        if (k.vitesseImposee) Lancer(v,V3{});
-        k.vitesseImposee=false;k.route={};
-        passer(vide && k.volant<=0 && Long(Plan(Moins(De(e.pos),Ou(v))))>3.f ? Etape::kPlacer : Etape::kConducteur);
-        return false;
-    }
-    if (k.etape==Etape::kConducteur) {
-        const int p=f.Conducteur();
-        const bool autre=p>=0 && p<static_cast<int>(HNH_JOUEURS) && p!=static_cast<int>(c.ma_place) && (c.presents>>p&1u);
-        // Au loin, il n'a pas de copie, ou elle est simplifiee : aucun ordre ne l'assied, sa voiture roule sans lui, comme avant.
-#ifdef HNH_ONLINE_PANTINS
-        const bool sans=autre && (CopieLoin(static_cast<std::uint32_t>(p)) || (!Vivant(c.pantin[p]) && hnh_online::pantins::RouleLaBas(static_cast<std::uint32_t>(p))));
-#else
-        const bool sans=autre && CopieLoin(static_cast<std::uint32_t>(p));
-#endif
-        if (autre && !sans) {
-            const Ref la=SurSiege(v,kVolant);
-            if (!Quelquun(la) || !Meme(la,c.pantin[p])) {
-                k.conduiteA=0;
-                if (t-k.etapeA<kSansConducteurMs) return false;
-                Noter("hnh_veh1161 etape=sans_conducteur");
-            } else {
-                if (!k.conduiteA) k.conduiteA=t?t:1;
-                if (t-k.conduiteA<kAssisMs) return false;
-                k.menePar=p;k.meneDepuis=f.accordeA;
-                // Il roulait deja : elle repart a son allure, au lieu d'accelerer pendant une demi-seconde en perdant dix metres.
-                const V3 la=De(e.vitesse);
-                if (Long(Plan(la))>3.f && Long(la)<100.f && Scalaire(Plan(la),Devant(Orientation(v)))>0.9f*Long(Plan(la))) { Lancer(v,{la.x,la.y,0.f});k.vitesseImposee=true; }
-            }
-        }
-        passer(Etape::kRoule);
-    }
+// ------------------------------------------------------------------ 1.17 : une copie est la ou est la vraie
+// Avant, elle roulait vers sa place, sans sa hauteur ni sa pente, et huit aides s'occupaient de ce qui n'allait pas : la degager, la reveiller, la dire perdue,
+// en faire descendre tout le monde, attendre d'etre hors de vue, la replacer, les rasseoir. Partie du 31 decembre : a moins de trois metres de sa place 45 % du
+// temps, et jusqu'a 857 m. Il n'en reste qu'une : elle y est tenue, a chaque image (hnh_online_fidele.hpp). Personne n'en descend, et elle n'est jamais perdue.
+//
+// Prete : le jeu a fini de la preparer. Avant, aucun ordre.
+inline bool Prete(const Copie& k,const Ref& v,std::uint32_t t) {
+    const auto age=t-k.naissance;
+    if (FinieConnue() ? age>=kPreteMs && !PasFinie(v) : age>=kPreteSansMs) return true;
+    if (age<kPreteAuPlusMs) return false;
+    Noter("hnh_veh1161 etape=pas_finie");
     return true;
 }
-// Sa liaison s'est tue deux secondes, a cent a l'heure : la voiture est restee cinquante metres derriere lui. Avant la 1.16.1, elle attendait d'etre hors de
-// vue, jusqu'a seize secondes. Maintenant ses copies en descendent tout de suite ; vide, elle est posee un peu devant lui, et elles s'y rasseyent. Une voiture
-// occupee n'est donc jamais deplacee d'un coup. L'une d'elles n'en sort pas en une seconde et demie : une neuve nait la-bas (Evacuer). Vrai : c'est en cours.
-inline constexpr std::uint32_t kRevenirMs=350, kEncoreMs=6000;
-inline bool Revenir(Contexte& c,Copie& k,const Fiche& f,const HnhVehicule& e,const Ref& v,const V3& but) {
-    const auto t=c.temps_ms;
-    if (!k.replacerA) {
-        // Personne ne s'est tu : a deux cents a l'heure dans un virage, une copie a parfois vingt-cinq metres de retard, et les reprend toute seule.
-        const bool silence=k.silenceA && t-k.silenceA<4000u;
-        if (t-k.perdueDepuis<(silence ? kRevenirMs : 3000u) || (k.revenueA && t-k.revenueA<(silence ? kEncoreMs : 12000u))) return false;
-        k.replacerA=t?t:1;
-        Noter("hnh_veh1160 etape=replacer");
-        Lancer(v,V3{});
-        k.vitesseImposee=false;k.route={};
-    }
-    bool vide=true;
-    for (int s=kVolant;s<Passagers(v) && vide;++s) vide=!Quelquun(SurSiege(v,s));
-    if (!vide) {
-        if (t-k.replacerA<1500u) return true;  // AsseoirLesAutres les en fait descendre
-        k.replacerA=0;k.revenueA=t?t:1;k.remplacer=true;M().presse[f.numero]=k.revenueA;
-        return true;
-    }
-    const auto q=Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]});
-    const V3 visee=Plus(but,Fois(De(e.vitesse),0.25f));  // le temps qu'ils s'y rasseyent
-    V3 la=visee;
-    if (Fini(visee) && (PlaceVide(c,f,v,visee,Devant(q),true) || (t-k.replacerA>=600u && PlaceProche(c,f,v,visee,Devant(q),Long(Plan(Moins(visee,Ou(v))))-3.f,la)))) {
-        ++M().corrections;++c.corrections;
-        Jalonner("replacer voiture");
-        Jeu("SET_ENTITY_COORDS_NO_OFFSET",v.lo,v.hi,XY(la),la.z,false,false,false,-1.0f);
-        if (!Vivant(v)) return true;
-        if (EcartDeg(Orientation(v),q)>3.f) Orienter(v,q);
-        if (Vivant(v)) Lancer(v,V3{});
-        ProtegerPortieres(c,v,f,la);
-        k.replacerA=k.perdueDepuis=0;k.revenueA=k.replaceeA=t?t:1;
-        k.etape=Etape::kConducteur;k.etapeA=t?t:1;k.conduiteA=0;
-        return true;
-    }
-    if (t-k.replacerA<2500u) return true;
-    k.replacerA=0;k.revenueA=t?t:1;  // toujours pas de place : ils se rasseyent, elle repart a la poursuite
-    return false;
+// La vraie, maintenant. Le reseau a deja lisse sa pose, et il en dit l'heure : elle est avancee de son age, dans son virage. Au-dela de 145 ms, il devine deja
+// lui-meme : cette avance se retire peu a peu, pour qu'un trou ne la lance pas en avant. Un lacet impossible est une erreur de lecture : ignore.
+inline fidele::Cible Viser(const HnhVehicule& e,std::uint32_t age,bool vole) {
+    const float s=0.001f*static_cast<float>(age<=kExtrapoleMs ? age : age<2*kExtrapoleMs ? 2*kExtrapoleMs-age : 0u);
+    const float lim=vole ? 1.5f : LacetRoute(Long(Plan(De(e.vitesse))));
+    const float lacet=std::fabs(e.rotation[2])<=2.5f*lim ? std::clamp(e.rotation[2],-lim,lim) : 0.f;
+    const auto tournee=[&e](float a) { return V3{e.vitesse[0]*std::cos(a)-e.vitesse[1]*std::sin(a),e.vitesse[0]*std::sin(a)+e.vitesse[1]*std::cos(a),e.vitesse[2]}; };
+    const auto bascule=[&e](int i) { return std::fabs(e.rotation[i])<=3.f ? std::clamp(e.rotation[i],-1.5f,1.5f) : 0.f; };  // il se couche, il monte une rampe ; au-dela, un choc
+    const Quat q=Avancer(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]}),{bascule(0),bascule(1),lacet},s);
+    fidele::Cible c;
+    Vers(c.pos,Plus(De(e.pos),Fois(tournee(lacet*s/2),s)));
+    Vers(c.vitesse,tournee(lacet*s));
+    c.quat[0]=q.x;c.quat[1]=q.y;c.quat[2]=q.z;c.quat[3]=q.w;
+    c.vole=vole;
+    return c;
 }
-// En retard, elle rattrape son chemin tout droit, et je suis dessus alors que la vraie n'y passe pas. L'ecart entre nous (Ecarter) ne tient qu'une image, et
-// le menu peut ne pas passer pendant un quart de seconde : elle me renversait. Elle ralentit donc avant moi, me passe au pas, et repart. Rend l'allure a ne
-// pas depasser ; sans limite quand la vraie voiture passe la aussi : alors c'est bien lui qui arrive (Renverser).
+// Les voitures d'ici autour d'elle. Posee dans l'une d'elles, le jeu les separerait d'un coup sec, et l'une des deux s'envolerait : elles ne se touchent donc
+// pas, le temps de cette image, et tant que l'une est encore dans l'autre. Une copie de la rue partagee, toujours : elle est tenue, elle aussi. Une vraie
+// voiture d'ici (`toutes`), seulement quand la copie n'arrive pas a sa place : sinon, elles se heurtent, comme d'habitude. Celle d'un joueur : Contacts. Seule
+// la copie recoit l'ordre, jamais l'autre.
+inline bool SeTouchent(const Ref& a,const Ref& b) {
+    const V3 la=Ou(a), d=Moins(Ou(b),la);
+    if (!Fini(d) || std::fabs(d.z)>3.f || Long(Plan(d))>14.f) return false;
+    const auto ga=GabaritDe(a), gb=GabaritDe(b);
+    const V3 ua=Devant(Orientation(a)), ub=Devant(Orientation(b));
+    const float na=std::hypot(ua.x,ua.y), nb=std::hypot(ub.x,ub.y);
+    if (!(na>0.1f) || !(nb>0.1f)) return Long(Plan(d))<ga.longue+gb.longue+0.3f;
+    const float droit=std::fabs(ua.x*ub.x+ua.y*ub.y)/(na*nb), travers=std::fabs(ua.x*ub.y-ua.y*ub.x)/(na*nb);
+    return std::fabs(d.x*ua.x+d.y*ua.y)/na<ga.longue+gb.longue*droit+gb.large*travers+0.3f && std::fabs(d.x*ua.y-d.y*ua.x)/na<ga.large+gb.large*droit+gb.longue*travers+0.3f;
+}
+inline void Voisines(Contexte& c,Copie& k,const Ref& v,const V3& ici,const V3& but,bool toutes) {
+    auto& m=M();
+    const auto t=c.temps_ms;
+    if (!m.collisionParPaire) return;
+    if (!k.voisinesA || t-k.voisinesA>=200u || (toutes && !k.voisinesToutes)) {
+        k.voisinesA=t?t:1;k.voisinesToutes=toutes;
+        const auto avant=std::exchange(k.voisines,{});
+        const Ref mienne=SaVoiture(c.moi);
+        std::size_t n=0;
+        for (const Ref& r:avant) if (Quelquun(r) && Vivant(r) && !Meme(r,v) && SeTouchent(v,r)) k.voisines[n++]=r;  // encore dedans : jusqu'a ce qu'elles soient separees
+        if (APortee(but,Ou(c.moi),60.f)) for (const Ref& r:Autour()) {
+            if (n==k.voisines.size()) break;
+            if (Meme(r,v) || Meme(r,mienne) || Meme(r,m.entree.voiture) || !Vivant(r) || Lequel(c,r)) continue;
+            if (std::any_of(k.voisines.begin(),k.voisines.begin()+static_cast<std::ptrdiff_t>(n),[&r](const Ref& x) { return Meme(x,r); })) continue;
+            const V3 la=Ou(r);
+            if ((!APortee(la,ici,8.f) && !APortee(la,but,8.f)) || (!toutes && !hnh_online::monde::EstUneCopie(r)) || PasFinie(r)) continue;
+            k.voisines[n++]=r;
+        }
+    }
+    for (const Ref& r:k.voisines) if (Quelquun(r) && Vivant(r) && !Jeu<bool>("IS_ENTITY_DEAD",r.lo,r.hi)) Ecarter(v,r);  // jamais avec une epave
+}
+// Posee d'un coup la ou quelqu'un est debout (un passant d'ici, un ami a la portiere) : elle ne le touche pas tant qu'il est dans sa carrosserie. Il en sort
+// en marchant. `saut` : elle vient d'en faire un.
+inline void Dessous(const Contexte& c,Copie& k,const Ref& v,bool saut) {
+    if (!M().collisionParPaire) return;
+    const auto dedans=[&v](const Ref& qui) {
+        const V3 d=Moins(Ou(qui),Ou(v)), u=Devant(Orientation(v));
+        const float n=std::hypot(u.x,u.y);
+        const auto g=GabaritDe(v);
+        return n>0.1f && std::fabs(d.z)<3.f && std::fabs(d.x*u.x+d.y*u.y)/n<g.longue+0.5f && std::fabs(d.x*u.y-d.y*u.x)/n<g.large+0.5f;
+    };
+    if (saut && APortee(Ou(v),Ou(c.moi),60.f)) {
+        Ref liste[256];
+        const int n=std::clamp(shvi::world_get_all(SHVI_ENTITY_PED,liste,256),0,256);
+        std::size_t combien=0;
+        k.dessous={};
+        for (int i=0;i<n && combien<k.dessous.size();++i)
+            if (Vivant(liste[i]) && !Meme(liste[i],c.moi) && dedans(liste[i]) && !Quelquun(SaVoiture(liste[i]))) k.dessous[combien++]=liste[i];
+    }
+    for (Ref& r:k.dessous) if (Quelquun(r)) { if (Vivant(r) && dedans(r)) Ecarter(r,v); else r={}; }
+}
+// Ce que montre ce PC, pour le journal : hnh_voitures1170, toutes les dix secondes. Compte une fois par image.
+inline void Relever(const Copie& k,std::uint32_t numero,std::uint32_t t,std::uint32_t avant) {
+    if (k.tenue.quand!=(t?t:1) || !avant) return;
+    auto& r=M().releve;
+    const auto& f=k.tenue.dernier;
+    const float ms=static_cast<float>(std::min(t-avant,250u));
+    r.vues[numero]=true;
+    r.ms+=ms;r.ecart+=f.reste*ms;r.hauteur+=f.hauteur*ms;
+    r.pire=std::max(r.pire,f.reste);r.pireHauteur=std::max(r.pireHauteur,f.hauteur);
+    r.poses+=f.posee;r.bloquees+=f.bloquee;
+}
+// ------------------------------------------------------------------ quand le jeu refuse la pose
+// Poser une voiture ecrit chez chacun de ses occupants, et le jeu s'arrete s'il en a simplifie un au point de lui retirer ce morceau. On ne la pose donc pas
+// (fidele::Poser), et si loin de moi sa vitesse ne la fait pas avancer. Deux remedes, et tant qu'aucun refus n'arrive, rien ne change : on voit l'ami au volant
+// a toute distance.
+// 65 et 60 m tant que le jeu ne refuse pas plus pres. Le 31 decembre au soir, il a simplifie quelqu'un a 52 m : revenu a 60 m, il l'etait de nouveau, et sa voiture
+// renaissait sans fin. Les deux distances passent donc sous le refus le plus proche.
+inline constexpr float kPartirAuMoinsM=35.f, kRevenirAvantM=5.f;
+// Sa copie s'en va, et sa voiture continue sans elle. « pantins » n'en refait pas une tant qu'il roule la-bas.
+inline void SansSaCopie(Contexte& c,std::uint32_t j) {
+#ifdef HNH_ONLINE_PANTINS
+    namespace P=hnh_online::pantins;
+    auto& p=P::g.corps[j];
+    if (p.phase!=P::Phase::kAucun) {
+        if (Meme(p.ped,c.moi) || (Quelquun(p.ped) && P::DejaPris(p.ped,&p))) return;
+        Jalonner("retirer un ami au loin");
+        P::Retirer(p);
+        c.pantin[j]={};
+    }
+    p.rouleLaBas=ModeStable();  // en mode classique, chacun a toujours une copie, a toute distance : elle renait aussitot
+#else
+    (void)c;(void)j;
+#endif
+}
+// Un refus deja vu : au-dela de 65 m, ceux qui y sont assis s'en vont pendant qu'ils sont encore entiers, et elle est posee, vide. Ils y reviennent a 60 m.
+inline void VideAuLoin(Contexte& c) {
+#ifdef HNH_ONLINE_PANTINS
+    namespace P=hnh_online::pantins;
+    auto& m=M();
+    if (!m.refusVu || !ModeStable()) return;
+    const V3 ici=Ou(c.moi);
+    for (std::uint32_t j=0;j<HNH_JOUEURS;++j) {
+        const Fiche* const f=j==c.ma_place || !c.frais[j] ? nullptr : m.registre.OuEstAssis(static_cast<int>(j));
+        if (!f || (Quelquun(c.vehicule[f->numero]) && Meme(SaVoiture(c.moi),c.vehicule[f->numero]))) continue;  // assis avec moi, il reste
+        const float loin=Long(Moins(De(c.etat[j].pos),ici));
+        const auto& p=P::g.corps[j];
+        if (p.phase!=P::Phase::kAucun && loin>m.partirM && !CopieLoin(j)) SansSaCopie(c,j);
+        if (p.phase==P::Phase::kAucun && loin>m.partirM-kRevenirAvantM) {
+            SansSaCopie(c,j);
+            auto& attend=P::g.assis[j];  // « pantins » le ferait revenir des 72 m
+            attend.quand=c.temps_ms;attend.attente=400;
+        }
+    }
+#else
+    (void)c;
+#endif
+}
+// Quelqu'un y etait deja simplifie. Une seconde de refus, et plus de dix metres de retard : elle est rendue au jeu avec ceux qui y sont, et une autre nait, vide,
+// la ou il est.
+inline void Refusee(Contexte& c,Copie& k,std::uint32_t n,const Fiche& f,const fidele::Fait& fait,const V3& ici,std::uint32_t t) {
+    auto& m=M();
+    if (!m.refusVu) Noter("hnh_veh1170 etape=refus");
+    m.refusVu=true;
+    ++m.releve.refus;m.releve.refusM=std::min(m.releve.refusM,Long(Moins(ici,Ou(c.moi))));
+    if (!k.refusA) k.refusA=t?t:1,k.refusM=Long(Moins(ici,Ou(c.moi)));
+    // Celle d'avant a ete refusee aussi, il y a moins d'une minute : deux fois plus d'attente a chaque fois. Une voiture ne renait jamais a la chaine.
+    auto& deja=m.refaites[n];
+    if (deja.quand && t-deja.quand>60000u) deja={};
+    if (t-k.refusA<(1000u<<std::min(deja.fois,5u)) || fait.ecart<10.f) return;
+    Noter("hnh_veh1170 etape=sans_place");
+    deja.quand=t?t:1;++deja.fois;
+    k.refusA=0;
+    for (std::uint32_t j=0;j<HNH_JOUEURS;++j) if (j!=c.ma_place && m.registre.OuEstAssis(static_cast<int>(j))==&f) {
+        if (Quelquun(c.pantin[j])) m.partirM=std::clamp(k.refusM-5.f,kPartirAuMoinsM,m.partirM);
+        SansSaCopie(c,j);
+    }
+    k.remplacer=true;m.presse[n]=t?t:1;
+}
+// Elle me foncerait dessus, et la vraie passe ailleurs : elle a du retard. Rend l'allure a ne pas depasser ; sans limite quand la vraie passe la aussi : alors
+// c'est bien lui qui arrive (Renverser).
 inline constexpr float kAuPasM=2.5f;
 inline float AllureVersMoi(const Contexte& c,const Copie& k,const Ref& v,const V3& ici,const V3& va) {
     constexpr float kLibre=1e9f;
@@ -2335,7 +2413,7 @@ inline float AllureVersMoi(const Contexte& c,const Copie& k,const Ref& v,const V
     if (!M().effacer || !(n>kAuPasM) || !APortee(ici,Ou(c.moi),30.f) || Quelquun(SaVoiture(c.moi))) return kLibre;
     const V3 moi=Ou(c.moi), d=Moins(moi,ici), u=Fois(Plan(va),1.f/n);
     const auto g=GabaritDe(v);
-    const float large=g.large>0.3f ? g.large : 1.f, longue=g.longue>0.5f ? g.longue : 2.4f;
+    const float large=g.large>0.1f ? g.large : 1.f, longue=g.longue>0.5f ? g.longue : 2.4f;
     const float devant=d.x*u.x+d.y*u.y, cote=std::fabs(d.x*u.y-d.y*u.x);
     if (std::fabs(d.z)>3.f || devant<-longue-0.4f || cote>large+0.7f) return kLibre;
     // La vraie, d'il y a une demi-seconde a dans une seconde : passe-t-elle a moins d'un metre et demi de moi ?
@@ -2345,46 +2423,175 @@ inline float AllureVersMoi(const Contexte& c,const Copie& k,const Ref& v,const V
     }
     return std::max(kAuPasM,(devant-longue-0.6f)/0.35f);
 }
-inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
-    Copie& k = M().copies[e.numero];
+// Un deux-roues penche dans un virage, et j'y suis passager : l'inclinaison de l'ami, en douceur. Couche par terre (plus de 60 degres), il reste a la physique.
+inline bool Pencher(Quat& pose,const HnhVehicule& e,float dt) {
+    const V3 la=EnAngles(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]}));
+    V3 ici=EnAngles(pose);
+    if (!Fini(la) || !Fini(ici) || std::fabs(la.y)>1.05f || std::fabs(ici.y)>1.05f || std::fabs(la.y-ici.y)<0.026f) return false;
+    ici.y+=(la.y-ici.y)*-std::expm1(-std::clamp(dt,0.004f,0.05f)/0.02f);
+    pose=DesAngles(ici);
+    return true;
+}
+// J'y suis assis : elle roule, sur la route d'ici, et ne saute jamais. Rien n'a change depuis la 1.16.1, sauf l'obstacle qui n'existe qu'ici (Voisines).
+inline void Emmener(Contexte& c,Copie& k,const Fiche& f,const HnhVehicule& e,const Ref& v,const V3& ici,float plafond,float dt,bool enCours) {
+    const auto t=c.temps_ms;
+    const bool stable=ModeStable(), vole=stable && k.volant>0, plan=stable && !vole, tenu=vole && f.Conducteur()>=0;
+    const bool contact=k.contactA && t-k.contactA<600, proteger=contact || enCours || (k.approcht && t-k.approcht<400u);
+    const auto age=static_cast<std::uint32_t>(std::max(0,static_cast<int>(t-e.temps_ms)));
+    const auto avance=age<=145u ? age : age<290u ? 290u-age : 0u;
+    const auto q=Orientation(v);
+    const auto reel=stable ? Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false)) : V3{};
+    if(stable && (!Fini(reel) || Long(reel)>200.f || !Fini(Devant(q)))) { ++M().etatsRejetes;return; }
+    // La liaison du conducteur s'est tue, et je suis loin derriere lui : elle le rejoint en roulant, plus vite que lui. A cinq metres par seconde quand il
+    // s'arrete, il fallait dix secondes pour cinquante metres.
+    const float retard=stable && M().effacer ? Long(Plan(Moins(De(e.pos),ici))) : 0.f;
+    if (retard>8.f) plafond=std::max(plafond,std::min(k.auPlus,Long(De(e.vitesse))+std::min(16.f,retard*0.6f)));
+    auto s=plan ? CibleRoute(e,ici,q,avance,dt,M().limites) : Suivre(ici,q,e,avance,dt);
+    if (retard>8.f && plan && s.geste!=Geste::kRien) {
+        const V3 vers=Plan(Moins(s.pos,ici));
+        s.vitesse=Plus(De(e.vitesse),Fois(vers,std::min(16.f,retard*0.6f)/std::max(1.f,Long(vers))));
+        s.vitesse.z=0;
+    }
+    const auto ecart=Moins(s.pos,ici);
+    const float distance=Long(plan ? Plan(ecart) : ecart), vitesse=Long(plan ? Plan(De(e.vitesse)) : De(e.vitesse));
+    const float force=stable ? k.butee.Voir(t,ici,k.commande) : 1.f;
+    const float elan=k.elan.Voir(t,ici,reel);
+    // Garee, et coincee tout pres : apres trois secondes sans avancer, on la laisse au repos.
+    const bool pousser=!stable || tenu || k.garee.Pousser(t,s.geste!=Geste::kRien && vitesse<0.15f && !enCours && !contact && !f.Vide() && distance<4.f && force<1.f,s.pos,distance);
+    k.commande={};
+    // Ni déplacement instantané ni éjection. Si la voiture est durablement
+    // perdue et immobile ici, autoriser une sortie ordinaire, une seule fois.
+    const bool perdue=s.geste==Geste::kReposer && distance>kSautM;
+    if (stable && perdue) {
+        if (!k.ecartDepuis || t-k.dernierEcart>600u) {  // un trou du script (un quart de seconde, parfois deux de suite) ne recommence pas le compte
+            k.ecartDepuis=t;k.dernierePose=e.temps_ms;k.sortieProposee=false;
+            ++M().attentes;
+        }
+        k.dernierEcart=t;
+        if(!k.sortieProposee && t-k.ecartDepuis>=1100u && e.temps_ms!=k.dernierePose && !enCours && !contact && !Meme(M().entree.voiture,v) && PeutMonter(c.moi,v) &&
+           Long(reel)<0.6f && Meme(SaVoiture(c.moi),v) && !Meme(SurSiege(v,kVolant),c.moi)) {
+            k.sortieProposee=true;
+            Sortir(c.moi,"sortir joueur");
+        }
+        return;
+    }
+    k.ecartDepuis=0;
+    if (perdue) {
+        if (t-k.pose<2000u) return;
+        k.pose=t;
+        if (!Jeu<bool>("IS_PED_DEAD_OR_DYING",c.moi.lo,c.moi.hi,true)) Sortir(c.moi,"sortir joueur");
+        return;
+    }
+    if (stable) Voisines(c,k,v,ici,s.pos,force<1.f || distance>2.f);  // la voiture garee qui n'existe qu'ici ne doit pas me secouer
+    // Une commande de vitesse dure jusqu'à la suivante. Ne jamais laisser sur
+    // un véhicule garé la vitesse utilisée pour corriger son dernier écart.
+    const bool stopPorte=proteger && vitesse<0.25f && distance<0.4f;
+    if (!tenu && k.vitesseImposee && (stopPorte || !pousser || (s.geste==Geste::kRien && vitesse<0.15f))) {
+        Lancer(v,V3{0,0,stable ? reel.z : 0.f});
+        k.vitesseImposee=false;k.route={};
+    }
+    if((s.geste==Geste::kRien && !tenu) || !pousser) return;
+    if (t-k.jalonA>=1000u) { k.jalonA=t;Jalonner("pousser copie"); }
+    if (proteger && vitesse<3.0f && !(retard>8.f && !contact)) {
+        // Ralentir progressivement à l'approche du point d'arrêt. Le
+        // plafond bas reste prioritaire si quelqu'un entre ou touche la voiture.
+        const float approche=stable ? std::clamp(1.5f+1.5f*(distance-1.f),1.5f,3.5f) : (distance<3.f ? 1.5f : 3.5f);
+        s.vitesse=Plus(De(e.vitesse),Borner(Fois(plan?Plan(ecart):ecart,3.0f),enCours || contact ? 1.5f : approche));
+        s.orientation=Entre(q,s.orientation,0.4f);
+    }
+    if (stopPorte && !tenu) return;
+    s.vitesse=Plus(De(e.vitesse),Borner(plan?Plan(Moins(s.vitesse,De(e.vitesse))):Moins(s.vitesse,De(e.vitesse)),contact ? 3.f : retard>8.f ? 16.f : 8.f));
+    // L'orientation d'abord, la vitesse ensuite. Dans le jeu, SET_ENTITY_ROTATION finit par remettre la voiture à la vitesse du
+    // sol, donc à zéro sur une route (lu dans le programme : 0x3C25EB6, 0x2080950, 0x4E44170). Donnée avant, la vitesse était
+    // perdue à chaque correction de cap : la copie restait sur place pendant que l'ami roulait.
+    if (vole) {
+        // Tres en retard (il vient de naitre, l'autre file a soixante metres par seconde) : le retard se rattrape d'autant plus vite qu'il est grand.
+        if (!contact && distance>12.f) s.vitesse=Plus(De(e.vitesse),Borner(ecart,std::min(distance,45.f)));
+        s.vitesse=Borner(s.vitesse,plafond+(distance>12.f ? 45.f : 12.f));
+        if(!Fini(s.vitesse)) return;
+        if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
+    } else if (stable) {
+        // Bloquee : pas d'elan cumule, et de moins en moins de force. L'ancien reglage la poussait trois fois plus fort contre un mur.
+        k.route.loin=retard>8.f && !contact ? std::min(16.f,retard*0.6f) : 0.f;
+        k.route.Corriger(s,e,ici,q,reel,plafond,dt,avance,true,M().limites,force<1.f ? 0.f : elan);
+        if (force<1.f) { s.vitesse.x=reel.x+(s.vitesse.x-reel.x)*force;s.vitesse.y=reel.y+(s.vitesse.y-reel.y)*force;k.route.derniere=Plan(s.vitesse); }
+        if(!Fini(s.vitesse)) return;
+        // Le cap provient du guidage, sans second braquage natif et
+        // sans correction artificielle du roulis ni du tangage.
+        const auto vise=Devant(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]})), cap=Devant(q);
+        const float devie=std::fabs(std::atan2(cap.x*vise.y-cap.y*vise.x,cap.x*vise.x+cap.y*vise.y))*kDeg;
+        const bool barre=k.barre.Voir(devie);
+        Quat pose=barre ? s.orientation : q;
+        const bool penche=k.genre==1 && f.Conducteur()>=0 && vitesse>3.f && Pencher(pose,e,dt);
+        if ((barre || penche) && EcartDeg(q,pose)>0.085f) Orienter(v,pose);
+    } else {
+        if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
+        s.vitesse=Borner(s.vitesse,plafond);
+    }
     if (!Vivant(v)) return;
-    if (k.detruite) return;
+    Lancer(v,s.vitesse);
+    k.commande=s.vitesse;
+    k.vitesseImposee=true;
+}
+// Elle est a moi, et elle vient de naitre un peu a cote de sa place : elle y est mise avant que je dise ou elle est. Vide, sans un metre de vitesse.
+inline void Placer(Contexte& c,Copie& k,const HnhVehicule& e,const Ref& v) {
+    const auto t=c.temps_ms;
+    if (k.etape==Etape::kNee && Prete(k,v,t)) k.etape=Etape::kPlacer,k.etapeA=t?t:1;
+    if (k.etape!=Etape::kPlacer) return;
+    HnhVehicule arret=e;
+    Vers(arret.vitesse,V3{});Vers(arret.rotation,V3{});
+    auto but=Viser(arret,0,false);
+    but.serre=true;
+    const V3 moi=Ou(c.moi);
+    if (!Meme(SaVoiture(c.moi),v) && Fini(moi)) {
+        const auto fait=fidele::Tenir(v,k.tenue,but,&moi.x,t,false,Quelquun(SaVoiture(c.moi)) ? 2.f : 0.6f);
+        Voisines(c,k,v,Ou(v),De(e.pos),true);
+        if (fait.reste>0.3f && t-k.etapeA<1500u) return;
+    }
+    k.etape=Etape::kRoule;k.etapeA=t?t:1;
+}
+// La voiture d'un autre, a chaque image.
+inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
+    auto& m=M();
+    Copie& k = m.copies[e.numero];
+    const auto t=c.temps_ms;
+    if (!Vivant(v) || k.detruite) return;
     if ((e.drapeaux & 16) || Jeu<bool>("IS_ENTITY_DEAD", v.lo, v.hi)) {
         // Une destruction distante est un fait, pas un ordre d'exploser la voiture physique de ce PC : on la vide sans blesser personne, puis on la
         // rend (Evacuer). Detruite ici seulement : pareil, et une neuve prend sa place.
         k.detruite=true;
         return;
     }
-    const auto* f=M().registre.De(e.numero);
-    if (!f || !Croire(*f,e,c.temps_ms) || Meme(SurSiege(v,kVolant),c.moi)) return;
-    if ((k.etape!=Etape::kRoule || (ModeStable() && M().effacer)) && !Installer(c,k,*f,e,v)) return;
-    if (const Ref la=SurSiege(v,kVolant); Etranger(c,la)) {
+    const auto* f=m.registre.De(e.numero);
+    const Ref volant=SurSiege(v,kVolant);
+    if (!f || !Croire(*f,e,t) || Meme(volant,c.moi)) return;
+    if (k.etape!=Etape::kRoule) {
+        if (k.etape==Etape::kNee && !Prete(k,v,t)) return;
+        k.etape=Etape::kRoule;k.etapeA=t?t:1;
+    }
+    if (Etranger(c,volant)) {
         // Le corps d'un joueur, laisse la-bas (Renaitre), tient le volant qu'un autre vient de prendre ; ou le conducteur d'une voiture prise a la
         // circulation y est encore apres tous les ordres (Vider), ou il est mort au volant. Elle lui est laissee, et une autre nait : elle restait
         // plantee la pour toujours, et l'ami n'y etait jamais assis.
-        const bool laisse=std::any_of(M().laissees.begin(),M().laissees.end(),[&la](const auto& l) { return Quelquun(l.ped) && Meme(l.ped,la); });
-        if (f->Conducteur()>=0 && (laisse || (k.viderA && k.vider<=0 && c.temps_ms-k.viderA>=kSortieMs))) k.remplacer=true;
-        if (laisse || k.vider>0 || k.viderA) return;  // prise a la circulation : son conducteur d'ici en descend d'abord
+        const bool laisse=std::any_of(m.laissees.begin(),m.laissees.end(),[&volant](const auto& l) { return Quelquun(l.ped) && Meme(l.ped,volant); });
+        if (f->Conducteur()>=0 && (laisse || (k.viderA && k.vider<=0 && t-k.viderA>=kSortieMs))) k.remplacer=true;
+        if (laisse || k.vider>0 || k.viderA || ModeStable()) return;  // son conducteur d'ici en descend d'abord ; celui d'une mission la garde
     }
-    const V3 ici=Ou(v);
-    if (!Fini(ici)) return;
+    const V3 ici=Ou(v), moi=Ou(c.moi);
+    if (!Fini(ici) || !Fini(moi)) return;
+    const int pilote=f->Conducteur();
     const bool dedans=Meme(SaVoiture(c.moi),v);
     if (ModeStable()) {
-        const int pilote=f->Conducteur();
-        // Une ancienne pose ne donne pas le droit de continuer à accélérer.
-        // Aucun appel de conduite sur un véhicule confié à un autre personnage local.
-        const auto conducteur=SurSiege(v,kVolant);
-        if(Etranger(c,conducteur))return;
-        const bool inactif=pilote>=0 && (pilote>=HNH_JOUEURS || !(c.presents&(1u<<pilote)) ||
-            !c.frais[pilote] || !PoseRecente(c.temps_ms,e.temps_ms));
+        // Son conducteur se tait, ou sa pose est trop vieille : elle ralentit sur sa lancee ; en l'air, elle attend sur place. Des qu'il reparle, elle est
+        // posee a sa vraie place.
+        const bool inactif=pilote>=0 && (pilote>=static_cast<int>(HNH_JOUEURS) || !(c.presents&(1u<<pilote)) || !c.frais[pilote] || !PoseRecente(t,e.temps_ms));
         if(inactif) {
             if(!k.suspendue) {
-                ++M().posesAgees;k.suspendue=true;k.freinA=c.temps_ms;
-                k.suivi={};k.progression={};k.obstacle={}; k.trajet={};k.braque=false;k.route={};k.ecartDepuis=0;k.commande={};
-                k.replacerA=k.perdueDepuis=0;  // son conducteur se tait : personne ne reste debout a attendre qu'elle soit replacee
+                ++m.posesAgees;k.suspendue=true;k.freinA=t;
+                k.suivi={};k.trajet={};k.braque=false;k.route={};k.ecartDepuis=0;k.commande={};k.tenue={};
             }
-            if(k.faite && k.vitesseImposee && !dedans && c.temps_ms-k.freinA>=60u){
-                k.freinA=c.temps_ms;
+            if(k.faite && k.vitesseImposee && !dedans && t-k.freinA>=60u){
+                k.freinA=t;
                 const auto vitesse=Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false));
                 if(Fini(vitesse) && Long(vitesse)<200.f){
                     k.vitesseImposee=Long(vitesse)>0.25f || k.volant>0;  // en l'air, il attend sur place : lache, il tomberait
@@ -2393,218 +2600,90 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
             }
             return;
         }
-        // Une seconde sans rien recevoir, et le reseau ne rend plus de pose du tout : personne n'est venu ici pendant ce temps.
-        if(k.suspendue || (k.suiviA && c.temps_ms-k.suiviA>400u)) k.silenceA=c.temps_ms?c.temps_ms:1;
-        k.suspendue=false;k.suiviA=c.temps_ms?c.temps_ms:1;
+        k.suspendue=false;k.suiviA=t?t:1;
     }
-    const bool enCours=(Quelquun(M().demande) && Meme(M().demande,v) && c.temps_ms-M().demandeA<kReponseMs);
-    const bool devant=!dedans && APortee(ici,Ou(c.moi),4.0f);
-    if (devant || enCours || c.temps_ms-f->accordeA<850u) k.approcht=c.temps_ms;
-    const bool contact=k.contactA && c.temps_ms-k.contactA<600;
-    const bool proteger=contact || enCours || devant || (k.approcht && c.temps_ms-k.approcht<400u);
+    const bool enCours=(Quelquun(m.demande) && Meme(m.demande,v) && t-m.demandeA<kReponseMs) || (Quelquun(m.entree.voiture) && Meme(m.entree.voiture,v));
+    const bool devant=!dedans && APortee(ici,moi,4.0f);
+    if (devant || enCours || t-f->accordeA<850u) k.approcht=t;
     if (k.auteur!=static_cast<int>(e.fait_foi)) {
         k.auteur=static_cast<int>(e.fait_foi);
-        k.suivi={}; k.trajet={}; k.braque=false; k.envoi=0;k.obstacle={};k.progression={};
+        k.suivi={}; k.trajet={}; k.braque=false; k.envoi=0;k.tenue={};
         k.route={};k.ecartDepuis=0;k.vitesseImposee=false;k.dirigee=false;k.garee={};k.commande={};
     }
-    float plafond=Plafond(k,v,De(e.pos),c.temps_ms);
+    const float plafond=Plafond(k,v,De(e.pos),t);
     Vers(e.vitesse,Borner(De(e.vitesse),plafond));
-    // J'y suis assis, et la liaison du conducteur s'est tue : elle est loin derriere lui. Occupee, elle ne saute pas ; elle le rejoint en roulant, plus vite
-    // que lui. A cinq metres par seconde quand il s'arrete, il fallait dix secondes pour cinquante metres.
-    const float retard=dedans && ModeStable() && M().effacer ? Long(Plan(Moins(De(e.pos),ici))) : 0.f;
-    if (retard>8.f) plafond=std::max(plafond,std::min(k.auPlus,Long(De(e.vitesse))+std::min(16.f,retard*0.6f)));
-    const auto q=Orientation(v);
-    const auto age=static_cast<std::uint32_t>(std::max(0,static_cast<int>(c.temps_ms-e.temps_ms)));
-    const float dt=k.suivi.Pas(c.temps_ms);
-    // Le tampon réseau traite déjà les trous. Ne pas prolonger une pose
-    // très retardée comme pendant un virage normal.
-    const auto avance=age<=145u ? age : age<290u ? 290u-age : 0u;
-    const bool stable=ModeStable();
-    // La route porte une voiture : sa hauteur et son inclinaison lui sont laissees (CibleRoute). Rien ne porte un avion ou un helicoptere : sa copie
-    // restait au sol, avec ses passagers. Elle suit tout ; pilotee, elle est tenue a chaque image, meme a l'arret.
-    if (k.volant<0) k.volant=M().volants && Volant(Modele(v)) ? 1 : 0;
-    const bool vole=stable && k.volant>0, plan=stable && !vole, tenu=vole && f->Conducteur()>=0;
-    const auto reel=stable ? Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false)) : V3{};
-    if(stable && (!Fini(reel) || Long(reel)>200.f || !Fini(Devant(q)))) { ++M().etatsRejetes;return; }
-    auto s=plan ? CibleRoute(e,ici,q,avance,dt,M().limites) : Suivre(ici,q,e,avance,dt);
-    if (retard>8.f && plan && s.geste!=Geste::kRien) {
-        const V3 vers=Plan(Moins(s.pos,ici));
-        s.vitesse=Plus(De(e.vitesse),Fois(vers,std::min(16.f,retard*0.6f)/std::max(1.f,Long(vers))));
-        s.vitesse.z=0;
+    const auto age=static_cast<std::uint32_t>(std::max(0,static_cast<int>(t-e.temps_ms)));
+    const float dt=k.suivi.Pas(t);
+    // Rien ne porte un avion, un helicoptere ou un bateau : pilotes, ils sont tenus a chaque image, meme a l'arret.
+    if (k.volant<0) k.volant=m.volants && Volant(Modele(v)) ? 1 : 0;
+    if (k.genre<0) { const auto g=GabaritDe(v);k.genre=g.deuxRoues ? 1 : g.bateau ? 2 : 0; }
+    // Amarre ici aussi, un bateau est tenu par son ancre : l'ami partait, et sa copie restait au quai (hypothese ; la foule, elle, leve deja les siennes).
+    if (k.genre==2 && m.ancre && !k.ancreLevee && pilote>=0 && (!Quelquun(volant) || !CopieLoin(static_cast<std::uint32_t>(pilote)))) {
+        k.ancreLevee=true;
+        Jalonner("lever l'ancre");
+        Jeu("SET_BOAT_ANCHOR",v.lo,v.hi,false);
     }
-    k.cible=s.pos;k.vraie=De(e.vitesse);k.cibleA=c.temps_ms?c.temps_ms:1;
+    auto but=Viser(e,age,(k.volant>0 || k.genre==2) && pilote>=0);
+    k.vitDe=k.passeQuand ? k.vraie : De(e.vitesse);
+    k.cible=De(but.pos);k.vraie=De(e.vitesse);k.cibleA=t?t:1;
     k.sens=Devant(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]}));
+    const bool suite=k.passeQuand && t-k.passeQuand<1000u;  // une image de mon jeu peut durer : ce qui est passe pendant ce temps compte
+    k.passeDeA=suite ? k.poseDe : e.temps_ms;
     if (k.poseDe!=e.temps_ms || !k.poseVueA) k.poseDe=e.temps_ms,k.poseVueA=k.cibleA;
-    k.passeDe=k.passeQuand && c.temps_ms-k.passeQuand<400u ? k.passeA : De(e.pos);
+    k.passeDe=suite ? k.passeA : De(e.pos);
     k.passeA=De(e.pos);k.passeQuand=k.cibleA;
-    const auto ecart=Moins(s.pos,ici);
-    const float distance=Long(plan ? Plan(ecart) : ecart), vitesse=Long(plan ? Plan(De(e.vitesse)) : De(e.vitesse));
-    const float force=stable ? k.butee.Voir(c.temps_ms,ici,k.commande) : 1.f;
-    const float elan=k.elan.Voir(c.temps_ms,ici,reel);
-    // Garee et vide, ou garee avec quelqu'un dedans mais coincee tout pres : apres trois secondes sans avancer, on la laisse au repos.
-    const bool pousser=!stable || tenu || k.garee.Pousser(c.temps_ms,s.geste!=Geste::kRien && vitesse<0.15f && !enCours && !contact &&
-                                                  (f->Vide() ? !dedans : distance<4.f && force<1.f),s.pos,distance);
-    // Elle vient de naitre et personne n'y tient le volant (il est descendu, son corps n'est pas encore la, ou il est trop loin pour y etre assis) : elle
-    // attend. C'est une copie neuve, poussee avant que l'ami y soit assis, qui a touche l'hote le 31 decembre.
-    const bool seule=stable && M().effacer && k.faite && !vole && !dedans && c.temps_ms-k.naissance<1500u && !Quelquun(SurSiege(v,kVolant));
-    // Avant d'avoir rejoint sa place une premiere fois (cinq secondes au plus), une copie neuve n'a pas de retard a mesurer.
-    if(!k.rejointe && (distance<=3.f || c.temps_ms-k.naissance>=5000u)) k.rejointe=true;
-    if(distance<=3.f) k.enRetard=false;
-    if(stable && f->Conducteur()>=0 && !dedans && k.rejointe) {
-        auto& vues=M().conduites;
-        const float duree=dt*1000.f, voulue=Long(Plan(k.commande));
-        vues.total+=duree;
-        if(distance<=3.f) vues.pres+=duree;
-        // Un seul passage par image : le jeu a eu le temps d'avancer avec cette vitesse. Sinon la lecture ne prouve rien.
-        if(dt>=0.015f && voulue>3.f && Long(Plan(reel))<voulue*0.5f) vues.perdue+=duree;
-        vues.pire=std::max(vues.pire,distance);
-    }
-    if(stable && !dedans) Reveiller(c,k,v,ici,distance,force);
-    k.commande={};
-    const bool loin=s.geste==Geste::kReposer;
-    // Retrouvee toute seule : elle n'est plus a replacer, et l'ami s'y rassied. Il restait debout pour toujours, sa voiture roulant sans lui.
-    if (distance<25.f) k.perdueDepuis=k.replacerA=0; else if (!k.perdueDepuis) k.perdueDepuis=c.temps_ms?c.temps_ms:1;
-    const bool perdue=stable && k.perdueDepuis;
-    const auto arrivee=Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]});
-    if (perdue && !vole && !dedans && !enCours && M().effacer && Revenir(c,k,*f,e,v,s.pos)) return;
-    const bool vue=perdue && !vole && !dedans && MemeSousMesYeux(c,k,*f,v,ici,s.pos) && PlaceVide(c,*f,v,s.pos,Devant(arrivee));
-    const bool enPlace=perdue && !vole && Replacer(c,k,v,ici,s.pos,!dedans && !enCours && !contact && !devant,vue);  // en vol, personne n'en descend
-    // Perdue, elle ne gene personne a sa portiere : seul compte ce qui se passe pres de moi.
-    const bool sensible=dedans || (perdue ? enCours || contact || devant : proteger) || (loin && !vue && (APortee(ici,Ou(c.moi),12.f) || APortee(s.pos,Ou(c.moi),12.f)));
-    const bool recaler=k.suivi.Confirme(loin,sensible,c.temps_ms,e.temps_ms,k.pose);
-    // Ni déplacement instantané ni éjection. Si la voiture est durablement
-    // perdue et immobile ici, autoriser une sortie ordinaire, une seule fois.
-    if (ModeStable() && loin && dedans && distance>kSautM) {
-        if (!k.ecartDepuis || c.temps_ms-k.dernierEcart>300u) {
-            k.ecartDepuis=c.temps_ms;k.dernierePose=e.temps_ms;k.sortieProposee=false;
-            ++M().attentes;
+    if (dedans) {
+        k.menePar=pilote;k.meneDepuis=f->accordeA;  // je suis dedans : elle ne saute pas, rien a attendre pour s'y asseoir
+        Emmener(c,k,*f,e,v,ici,plafond,dt,enCours);
+    } else {
+        const float allure=Long(De(e.vitesse));
+        // Le siege d'abord. Tant qu'elle vient de naitre sans personne au volant, ou que la copie de son conducteur est debout a cote, elle est posee a sa
+        // place, jamais lancee : une copie neuve, lancee sans lui, a touche l'hote le 31 decembre, et son jeu s'est arrete.
+        const Ref lui=pilote>=0 && pilote<static_cast<int>(HNH_JOUEURS) && pilote!=static_cast<int>(c.ma_place) ? c.pantin[pilote] : Ref{};
+        const bool seule=!Quelquun(volant) && ((k.faite && t-k.naissance<1500u) ||
+            (Quelquun(lui) && !CopieLoin(static_cast<std::uint32_t>(pilote)) && Vivant(lui) && APortee(Ou(lui),moi,60.f)));
+        if (seule) Vers(but.vitesse,V3{}),but.serre=true;
+        else if (const float n=Long(Plan(De(but.vitesse))), auPas=AllureVersMoi(c,k,v,ici,De(but.vitesse)); auPas<n) {
+            but.serre=true;  // posee a sa vraie place, elle passe ou il passe
+            if (!fidele::Permise()) but.vitesse[0]*=auPas/n,but.vitesse[1]*=auPas/n;
         }
-        k.dernierEcart=c.temps_ms;
-        if(!k.sortieProposee && c.temps_ms-k.ecartDepuis>=1100u && e.temps_ms!=k.dernierePose &&
-           !enCours && !contact && !Meme(M().entree.voiture,v) && PeutMonter(c.moi,v)) {
-            const auto vit=Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false));
-            if (Fini(vit) && Long(vit)<0.6f && Meme(SaVoiture(c.moi),v) && !Meme(SurSiege(v,kVolant),c.moi)) {
-                k.sortieProposee=true;
-                Sortir(c.moi,"sortir joueur");
-            }
-        }
-        return;
+        // Je suis en train d'y monter, et elle est arretee tout pres de sa place : rien ne la bouge sous ma main.
+        const bool laisser=enCours && allure<0.25f && APortee(ici,De(but.pos),1.5f);
+        if (!laisser) {
+            const auto avant=k.tenue.quand;
+            const bool coincee=k.tenue.dernier.bloquee;
+            const auto fait=fidele::Tenir(v,k.tenue,but,&moi.x,t,enCours,Quelquun(SaVoiture(c.moi)) ? 2.f : 0.6f);
+            if (k.tenue.quand==(t?t:1)) { if (fait.refusee) Refusee(c,k,e.numero,*f,fait,ici,t); else k.refusA=0; }
+            m.blocages+=fait.bloquee && !coincee;
+            m.corrections+=fait.posee;c.corrections+=fait.posee;
+            Voisines(c,k,v,ici,De(but.pos),fait.posee || fait.bloquee || fait.ecart>0.5f);
+            Dessous(c,k,v,fait.posee && fait.ecart>5.f);
+            if (fait.reste<3.f) k.menePar=pilote,k.meneDepuis=f->accordeA;  // il peut s'y asseoir (AsseoirLesAutres)
+            Relever(k,e.numero,t,avant);
+        } else if (k.vitesseImposee) Lancer(v,V3{});
+        k.vitesseImposee=!laisser;
     }
-    k.ecartDepuis=0;
-    if (loin && dedans && distance>kSautM) {
-        if (c.temps_ms-k.pose<2000u) return;
-        k.pose=c.temps_ms;
-        if (!Jeu<bool>("IS_PED_DEAD_OR_DYING",c.moi.lo,c.moi.hi,true)) Sortir(c.moi,"sortir joueur");
-        return;
-    }
-    if (stable && M().collisionParPaire) {
-        const int pilote=f->Conducteur();
-        const bool enMain=pilote>=0 && pilote<HNH_JOUEURS && pilote!=static_cast<int>(c.ma_place) &&
-            Vivant(c.pantin[pilote]) && Meme(SurSiege(v,kVolant),c.pantin[pilote]);
-        // Aussi quand j'y suis passager : la voiture garee qui n'existe qu'ici ne doit pas me secouer.
-        Degager(c,k,v,ici,s.pos,!enCours && !contact && !devant && enMain && age<330u,e.temps_ms);
-    }
-    if (recaler && (!stable || vue || (!Quelquun(k.obstacle) && (perdue || vole || std::fabs(ecart.z)<1.4f) && HorsDeVue(c,v,ici,s.pos,30.f)))) {
-        // Une rotation brusque, une collision et une correction transitoire
-        // ne passent jamais ici. Vérifier la destination avant toute écriture.
-        // En mode stable, une voiture ou quelqu'un est assis, meme une copie, ne se deplace jamais d'un coup.
-        bool libre=true;
-        const int places=Passagers(v);
-        for(int siege=kVolant;siege<places;++siege){
-            const auto ped=SurSiege(v,siege);
-            if (Quelquun(ped) && (stable || Meme(ped,c.moi) || Etranger(c,ped))) { libre=false; break; }
-        }
-        for (const auto& autre:Autour()) {
-            if (!Meme(autre,v) && Vivant(autre) && APortee(Ou(autre),s.pos,5.f)) {libre=false;break;}
-        }
-        if (libre && Vivant(v) && !Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi) && !Meme(SaVoiture(c.moi),v)) {
-            k.pose=c.temps_ms;
-            ++M().corrections; ++c.corrections;
-            Jalonner("replacer voiture");
-            Jeu("SET_ENTITY_COORDS_NO_OFFSET",v.lo,v.hi,XY(s.pos),s.pos.z,false,false,false,-1.0f);
-            if (!Vivant(v) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) return;
-            if (vue) Orienter(v,DesAngles({0,0,EnAngles(arrivee).z}));  // dans le bon sens tout de suite ; la vitesse apres : tourner la remet a zero
-            k.route={};k.replacerA=0;k.perdueDepuis=0;k.replaceeA=c.temps_ms?c.temps_ms:1;
-            Lancer(v,plan ? V3{e.vitesse[0],e.vitesse[1],reel.z} : De(e.vitesse));
-            k.vitesseImposee=vitesse>0.01f;
-            s.geste=Geste::kRien;
-        }
-    }
-    if (enPlace && k.replacerA) return;
-    // Une commande de vitesse dure jusqu'à la suivante. Ne jamais laisser sur
-    // un véhicule garé la vitesse utilisée pour corriger son dernier écart.
-    const bool stopPorte=proteger && vitesse<0.25f && distance<0.4f;
-    if (!tenu && k.vitesseImposee && (stopPorte || !pousser || (s.geste==Geste::kRien && vitesse<0.15f))) {
-        if(!pousser) ++M().conduites.renonce;
-        Lancer(v,V3{0,0,stable ? reel.z : 0.f});
-        k.vitesseImposee=false;k.route={};
-    }
-    if((s.geste!=Geste::kRien || tenu) && pousser && !seule) {
-        if (distance>3.f && k.rejointe && !std::exchange(k.enRetard,true)) ++M().rattrapages;  // un retard se compte une fois, pas a chaque image
-        if (c.temps_ms-k.jalonA>=1000u) { k.jalonA=c.temps_ms;Jalonner("pousser copie"); }
-        if (proteger && vitesse<3.0f && !(retard>8.f && !contact)) {
-            // Ralentir progressivement à l'approche du point d'arrêt. Le
-            // plafond bas reste prioritaire si quelqu'un entre ou touche la voiture.
-            const float approche=stable ? std::clamp(1.5f+1.5f*(distance-1.f),1.5f,3.5f) :
-                                             (distance<3.f ? 1.5f : 3.5f);
-            s.vitesse=Plus(De(e.vitesse),Borner(Fois(plan?Plan(ecart):ecart,3.0f),enCours || contact ? 1.5f : approche));
-            s.orientation=Entre(q,s.orientation,0.4f);
-        }
-        if (!stopPorte || tenu) {
-            if (contact || dedans || proteger)
-                s.vitesse=Plus(De(e.vitesse),Borner(plan?Plan(Moins(s.vitesse,De(e.vitesse))):Moins(s.vitesse,De(e.vitesse)),contact ? 3.f : retard>8.f ? 16.f : 8.f));
-            // L'orientation d'abord, la vitesse ensuite. Dans le jeu, SET_ENTITY_ROTATION finit par remettre la voiture à la vitesse du
-            // sol, donc à zéro sur une route (lu dans le programme : 0x3C25EB6, 0x2080950, 0x4E44170). Donnée avant, la vitesse était
-            // perdue à chaque correction de cap : la copie restait sur place pendant que l'ami roulait.
-            if (vole) {
-                // Tres en retard (il vient de naitre, l'autre file a soixante metres par seconde) : le retard se rattrape d'autant plus vite qu'il est grand.
-                if (!contact && distance>12.f) s.vitesse=Plus(De(e.vitesse),Borner(ecart,std::min(distance,45.f)));
-                s.vitesse=Borner(s.vitesse,plafond+(distance>12.f ? 45.f : 12.f));
-                if(!Fini(s.vitesse) || !Vivant(v) || Meme(SurSiege(v,kVolant),c.moi))return;
-                if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
-                if (!Vivant(v)) return;
-                Lancer(v,s.vitesse);
-                k.commande=s.vitesse;
-            } else if (stable) {
-                // Bloquee : pas d'elan cumule, et de moins en moins de force. L'ancien reglage la poussait trois fois plus fort contre un mur.
-                k.route.loin=retard>8.f && !contact ? std::min(16.f,retard*0.6f) : 0.f;
-                k.route.Corriger(s,e,ici,q,reel,plafond,dt,avance,proteger || dedans,M().limites,force<1.f ? 0.f : elan);
-                if (force<1.f) { s.vitesse.x=reel.x+(s.vitesse.x-reel.x)*force;s.vitesse.y=reel.y+(s.vitesse.y-reel.y)*force;k.route.derniere=Plan(s.vitesse); }
-                if(!Fini(s.vitesse) || !Vivant(v) || Meme(SurSiege(v,kVolant),c.moi))return;
-                // Le cap provient du guidage, sans second braquage natif et
-                // sans correction artificielle du roulis ni du tangage.
-                const auto vise=Devant(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]})), cap=Devant(q);
-                const float devie=std::fabs(std::atan2(cap.x*vise.y-cap.y*vise.x,cap.x*vise.x+cap.y*vise.y))*kDeg;
-                if (k.barre.Voir(devie) && EcartDeg(q,s.orientation)>0.085f) Orienter(v,s.orientation);
-                if (!Vivant(v)) return;
-                if (const float auPas=AllureVersMoi(c,k,v,ici,s.vitesse), n=Long(Plan(s.vitesse)); n>auPas) {
-                    s.vitesse.x*=auPas/n;s.vitesse.y*=auPas/n;k.route.derniere=Plan(s.vitesse);
-                }
-                Lancer(v,s.vitesse);
-                k.commande=s.vitesse;
-            } else {
-                if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
-                Lancer(v,Borner(s.vitesse,plafond));
-            }
-            k.vitesseImposee=true;
-        }
-    }
+    if (!Vivant(v)) return;
+    // Ses roues braquent comme chez lui. Coupe depuis la 1.15.7 en mode stable : le cap venait d'un guidage, et ce second braquage s'y ajoutait. Le cap est
+    // maintenant celui de la vraie, relu a chaque image. Moi dedans, c'est encore le guidage : rien n'est braque. HNH_ROUES=0 : comme avant.
     const float direction=std::clamp(e.volant,-1.f,1.f);
     k.direction=k.braque ? k.direction+(direction-k.direction)*(-std::expm1(-dt/0.07f)) : direction;
     k.braque=true;
-    if (!stable) Jeu("SET_VEHICLE_STEER_BIAS",v.lo,v.hi,k.direction);
-    if (!Vivant(v)) return;
+    static const bool roues=Niveau("HNH_ROUES",1,1)>0;
+    if (ModeStable() ? roues && !dedans && pilote>=0 && k.volant<=0 && k.genre!=2 && APortee(ici,moi,60.f) : true) {
+        if (t-k.jalonA>=1000u) { k.jalonA=t;Jalonner("braquer les roues"); }
+        Jeu("SET_VEHICLE_STEER_BIAS",v.lo,v.hi,k.direction);
+    }
     if (((e.drapeaux & 1) != 0) != k.lancee) { k.lancee = !k.lancee; Jeu("SET_VEHICLE_ENGINE_ON", v.lo, v.hi, k.lancee, true, false); }
     // La vie d'une copie à bord d'un joueur n'est jamais réécrite à chaque
     // passage. Sa destruction reste un événement du serveur, traité plus haut.
-    if (proteger || dedans || !k.faite || c.temps_ms - k.lu < 500 ||
-        (ModeStable() && (!f->Vide() || k.suspendue || (M().usures[e.numero].demandeA && c.temps_ms-M().usures[e.numero].demandeA<600u)))) return;
-    k.lu = c.temps_ms;
+    if ((k.approcht && t-k.approcht<400u) || (k.contactA && t-k.contactA<600) || dedans || !k.faite || t - k.lu < 500 ||
+        (ModeStable() && (!f->Vide() || (m.usures[e.numero].demandeA && t-m.usures[e.numero].demandeA<600u)))) return;
+    k.lu = t;
     const int moteur = std::max<int>(e.moteur, kMoteurBas);
     if (std::abs(EnMille(Jeu<float>("GET_VEHICLE_ENGINE_HEALTH", v.lo, v.hi)) - moteur) > 20) Jeu("SET_VEHICLE_ENGINE_HEALTH", v.lo, v.hi, static_cast<float>(moteur) / 1000.0f);
     if (std::abs(EnMille(Jeu<float>("GET_VEHICLE_BODY_HEALTH", v.lo, v.hi)) - e.caisse) > 20) Jeu("SET_VEHICLE_BODY_HEALTH", v.lo, v.hi, static_cast<float>(e.caisse) / 1000.0f);
 }
-
 
 // ------------------------------------------------------------------ ce qui casse, s'ouvre et hurle (famille HD)
 // Celui qui fait foi lit SA voiture, six fois par seconde, et dit ce qui change : pneus, vitres, portes, tole, moteur, reservoir, sirene. Les autres le posent sur
@@ -2749,13 +2828,13 @@ inline void Abimee(Contexte& c,const HnhEvenement& e) {
     auto& u=m.usures[n];
     const Fiche* const f=m.registre.De(n);
     if (!f || !u.mienne || f->foi!=static_cast<int>(c.ma_place)) {
-        if (f && f->foi!=static_cast<int>(e.de) && f->foi!=static_cast<int>(c.ma_place) && e.de) return;
+        if (f && f->foi!=static_cast<int>(e.de) && f->foi!=static_cast<int>(c.ma_place) && e.de!=c.hote) return;
         u.recueA=t?t:1;
         degats::Ranger(u.voulu,d);
         if (d.genre==degats::Genre::kChoc && d.caisse==1000 && d.moteur==1000 && d.reservoir==1000) u.reparer=true;
         return;
     }
-    if (!e.de && t-m.debut<3000u) return;  // l'hote redit a l'arrivant la derniere nouvelle de chaque voiture : la mienne, je la connais mieux que lui
+    if (e.de==c.hote && t-m.debut<3000u) return;  // l'hote redit a l'arrivant la derniere nouvelle de chaque voiture : la mienne, je la connais mieux que lui
     if (!c.blessures || ((c.passifs>>c.ma_place|c.passifs>>e.de)&1u) || !Vivant(c.vehicule[n]) || d.genre==degats::Genre::kPhares) return;
     if (!u.coupsA || t-u.coupsA>=1000u) { u.coupsA=t?t:1;u.coups=0; }
     if (++u.coups>12) return;
@@ -2775,7 +2854,7 @@ inline void Abimee(Contexte& c,const HnhEvenement& e) {
 // Une copie n'est pas une vraie voiture : elle est lancee a chaque image, quoi qu'elle touche. Le jeu ne la laisse donc jamais me heurter lui-meme : le contact
 // est filtre des qu'elle roule, la ou elle est, et non plus autour de la place que l'ami annonce (en retard, elle etait solide : le 31 decembre, elle est
 // passee sur l'hote). Le choc se compte ici, sur le PC de celui qui est touche, d'apres la voiture qu'il voit arriver : une fois. Il perd de la vie selon
-// l'allure, et il est projete ; les autres le voient tomber par son etat (HNH_TOMBE).
+// l'allure, et il est projete ; les autres le voient tomber (hnh_online_gestes.hpp, kChute).
 inline constexpr float kChocM=3.f;  // metres par seconde : en dessous, elle me pousse, sans plus
 inline float ForceDuChoc(float allure) { return allure<kChocM ? 0.f : std::clamp((allure-kChocM)*45.f,20.f,1000.f); }  // sur mille ; a 90 km/h, il en meurt
 // L'allure du choc : `la` et `relative` sont dans le repere de la voiture (droite, devant). 0 : elle passe a cote, ou elle s'eloigne.
@@ -2787,64 +2866,97 @@ inline float AllureDuChoc(float droite,float devant,float versDroite,float versD
     const float vers=bout>=flanc-0.35f ? (devant>0 ? versDevant : -versDevant) : (droite>0 ? versDroite : -versDroite);
     return std::max(0.f,vers);
 }
+// Ou j'etais a cet instant, et a quelle vitesse. Sa pose a de l'age, la mienne non : reculer ma place avec mon allure de maintenant me mettait derriere lui, lance,
+// quand je venais de demarrer a cote de lui ; je tombais de mon velo sans que personne ne m'ait touche.
+inline Moment AuMoment(const std::array<Moment,32>& miens,const Moment& ici,std::uint32_t quand) {
+    const auto depuis=[&](std::uint32_t a,std::uint32_t b) { return static_cast<int>(a-b); };
+    const Moment *avant=nullptr, *apres=&ici;
+    for (const Moment& x:miens) {
+        if (!x.quand || depuis(ici.quand,x.quand)>1000 || depuis(ici.quand,x.quand)<0) continue;
+        if (depuis(quand,x.quand)>=0) { if (!avant || depuis(x.quand,avant->quand)>0) avant=&x; }
+        else if (depuis(apres->quand,x.quand)>0) apres=&x;
+    }
+    if (!avant || avant==apres) return *apres;
+    const float u=std::clamp(static_cast<float>(depuis(quand,avant->quand))/static_cast<float>(std::max(1,depuis(apres->quand,avant->quand))),0.f,1.f);
+    return {quand,Plus(avant->ou,Fois(Moins(apres->ou,avant->ou),u)),Plus(avant->vit,Fois(Moins(apres->vit,avant->vit),u))};
+}
 inline void (*&QuandRenverse())(std::uint32_t lui,std::uint32_t t) { static void (*f)(std::uint32_t,std::uint32_t)=nullptr; return f; }  // pose par la page : « combat » lui doit cette mort
 inline void Renverser(Contexte& c) {
     auto& m=M();
     if (!ModeStable() || !m.collisionParPaire) return;
     const auto t=c.temps_ms;
     const float dt=std::clamp(static_cast<float>(t-std::exchange(m.chocA,t))/1000.f,0.f,0.3f);  // le menu peut ne pas passer pendant un quart de seconde
-    if (Quelquun(SaVoiture(c.moi))) return;
+    // Une carrosserie protege celui qui est dedans. Sur un deux-roues, rien : le contact entre nos vehicules est filtre (Contacts), et la voiture d'un ami lui
+    // passait au travers. Il perd ce que perd un pieton, et le jeu le fait tomber lui-meme.
+    const Ref monture=SaVoiture(c.moi);
+    const bool expose=Quelquun(monture) && m.desarconner && Vivant(monture) && GabaritDe(monture).deuxRoues;
+    if (Quelquun(monture) && !expose) return;
     const V3 moi=Ou(c.moi);
     if (!Fini(moi)) return;
+    const Moment maintenant{t?t:1,moi,VitesseDe(expose ? monture : c.moi)};
+    if (expose && Fini(maintenant.vit)) {
+        const auto& dernier=m.miens[(m.mienAu+m.miens.size()-1)%m.miens.size()];
+        if (!dernier.quand || t-dernier.quand>=15u) m.miens[m.mienAu]=maintenant,m.mienAu=(m.mienAu+1)%static_cast<std::uint32_t>(m.miens.size());
+    }
     for (std::uint32_t n=1;n<=HNH_VEHICULES;++n) {
         const Ref v=c.vehicule[n];
         const Fiche* const f=Quelquun(v) ? m.registre.De(n) : nullptr;
         auto& k=m.copies[n];
-        if (!f || k.detruite || k.etape==Etape::kNee || f->foi==static_cast<int>(c.ma_place) || !Vivant(v)) continue;
+        if (!f || k.detruite || k.etape==Etape::kNee || f->foi==static_cast<int>(c.ma_place) || !Vivant(v) || Meme(v,monture)) continue;
         const V3 ici=Ou(v), ecart=Moins(moi,ici);
-        if (!APortee(ici,moi,30.f) || std::fabs(ecart.z)>4.f) continue;
+        const bool recente=k.passeQuand && t-k.passeQuand<=300u;
+        if ((!APortee(ici,moi,30.f) && !(recente && APortee(k.passeA,moi,30.f))) || std::fabs(ecart.z)>4.f || SurLePont(c.moi,v)) continue;
         const auto g=GabaritDe(v);
-        const float large=g.large>0.3f ? g.large : 1.f, longue=g.longue>0.5f ? g.longue : 2.4f;
+        const float large=g.large>0.1f ? g.large : 1.f, longue=g.longue>0.5f ? g.longue : 2.4f;
         // La vraie voiture, sur le chemin que l'ami vient de lui faire faire : c'est elle qui touche ou non. Rien n'est devine : ni un freinage, ni un virage.
         // Retenu un instant : une copie en retard n'arrive sur moi qu'apres, quand la vraie est deja loin devant.
-        if (k.passeQuand && t-k.passeQuand<=300u && t-k.poseVueA<=130u+static_cast<std::uint32_t>(dt*1000.f) && std::fabs(moi.z-k.passeA.z)<=1.6f && Long(Plan(k.sens))>0.1f) {
-            const V3 pas=Plan(Moins(k.passeA,k.passeDe)), relative=Moins(k.vraie,VitesseDe(c.moi));
+        if (recente && t-k.poseVueA<=130u+static_cast<std::uint32_t>(dt*1000.f) && std::fabs(moi.z-k.passeA.z)<=1.6f && Long(Plan(k.sens))>0.1f) {
+            // En selle, j'avance aussi : nos deux places sont comparees au meme instant, celui de sa pose. Sans cela, celui qui le suit de pres tomberait sans
+            // l'avoir touche.
+            const Moment fin=expose ? AuMoment(m.miens,maintenant,k.poseDe) : maintenant, debut=expose ? AuMoment(m.miens,maintenant,k.passeDeA) : maintenant;
+            // Apres un silence, elle freine deja, ou le reseau l'a dite a l'arret : l'allure du choc est la plus grande des deux bouts.
+            const V3 lancee=Long(k.vitDe)>Long(k.vraie) ? k.vitDe : k.vraie;
+            const V3 pas=Plan(Moins(k.passeA,k.passeDe)), relative=Moins(lancee,fin.vit), mien=Moins(fin.ou,debut.ou);
+            const float duree=0.001f*static_cast<float>(std::clamp(static_cast<int>(k.poseDe-k.passeDeA),0,1000));
             const float n2=Long(Plan(k.sens)), bout=Long(pas);
             const V3 avant{k.sens.x/n2,k.sens.y/n2,0.f}, cote{avant.y,-avant.x,0.f};
             const int morceaux=1+static_cast<int>(std::min(bout,12.f)/0.25f);
-            if (bout<=4.f+Long(k.vraie)*0.45f) for (int i=0;i<=morceaux;++i) {
-                const V3 la=Moins(moi,Plus(k.passeDe,Fois(pas,static_cast<float>(i)/static_cast<float>(morceaux))));
-                const float fort=AllureDuChoc(Scalaire(la,cote),Scalaire(la,avant),Scalaire(relative,cote),Scalaire(relative,avant),large,longue,0.f,0.05f);  // ses mesures comptent deja les retroviseurs
+            if (bout<=4.f+Long(lancee)*std::max(0.45f,1.2f*duree)) for (int i=0;i<=morceaux;++i) {
+                const float u=static_cast<float>(i)/static_cast<float>(morceaux);
+                const V3 la=Moins(Plus(debut.ou,Fois(mien,u)),Plus(k.passeDe,Fois(pas,u)));
+                const float fort=AllureDuChoc(Scalaire(la,cote),Scalaire(la,avant),Scalaire(relative,cote),Scalaire(relative,avant),large,longue,0.f,expose ? 0.4f : 0.05f);  // ses mesures comptent deja les retroviseurs ; un guidon depasse
                 if (fort<=0.f) continue;
-                if (!k.toucheA || t-k.toucheA>450u || fort>k.toucheFort) k.toucheFort=fort;
+                if (!k.toucheA || t-k.toucheA>450u) k.toucheFort=fort,k.toucheDepuis=t;
+                k.toucheFort=std::max(k.toucheFort,fort);
                 k.toucheA=t?t:1;
                 break;
             }
         }
         V3 vit=VitesseDe(v);
         if (Fini(vit) && Long(k.commande)>Long(vit)) vit=k.commande;  // lancee a cette image
-        const float allure=Long(vit);
-        if (!Fini(vit) || allure<1.5f) continue;  // presque arretee : comme avant (ProtegerPortieres)
-        if (Long(Plan(ecart))<longue+large+1.5f+allure*0.2f) Ecarter(c.moi,v);
+        const float allure=Fini(vit) ? Long(vit) : 0.f;
+        const bool roule=allure>=1.5f;  // presque arretee : comme avant (ProtegerPortieres)
+        if (roule && Long(Plan(ecart))<longue+large+1.5f+allure*0.2f) Ecarter(c.moi,v);
         if (c.etat[c.ma_place].drapeaux&HNH_EN_MISSION) continue;  // en mission, un ami ne me la fait pas rater : ni d'un coup (hnh_online_combat.hpp, A_Pied), ni ainsi
-        // Le choc, si c'est bien lui qui passe la : une copie en retard, qui rattrape son chemin, me traverse sans rien me faire.
         const int pilote=f->Conducteur();
         if (!m.chocs || pilote<0 || pilote>=static_cast<int>(HNH_JOUEURS) || pilote==static_cast<int>(c.ma_place) || !c.blessures ||
-            ((c.passifs>>c.ma_place|c.passifs>>pilote)&1u) || !k.rejointe || !k.cibleA || t-k.cibleA>300u || Long(Plan(Moins(k.cible,ici)))>3.f+allure*0.1f ||
-            (k.renverseA && t-k.renverseA<1500u) || (m.renverseA && t-m.renverseA<800u) || std::fabs(ecart.z)>1.6f) continue;
+            ((c.passifs>>c.ma_place|c.passifs>>pilote)&1u) || !k.tenue.quand || (k.renverseA && t-k.renverseA<1500u) || (m.renverseA && t-m.renverseA<800u)) continue;
+        // La vraie m'est passee dessus, et elle seule compte : une copie en retard, qui rattrape son chemin, me traverse sans rien me faire. D'ordinaire la copie est
+        // sur moi au meme moment, a un demi-metre pres ; si le menu n'est pas passe depuis un moment, elle est peut-etre deja derriere moi, et son chemin compte.
         if (!k.toucheA || t-k.toucheA>450u) continue;
-        // Sa copie peut passer un demi-metre a cote, d'un bord ou de l'autre ; il suffit qu'elle soit tout pres. Et si le menu n'est pas passe pendant un
-        // moment, elle est peut-etre deja derriere moi : son chemin de la derniere fois compte aussi.
         const Quat q=Orientation(v);
         const V3 cap=Devant(q), droite=Droite(q);
         const float bord=1.f+allure*0.05f, parcouru=Scalaire(vit,cap)*dt, devant=Scalaire(ecart,cap);
-        if (std::fabs(Scalaire(ecart,droite))>large+bord || devant>longue+bord+std::max(0.f,-parcouru) || devant<-longue-bord-std::max(0.f,parcouru)) continue;
+        const bool surMoi=roule && std::fabs(ecart.z)<=1.6f && std::fabs(Scalaire(ecart,droite))<=large+bord && devant<=longue+bord+std::max(0.f,-parcouru) &&
+                          devant>=-longue-bord-std::max(0.f,parcouru);
+        // Le menu de l'ami s'est tu a cet instant, ou le mien : sa copie s'est arretee a cote, ou elle est deja plus loin. Il m'a renverse quand meme, il l'a vu.
+        if (!surMoi && t-k.toucheDepuis<120u) continue;
         const float choc=k.toucheFort;
         k.toucheA=0;
         const float force=ForceDuChoc(choc);
         if (!(force>0.f) || Jeu<bool>("IS_PED_DEAD_OR_DYING",c.moi.lo,c.moi.hi,true) || !Jeu<bool>("GET_ENTITY_CAN_BE_DAMAGED",c.moi.lo,c.moi.hi)) continue;
         k.renverseA=m.renverseA=t?t:1;
-        const int sante=Jeu<int>("GET_ENTITY_HEALTH",c.moi.lo,c.moi.hi), plein=Jeu<int>("GET_ENTITY_MAX_HEALTH",c.moi.lo,c.moi.hi);
+        const int sante=Jeu<int>("GET_ENTITY_HEALTH",c.moi.lo,c.moi.hi), plein=Jeu<int>("GET_ENTITY_MAX_HEALTH",c.moi.lo,c.moi.hi,false);
         if (sante<=0 || plein<=0) continue;
         const int reste=std::max(0,sante-std::max(1,static_cast<int>(std::lround(force*static_cast<float>(plein)/1000.f))));
         if (QuandRenverse()) QuandRenverse()(static_cast<std::uint32_t>(pilote),t);
@@ -2858,8 +2970,14 @@ inline void Renverser(Contexte& c) {
                 Jeu("SET_ENTITY_HEALTH",c.moi.lo,c.moi.hi,0,std::uint64_t{0},std::uint64_t{0},false,false);
             return;
         }
+        if (expose) {  // lu dans le programme : elle demande d'abord s'il est en selle et s'il peut tomber ; sinon, elle ne fait rien
+            Jalonner("desarconner joueur");
+            if (Meme(SaVoiture(c.moi),monture)) Jeu("KNOCK_PED_OFF_VEHICLE",c.moi.lo,c.moi.hi);
+            return;
+        }
         // Ce jeu n'a pas de fonction connue pour faire tomber quelqu'un en chiffon : il est lance, et c'est sa chute qui le couche.
-        const V3 sens=Fois(Plan(vit),1.f/std::max(0.1f,Long(Plan(vit))));
+        const V3 emporte=roule ? vit : Long(k.vitDe)>Long(k.vraie) ? k.vitDe : k.vraie;
+        const V3 sens=Fois(Plan(emporte),1.f/std::max(0.1f,Long(Plan(emporte))));
         const float elan=std::clamp(choc*0.55f,2.f,11.f);
         Jeu("SET_ENTITY_VELOCITY",c.moi.lo,c.moi.hi,XY(Plus(Fois(sens,elan),V3{})),std::clamp(2.2f+choc*0.12f,2.5f,5.f));
         return;
@@ -3012,7 +3130,7 @@ inline void Vouloir(Contexte& c,std::uint32_t numero) {
         const float d=DistanceCarrosserie(c.vehicule[k],ici);
         if ((milieu<6.f || d<3.5f) && d<loin) { loin=d;numero=k; }
     }
-    if (!numero) { m.assises[c.ma_place].Trace(c.temps_ms,6);return; }
+    if (!numero) return;  // rien a portee : la touche sert a autre chose
     const bool maj=c.enfoncee && (c.enfoncee(0x10) || c.enfoncee(0xA0) || c.enfoncee(0xA1));
     m.envie={numero,c.temps_ms,0,0u,maj};
 }
@@ -3121,13 +3239,14 @@ inline void MoiEtMaVoiture(Contexte& c) {
         if (ici && ChangerPlace(c,*f,v,assis,passagers)) return;
         // L'hote m'y a assis, mais personne ne dit ou elle est : elle vient d'une partie d'avant, ou il est trop loin pour en avoir une copie.
         // Son conducteur vient de partir ou de planter : l'hote a d'abord le temps de la decrire, sinon un passager passerait pour le conducteur.
-        const bool oubliee = moi && ici && volant == kPersonne && t - f->accordeA >= kOublieeMs && t - f->foiDepuis >= kOublieeMs &&
+        // A moi, son dernier conducteur : c'est moi qui la decris, meme assis a cote.
+        const bool oubliee = !JeTiens(c) && ici && volant == kPersonne && f->foi != moi && t - f->accordeA >= kOublieeMs && t - f->foiDepuis >= kOublieeMs &&
                              t - m.copies[numero].decrite >= kOublieeMs &&
                              (!m.presenteeA || t - m.presenteeA >= kRepresenterMs);
         if (oubliee) m.presenteeA = t;
         const bool presente = numero ? oubliee || (volant == moi && t - f->accordeA < kPresenterMs) : !Souvenir(c);
         const int siege = libre && (conduit || presente) ? kVolant : assis;
-        if (ici && inscrit->SiegeDe(moi) == siege) return;
+        if (ici && inscrit->SiegeDe(moi) == siege && !m.redirePlace) return;
         if (!PeutMonter(c.moi,v)) { m.changement={}; return; }
         const int autre = f ? f->Occupant(siege) : kPersonne;
         // Je la conduis, et l'hote connait ce numero a plus de trente metres d'ici, garee, ou conduite par un autre : j'ai demarre avant sa reponse, et il
@@ -3177,11 +3296,36 @@ inline void MoiEtMaVoiture(Contexte& c) {
     m.placeConfirmee={}; m.sansSiegeDepuis=0;
     if (m.envie.numero) Tenter(c, v);
 }
+// HNH_SIEGES_1170, eteint : ces deux ordres sont lus ailleurs ou dans le programme, jamais vus en jeu. 1 : il passe d'une voiture a l'autre sans en
+// descendre. 2 : et sa copie sort d'un coup d'une voiture qui roule encore, et qu'il a quittee.
+inline int NiveauSieges() { return Niveau("HNH_SIEGES_1170",0,2); }
+// Une copie que « voitures » veut vide, si cette version en a encore.
+template <class K> inline bool AVider(const K& k) {
+    if constexpr (requires { k.replacerA; }) return k.replacerA!=0;
+    else { (void)k; return false; }
+}
+// Chez lui, il y est : son personnage est dans la carrosserie, et son jeu ne joue plus le geste. Le siege que disent ses etats vient de l'hote, des
+// l'accord, bien avant la portiere : il ne le prouve pas.
+inline bool DejaDedans(const Contexte& c,std::uint32_t j,const Fiche& f,const Ref& v) {
+    const auto& e=c.etat[j];
+    if (!c.frais[j] || e.vehicule!=f.numero || (e.drapeaux&(HNH_ENTRE|HNH_SORT))) return false;
+    const auto g=GabaritDe(v);
+    const auto q=Orientation(v);
+    for (const V3& milieu : {f.pos,Ou(v)}) {
+        const auto d=Moins(De(e.pos),milieu);
+        if (Fini(d) && std::fabs(d.z)<2.5f && std::fabs(Scalaire(d,Droite(q)))<=g.large+0.1f && std::fabs(Scalaire(d,Devant(q)))<=g.longue+0.1f) return true;
+    }
+    return false;
+}
 // Les autres, chacun sur le siège accordé. Une réservation n'est pas la preuve
 // que le moteur a effectivement assis la copie. Confirmer et borner les reprises.
+// 1.17 : la place accordee se montre tout de suite. Rien n'attend plus que la voiture soit a sa place, ni que l'ami ait redit son etat.
 inline void AsseoirLesAutres(Contexte& c) {
     Memoire& m = M();
     const std::uint32_t t = c.temps_ms;
+    auto& bilan = m.bilanSieges;
+    const V3 chezMoi = Ou(c.moi);
+    using sieges::Pourquoi;
     // Les conducteurs d'abord : tant que le volant est vide ici, le jeu y glisse un passager.
     for (const bool volant : {true,false}) for (std::uint32_t j = 0; j < HNH_JOUEURS; ++j) {
         const Fiche* const f = m.registre.OuEstAssis(static_cast<int>(j));
@@ -3200,10 +3344,13 @@ inline void AsseoirLesAutres(Contexte& c) {
             a.ped={};
         }
         // Une epave n'a plus de places, et une voiture a replacer se vide d'abord : ceux qui y sont en sortent, comme si la copie n'etait plus la.
-        const bool aReplacer = n && m.copies[n].replacerA;
+        const bool aReplacer = n && AVider(m.copies[n]);
         const Ref ped = c.pantin[j], v = n && !m.copies[n].detruite && !aReplacer ? c.vehicule[n] : Ref{};
+        // Ce que voit le joueur d'ici, pour le journal. Au-dela de 60 m, le jeu simplifie les corps : rien ne s'y promet.
+        const bool pres = n && APortee(c.frais[j] ? De(c.etat[j].pos) : f->pos,chezMoi,sieges::kPresM);
+        const auto compter = [&](Pourquoi p) { a.attente.Compter(bilan,t,pres ? p : Pourquoi::kLoin); };
         if (!Vivant(v)) {  // copie absente ou déjà rendue au jeu
-            if (n) a.Trace(t,6);
+            if (n) { if (pres) a.Trace(t,6); compter(Pourquoi::kSansVoiture); }
             if (a.numero) {
                 if(!n) a.Trace(t,8);
                 a.placeVue=a.aVerifier=false;a.physique=kAucunSiege;
@@ -3214,7 +3361,7 @@ inline void AsseoirLesAutres(Contexte& c) {
                 const Ref avant=a.derniereVoiture;
                 if (Meme(ped,a.ped) && !Meme(ped,c.moi) && !a.sort && !auLoin && Vivant(avant) && PeutSortir(ped)) {
                     if (a.monte) AnnulerPorte(ped,avant);
-                    if (Meme(SaVoiture(ped),avant)) Sortir(ped,"sortir ami");
+                    if (Meme(SaVoiture(ped),avant)) Sortir(ped,"sortir ami",!n && EnMarche(avant));
                 }
                 a.numero=0; a.monte=false;
                 a.sort=true; a.sortiA=auLoin ? t-kSortieMs : t;  // des qu'elle sera pres
@@ -3242,13 +3389,24 @@ inline void AsseoirLesAutres(Contexte& c) {
                         a.sort=false; a.derniereVoiture={};
                         if (aReplacer) m.copies[n].remplacer=true,m.presse[n]=t?t:1;
                     }
-                } else if (t-a.sortiA>=kSortieMs && !Meme(ped,c.moi) && PeutSortir(ped)) {
+                } else if (!Meme(ped,c.moi) && PeutSortir(ped)) {
                     // Les ordres de marche restent suspendus tant que la copie est
                     // assise. Une sortie refusee par une portiere peut etre retentee.
-                    Sortir(ped,"sortir ami");
-                    a.sortiA=t;
+                    // Il est deja loin de cette voiture, et sa copie y roule encore, assise dans le vide : l'ordre normal attend qu'elle s'arrete.
+                    // A l'arret, deux ordres normaux d'abord : le geste dure deux secondes, et il ne se coupe pas.
+                    const bool laisse=!n && c.frais[j] && !c.etat[j].vehicule && DistanceCarrosserie(a.derniereVoiture,De(c.etat[j].pos))>sieges::kLaisseM;
+                    if (laisse) a.attente.Compter(bilan,t,Pourquoi::kReste); else a.attente.vueA=0;
+                    const bool forcer=laisse && NiveauSieges()>1, roule=forcer && Long(VitesseDe(a.derniereVoiture))>sieges::kLaisseAllure;
+                    if (t-a.sortiA>=(roule ? sieges::kLaisseMs : kSortieMs)) {
+                        if (forcer && EstEntier(ped) && (roule || a.sorties)) {
+                            Jalonner("sortie forcee");
+                            Jeu("CLEAR_PED_TASKS_IMMEDIATELY",ped.lo,ped.hi,true,false);
+                            ++bilan.forces;
+                        } else Sortir(ped,"sortir ami",!n && !(a.sorties&1u) && EnMarche(a.derniereVoiture));  // une fois sur deux : si le jeu ne sait pas sauter, il descendra
+                        ++a.sorties;a.sortiA=t;
+                    }
                 }
-            }
+            } else if (!n) { a.attente={};a.sorties=0; }
             if (!a.sort) c.assis[j] = aReplacer ? n : 0;  // elle revient tout de suite : personne ne le fait marcher entre-temps
             continue;
         }
@@ -3261,106 +3419,74 @@ inline void AsseoirLesAutres(Contexte& c) {
             a.derniereVoiture=v;
             a.numero=n; a.siege=s; a.ped=ped; a.essais=0; a.sort=a.monte=a.placeVue=false; a.libereA=0;a.stableDepuis=t;
             a.physique=kAucunSiege;a.aVerifier=false;a.relireA=t;
-            a.aQuitter={};a.vueDansAutre=a.sortieDemandee=0;
+            a.sortieDemandee=0;
             a.conducteurA=a.passantA=0;a.passants=0;
+            a.ordreA=a.coupeA=a.perduA=a.yEstA=a.joueA=a.ailleursA=0;a.sorties=0;
         }
+        const auto confirmer = [&](int la) {
+            if (!a.placeVue) a.attente.Assis(bilan);
+            a.Confirmer(t,la);a.relireA=t;a.perduA=0;
+        };
         if (auLoin) {
             if (a.placeVue && t-a.relireA<160u) continue;
             // La voiture d'ici en remplace peut-etre une plus grande : il y est alors a une autre place, et la sienne n'existe pas.
             const int la=a.physique>=0 ? a.physique : s;
-            if (la<Passagers(v) && Meme(SurSiege(v,la),ped)) { a.Confirmer(t,la);a.relireA=t;continue; }
+            if (la<Passagers(v) && Meme(SurSiege(v,la),ped)) { confirmer(la);continue; }
             a.monte=a.placeVue=a.aVerifier=false;a.stableDepuis=t;
-            a.Trace(t,6);
+            compter(Pourquoi::kSansCorps);
             Renaitre(c,j);
             continue;
         }
-        if (ModeStable()) {
-            // Pas de placement sur la même image que la création, la sortie
-            // de mission, un changement de siège ou le retour du conducteur.
-            const auto& copie=m.copies[n];
-            const bool present=(c.presents&(1u<<j)) && c.frais[j] && (c.etat[j].drapeaux&HNH_VIVANT);
-            if(!present || !Vivant(ped) || Meme(ped,c.moi) || Meme(ped,v) ||
-                    (copie.suspendue && f->foi!=static_cast<int>(c.ma_place))) {
-                a.Trace(t,6);a.stableDepuis=t;
-                continue;
-            }
-            // Une copie neuve : prete, et a sa place (Installer). Celle de ce monde l'est deja.
-            // Au loin, le jeu va le simplifier d'un instant a l'autre : lu entier (CopieLoin), il s'assied tout de suite.
-            if((t-a.stableDepuis<110u && APortee(Ou(v),Ou(c.moi),kOrdreRetourM)) || copie.etape==Etape::kNee || copie.etape==Etape::kPlacer || (!copie.faite && copie.naissance && t-copie.naissance<180u)) continue;
-            // Il reprend ce volant (il revient, il change de voiture) : elle est peut-etre restee loin derriere lui. Installer la pose d'abord, vide, des que
-            // l'ami a dit ou elle est ; une seconde au plus.
-            if(m.effacer && s==kVolant && !a.placeVue && !a.monte && copie.etape==Etape::kRoule && f->foi!=static_cast<int>(c.ma_place) &&
-                (copie.menePar!=static_cast<int>(j) || copie.meneDepuis!=f->accordeA) && t-a.stableDepuis<1000u) continue;
-            // Elle est encore loin de sa place : vide, elle peut y etre remise d'un coup. Occupee, plus jamais. Une seconde et demie au plus.
-            // Pareil si sa place n'est pas encore la ou il est (AvecLui) : trois secondes au plus.
-            if(!a.placeVue && !a.monte && (copie.perdueDepuis ? t-copie.perdueDepuis<1500u : t-a.stableDepuis<3000u && !AvecLui(c,static_cast<int>(j),Ou(v)))) continue;
-            // Toujours la-bas, parce que sa place est sous mes yeux : l'y asseoir l'emmenerait avec elle. Elle est laissee au jeu, une neuve nait ici.
-            // Pas une voiture de ce monde : elle y resterait, et il y en aurait deux.
-            if(copie.faite && !a.placeVue && !a.monte && !AvecLui(c,static_cast<int>(j),Ou(v)) && (!m.refaiteA[n] || t-m.refaiteA[n]>=15000u)) {
-                bool vide=true;
-                for(int k=kVolant;k<Passagers(v) && vide;++k) vide=!Quelquun(SurSiege(v,k));
-                if(vide) { m.refaiteA[n]=t?t:1;m.copies[n].remplacer=true;continue; }
-            }
-            const auto ancienne=SaVoiture(ped);
-            if(Quelquun(ancienne) && !Meme(ancienne,v)) {
-                // Après un changement direct de voiture, la copie peut encore
-                // être assise dans la précédente. Attendre la fin de sa sortie.
-                if(!Meme(a.aQuitter,ancienne)) {
-                    a.aQuitter=ancienne;a.vueDansAutre=t;a.sortieDemandee=0;
-                } else if(t-a.vueDansAutre>=180u && (!a.sortieDemandee || t-a.sortieDemandee>=kSortieMs) &&
-                          PeutSortir(ped) && Meme(SaVoiture(ped),ancienne) && !EntreEncore(ped)) {
-                    a.sortieDemandee=t;
-                    Sortir(ped,"sortir ami");
-                }
-                continue;
-            }
-            if(Quelquun(a.aQuitter)) {
-                a.aQuitter={};a.essais=0;a.stableDepuis=t;
-                continue;
-            }
-        }
-        // Un passager attend que la copie du conducteur soit assise, deux secondes au plus.
-        if (s!=kVolant && !a.placeVue && !a.monte && Quelquun(ped) && ConducteurAttendu(c,*f,v)) {
-            if(!a.conducteurA) a.conducteurA=t?t:1;
-            if(t-a.conducteurA<kConducteurMs) continue;
-        }
-        if (a.monte) {
-            if (Meme(ped,c.moi) || !PeutMonter(ped,v)) { a.monte=false; continue; }
-            if (Vivant(ped) && s>=0 && s<Passagers(v) && Meme(SurSiege(v,s),ped)) {
-                a.Confirmer(t,s);a.relireA=t;
-                continue;
-            }
-            // Si la porte est déjà partie avec la voiture et que le jeu ne
-            // joue plus l'entrée, ne pas laisser la copie au bord de la route.
-            const auto& pose=c.etat[j];
-            const bool abandon=t-a.quand>=650u && c.frais[j] && pose.vehicule==n && pose.siege==s &&
-                !(pose.drapeaux&(HNH_ENTRE|HNH_SORT)) && !Quelquun(SaVoiture(ped)) &&
-                !APortee(Ou(ped),Ou(v),6.5f) && !EntreEncore(ped);
-            const auto vit=VitesseDe(v);
-            const bool partie=t-a.quand>=300u && Long(vit)>kAllureDirecte+1.f;
-            if (!abandon && !partie && t-a.quand<kPorteMs && Vivant(ped) && s>=0 && s<Passagers(v) && !Quelquun(SurSiege(v,s))) {
-                Ecarter(ped,v);
-                continue;
-            }
-            // Deux secondes et demie sans aboutir, ou la voiture roule : il est pose directement a sa place, jamais laisse debout a cote.
-            AnnulerPorte(ped,v);
-            a.monte=false;a.Trace(t,7);
-            if(ModeStable()) continue;  // la mise en place attend l'image suivante
-        }
-        if(!a.Relire(t) || (a.placeVue && t-a.relireA<160u) || !Vivant(ped) ||
-           Meme(ped,c.moi) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) continue;
+        if (c.frais[j] && !(c.etat[j].drapeaux&HNH_VIVANT)) continue;  // mort la-bas : « pantins » s'en occupe
+        if (!(c.presents>>j&1u) || !Vivant(ped) || Meme(ped,c.moi) || Meme(ped,v)) { if (pres) a.Trace(t,6); compter(Pourquoi::kSansCorps); continue; }
+        // Elle vient de naitre et le jeu la prepare. Et jamais a l'image meme ou la place change, sauf au loin : le jeu va le simplifier d'un instant a l'autre.
+        if (m.copies[n].EnChantier()) { compter(Pourquoi::kSansVoiture); continue; }
+        if (t==a.stableDepuis && APortee(Ou(v),chezMoi,kOrdreRetourM)) { compter(Pourquoi::kFaux); continue; }
+        if (a.placeVue && !a.perduA && t-a.relireA<160u) continue;
         const int capacite=Passagers(v);
         const bool existe = s>=kVolant && s < capacite;
         const Ref ici = existe ? SurSiege(v, s) : Ref{};
-        if (Meme(ici,ped)) { a.Confirmer(t,s);a.relireA=t;continue; }
+        if (Meme(ici,ped)) { confirmer(s);continue; }
         if ((!existe || Quelquun(ici)) && a.physique>=0 && a.physique!=s && a.physique<capacite &&
-            f->Libre(a.physique) && Meme(SurSiege(v,a.physique),ped)) {
-            a.Confirmer(t,a.physique);a.relireA=t;continue;
+            f->Libre(a.physique) && Meme(SurSiege(v,a.physique),ped)) { confirmer(a.physique);continue; }
+        if (Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) continue;
+        // Une perte ponctuelle du siège n'autorise ni une répétition immédiate ni l'expulsion d'un occupant.
+        if (a.placeVue) {
+            if (!a.perduA) a.perduA=t?t:1;
+            if (t-a.perduA<sieges::kPerduMs) continue;
+            a.placeVue=a.aVerifier=false;a.perduA=0;a.essais=1;  // il est repose, sans rejouer son geste
         }
-        // Relecture avant tout nouvel ordre. Une perte ponctuelle du siège
-        // n'autorise ni une répétition immédiate ni l'expulsion d'un occupant.
+        // Au retour d'une coupure, sa voiture d'ici est encore la ou il l'avait laissee. Vide, « voitures » la pose d'un coup a l'image suivante. Avec lui a
+        // bord et loin de moi, le jeu le simplifierait, et plus rien ne la deplacerait : elle serait jetee, et refaite. Une seconde au plus, pres de moi.
+        if (!a.monte && c.frais[j] && Long(Moins(Ou(v),De(c.etat[j].pos)))>sieges::kAilleursM && !Meme(SaVoiture(ped),v)) {
+            if (!a.ailleursA) a.ailleursA=t?t:1;
+            if (t-a.ailleursA<sieges::kAilleursMs || !APortee(Ou(v),chezMoi,kOrdreRetourM)) { compter(Pourquoi::kSansVoiture); continue; }
+        } else a.ailleursA=0;
+        // Un passager attend que la copie du conducteur soit assise, deux secondes au plus. Si elle n'a pas de corps ici, il n'y a rien a attendre.
+        if (s!=kVolant && !a.monte && ConducteurAttendu(c,*f,v)) {
+            const auto p=static_cast<std::uint32_t>(f->Conducteur());
+            if(!a.conducteurA) a.conducteurA=t?t:1;
+            if(t-a.conducteurA<(Vivant(c.pantin[p]) && !CopieLoin(p) ? kConducteurMs : sieges::kSansCorpsMs)) { compter(Pourquoi::kFaux); continue; }
+        }
+        if (a.monte) {
+            if (!PeutMonter(ped,v)) { a.monte=false; continue; }
+            if (EntreEncore(ped)) a.joueA=t?t:1;
+            if (!DejaDedans(c,j,*f,v)) a.yEstA=0; else if (!a.yEstA) a.yEstA=t?t:1;
+            const bool partie=t-a.quand>=300u && Long(VitesseDe(v))>kAllureDirecte+1.f;
+            const bool renonce=a.joueA && t-a.joueA>=sieges::kRenonceMs, fini=a.yEstA && t-a.yEstA>=sieges::kFinitMs;
+            if (!partie && !renonce && !fini && t-a.quand<sieges::kGesteAmiMs && !Quelquun(ici)) {
+                Ecarter(ped,v);
+                compter(Pourquoi::kGeste);
+                continue;
+            }
+            // Il est assis chez lui, la voiture roule, ou le jeu ne joue plus le geste : il est pose a sa place, jamais laisse debout a cote.
+            AnnulerPorte(ped,v);
+            a.monte=false;a.essais=1;a.coupeA=t?t:1;
+            if (!fini) a.Trace(t,7);
+            continue;  // la mise en place attend l'image suivante
+        }
         if(a.aVerifier && t-a.relireA>=500u){a.aVerifier=false;a.Trace(t,7);}
-        if(a.placeVue){a.placeVue=false;a.stableDepuis=t;a.essais=1;a.quand=t;continue;}
+        compter(Pourquoi::kFaux);
         // Un passant tient cette place : il en descend, comme lors d'un vol. Trois ordres au plus ; un personnage de mission, jamais.
         const bool passant=existe && a.passants<4 && Passant(c,ici);
         if (passant) {
@@ -3371,7 +3497,7 @@ inline void AsseoirLesAutres(Contexte& c) {
             continue;
         }
         if (existe && Etranger(c,ici) && !EstEntier(ici)) continue;  // simplifie : ni ordre, ni question
-        if(!a.Reessayer(t))continue;
+        if (!a.PeutPoser(t)) continue;
         if (Meme(ici,c.moi)) {a.Trace(t,7);continue;}  // le joueur local ne doit jamais etre pousse
         int la = s;
         if (!existe || Etranger(c, ici)) {  // chez moi seulement, un personnage de l'histoire est a cette place : il la garde, l'ami s'assied a cote
@@ -3381,50 +3507,60 @@ inline void AsseoirLesAutres(Contexte& c) {
             if (la == places) la = kAucunSiege;  // plus une place : il reste dehors
         }
         if (!PeutMonter(ped,v)) continue;
-        a.essais = a.essais < kEssais ? a.essais + 1 : 1;
-        a.quand = t;
-        if (la == kAucunSiege) {a.Trace(t,7);continue;}
+        if (la == kAucunSiege) {a.ordreA=t?t:1;a.Trace(t,7);continue;}
         // Un occupant qui quitte le siege doit pouvoir finir sa sortie sans etre projete.
         Ecarter(ped,v);
+        const Ref actuellement=SaVoiture(ped);
         if (la==s && Quelquun(ici)) {
             // Le passager ne donne jamais l'ordre de sortir a l'occupant. Si deux
             // copies doivent echanger leur place apres une interruption, seule la
             // copie mal assise abandonne son ANCIEN siege reassigne par l'hote.
-            if (Meme(SaVoiture(ped),v) && (!a.libereA || t-a.libereA>kSortieMs)) {
-                const int avant=MonSiege(ped,v,Passagers(v));
+            if (Meme(actuellement,v) && (!a.libereA || t-a.libereA>kSortieMs)) {
+                const int avant=MonSiege(ped,v,capacite);
                 if (avant>=0 && avant!=s && f->Occupant(avant)!=kPersonne && f->Occupant(avant)!=static_cast<int>(j)) {
                     Sortir(ped,"sortir ami");
-                    a.libereA=t;
+                    a.libereA=t?t:1;
                 }
             }
             continue;
         }
-        if (la==s && la>=0 && a.essais==1 && !a.placeVue && !Quelquun(SaVoiture(ped)) &&
-            t-a.evenementA<kEvenementMs && AnimerEntree(ped,v,la)) {
-            a.monte=true;a.Trace(t,3);
+        // Encore a pied chez lui, tout pres : son geste se voit. Deja assis, ou la voiture roule : il est pose.
+        if (la==s && la>=0 && !a.essais && !Quelquun(actuellement) && t-a.evenementA<sieges::kGesteDansMs && !DejaDedans(c,j,*f,v) && AnimerEntree(ped,v,la)) {
+            a.monte=true;a.quand=t;a.joueA=a.yEstA=0;++bilan.gestes;a.Trace(t,3);
             continue;
         }
-        // Une correction de place a bord ne doit pas annuler le geste du passager.
-        const Ref actuellement=SaVoiture(ped);
-        if (ModeStable()) {
-            // Une poignée peut changer entre le début et la fin d'une entrée.
-            // Ne jamais interrompre le conducteur ou déplacer un passager entre
-            // deux voitures pendant une animation encore contrôlée par le jeu.
-            if ((Quelquun(actuellement) && !Meme(actuellement,v)) || EntreEncore(ped)) {
-                ++m.attentes;
-                continue;
-            }
-        } else if (!Quelquun(actuellement) && EstEntier(ped)) Jeu("CLEAR_PED_TASKS_IMMEDIATELY",ped.lo,ped.hi,false,false);
-        if (!Vivant(ped) || !Vivant(v) || Quelquun(SurSiege(v,la))) continue;
+        if (Quelquun(actuellement) && !Meme(actuellement,v) && (a.essais || NiveauSieges()<1)) {  // il descend d'abord de l'autre
+            if ((!a.sortieDemandee || t-a.sortieDemandee>=kSortieMs) && PeutSortir(ped) && !EntreEncore(ped)) { a.sortieDemandee=t?t:1;Sortir(ped,"sortir ami"); }
+            ++m.attentes;
+            continue;
+        }
+        // Un geste que le jeu joue encore s'arrete d'abord, et la pose attend l'image suivante.
+        if (EntreEncore(ped) && (!a.coupeA || t-a.coupeA<600u)) {
+            if (!a.coupeA) { a.coupeA=t?t:1;AnnulerPorte(ped,Jeu<Ref>("GET_VEHICLE_PED_IS_ENTERING",ped.lo,ped.hi,false)); }
+            ++m.attentes;
+            continue;
+        }
+        if (!ModeStable() && !Quelquun(actuellement) && EstEntier(ped)) Jeu("CLEAR_PED_TASKS_IMMEDIATELY",ped.lo,ped.hi,false,false);
 #ifdef HNH_ONLINE_PANTINS
-        if(ModeStable() && !Quelquun(actuellement)) hnh_online::pantins::FinDeMarche(c,j,ped);
+        if (ModeStable() && !Quelquun(actuellement)) hnh_online::pantins::FinDeMarche(c,j,ped);
 #endif
+        a.essais = a.essais < kEssais ? a.essais + 1 : 1;
+        a.quand = t; a.ordreA = t ? t : 1;
         const bool tracer=!m.traceSiege || t-m.traceSiege>=1000u;
         if(tracer) { m.traceSiege=t; Noter("hnh_veh1157 etape=siege"); }
-        if(Asseoir(ped, v, la)) {
+        if(Asseoir(ped, v, la, Quelquun(actuellement) && !Meme(actuellement,v) ? "changer de voiture" : "asseoir ami")) {
             if(tracer) Noter("hnh_veh1157 etape=retour");
+            ++bilan.poses;
             a.aVerifier=true;a.relireA=t;a.physique=la;a.Trace(t,4);
         } else a.Trace(t,7);
+    }
+    if (!bilan.depuis) bilan.depuis=t?t:1;
+    else if (t-bilan.depuis>=10000u) {
+        if (!bilan.Vide())
+            Noter("hnh_siege1170 assis=%u moyenne_ms=%u attente_ms=%u faux_ms=%u sans_voiture_ms=%u sans_corps_ms=%u loin_ms=%u gestes=%u directs=%u forces=%u moi_ms=%u refus=%u raison=%u",
+                  bilan.assis,bilan.assis ? bilan.somme/bilan.assis : bilan.pire,bilan.pire,bilan.faux,bilan.sansVoiture,bilan.sansCorps,bilan.loin,
+                  bilan.gestes,bilan.poses,bilan.forces,bilan.moi,bilan.refus,bilan.raison);
+        bilan=sieges::Bilan{};bilan.depuis=t?t:1;
     }
 }
 // Prise a la circulation : chez celui qui l'a volee, ses passants se sont enfuis. Ici aussi, ceux de la copie descendent, quatre ordres au plus.
@@ -3498,6 +3634,9 @@ inline bool Pret(Contexte& c) {
         m.volants=m.effacer=neuves;
         m.chocs=neuves && m.collisionParPaire && la("GET_ENTITY_HEALTH") && la("GET_ENTITY_MAX_HEALTH") && la("SET_ENTITY_HEALTH") && la("GET_ENTITY_CAN_BE_DAMAGED");
         m.usure=neuves && ModeStable();
+        m.sortes=neuves && la("_0xDEDA33888CCE42E0") && la("_0xD7CA5AE9D45F5198") && la("IS_THIS_MODEL_A_BOAT");
+        m.ancre=m.sortes && la("SET_BOAT_ANCHOR");
+        m.desarconner=m.sortes && m.chocs && la("KNOCK_PED_OFF_VEHICLE");
         m.parQui=la("HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY");
         m.oublierQui=la("CLEAR_ENTITY_LAST_DAMAGE_ENTITY");
         m.sireneMuette=la("SET_VEHICLE_HAS_MUTED_SIRENS");
@@ -3506,9 +3645,6 @@ inline bool Pret(Contexte& c) {
         m.dimensions=la("GET_MODEL_DIMENSIONS");
         m.deMission=la("IS_ENTITY_A_MISSION_ENTITY");
         m.deGroupe=la("IS_PED_IN_GROUP");
-        m.aLEcran=la("IS_ENTITY_ON_SCREEN");
-        m.reveil=neuves && la("ACTIVATE_PHYSICS");
-        m.chargerLoin=neuves && la("SET_ENTITY_LOAD_COLLISION_FLAG");
         if (!m.conducteurExclusif) Noter("vehicules : pas de conducteur exclusif dans ce jeu, seule la garde du siege protege");
         for (const char* n : kBesoins)
             if (!shvi::native_exists(std::string_view(n))) {
@@ -3532,6 +3668,7 @@ inline void tour(Contexte& c) {
     const std::uint32_t t = c.temps_ms;
     m.moi = c.moi;
     m.ici = &c;
+    if (m.registre.Hote(static_cast<int>(c.hote), t)) m.redirePlace = true;
     GarderAssise() = &GarderLaissee;
 #if defined(HNH_PANTINS_AU_LOIN)
     hnh_online::pantins::AuVolantLoin() = &TenterAuLoin;
@@ -3545,23 +3682,26 @@ inline void tour(Contexte& c) {
     if (t-m.releveA>=10000u) {
         if (m.conflits || m.doublons || m.corrections)
             Noter("vehicules : conflits=%u doublons=%u corrections=%u",m.conflits,m.doublons,m.corrections);
-        if (m.contactsVehicules || m.rattrapages || m.retraitsOccupes || m.etatsRejetes || m.posesEnvoyees)
-            Noter("hnh_route contacts=%u rattrapages=%u retraits=%u refus=%u poses=%u",m.contactsVehicules,m.rattrapages,m.retraitsOccupes,m.etatsRejetes,m.posesEnvoyees);
-        if (m.blocages || m.degagements || m.attentes || m.posesAgees)
-            Noter("hnh_conduite blocages=%u degagements=%u attentes=%u poses_agees=%u",m.blocages,m.degagements,m.attentes,m.posesAgees);
+        if (m.contactsVehicules || m.retraitsOccupes || m.etatsRejetes || m.posesEnvoyees)
+            Noter("hnh_route contacts=%u rattrapages=0 retraits=%u refus=%u poses=%u",m.contactsVehicules,m.retraitsOccupes,m.etatsRejetes,m.posesEnvoyees);
+        if (m.blocages || m.attentes || m.posesAgees)
+            Noter("hnh_conduite blocages=%u degagements=0 attentes=%u poses_agees=%u",m.blocages,m.attentes,m.posesAgees);
         if(m.limites.verticale || m.limites.rotation || m.limites.frein || m.limites.recopie)
             Noter("hnh_physique1157 verticale=%u rotation=%u frein=%u recopie=%u",m.limites.verticale,m.limites.rotation,m.limites.frein,m.limites.recopie);
-        if(m.conduites.total>=1.f || m.conduites.renonce)
-            Noter("hnh_voiture1159 conduite_ms=%u pres_ms=%u perdue_ms=%u pire_dm=%u renonce=%u",
-                  static_cast<unsigned>(m.conduites.total),static_cast<unsigned>(m.conduites.pres),static_cast<unsigned>(m.conduites.perdue),
-                  static_cast<unsigned>(std::min(m.conduites.pire,9999.f)*10.f),m.conduites.renonce);
+        // Lu par le bilan du launcher (partage\bilan-cles.md) : ces dix secondes seulement, en centimetres.
+        if (const auto& x=m.releve; x.ms>=1 || x.naissances || x.manquantes) {
+            const auto cm=[](double metres) { return static_cast<unsigned>(std::lround(std::min(metres,9999.0)*100)); };
+            Noter("hnh_voitures1170 copies=%u ecart_cm=%u pire_cm=%u hauteur_cm=%u hauteur_moy_cm=%u manquantes=%u poses=%u bloquees=%u naissances=%u retardees=%u retard_ms=%u refus=%u refus_m=%u",
+                  static_cast<unsigned>(std::count(x.vues.begin(),x.vues.end(),true)),cm(x.ms>0 ? x.ecart/x.ms : 0),cm(x.pire),cm(x.pireHauteur),
+                  cm(x.ms>0 ? x.hauteur/x.ms : 0),x.manquantes,x.poses,x.bloquees,x.naissances,x.retardees,x.retard,x.refus,x.refus ? static_cast<unsigned>(std::lround(std::min(x.refusM,9999.f))) : 0u);
+        }
         if(m.demandes || m.accords || m.refus || m.directs || m.doublons)
             Noter("hnh_sieges1160 demandes=%u accords=%u refus=%u direct=%u doublons=%u",m.demandes,m.accords,m.refus,m.directs,m.doublons);
         m.demandes=m.accords=m.refus=m.directs=0;
-        m.conduites={};
+        m.releve={};
         m.limites={};
-        m.blocages=m.degagements=m.attentes=m.posesAgees=0;
-        m.contactsVehicules=m.rattrapages=m.retraitsOccupes=m.etatsRejetes=m.posesEnvoyees=0;
+        m.blocages=m.attentes=m.posesAgees=0;
+        m.contactsVehicules=m.retraitsOccupes=m.etatsRejetes=m.posesEnvoyees=0;
         m.conflits=m.doublons=m.corrections=0;
         m.releveA=t;
     }
@@ -3589,6 +3729,7 @@ inline void tour(Contexte& c) {
         m.copies[k] = Copie{};
     }
     FinirCreation(c);
+    VideAuLoin(c);
     Contacts(c);
     // Pendant la montee, eviter les contacts entre les pantins repliques et les portieres, meme sur le PC conducteur.
     if (m.collisionParPaire) for (std::uint32_t k=1;k<=HNH_VEHICULES;++k) {
@@ -3607,15 +3748,18 @@ inline void tour(Contexte& c) {
     for (int i = 0; i < n; ++i) {
         const HnhVehicule& e = m.recus[static_cast<std::size_t>(i)];
         if (!e.numero || e.numero > HNH_VEHICULES || e.fait_foi >= HNH_JOUEURS || !Plausible(e)) {++m.etatsRejetes;continue;}
+        m.registre.Confier(e.numero, static_cast<int>(e.fait_foi), t);
         const Fiche* f = m.registre.De(e.numero);
         const bool mienne = e.fait_foi == c.ma_place, conduis = f && f->Conducteur() == static_cast<int>(c.ma_place);
         if (f && f->Conducteur()!=kPersonne && !Croire(*f,e,t)) continue;
         if (conduis || (mienne && Quelquun(c.vehicule[e.numero]))) {  // la mienne : c'est moi qui la decris, rien a deplacer
             // Sauf si elle vient de naitre un peu a cote de la place que l'hote lui connait : elle y est mise d'abord, vide.
-            if (auto& k=m.copies[e.numero]; k.etape!=Etape::kRoule && f && Vivant(c.vehicule[e.numero])) Installer(c,k,*f,e,c.vehicule[e.numero]);
+            if (auto& k=m.copies[e.numero]; k.etape!=Etape::kRoule && f && Vivant(c.vehicule[e.numero])) Placer(c,k,e,c.vehicule[e.numero]);
+            else if (Quelquun(k.voisines[0]) && Vivant(c.vehicule[e.numero])) Voisines(c,k,c.vehicule[e.numero],De(e.pos),De(e.pos),false);  // encore l'une dans l'autre
             continue;
         }
         if (!mienne) m.copies[e.numero].decrite = t;
+        if (auto& k=m.copies[e.numero]; f && f->accordeA && k.accordDe!=f->accordeA) k.accordDe=f->accordeA,k.accordOu=f->pos;
         if (f && t - f->accordeA < kPassageMs && f->Ailleurs(e.modele, De(e.pos))) continue;  // un etat d'avant : ce numero vient d'etre redonne
         if (m.registre.Connaitre(e.numero, e.modele, De(e.pos))) {
             m.usures[e.numero]=Usure{};
@@ -3629,35 +3773,55 @@ inline void tour(Contexte& c) {
             const bool sousMoi = Meme(SurSiege(c.vehicule[e.numero], kVolant), c.moi) && !la->detruite;
             if (!sousMoi && la->foi != static_cast<int>(c.ma_place) && Croire(*la, e, t)) FaireSuivre(c, e, c.vehicule[e.numero]);
         } else if (Long(Moins(la->pos, ici)) < kPorteeM && !(e.drapeaux & 16) && e.numero != Souvenir(c)) manquent[combien++] = &e;  // l'hote aussi : il en repond, et il ne l'a plus
+        else m.copies[e.numero].manqueA = 0;  // trop loin : elle ne manque pas
     }
-    // Celles qu'il faut faire naitre : d'abord celles ou quelqu'un est assis, puis la plus proche. Une seule a la fois. Celle dont la place est prise
-    // passe apres les autres pendant dix secondes : la plus proche, bloquee, les empechait toutes de naitre.
+    // Celles qu'il faut faire naitre : d'abord celles ou quelqu'un est assis, puis la plus proche. Une seule a la fois.
     std::sort(manquent.begin(), manquent.begin() + combien, [&](const HnhVehicule* a, const HnhVehicule* b) {
         const auto ordre = [&](const HnhVehicule* e) {
             const Fiche* f = m.registre.De(e->numero);
-            const auto bloquee = m.copies[e->numero].encombreA;
-            const bool roule = f && !f->Vide();
-            return Long(Moins(De(e->pos), ici)) + (roule ? 0.f : 1000.f) + (bloquee && t - bloquee < (roule && m.effacer ? 300u : 10000u) ? 10000.f : 0.f);
+            return Long(Moins(De(e->pos), ici)) + (f && !f->Vide() ? 0.f : 1000.f);
         };
         return ordre(a) < ordre(b);
     });
-    for (int i = 0; i < combien; ++i) Creer(c, *manquent[static_cast<std::size_t>(i)]);
+    bool attendue = false;  // celle d'un ami au volant est presque prete a naitre : une voiture garee ne lui prend pas son tour
+    unsigned manque = 0;
+    for (int i = 0; i < combien; ++i) {
+        const HnhVehicule& e = *manquent[static_cast<std::size_t>(i)];
+        const Fiche* f = m.registre.De(e.numero);
+        const int pilote = f ? f->Conducteur() : kPersonne;
+        auto& k = m.copies[e.numero];
+        if (!k.manqueA) k.manqueA = t ? t : 1;
+        manque += t - k.manqueA > 3000u;
+        if (pilote < 0 || pilote == static_cast<int>(c.ma_place)) k.attendueA = 0;
+        else if (!k.attendueA) k.attendueA = t ? t : 1;
+        if (k.attendueA && t - k.attendueA < 1500u && APortee(De(e.pos), ici, kOrdreM)) attendue = true;
+        if (attendue && !k.attendueA && m.effacer && ModeStable()) break;
+        Creer(c, e);
+    }
+    m.releve.manquantes = std::max(m.releve.manquantes, manque);
     Preparer(c);
     UneSeule(c);
     MoiEtMaVoiture(c);
     for (std::uint32_t k = 1; k <= HNH_VEHICULES; ++k) {
         Fiche* f = m.registre.De(k);
+        if (f && JeTiens(c) && f->foi != static_cast<int>(c.ma_place) && f->Conducteur() == kPersonne && Quelquun(c.vehicule[k])) Proposer(c, *f, c.vehicule[k]);
         if (!f || f->foi != static_cast<int>(c.ma_place) || !Quelquun(c.vehicule[k])) continue;
         if (m.copies[k].EnChantier()) continue;           // pas encore a sa place : la redire l'y laisserait
         if (m.copies[k].detruite && !f->detruite) continue;  // detruite ici seulement : je n'en dis rien, une neuve va la remplacer
-        // Elle vient de me revenir sans conducteur (il est mort, il a saute), en pleine correction : elle garde la vitesse qu'il disait, pas celle qui la ramenait.
+        // Mon jeu etait arrete (une sauvegarde, un chargement), et son conducteur est parti pendant ce temps : ma copie est restee en arriere. Elle va d'abord a la
+        // derniere place qu'il a dite (Placer) ; dite ou elle est, elle reculerait chez tous les autres de toute la distance roulee.
+        if (auto& x = m.copies[k]; x.suiviA && ModeStable() && f->Conducteur() < 0 && x.cibleA && t - x.cibleA >= 1500u && Vivant(c.vehicule[k]) && !Meme(SaVoiture(c.moi), c.vehicule[k])) {
+            x.suiviA = 0; x.etape = Etape::kPlacer; x.etapeA = t ? t : 1; x.tenue = {};
+            continue;
+        }
+        // Elle vient de me revenir sans conducteur (il est mort, il a saute) : je la prends la ou il l'a laissee, a l'allure qu'il lui a laissee.
         if (auto& x = m.copies[k]; std::exchange(x.suiviA, 0u) && m.effacer && ModeStable() && x.cibleA && t - x.cibleA < 1500u && f->Conducteur() < 0 &&
-            Vivant(c.vehicule[k]) && !Meme(SurSiege(c.vehicule[k], kVolant), c.moi) && Fini(x.vraie)) {
-            const V3 ici = Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR", c.vehicule[k].lo, c.vehicule[k].hi, false));
-            // Arretee la-bas a moins de deux metres : elle y glisse, au pas.
-            const V3 reste = Plan(Moins(x.cible, Ou(c.vehicule[k])));
-            const V3 va = Long(x.vraie) < 1.f && Long(reste) < 2.f ? Fois(reste, 1.5f) : x.vraie;
-            if (Fini(ici) && Fini(va) && Long(Plan(Moins(ici, va))) > 0.5f) Lancer(c.vehicule[k], {va.x, va.y, ici.z});
+            Vivant(c.vehicule[k]) && !Meme(SaVoiture(c.moi), c.vehicule[k]) && Fini(x.vraie)) {
+            const V3 la = Ou(c.vehicule[k]), but = Plus(x.cible, Fois(x.vraie, 0.001f * static_cast<float>(std::min(t - x.cibleA, 200u))));
+            const V3 va = Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR", c.vehicule[k].lo, c.vehicule[k].hi, false));
+            if (fidele::Permise() && Fini(la) && Long(Moins(but, la)) > 0.3f && !APortee(but, ici, 3.f)) fidele::Poser(c.vehicule[k], {la.x, la.y, la.z}, {but.x, but.y, but.z}, t, APortee(la, ici, fidele::kEntiersM));
+            const bool dort = !APortee(la, ici, fidele::kLoinM);  // si loin, elle n'avance pas : lancee, elle se dirait en route pour toujours
+            if (Fini(va) && (dort || Long(Plan(Moins(va, x.vraie))) > 0.5f)) Lancer(c.vehicule[k], dort ? V3{} : V3{x.vraie.x, x.vraie.y, va.z});
         }
         f->pos = Ou(c.vehicule[k]);
         Dire(c, *f, c.vehicule[k]);
@@ -3685,11 +3849,13 @@ inline void evenement(Contexte& c, const HnhEvenement& e) {
     Memoire& m = M();
     const bool moi = e.de == c.ma_place;
     const std::uint32_t t = m.maintenant = c.temps_ms;
+    if (m.registre.Hote(static_cast<int>(c.hote), t)) m.redirePlace = true;
     if (e.sorte == HNH_EV_MONTER) {
         Mot w;
         if (!e.numero || e.numero > HNH_VEHICULES || !Lire(e.b, w) || w.siege==kAucunSiege || !e.a || !Fini(De(e.pos))) return;
-        if (w.reponse) { if (e.de == 0 && c.ma_place) Repondu(c, e, w); }            // seul l'hote repond
-        else if (!c.ma_place && w.joueur == static_cast<int>(e.de)) Juger(c, e, w);  // et personne ne demande pour un autre
+        // Seul l'hote repond. Chez lui, seulement si le reseau a repondu a sa place (« sieges »), et jamais pour sa propre place.
+        if (w.reponse) { if (e.de == c.hote && (!JeTiens(c) || (w.accorde && w.joueur != static_cast<int>(c.hote)))) Repondu(c, e, w); }
+        else if (JeTiens(c) && w.joueur == static_cast<int>(e.de)) Juger(c, e, w);  // et personne ne demande pour un autre
     } else if (e.sorte == HNH_EV_DESCENDRE || e.sorte == HNH_EV_DEPART) {
         if (moi) return;
         if (e.sorte==HNH_EV_DESCENDRE) {
@@ -3705,7 +3871,7 @@ inline void evenement(Contexte& c, const HnhEvenement& e) {
             auto& a=m.assises[e.de];
             const Ref v=c.vehicule[e.numero];
             if (!a.sort && !CopieLoin(e.de) && Vivant(v) && PeutSortir(p) && Meme(SaVoiture(p),v)) {
-                Sortir(p,"sortir ami");
+                Sortir(p,"sortir ami",e.sorte==HNH_EV_DESCENDRE && EnMarche(v));
                 a.sort=true; a.sortiA=t;
             }
         }

@@ -30,6 +30,8 @@ namespace Hnh {
         double pire;
         DateTime instant,dernier,depart;
         string cache="non renseigné",detail="";
+        // Les gels qui précèdent un arrêt en disent plus que ceux du chargement : les derniers sont gardés aussi.
+        readonly Queue<KeyValuePair<DateTime,string>> derniersGels=new Queue<KeyValuePair<DateTime,string>>();
         void Ajouter(DateTime t,string message){
             if(faits.Count<240)faits.Add(new KeyValuePair<DateTime,string>(t,message));
             else ignores++;
@@ -42,7 +44,7 @@ namespace Hnh {
         }
         static bool Lisible(string f){return DetectionLocale.Local(f)&&File.Exists(f);}
         static readonly Regex Module=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,96}?(pantins|vehicules|carte|reperes|noms|combat) : ");
-        static readonly Regex Route=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_route (?:contact_proche=1|contacts=([0-9]{1,9}) rattrapages=([0-9]{1,9}) retraits=([0-9]{1,9}) refus=([0-9]{1,9}) poses=([0-9]{1,9}))\s*$");
+        static readonly Regex Route=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_route (?:contact_proche=1|contacts=([0-9]{1,9})(?: rattrapages=([0-9]{1,9}))? retraits=([0-9]{1,9}) refus=([0-9]{1,9}) poses=([0-9]{1,9}))\s*$");
         long protections,ajustements,rendus,refusEtat,poses;
         DateTime dernierContact;
         int contactsVus,rapportsRoute;
@@ -60,7 +62,9 @@ namespace Hnh {
             }
             rapportsRoute++;
             protections+=long.Parse(m.Groups[2].Value,Inv);
-            long n=long.Parse(m.Groups[3].Value,Inv);
+            // (Le menu 1.17 pose les copies à leur place : il n'a plus de rattrapage à compter, et le bilan n'en dit rien.)
+            ajustementsVus|=m.Groups[3].Success;
+            long n=m.Groups[3].Success?long.Parse(m.Groups[3].Value,Inv):0;
             if(n!=0){dernierRattrapage=t;derniereCorrection=n;}
             ajustements+=n;
             rendus+=long.Parse(m.Groups[4].Value,Inv);
@@ -122,7 +126,7 @@ namespace Hnh {
         static readonly string[] ActionsVeh={"depart","reprise","encombre","demande","creee","siege","retour"};
         static readonly string[] LibellesVeh={"démarrage","véhicule local réutilisé","apparition reportée, place occupée","demande de création","réplique disponible","placement demandé","retour de la commande de placement"};
         readonly System.Collections.Generic.Queue<string> traceVeh=new System.Collections.Generic.Queue<string>();
-        static readonly Regex Conduite=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_conduite blocages=([0-9]{1,9}) degagements=([0-9]{1,9}) attentes=([0-9]{1,9}) poses_agees=([0-9]{1,9})\s*$");
+        static readonly Regex Conduite=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_conduite blocages=([0-9]{1,9})(?: degagements=([0-9]{1,9}))? attentes=([0-9]{1,9}) poses_agees=([0-9]{1,9})\s*$");
         static readonly Regex Passants=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_passants demandes=([0-9]{1,10}) lots=([0-9]{1,10}) emis=([0-9]{1,10}) recus=([0-9]{1,10}) lies=([0-9]{1,10}) ambigus=([0-9]{1,10}) rejetes=([0-9]{1,10}) max_cm=([0-9]{1,10}) indispo=([0-9]{1,10})\s*$");
         static readonly Regex Liaisons=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_liaisons pairs=([0-3]) mesures=([0-3]) extrapoles=([0-3]) figes=([0-3]) age_max_ms=([0-9]{1,10}) sans_ping=([0-3])\s*$");
         static readonly string[] EtatsVisibilite={"masque","transparent","retabli","ecart","reprise","bloque","verifie"};
@@ -156,6 +160,7 @@ namespace Hnh {
         static readonly string[] Retenues={"local","stabilisation","vehicule","mission","etat","modele","corps","catalogue"};
         static readonly string[] Causes={"joueur local","stabilisation","véhicule","mission","état","modèle","corps","catalogue"};
         readonly long[] conduite=new long[4];
+        bool ajustementsVus,degagementsVus;
         int envoisStyle,confirmesStyle,recusStyle,attentesStyle,posesStyle,echecsStyle,annulationsStyle,preparationsStyle;
         int identiquesStyle,chargementsStyle,absentsStyle,differentsStyle,instablesStyle,partielsStyle,reportsCorps;
         bool vuStyle;
@@ -163,6 +168,26 @@ namespace Hnh {
         readonly FauteOnline1159 faute=new FauteOnline1159();
         readonly MenuOnline1159 ajouts=new MenuOnline1159();
         readonly Mesures1160 mesures=new Mesures1160();
+        readonly Bilan1170 mesures1170=new Bilan1170();
+        int joueursMax;                       // le plus de joueurs vus ensemble, moi compris ; 0 : la partie ne s'est pas ouverte
+        int appuisF5;                         // F5 : « commandes à pied, même au volant », une touche du moteur à côté de F4
+        bool aPiedF5;
+        DateTime premierF5,dernierF5;
+        // La touche change les commandes sans rien écrire à l'écran. Le joueur croit que ses touches ont changé toutes seules.
+        void ToucheF5(string l){
+            appuisF5++;
+            aPiedF5=l.Contains("active=true");
+            DateTime t=HeureDuJournal(l);
+            if(t==default(DateTime))return;
+            if(premierF5==default(DateTime))premierF5=t;
+            dernierF5=t;
+            if(appuisF5<=12)Ajouter(t,aPiedF5?"F5 a changé les touches · au volant, celles de la marche.":"F5 a rendu les touches de la conduite.");
+        }
+        string PhraseF5(){
+            string heure=premierF5==default(DateTime)?"":(appuisF5>1?", la première à ":" à ")+premierF5.ToString("HH:mm:ss",Inv);
+            return "- F5 a changé tes touches "+appuisF5+" fois"+heure+". Au volant, elles deviennent celles de la marche"
+                +(aPiedF5?", et elles l’étaient encore à la fin.":dernierF5==default(DateTime)?".":" ; elles sont revenues à "+dernierF5.ToString("HH:mm:ss",Inv)+".");
+        }
         readonly ReleveImages1161 images=new ReleveImages1161();
         // L'heure d'une ligne du menu, si elle est bien de cette partie.
         bool Dater(string l,out DateTime t){
@@ -213,7 +238,8 @@ namespace Hnh {
             if(format==Conduite){
                 bool actif=false;
                 for(int i=0;i<4;i++){
-                    long n=long.Parse(m.Groups[i+2].Value,Inv);
+                    long n=m.Groups[i+2].Success?long.Parse(m.Groups[i+2].Value,Inv):0;
+                    degagementsVus|=i==1&&m.Groups[3].Success;
                     conduite[i]+=n;
                     actif|=n!=0;
                 }
@@ -291,7 +317,7 @@ namespace Hnh {
             if(dernierRattrapage!=default(DateTime))
                 b.AppendLine("- Dernier intervalle avec rattrapage terminé à "+Stamp(dernierRattrapage)+" · "+derniereCorrection+" corrections progressives cumulées sur les véhicules.");
             if(finConduite!=null)
-                b.AppendLine("- Protections de conduite · blocages "+conduite[0]+", dégagements "+conduite[1]+", attentes "+conduite[2]+", positions anciennes "+conduite[3]+". Dernier signal retenu à "+finConduite+". Compteurs par intervalle.");
+                b.AppendLine("- Protections de conduite · blocages "+conduite[0]+(degagementsVus?", dégagements "+conduite[1]:"")+", attentes "+conduite[2]+", positions anciennes "+conduite[3]+". Dernier signal retenu à "+finConduite+". Compteurs par intervalle.");
             if(rapportsLiaisons>0){
                 b.AppendLine("- Liaisons · "+rapportsLiaisons+" relevé(s) toutes les 5 s et aux transitions. Observations de joueurs distants "+liaisons[0]+", dont "+liaisons[5]+" sans ping exploitable. Un joueur peut compter à chaque relevé.");
                 b.AppendLine("- Positions avec âge connu "+liaisons[1]+", au-delà du tampon d’interpolation "+liaisons[2]+", dont "+liaisons[3]+(liaisons[3]==1?" figée":" figées")+". Âge maximal du dernier état réseau sur l’horloge commune · "+(liaisons[1]==0?"non mesuré":liaisons[4]+" ms")+".");
@@ -419,6 +445,7 @@ namespace Hnh {
             if(!Lisible(f)||File.GetLastWriteTimeUtc(f)<depart.ToUniversalTime())return;
             foreach(string l in LireFin(f,64,"réseau")){
                 if(l.Length>1024)continue;
+                if(Bilan1170.Reconnait(l)){DateTime quand;if(Dater(l,out quand)&&!mesures1170.Lire(l))anomalies++;continue;}
                 if(MenuOnline1159.Reconnait(l)){DateTime quand;if(Dater(l,out quand)&&!ajouts.Lire(l,quand))anomalies++;continue;}
                 if(Mesures1160.Reconnait(l)){DateTime quand;if(Dater(l,out quand)&&!mesures.Lire(l))anomalies++;continue;}
                 if(l.Contains("hnh_veh1157 ")||l.Contains("hnh_veh1156b ")){Contexte(l,Etape);continue;}
@@ -445,6 +472,7 @@ namespace Hnh {
                 bool debut=precedent==null||v[0]<precedent[0]||precedent[3]==0;
                 long[] a=debut?new long[14]:precedent;
                 bool actif=v[3]==2||v[3]==4;
+                if(actif)joueursMax=Math.Max(joueursMax,(int)v[2]);
                 if(!debut&&(t-dernier).TotalSeconds>12){trous++;Ajouter(t,"Interruption du suivi de "+(int)(t-dernier).TotalSeconds+" s. Chargement ou suspension possible.");}
                 if(debut||v[3]!=a[3]||v[1]!=a[1]||v[2]!=a[2]||v[5]!=a[5])
                     Ajouter(t,"Salon "+Etats[v[3]]+" · "+v[2]+" présent(s) · créateur "+Creations[v[5]]+".");
@@ -496,11 +524,13 @@ namespace Hnh {
                     derniereLigne=l;
                     if(encadrer){apresException=HeureDuJournal(l);encadrer=false;}
                 }
+                if(Bilan1170.Reconnait(l)){mesures1170.Lire(l);continue;}     // ce que le moteur compte lui-même (« hnh_image1170 »)
                 if(l.Contains("(LARP_HNH_LIEN_GARDE), il n'est plus"))rattrapees++;
                 if(l.Contains("(LARP_HNH_CONTACT_GARDE), le jeu continue")){
                     var compte=Fois.Match(l);
                     contactsVides=Math.Max(contactsVides+1,compte.Success?int.Parse(compte.Groups[1].Value,CultureInfo.InvariantCulture):0);
                 }
+                if(l.Contains("force on-foot mode toggled (F5)"))ToucheF5(l);
                 images.Lire(l);
                 if(l.Contains("startup cache reuse")){
                     var m=Caches.Match(l);if(m.Success)cache=m.Groups[1].Value+" shaders réutilisés, "+m.Groups[2].Value+" manquants";
@@ -508,7 +538,7 @@ namespace Hnh {
                 if(l.Contains("frame generation")||l.StartsWith("settings ",StringComparison.Ordinal)
                     ||l.Contains("Streamline: stepped DLSS-G"))generation.Lire(l);
                 bool ralenti=l.Contains("hitch: frame interval exceeded threshold");
-                bool gpu=l.Contains("DXGI_ERROR_DEVICE_REMOVED")||l.Contains("DXGI_ERROR_DEVICE_HUNG")||l.Contains("DXGI_ERROR_DEVICE_RESET");
+                bool gpu=FauteOnline1159.CartePerdue.IsMatch(l);
                 bool mem=l.Contains("E_OUTOFMEMORY")||l.Contains("out of memory");
                 bool nonGeree=l.IndexOf("unhandled exception",StringComparison.OrdinalIgnoreCase)>=0;
                 bool panic=l.Contains("panicked at")||l.Contains("EXCEPTION_ACCESS_VIOLATION")||nonGeree;
@@ -525,7 +555,10 @@ namespace Hnh {
                 }
                 if(!ralenti&&!gpu&&!mem&&!panic)continue;
                 DateTime t=HeureDuJournal(l);
+                if(t==default(DateTime))t=HeureDuJournal(derniereLigne);
                 if(t==default(DateTime))t=depart;
+                // Le moteur redit la perte de la carte dans son rapport, sans heure : une seule fois ici.
+                if(gpu&&!datee&&t==dernierSignal)continue;
                 if(gpu||mem||panic){
                     erreurs++;
                     string libelle=gpu?"Erreur de périphérique graphique":mem?"Signal de mémoire insuffisante":"Arrêt interne signalé par le moteur";
@@ -543,6 +576,10 @@ namespace Hnh {
                         if(valeurs.ContainsKey(cle))info+=" · "+cle+" "+F(valeurs[cle]);
                     if(dt>pire){pire=dt;detail=info;instant=t;}
                     if(dt>=100&&gels<=32)Ajouter(t,"Intervalle moteur "+info+".");
+                    else if(dt>=100){
+                        if(derniersGels.Count==16)derniersGels.Dequeue();
+                        derniersGels.Enqueue(new KeyValuePair<DateTime,string>(t,"Intervalle moteur "+info+"."));
+                    }
                 }
             }
         }
@@ -564,10 +601,19 @@ namespace Hnh {
             try{Reseau(journal);}catch(Exception){limites.Add("Lecture du suivi interrompue.");}
             foreach(var nom in new[]{"play.log","play.log.err"})
                 try{Moteur(Path.Combine(partie,nom));}catch(Exception){limites.Add("Lecture moteur interrompue.");}
-            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n\nÉdition du bilan 1.16.0\n\n");
+            faits.AddRange(derniersGels);
+            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n\nÉdition du bilan 1.17.0\n\n");
             string fin=codeObserve.HasValue?(codeObserve.Value==0?"code 0":"code non nul 0x"+unchecked((uint)codeObserve.Value).ToString("X8")):Fin(partie);
             bool anomalie=fin.StartsWith("code non nul",StringComparison.Ordinal);
             b.AppendLine("Series "+(serie=="S"?"S":"X")+" · "+depart.ToString("dd/MM/yyyy HH:mm:ss",Inv)+" · heure locale · "+fin+".");
+            // La cadence se mesure ici : sa phrase est au début, ses tableaux à la fin.
+            double fps=0,lents=0;
+            string cadence="Cadence non exploitable.";
+            try{cadence=CadenceOnline1152.Mesurer(partie,out fps,out lents);}catch(Exception){fps=lents=0;}
+            b.AppendLine("\n## En bref\n");
+            mesures1170.Phrases(b,joueursMax,fps,lents);
+            if(appuisF5>0)b.AppendLine(PhraseF5());
+            try{Prudence1160.Phrases(b,partie);}catch(Exception){limites.Add("Lecture des réglages de la partie interrompue.");}
             b.AppendLine("\n## Moteur\n");
             ContexteFinal(b,anomalie);
             if(categorieWindows!=null&&new[]{"processus du moteur","menu Online","module réseau HNH","pilote graphique",
@@ -592,21 +638,23 @@ namespace Hnh {
             }
             if(rapportsRoute>0){
                 b.AppendLine("- Conduite · "+protections+" rapprochements protégés, "+rendus+" véhicules rendus au moteur avec précaution, "+refusEtat+" états invalides écartés.");
-                b.AppendLine("- Suivi · "+poses+" poses proposées au réseau par le conducteur et "+ajustements+" corrections progressives de plus de 3 m, comptées par image et par voiture. Les recalages directs figurent dans les corrections de véhicules. Les dix dernières secondes peuvent manquer.");
+                b.AppendLine("- Suivi · "+poses+" poses proposées au réseau par le conducteur"+(ajustementsVus?" et "+ajustements+" corrections progressives de plus de 3 m, comptées par image et par voiture. Les recalages directs figurent dans les corrections de véhicules":"")+". Les dix dernières secondes peuvent manquer.");
             }
             if(contactsVus>0)b.AppendLine("- Dernière protection de proximité demandée à "+Stamp(dernierContact)+". Une proximité ne prouve ni un choc ni la cause d’une coupure.");
             EtatCombat(b,fin=="code non nul 0xC0000005");
             if(incidents>0)b.AppendLine("- Alertes des modules · "+incidents+". Les 48 premières sont horodatées.");
             if(anomalies>0)b.AppendLine("- Incohérences à vérifier dans les relevés · "+anomalies+".");
+            try{Leger1170.Bilan(b,partie,depart,anomalie);}catch(Exception){limites.Add("Lecture du témoin du moteur interrompue.");}
             try{Prudence1160.Bilan(b,partie,anomalie);}catch(Exception){limites.Add("Lecture du témoin du menu interrompue.");}
             mesures.Ecrire(b);
             b.AppendLine("\n## Événements à rapprocher de la partie\n");
             foreach(var ev in faits.OrderBy(x=>x.Key))b.AppendLine("- "+Stamp(ev.Key)+" · "+ev.Value);
             if(faits.Count==0)b.AppendLine("Aucun événement reconnu.");
             if(ignores>0)limites.Add(ignores+" événements au-delà de la limite de la chronologie.");
-            b.AppendLine("\nLes heures sont celles de ce PC. Chronologie limitée aux 32 premiers intervalles ≥ 100 ms, 12 signaux graves et 240 événements. Les coïncidences ne prouvent pas la cause. Les observations du PC distant ne sont pas collectées.\n");
+            b.AppendLine("\nLes heures sont celles de ce PC. Chronologie limitée aux 32 premiers et aux 16 derniers intervalles ≥ 100 ms, 12 signaux graves et 240 événements. Les coïncidences ne prouvent pas la cause. Les observations du PC distant ne sont pas collectées.\n");
             foreach(var s in limites)b.AppendLine("- "+s);
-            try{b.AppendLine(CadenceOnline1152.Analyser(partie));}catch(Exception){b.AppendLine("Cadence non exploitable.");}
+            b.AppendLine(cadence);
+            mesures1170.Ecrire(b);
             string rapport=b.ToString();
             // Deux sorties indépendantes. Une partie normale ne remplace jamais
             // le dernier bilan dont le code de sortie était non nul sur ce profil.

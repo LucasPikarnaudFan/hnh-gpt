@@ -121,7 +121,7 @@ fn faux_codes_bien_ecrits() {
     let (h, i) = heberger();
     dans(async {
         let b = bout().await;
-        for (octets, voulu) in [(poignee([9; 16], VERSION), 1), (poignee(i.secret, 2), 3), ([b"GTA6", &poignee(i.secret, 1)[4..]].concat(), 3)] {
+        for (octets, voulu) in [(poignee([9; 16], VERSION), 1), (poignee(i.secret, VERSION - 1), 3), (poignee(i.secret, VERSION + 1), 3), ([b"GTA6", &poignee(i.secret, VERSION)[4..]].concat(), 3)] {
             assert_eq!(entrer(&b, &i.adresse, &octets).await.unwrap().0, voulu);
         }
         assert!(b.connect(i.adresse.clone(), b"autre/1").await.is_err(), "un autre programme");

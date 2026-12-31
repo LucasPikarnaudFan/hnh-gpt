@@ -203,7 +203,7 @@ namespace Hnh {
 
         // ---------- Creer ----------
 
-        string nomPartie="Session privée", genre="code", combat="cooperation", campagneChoisie="", profilPartie="";
+        string nomPartie="Session privée", genre="code", combat="tir_allie", campagneChoisie="", profilPartie="";
         int places=4;
         bool passif=true;
 

@@ -22,11 +22,11 @@ HnhEvenement Venir(float x, float y, float z) {
     e.pos[0] = x, e.pos[1] = y, e.pos[2] = z;
     return e;
 }
-// Ce qu'un hote a envoye de cette famille, puis on l'oublie.
+// Les actions qu'un hote a envoyees, puis on l'oublie. L'etat de ce qui dure (0x20, 1.17) part a part, juste apres : tests\\Hote1170.cpp.
 std::vector<HnhEvenement> Partis() {
     std::vector<HnhEvenement> l;
     for (const HnhEvenement& e : g_f.partis)
-        if (e.sorte == HNH_EV_MESSAGE && e.numero >> 16 == 0x484Du) l.push_back(e);
+        if (e.sorte == HNH_EV_MESSAGE && e.numero >> 16 == 0x484Du && (e.numero & 0xFFFFu) < 0x20u) l.push_back(e);
     g_f.partis.clear();
     return l;
 }
@@ -495,7 +495,7 @@ void Recus() {
     CHECK(Count("SET_ENTITY_HEALTH") == apres + 1);
     g_results[H("GET_IS_LOADING_SCREEN_ACTIVE")] = {1};
     Livrer(b, {Ordre(A::kSoigner)});
-    b.Attendre(20, 1000);
+    b.Attendre(70, 1000);  // 1.17 : un soin attend une minute, un long chargement ne le perd plus
     g_results.erase(H("GET_IS_LOADING_SCREEN_ACTIVE"));
     b.Attendre(5, 1000);
     CHECK(Count("SET_ENTITY_HEALTH") == apres + 1 && AuJournal("hnh_pouvoirs action=2 resultat=8"));
@@ -817,7 +817,7 @@ void Offerte() {
         CHECK(demandes == 0);
         b.Attendre(8, 100);
     } else Livrer(b, {cadeau});
-    CHECK(demandes == 1 && AuJournal("hnh_pouvoirs action=8 resultat=0") && b.fx.t.SpawnPending() && hnh_online::pantins::VoitureOccupee(b.fx.now) == stable);
+    CHECK(demandes == 1 && !AuJournal("hnh_pouvoirs action=8 resultat=0") && b.fx.t.SpawnPending() && hnh_online::pantins::VoitureOccupee(b.fx.now) == stable);
     Livrer(b, {Ordre(pv::Action::kVoiture, modele)});
     b.Attendre(4, 300);
     CHECK(demandes == 1);  // la premiere n'est pas encore la
@@ -827,6 +827,8 @@ void Offerte() {
     Tache()[13] = 0x81, Tache()[14] = 1;
     b.Attendre(3, 1100);
     CHECK(pv::DuMenu().lo == 0x81 && pv::DuMenu().hi == 1 && b.fx.t.ConfirmedSpawn().lo == 0x81);
+    b.Attendre(3, 1100);
+    CHECK(demandes == 2 && AuJournal("hnh_pouvoirs action=8 resultat=0"));  // la deuxieme, redemandee par-dessus : « fait » seulement une fois la
 }
 
 // « Tout le monde » : l'hote aussi, sauf pour venir et geler. Ce qu'il avait allume lui-meme reste a lui.
@@ -960,7 +962,7 @@ void Mots() {
             }
         };
         tient();
-        CHECK(n == 17 && h.La("online.heure") && h.La("online.ciel"));
+        CHECK(n == 26 && h.La("online.heure") && h.La("online.ciel"));  // 1.17 : dont « Pour », en haut de huit pages
         for (const char* mot : {"soigner", "venir", "aller", "reparer", "modele", "geler", "arreter"}) h.Dire(std::string("agir\tonline.hote.") + mot), h.Image(300), tient();
     }
 }

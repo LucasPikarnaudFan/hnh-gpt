@@ -306,7 +306,8 @@ void RevenirVite(int combien, float allure, std::uint32_t duree, const Reseau& r
     // L'hote et ceux qui etaient restes au bord de la route : ils le suivent, pour le voir de pres.
     const V3 la = s.P(qui).monde.etres[40].pos;
     for (int k = 0; k < combien; ++k) if (k != qui && k != passager) s.Poser(k, ve::Plus(la, {14.0f + 2 * static_cast<float>(k), allure * 1.5f, 0}));
-    for (int t = 1; t <= 20000 && !pire; ++t) {
+    const bool trous = s.P(0).monde.passage == Passage::kTrous;
+    for (int t = 1; t <= 20000 && (!pire || t <= (trous ? 3500 : 2500)); ++t) {  // 1.17 : tous le revoient bien plus tot ; l'essai dure autant qu'avant
         s.Passe(1);
         int combienBien = 0;
         for (int k = 0; k < combien; ++k) if (k != qui && k != passager) {
@@ -314,12 +315,12 @@ void RevenirVite(int combien, float allure, std::uint32_t duree, const Reseau& r
             sansDroit[k] += !retour[k] && !s.P(k).monde.Droit();
             combienBien += retour[k] && t - retour[k] >= 400;
         }
-        if (combienBien == combien - 1 - (passager > 0)) for (int k = 0; k < combien; ++k) pire = std::max(pire, retour[k] ? std::max(1, retour[k] - sansDroit[k]) : 0);
+        if (!pire && combienBien == combien - 1 - (passager > 0)) for (int k = 0; k < combien; ++k) pire = std::max(pire, retour[k] ? std::max(1, retour[k] - sansDroit[k]) : 0);
         if (t == 2500) s.P(qui).roule = 0;
     }
     std::printf("  voitures 1.16.1, %s, coupure de %u ms a %.0f m/s, perte %u : chacun le revoit au volant, a sa place, apres %d ms\n", Combien(combien), duree, static_cast<double>(allure), r.perte, pire ? pire : 99999);
     // Script a trous : une demande tombee dans un trou se refait au passage suivant, une demi-seconde de plus.
-    CHECK(pire && pire <= (s.P(0).monde.passage == Passage::kTrous ? 3500 : 3000));
+    CHECK(pire && pire <= (trous ? 3500 : 3000));
     s.P(qui).roule = 0;
     s.Passe(4000);
     CHECK(s.Pareil("le retour") && s.Fautes("le retour"));
@@ -557,6 +558,145 @@ void TrenteRetenues() {
     std::printf("  voitures 1.16.1 : trente voitures a rendre d'un coup, aucune effacee avant trois secondes, %d de reste\n", la());
 }
 
+// ================================================================== 8. sa voiture tarde, et je pars au loin
+// L'ami s'assied d'un coup et avance de quelques metres ; ici, sa voiture met deux secondes et demie a naitre. Avant, son corps reste a pied etait cache en
+// attendant, et si je changeais de quartier a ce moment-la, il pouvait ne jamais revenir (soirees 168 et 183). 1.17 : plus rien n'est cache.
+void SaVoitureTarde() {
+    const auto banc = std::make_unique<Soiree>();
+    Soiree& s = *banc;
+    JeuDur dur(s);
+    Arrivent(s, 2);
+    for (auto& p : s.pc) p->monde.creation = 2500;
+    g_delaiLoin = 0;
+    hnh_online::tables::Essai().simplifie = SimplifieAuLoin;
+    s.P(1).monde.Naitre(40, true, kVerte, {100, 130, 30}, 0);
+    ++s.P(1).debut;
+    s.Poser(1, {98.4f, 130.4f, 30});
+    s.Poser(0, {110, 128, 30});
+    s.Passe(3000);
+    s.P(1).monde.Monter(Monde::moi, 40, ve::kVolant);
+    s.P(1).roule = 9;
+    int suite = 0, pire = 0, enVoiture = 0;
+    for (int t = 0; t < 16000; ++t) {
+        if (t == 900) s.Poser(0, {110, 20, 30});    // sa voiture n'est pas encore nee ici, et je pars a cent dix metres
+        if (t == 1500) s.P(1).roule = 0;             // huit metres plus loin
+        if (t == 7000) s.Poser(0, {110, 134, 30});   // je reviens
+        s.Passe(1);
+        const Etre* lui = s.P(0).monde.Lui(s.Vue(0).pantin[1]);
+        suite = lui && (!lui->visible || !lui->alpha) ? suite + 1 : 0, pire = std::max(pire, suite);
+        if (t >= 7000 && !enVoiture && AuVolantChez(s, 0, 1)) enVoiture = t - 6999;
+    }
+    std::printf("  voitures 1.16.1, sa voiture tarde et je pars a cent dix metres : invisible %d ms ; a mon retour, au volant apres %d ms\n", pire, enVoiture ? enVoiture : 99999);
+    CHECK(!pire && enVoiture && s.Fautes("sa voiture tarde, puis je pars"));
+    for (int k = 1; k >= 0; --k) s.Quitter(k);
+    s.Passe(6000);
+    hnh_online::tables::Essai() = {};
+}
+
+// ================================================================== 9. la voiture nee d'avance
+// La portiere s'ouvre plus vite que la voiture ne nait chez les autres, et il part aussitot : l'accord arrive pendant la naissance. Il y en avait deux, neuf
+// secondes : celle qui l'attendait encore, et une autre pour lui.
+void AccordPendantLaNaissance(int combien, const Reseau& r) {
+    const auto banc = std::make_unique<Soiree>();
+    Soiree& s = *banc;
+    JeuDur dur(s);
+    Arrivent(s, combien);                                      // le corps des autres d'abord : a 1500 ms chacun, ils n'arrivaient pas a temps
+    for (auto& p : s.pc) p->monde.creation = 1500;
+    Brancher(s, r);
+    s.P(1).monde.Naitre(40, true, kVerte, {100, 130, 30}, 0);
+    ++s.P(1).debut;
+    s.Poser(1, {98.4f, 130.4f, 30});
+    for (int k = 0; k < combien; ++k) if (k != 1) s.Poser(k, {112.0f + 2 * static_cast<float>(k), 126, 30});
+    s.Passe(3000);
+    Monde& m = s.P(1).monde;
+    m.Moi().approche = 40, m.Moi().versSiege = ve::kVolant, m.Moi().entreA = m.ms + 700;
+    CHECK(s.Jusque(3000, [&] { return s.Joueur(1).dans == 40; }));
+    s.P(1).roule = 14;
+    int deux = 0;
+    for (int t = 0; t < 8000; ++t) {
+        if (t == 3000) s.P(1).roule = 0;
+        s.Passe(1);
+        bool trop = false;
+        for (int k = 0; k < combien; ++k) trop = trop || s.P(k).monde.Voitures(kVerte) > 1;
+        deux += trop;
+    }
+    std::printf("  voitures 1.16.1, %s, l'accord arrive pendant la naissance, perte %u : sa voiture deux fois pendant %d ms\n", Combien(combien), r.perte, deux);
+    CHECK(deux < 500);
+    for (int k = 0; k < combien; ++k) if (k != 1) CHECK(AuVolantChez(s, k, 1) && s.P(k).monde.Voitures(kVerte) == 1);
+    CHECK(s.Fautes("l'accord pendant la naissance"));
+    for (int k = combien - 1; k >= 0; --k) s.Quitter(k);
+    s.Passe(5000);
+    for (int k = 0; k < combien; ++k) CHECK(s.Propre(k, "l'accord pendant la naissance"));
+}
+// Il ouvre la portiere d'une voiture, change d'avis et se met au volant d'une autre : celle qui etait nee d'avance chez les autres s'en va, sans attendre ses
+// neuf secondes.
+void ChangeDAvis(int combien, const Reseau& r) {
+    const auto banc = std::make_unique<Soiree>();
+    Soiree& s = *banc;
+    JeuDur dur(s);
+    Arrivent(s, combien);
+    Brancher(s, r);
+    Monde& m = s.P(1).monde;
+    m.Naitre(40, true, kVerte, {100, 130, 30}, 0), m.Naitre(41, true, kTaxi, {106, 130, 30}, 0);
+    s.P(1).debut += 2;
+    s.Poser(1, {98.4f, 130.4f, 30});
+    for (int k = 0; k < combien; ++k) if (k != 1) s.Poser(k, {114.0f + 2 * static_cast<float>(k), 126, 30});
+    s.Passe(3000);
+    m.Moi().approche = 40, m.Moi().versSiege = ve::kVolant, m.Moi().entreA = m.ms + 3000;
+    s.Passe(900);
+    int nees = 0;
+    for (int k = 0; k < combien; ++k) if (k != 1) nees += s.P(k).monde.Voitures(kVerte);
+    m.Moi().approche = 0, m.Moi().entreA = 0;
+    m.Monter(Monde::moi, 41, ve::kVolant);
+    const std::uint32_t avant = s.cable.ms;
+    const bool parties = s.Jusque(5500, [&] {
+        for (int k = 0; k < combien; ++k) if (k != 1 && (s.P(k).monde.Voitures(kVerte) || !AuVolantChez(s, k, 1))) return false;
+        return true;
+    });
+    std::printf("  voitures 1.16.1, %s, il change d'avis, perte %u : %d nees d'avance, parties %u ms apres\n", Combien(combien), r.perte, nees, s.cable.ms - avant);
+    CHECK(parties && s.Fautes("il change d'avis"));
+    for (int k = combien - 1; k >= 0; --k) s.Quitter(k);
+    s.Passe(5000);
+    for (int k = 0; k < combien; ++k) CHECK(s.Propre(k, "il change d'avis"));
+}
+
+// ================================================================== 10. deux voitures pareilles, au meme moment
+// L'hote prend une voiture de sa rue, et le dit ; au meme moment, quinze metres plus loin, un ami prend la sienne, du meme modele, que personne d'autre n'a.
+// L'hote les prenait pour la meme : l'ami devenait passager, et sa voiture le trainait jusqu'a l'autre (soirees 40 et 112).
+void DeuxPareilles(int combien, const Reseau& r) {
+    const auto banc = std::make_unique<Soiree>();
+    Soiree& s = *banc;
+    JeuDur dur(s);
+    Arrivent(s, combien);
+    Brancher(s, r);
+    const V3 la{100, 130, 30}, plusLoin{106, 143.5f, 30};
+    s.P(0).monde.Naitre(40, true, kVerte, la, 0), ++s.P(0).debut;
+    s.P(1).monde.Naitre(41, true, kVerte, plusLoin, 0), ++s.P(1).debut;
+    s.Poser(0, {98.4f, 130.4f, 30});
+    s.Poser(1, {104.4f, 143.9f, 30});
+    for (int k = 2; k < combien; ++k) s.Poser(k, {114.0f + 2 * static_cast<float>(k), 136, 30});
+    s.Passe(3000);
+    Monde& lui = s.P(1).monde;
+    lui.Moi().approche = 41, lui.Moi().versSiege = ve::kVolant, lui.Moi().entreA = lui.ms + 1000;
+    s.Passe(930);
+    s.P(0).monde.Monter(Monde::moi, 40, ve::kVolant);
+    {
+        const Soiree::Chez chez(s, 0);
+        hnh_online::monde::RetenirAnnonce(0, 1, s.Vue(0).temps_ms);
+    }
+    float pire = 0;
+    for (int t = 0; t < 5000; ++t) s.Passe(1), pire = std::max(pire, ve::Long(ve::Moins(lui.etres[41].pos, plusLoin)));
+    std::printf("  voitures 1.16.1, %s, deux voitures pareilles prises au meme moment, perte %u : numeros %u et %u, celle de l'ami deplacee de %.1f m\n", Combien(combien), r.perte, s.Vue(0).assis[0],
+                s.Vue(0).assis[1], static_cast<double>(pire));
+    CHECK(s.Joueur(0).dans == 40 && s.Joueur(1).dans == 41 && s.Joueur(0).siege == ve::kVolant && s.Joueur(1).siege == ve::kVolant && pire < 1);
+    CHECK(s.Vue(0).assis[0] && s.Vue(0).assis[1] && s.Vue(0).assis[0] != s.Vue(0).assis[1]);
+    for (int k = 0; k < combien; ++k) CHECK(s.P(k).monde.Voitures(kVerte) == 2);
+    CHECK(MemesPlaces(s, "deux voitures pareilles") && s.Fautes("deux voitures pareilles"));
+    for (int k = combien - 1; k >= 0; --k) s.Quitter(k);
+    s.Passe(5000);
+    for (int k = 0; k < combien; ++k) CHECK(s.Propre(k, "deux voitures pareilles"));
+}
+
 void Voitures1161() {
     if (!hnh_online::ModeStable()) return;  // le mode que le launcher pose toujours ; les gestes par etapes n'existent que la
     for (const int combien : {2, kPcs}) for (const Reseau& r : {kBon, kMauvais}) {
@@ -567,8 +707,10 @@ void Voitures1161() {
         for (const int qui : {1, 0}) Abimer(combien, qui, r);
         MemeSeconde(combien, 0, 1, true, r);
         if (combien > 2) MemeSeconde(combien, 1, 2, true, r), MemeSeconde(combien, 1, 2, false, r), MemeSeconde(combien, 0, 3, false, r);
+        AccordPendantLaNaissance(combien, r), ChangeDAvis(combien, r), DeuxPareilles(combien, r);
     }
     TrenteRetenues();
+    SaVoitureTarde();
     AuVolantAuLoin(1000), AuVolantAuLoin(0);
     Renverser(2, 1, 30, 0.0f, kBon, true);          // a cent a l'heure, il en meurt
     Renverser(2, 1, 20, 2.4f, kBon, false);         // tout pres, sans le toucher

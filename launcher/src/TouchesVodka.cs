@@ -482,7 +482,7 @@ namespace Hnh
         {
             switch (vk)
             {
-                case 0x74: return "F5 passe le clavier « à pied » au volant (touche de VODKA)";
+                case 0x74: return "en solo, F5 passe le clavier « à pied » au volant (touche de VODKA)";
                 case 0x75: return "F6 libère la souris (touche de VODKA)";
                 case 0x76: return "F7 donne la vue à la première personne (touche de VODKA)";
                 case 0x77: return "F8 règle le recentrage de la caméra en voiture (touche de VODKA)";

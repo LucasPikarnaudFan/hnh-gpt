@@ -682,7 +682,7 @@ fn comparer_dit_ligne_par_ligne_ce_qui_separe() {
     let mut ailleurs = e.clone();
     (ailleurs.jeu, ailleurs.hnh) = ("1.0.3".into(), "autre".into());
     let l = ami.p.comparer(&ailleurs, SANS_MODS).unwrap();
-    assert_eq!(statuts(&l)[..2], [(Statut::AutreVersion, true), (Statut::AutreVersion, false)]);
+    assert_eq!(statuts(&l)[..2], [(Statut::AutreVersion, true), (Statut::AutreVersion, true)], "deux versions de HNH ne jouent pas ensemble");
 }
 
 #[test]

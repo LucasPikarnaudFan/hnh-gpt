@@ -1,6 +1,6 @@
-# HNH GPT 1.16.1 pour Windows
+# HNH GPT 1.17.0 pour Windows
 
-[**Télécharger HNH GPT 1.16.1 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.16.1) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.17.0 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.17.0) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
@@ -30,10 +30,12 @@ Pour une sortie **0x80000003** pendant les trois premières minutes, le launcher
 
 ### HNH Club sur Series X et S
 
-1. Installe la **1.16.1 sur chaque PC** avec **Mettre à jour**, hors partie. Laisse le launcher redémarrer et garde ton profil X ou S habituel. Le jeu doit être installé localement sur chaque PC.
+1. Installe la **1.17.0 sur chaque PC** avec **Mettre à jour**, hors partie. Laisse le launcher redémarrer et garde ton profil X ou S habituel. Le jeu doit être installé localement sur chaque PC.
 2. Sur l’accueil, clique sur **Ouvrir le HNH Club**, ou utilise le globe. Choisis ton pseudo. Si le jeu reste introuvable, clique sur **Choisir mon dossier de jeu**.
 3. Clique sur **Copier mon identifiant** et envoie-le à ton ami en privé. Copie ensuite le sien et clique sur **Ajouter un ami**. Son nom apparaît automatiquement.
 4. Clique sur **Inviter** à côté de son nom. Ton ami clique sur **Rejoindre** dans le launcher ou dans le menu **F4**. Il peut aussi rejoindre une partie ouverte depuis la liste d’amis. Si l’invitation n’arrive pas, clique sur **Copier l’invitation** et envoie-la en privé. Ton ami peut la coller dans **Rejoindre un ami**.
+
+**L’hôte et les invités doivent tous utiliser le même [launcher public 1.17.0](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/download/v1.17.0/HNH-GPT-Launcher.exe).** Le Club vérifie aussi le moteur, la bibliothèque réseau et le menu. Une autre édition avec le même numéro peut être refusée.
 
 Laisse le launcher ouvert pendant la partie. Le salon accueille jusqu’à quatre joueurs, hôte compris. Un joueur héberge la partie. Le relais Internet utilisé pour la connexion voit ton adresse IP. Garde les invitations privées.
 
@@ -45,12 +47,15 @@ Au premier départ en ligne, le launcher peut reprendre une copie de ta progress
 
 - Une flèche colorée et le pseudo de chaque ami permettent de le retrouver sur la carte. Ouvre le HNH Club avec **F4** ou, à la manette, maintiens **View** et appuie sur la croix directionnelle vers le haut. Tu peux inviter un ami, le rejoindre, discuter ou faire un geste.
 - **Échap ne met plus la partie en pause.** Ton personnage reste exposé quand tu consultes la carte.
-- Pour monter, approche-toi d’une voiture arrêtée et appuie sur **G**. Si la montée bloque, essaie **Maj + G** à pied près de la voiture pour demander un siège. À bord, **Maj + G** sert à changer de place.
+- Pour monter avec un ami, approche-toi de sa voiture et monte comme d’habitude. L’hôte attribue les places. Le conducteur transmet la position du véhicule aux autres joueurs.
+- Pour que la partie continue quand l’hôte s’en va, quitte par **F4**. Un autre joueur peut alors prendre le relais.
 - Quand des amis sont proches, le partage des passants, des véhicules, des animaux au sol et de la police se met en route progressivement. Le trafic peut différer d’un PC à l’autre. En cas d’arrêt, le launcher peut réduire certains réglages au départ suivant. Consulte le bilan et utilise **Reprendre la partie** quand le Club le propose.
 
 #### Personnage, sauvegardes et bilan
 
-- **Mon personnage** se trouve dans le menu F4, y compris pour les invités. Lors de la première visite, le créateur attend que ton personnage soit compatible, à pied et hors mission. Ferme F10 si nécessaire. Choisis une pièce disponible, puis **Aperçu** et **Enregistrer**. Les autres joueurs reçoivent les éléments compatibles de ta tenue. L’application peut attendre que le personnage soit à pied et hors mission. Le rendu peut varier entre les PC.
+- Dans **F4 → Mon personnage**, choisis ton visage, ta coiffure et tes vêtements. Utilise **Garder** pour retrouver ton personnage à la prochaine partie. La 1.16.1 ne sait pas relire les personnages enregistrés dans la 1.17.0.
+
+La foule peut encore différer selon le PC et un véhicule pris à plus de 100 m peut rester visible en double quelques secondes. Consulte les [limites connues de la 1.17.0](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.17.0) avant de jouer.
 - **Sauvegarde Online** conserve ta progression R8 existante. Pour recommencer séparément, choisis **Nouvelle partie séparée**. Tu peux revenir à **Partie Online initiale** hors partie. Chaque série garde ses propres sauvegardes. Une invitation ne transfère aucune progression. Une copie du solo ou d’un ancien profil n’est faite que si tu la demandes.
 - **Bilan de partie** affiche après la session les mesures disponibles sur ton PC pour la série choisie. Les FPS de simulation excluent les images intermédiaires. Quand ils sont disponibles, le bilan reprend les relevés Streamline et les informations sur un arrêt du moteur. Il ne mesure pas l’affichage chez ton ami.
 
@@ -58,7 +63,7 @@ R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible Direc
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.16.1 |
+| Action | Dans la 1.17.0 |
 | --- | --- |
 | Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
 | Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
@@ -110,7 +115,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.16.1 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.17.0 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -124,7 +129,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.16.1 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.17.0 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -184,7 +189,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.16.1 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel du seul kit Streamline fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.17.0 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel du seul kit Streamline fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les RTX 20 et 30 peuvent utiliser la reconstruction DLSS avec FSR ×2 dans Online. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -216,9 +221,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.16.1, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.17.0, un clic vérifie aussi les composants sans redémarrage.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.16.1 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.17.0 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

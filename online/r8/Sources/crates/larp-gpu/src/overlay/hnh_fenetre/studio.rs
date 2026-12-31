@@ -152,8 +152,8 @@ impl Dessin<'_> {
             (
                 DOUX,
                 self.mot(
-                    "Change les pièces avec les flèches, puis vérifie le résultat avec Aperçu.",
-                    "Pick items with the arrows and check your look with Preview.",
+                    "Choisis une ligne, puis change la pièce avec les flèches.",
+                    "Pick a line, then change the item with the arrows.",
                 ),
             )
         };

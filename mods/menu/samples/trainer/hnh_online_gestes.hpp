@@ -11,6 +11,7 @@
 // JAMAIS ESSAYE EN JEU. Les adresses viennent du programme 1.0.2.1 (1794606036), relues avant usage : dans une autre version, rien n'est cru.
 #pragma once
 #include "hnh_online_contexte.hpp"
+#include "hnh_online_placement.hpp"
 #include "hnh_online_tables.hpp"
 
 #include <shvi/natives_full.hpp>
@@ -79,10 +80,13 @@ inline constexpr std::uint32_t kSautRepit = 1000;                  // ms sans sa
 inline constexpr float kMonte = 2.5f, kMonteEnLAir = 1.2f;         // m/s : sur place, le jeu ne dit pas « il saute », mais il monte (mesure par VI:MP, meme jeu)
 inline constexpr std::uint32_t kTrouMs = 90, kTrouDit = 300, kSolMs = 900;  // ms sans passage ; pendant combien de temps on rattrape ; age du dernier sol
 inline constexpr float kPlusHaut = 0.25f;                          // m au-dessus de ce sol
+inline constexpr std::uint32_t kSautEntre = 450;                   // ms : deux sauts ne partent jamais plus pres l'un de l'autre
+inline constexpr float kRemonte = 0.3f;                            // m/s : juste apres un trou, assez pour dire qu'il monte encore
 inline constexpr std::uint32_t kDejaMontre = 1500;                 // ms : l'etat redit un saut deja montre
 inline constexpr std::uint32_t kCoupMin = 150, kCoupMax = 1500, kCoupRedire = 120;  // ms
 inline constexpr int kCoupEssais = 5;
 inline constexpr float kPresCoup = 2.5f, kPresMur = 1.6f;          // metres entre la copie et le lieu du geste
+inline constexpr float kPiedDuMur = 0.6f;                          // 1.17 : elle a encore un quart de seconde pour arriver la ou il a grimpe
 inline constexpr float kVite = 3.0f;                               // m/s : au-dela, on ne marche pas accroupi
 inline constexpr float kTeteBasse = 0.28f, kTeteDebout = 0.08f;    // metres sous sa hauteur debout (VI:MP : accroupi, elle en perd environ 0,4)
 
@@ -102,19 +106,30 @@ inline constexpr const char* kNoms[kFonctions] = {
     "TASK_TURN_PED_TO_FACE_COORD"};
 
 // ------------------------------------------------------------------ la memoire
-struct Recu : Message { std::uint32_t quand = 0; bool essaye = false; };  // quand : a mon horloge, le moment ou il l'a fait
+// 1.17 : pourquoi un geste recu ne s'est pas vu, la derniere raison constatee. Trop vieux en arrivant ; sa copie trop loin du lieu ; de travers ; prise par un
+// autre geste ; elle marche, et ce geste se fait a l'arret ; trop de gestes a la fois ; il est mort. kPasDeCopie n'est pas une perte : personne ici ne pouvait le
+// montrer (en voiture, au loin, en train de naitre), ou ce jeu ne sait pas : refuse. Se relever, ou sortir d'une couverture que sa copie n'avait pas prise, non
+// plus : « fins ». La 1.16.1 comptait tout cela oublie.
+enum Perte : std::uint8_t { kPasDeCopie, kTard, kTropLoin, kDeTravers, kOccupe, kBouge, kPlein, kMort, kPertes };
+struct Raisons { unsigned recus = 0, montres = 0, fins = 0, refuses = 0, pertes[kPertes] = {}; };
+struct Recu : Message { std::uint32_t quand = 0; Perte cause = kPasDeCopie; };  // quand : a mon horloge, le moment ou il l'a fait
 struct Vers {  // un autre joueur, et sa copie ici
     Ref ped{};
     Recu file[6];
     int n = 0;
     Recu cours{};                              // le geste qui tient la copie
-    bool actif = false, joue = false, tourne = false;
+    bool actif = false, joue = false, tourne = false, pivote = false;  // pivote : elle se tourne pour son geste, a cette image
+    std::uint32_t vuA = 0;
+    int saut = 0;                              // le rang du saut que « pantins » montre a cette image
     std::uint32_t debut = 0, dureeMax = 0, redit = 0, verifie = 0;
     int essais = 0;
     bool connu = false;
     std::uint32_t suite = 0;
     bool reference = false, tard = false;      // l'ecart entre nos deux horloges, trajet compris : le plus petit vu
     std::uint32_t ecart = 0, ecartTard = 0, tardA = 0;
+    std::uint32_t neuf = 0, neufA = 0;         // 1.17 : le plus petit des deux dernieres minutes ; deux horloges s'eloignent en quelques heures
+    bool aNeuf = false;
+    std::uint8_t combien = 0;                  // de messages venus de lui, jusqu'a 255
     bool sautDemande = false, sauta = false, frappa = false;
     std::uint32_t sautA = 0, frappeA = 0;
     bool estBas = false;
@@ -129,6 +144,8 @@ struct Mien {  // ce que je fais, moi
     std::uint32_t lu = 0, auSol = 0, repit = 0, sautA = 0;
     float solZ = 0;                            // la hauteur du dernier sol ou il se tenait, et quand ; zero : pas dit
     std::uint32_t solA = 0, trouA = 0;         // trouA : le menu vient de ne pas passer pendant un moment
+    std::uint32_t departA = 0;                 // son saut est parti apres cette lecture-la : la derniere avant celle qui l'a vu
+    bool envol = false;                        // depuis, il a ete vu en l'air : ce qui redescend, ou touche le sol, finit ce saut
     bool connu = false, enRepit = false, enSaut = false, sauta = false, sautADire = false;
     std::uint32_t faitA[kQuestions] = {};
     bool frappe = false, grimpe = false, chiffon = false, chiffonDit = false, roule = false, couvert = false, recharge = false, tombe = false;
@@ -144,11 +161,12 @@ struct Mien {  // ce que je fais, moi
     int type = -1;
     std::uint32_t choixJusqua = 0, choix = 0;
 };
-struct Bilan { unsigned faits = 0, envoyes = 0, recus = 0, montres = 0, oublies = 0, refuses = 0; unsigned moi[kGestes] = {}, eux[kGestes] = {}; };
+struct Bilan { unsigned faits = 0, envoyes = 0, recus = 0, montres = 0, oublies = 0, refuses = 0, fins = 0; unsigned moi[kGestes] = {}, eux[kGestes] = {}; };
 struct Memoire {
     Vers vers[HNH_JOUEURS];
     Mien moi{};
     Bilan bilan{};
+    Raisons periode{};                         // les dix dernieres secondes, pour « hnh_gestes1170 »
     std::int8_t su[kFonctions] = {};
     std::uint32_t suite = 0;                   // elle ne revient jamais a zero : les autres refusent un numero deja vu
     std::uint32_t t = 0, bilanA = 0, fenetreA = 0, degatsJusqua = 0, reveil = 0;
@@ -244,6 +262,7 @@ inline void Completer(const Contexte& c, const Ref& moi, HnhEtat& e, bool monte)
     const std::uint32_t t = c.temps_ms;
     if (!Meme(m.qui, moi)) { m = Mien{}; m.qui = moi; }
     const float vz = e.vitesse[2], plat = std::hypot(e.vitesse[0], e.vitesse[1]);
+    const std::uint32_t avant = m.connu ? m.lu : t;
     const bool aPied = (e.drapeaux & HNH_VIVANT) && !(e.drapeaux & (HNH_ENTRE | HNH_SORT | HNH_NAGE)) && !monte && !e.vehicule;
     const bool parti = m.connu && Plat(e.pos, m.pos) > 4.0f + plat * 0.002f * static_cast<float>(t - m.lu);  // deplace d'un coup par le jeu ou un menu
     if (!m.connu || !aPied || parti || m.chiffon || m.grimpe) m.enRepit = true, m.repit = t;
@@ -256,19 +275,30 @@ inline void Completer(const Contexte& c, const Ref& moi, HnhEtat& e, bool monte)
     m.connu = true;
     bool saute = (e.drapeaux & HNH_SAUTE) && aPied;
     const bool enLAir = aPied && !m.enRepit && Sait(kFEnLAir) && A::IS_ENTITY_IN_AIR(moi);
+    const bool trou = m.trouA && t - m.trouA < kTrouDit;
+    // Un saut ne remonte jamais. Il retombait, ou touchait le sol, et le voila qui monte en l'air : c'en est un autre. Le menu peut ne pas avoir passe entre les
+    // deux, ou avoir vu le premier en retard : le second passait alors pour sa suite, et personne ne le voyait (« vie », soiree 53).
+    const bool encore = enLAir && m.solA && (m.enSaut || (m.sauta && t - m.sautA < 1500u)) && t - m.departA >= kSautEntre &&
+                        (vz > kMonteEnLAir || (trou && (vz > kRemonte || (t - m.solA < kSolMs && e.pos[2] - m.solZ > kPlusHaut))));
+    if (encore) m.enSaut = false;
     // Le menu n'a pas passe pendant que le saut partait (un trou d'un quart de seconde, hnh_passage.h) : il ne monte presque plus, mais il est en l'air, plus
     // haut que le sol qu'il vient de quitter. Tomber d'un bord, c'est etre plus bas.
-    const bool apres = !saute && !m.enSaut && enLAir && m.trouA && t - m.trouA < kTrouDit && m.solA && t - m.solA < kSolMs && e.pos[2] - m.solZ > kPlusHaut;
-    if (!saute && !m.enRepit && (apres || (vz > kMonteEnLAir && t - m.auSol < 600u))) {
+    const bool apres = !saute && !m.enSaut && enLAir && trou && m.solA && t - m.solA < kSolMs && e.pos[2] - m.solZ > kPlusHaut;
+    if (encore || (!saute && !m.enRepit && (apres || (vz > kMonteEnLAir && t - m.auSol < 600u)))) {
         saute = apres || (vz > kMonte && vz > plat && t - m.auSol < 400u) || enLAir;
         if (saute && !m.enSaut && ((Sait(kFChiffon) && A::IS_PED_RAGDOLL(moi)) || (Sait(kFGrimpe) && A::IS_PED_CLIMBING(moi)) || (Sait(kFFranchit) && A::IS_PED_VAULTING(moi)))) {
             saute = false;
             m.enRepit = true, m.repit = t;
         }
     }
-    if (aPied && !m.enRepit && !saute && !m.enSaut && !enLAir && std::fabs(vz) < 0.5f) m.solZ = e.pos[2], m.solA = t ? t : 1;
-    if (saute && !m.enSaut) m.enSaut = m.sauta = m.sautADire = true, m.sautA = t;
+    if (saute && !m.enSaut) m.enSaut = m.sauta = m.sautADire = true, m.sautA = t, m.departA = avant, m.envol = false, m.solA = 0;  // ce sol-la a servi : un seul saut
     else if (!saute && m.enSaut && t - m.sautA >= kSautRearme) m.enSaut = false;
+    m.envol = m.envol || enLAir;
+    // Le dernier sol ; ou, en l'air, le plus bas ou il soit redescendu. Pendant son elan, rien : c'est encore le sol qu'il quitte.
+    if (aPied && !m.enRepit && (!m.enSaut || m.envol) && (vz < -0.5f || (!enLAir && vz < 0.5f))) {
+        m.solZ = enLAir && m.solA ? std::min(m.solZ, e.pos[2]) : e.pos[2];
+        m.solA = t ? t : 1;
+    }
     if (m.enSaut && (saute || t - m.sautA < kSautTenu)) e.drapeaux |= HNH_SAUTE;
     // Accroupi : la memoire du jeu, ou sa tete, basse depuis un moment (Tour la lit). A terre ou en l'air, ce n'est pas la meme chose.
     if (!Montre(1) || !aPied || m.chiffon || m.enSaut || (e.drapeaux & HNH_TOMBE) || plat >= kVite) return;
@@ -279,6 +309,7 @@ inline void Completer(const Contexte& c, const Ref& moi, HnhEtat& e, bool monte)
 
     if (tete || (lu == 1 && !m.memoireFausse)) e.drapeaux |= HNH_ACCROUPI;
 }
+inline constexpr std::uint32_t kMolotov = 0x24B17070u;  // son bras se voit ; pas ses flammes, qui blesseraient ici une deuxieme fois
 // Ce que j'ai lance : je le suis tant qu'il existe ; quand il disparait, l'explosion est la, et je cherche laquelle, quelques sortes par image.
 inline void Lancer(Contexte& c, Mien& m, const HnhEtat& e, std::uint32_t t) {
     alignas(16) float ou[8] = {};
@@ -290,7 +321,7 @@ inline void Lancer(Contexte& c, Mien& m, const HnhEtat& e, std::uint32_t t) {
         std::memcpy(m.ou, ou, sizeof(m.ou));
     } else if (m.vole) {
         m.vole = false;
-        if (Sait(kFExplosionLa) && t - m.voleA < 400u) m.type = 0, m.explosionCherchee = t;
+        if (Sait(kFExplosionLa) && t - m.voleA < 400u && m.arme != kMolotov) m.type = 0, m.explosionCherchee = t;
     }
 }
 inline void ChercherExplosion(Contexte& c, Mien& m, const HnhEtat& e, std::uint32_t t) {
@@ -305,7 +336,6 @@ inline void ChercherExplosion(Contexte& c, Mien& m, const HnhEtat& e, std::uint3
         return;
     }
 }
-inline constexpr std::uint32_t kMolotov = 0x24B17070u;  // ses flammes blesseraient ici une deuxieme fois : elles ne se montrent pas
 inline void Interroger(Contexte& c, Mien& m, const HnhEtat& e, Question q, std::uint32_t t) {
     const Ref moi = m.qui;
     switch (q) {
@@ -384,7 +414,7 @@ inline bool SePose(const Mien& m, Question q) {
         case kQChiffon: return Sait(kFChiffon);
         case kQRoule: return Sait(kFRoule);
         case kQCouvert: return Montre(2) && Sait(kFTache);
-        case kQLance: return Montre(2) && Sait(kFProjectile) && m.arme != kMolotov && (m.lance || m.vole);
+        case kQLance: return Montre(2) && Sait(kFProjectile) && (m.lance || m.vole);
         case kQTete: return Montre(2) && Sait(kFOs) && Sait(kFPlaceOs);
         case kQuestions: break;
     }
@@ -419,18 +449,33 @@ inline bool Choisir(Contexte& c, std::uint32_t choix) {
 }
 
 // ------------------------------------------------------------------ ce que disent les autres
-inline void Passer(Vers& v) {  // la tete de file s'en va
-    for (int k = 1; k < v.n; ++k) v.file[k - 1] = v.file[k];
+inline void Oter(Vers& v, int k) {  // celui-la quitte la file
+    for (int i = k + 1; i < v.n; ++i) v.file[i - 1] = v.file[i];
     --v.n;
     v.tourne = false;
 }
-inline void Perdre(Vers& v, bool vieux) {
-    ++(vieux ? G().bilan.oublies : G().bilan.refuses);
-    Passer(v);
+// Un geste recu finit dans un seul compte : montre, perdu pour une raison, refuse, ou fin.
+inline void Montrer(std::uint32_t quoi) { ++G().bilan.montres, ++G().bilan.eux[quoi], ++G().periode.montres; }
+inline void Compter(Perte p) {
+    if (p == kPasDeCopie) ++G().bilan.refuses, ++G().periode.refuses;
+    else ++G().bilan.oublies, ++G().periode.pertes[p];
+}
+inline void Perdre(Vers& v, Perte p, int k = 0) { Compter(p), Oter(v, k); }
+inline Raisons Periode() { return std::exchange(G().periode, Raisons{}); }
+// Un geste deplace-t-il lui-meme la copie de ce joueur ? Alors rien d'autre ne la deplace. Un coup, un salut, une recharge : non, elle glisse avec lui.
+inline bool Tient(std::uint32_t p) {
+    if (p >= HNH_JOUEURS) return false;
+    const Vers& v = G().vers[p];
+    return v.pivote || (v.actif && (v.cours.quoi == kFranchir || v.cours.quoi == kChute || v.cours.quoi == kCouverture));
 }
 // Depuis combien de temps l'a-t-il fait ? Nos horloges n'ont rien de commun : le plus petit ecart vu vaut « a l'instant ».
 inline std::uint32_t Age(Vers& v, std::uint32_t heure, std::uint32_t t) {
     const std::uint32_t ecart = t - heure;
+    if (v.reference && t - v.neufA >= 120000u) {
+        if (v.aNeuf) v.ecart = v.neuf;
+        v.aNeuf = false, v.neufA = t;
+    } else if (!v.reference) v.aNeuf = false, v.neufA = t;
+    if (!v.aNeuf || static_cast<std::int32_t>(ecart - v.neuf) < 0) v.aNeuf = true, v.neuf = ecart;
     if (!v.reference || static_cast<std::int32_t>(ecart - v.ecart) < 0) { v.reference = true; v.ecart = ecart; v.tard = false; return 0; }
     const std::uint32_t age = ecart - v.ecart;
     if (age <= kPerime) { v.tard = false; return age; }
@@ -453,14 +498,16 @@ inline bool Evenement(Contexte& c, const HnhEvenement& ev) {
     if (ev.sorte != HNH_EV_MESSAGE || (ev.numero & 0xFFFF0000u) != kFamille) return false;
     if (!ModeStable() || ev.de >= HNH_JOUEURS || ev.de == c.ma_place || !(c.presents >> ev.de & 1u)) return true;
     ++g.bilan.recus;
+    ++g.periode.recus;
     Recu r;
-    if (!Lire(ev, r)) { ++g.bilan.refuses; return true; }
+    if (!Lire(ev, r)) { Compter(kPasDeCopie); return true; }
     Vers& v = g.vers[ev.de];
     const std::uint32_t t = c.temps_ms;
     if (r.quoi != kChoisi) {
-        if (v.connu && static_cast<std::int32_t>(r.suite - v.suite) <= 0) { ++g.bilan.refuses; return true; }  // deja vu
+        if (v.connu && static_cast<std::int32_t>(r.suite - v.suite) <= 0) { Compter(kPasDeCopie); return true; }  // deja vu
         v.connu = true;
         v.suite = r.suite;
+        v.combien += v.combien < 255;
     }
     // Apres un chargement, tout ce qui attendait arrive en quelques images. Avec une reference, l'age le dit ; sans, il n'y a qu'a ne pas y croire.
     const bool sans = !v.reference && (g.enReveil || (g.commence && t - g.t > 1000u));
@@ -471,27 +518,23 @@ inline bool Evenement(Contexte& c, const HnhEvenement& ev) {
         // Il se releve, il sort de sa couverture : cela termine un geste, meme en retard. S'il attendait encore, il n'a plus lieu d'etre.
         bool utile = v.actif && v.cours.quoi == r.quoi;
         if (utile) v.dureeMax = 0;
-        for (int k = v.n - 1; k >= 0; --k)
-            if (v.file[k].quoi == r.quoi) {
-                for (int i = k + 1; i < v.n; ++i) v.file[i - 1] = v.file[i];
-                --v.n, ++g.bilan.oublies;
-            }
-        ++(utile ? g.bilan.montres : g.bilan.oublies);
+        for (int k = v.n - 1; k >= 0; --k) if (v.file[k].quoi == r.quoi) Perdre(v, v.file[k].cause, k);
+        if (utile) ++g.bilan.montres, ++g.periode.montres;
+        else ++g.bilan.fins, ++g.periode.fins;
         return true;
     }
-    if (age > (r.quoi == kPoing || r.quoi == kPied ? kCoupPerime : kPerime)) { ++g.bilan.oublies; return true; }
+    if (age > (r.quoi == kPoing || r.quoi == kPied ? kCoupPerime : kPerime)) { Compter(kTard); return true; }
     if (r.quoi == kLancer && r.variante == kExplose) {
         // Le bruit et l'eclair, a l'endroit ou elle a eclate chez lui, sans aucun degat (echelle zero) : les blessures passent par HNH_EV_DEGATS.
-        if (!Montre(2) || !Sait(kFExploser) || !Quelquun(c.moi) || r.detail < 1u || r.detail > 83u || (v.explosionA && t - v.explosionA < 250u)) { ++g.bilan.refuses; return true; }
+        if (!Montre(2) || !Sait(kFExploser) || !Quelquun(c.moi) || r.detail < 1u || r.detail > 83u || (v.explosionA && t - v.explosionA < 250u)) { Compter(kPasDeCopie); return true; }
         v.explosionA = t ? t : 1;
         Jalon(Morceau::kCombat, "explosion montree", t);
         A::ADD_EXPLOSION(Vec3{r.pos[0], r.pos[1], r.pos[2], 0.0f}, static_cast<std::int32_t>(r.detail) - 1, 0.0f, true, false, 0.3f);
-        ++g.bilan.montres;
-        ++g.bilan.eux[kLancer];
+        Montrer(kLancer);
         return true;
     }
-    if (!Montre(r.quoi == kSaut ? 0 : r.quoi == kRoulade || r.quoi == kChoisi || (r.quoi == kChute && r.variante == kRenverse) ? 1 : 2)) { ++g.bilan.refuses; return true; }
-    if (v.n == static_cast<int>(std::size(v.file))) Perdre(v, true);
+    if (!Montre(r.quoi == kSaut ? 0 : r.quoi == kRoulade || r.quoi == kChoisi || (r.quoi == kChute && r.variante == kRenverse) ? 1 : 2)) { Compter(kPasDeCopie); return true; }
+    if (v.n == static_cast<int>(std::size(v.file))) Perdre(v, v.file[0].cause == kPasDeCopie ? kPlein : v.file[0].cause);
     v.file[v.n++] = r;
     if (r.quoi == kPoing || r.quoi == kPied) v.frappa = true, v.frappeA = t;
     return true;
@@ -569,16 +612,29 @@ template <class M> inline void Devancer(const Contexte& c, std::uint32_t p, HnhE
     Vers& v = G().vers[p];
     const std::uint32_t t = c.temps_ms;
     v.sautDemande = false;
-    if (v.n && v.file[0].quoi == kSaut && m.aSaute && static_cast<std::int32_t>(m.saut - v.file[0].quand) > -250) {  // l'etat est arrive avant lui
+    // 1.17 : un geste qui attend encore sa place (un mur, un bord) ne retient pas le saut qui le suit.
+    const auto premier = [&v] {
+        int k = 0;
+        while (k < v.n && v.file[k].quoi != kSaut && v.file[k].cause != kPasDeCopie) ++k;
+        return k < v.n && v.file[k].quoi == kSaut ? k : -1;
+    };
+    int k = premier();
+    // L'etat est arrive avant lui : ce saut est deja montre. Mais pas si le saut montre etait celui d'un autre message : il en a fait deux. Deux sauts sont a
+    // sept cents millisecondes au moins ; et tant que peu de messages sont venus de lui, l'heure d'un message en retard n'est pas encore sure.
+    if (const std::int32_t marge = v.combien < 6 ? 1200 : 500; k >= 0 && m.aSaute && static_cast<std::int32_t>(m.saut - v.file[k].quand) > -marge && !(v.sauta && v.sautA == m.saut)) {
         v.sauta = true;
         v.sautA = m.saut;
-        ++G().bilan.montres;
-        ++G().bilan.eux[kSaut];
-        Passer(v);
+        Montrer(kSaut);
+        Oter(v, k);
+        k = premier();
     }
-    if (v.n && v.file[0].quoi == kSaut && !(e.drapeaux & HNH_NAGE)) {
-        v.file[0].essaye = true;
-        if ((!m.aSaute || t - m.saut >= kSautRearme - 100u) && (!v.actif || t - v.debut >= 250u)) {
+    if (k >= 0 && !(e.drapeaux & HNH_NAGE)) {
+        v.file[k].cause = kOccupe;
+        v.saut = k;
+        // Le saut d'avant s'est montre en retard : sa copie est encore en l'air, et un second ordre s'y perdrait. Il part quand elle touche le sol.
+        const bool pret = !m.aSaute || t - m.saut >= kSautRearme + 200u ||
+                          (t - m.saut >= kSautRearme - 100u && !(Quelquun(v.ped) && Sait(kFEnLAir) && A::IS_ENTITY_IN_AIR(v.ped)));
+        if (pret && (!v.actif || t - v.debut >= 250u)) {
             e.drapeaux |= HNH_SAUTE;
             m.sautait = m.aSaute = false;
             v.sautDemande = true;
@@ -587,9 +643,11 @@ template <class M> inline void Devancer(const Contexte& c, std::uint32_t p, HnhE
 }
 inline void Finir(Vers& v) { v.actif = false; v.cours = Recu{}; }
 // Le geste en tete de file peut-il partir ? S'il part, il quitte la file, et tient la copie s'il a une duree.
-inline void Commencer(const Contexte& c, Vers& v, const Ref& ped, const HnhEtat& e, const float ici[3], float cap, bool immobile, bool arme, std::uint32_t t) {
-    Recu r = v.file[0];
-    v.file[0].essaye = true;
+enum class Depart : std::uint8_t { kAttend, kParti, kPerdu };
+inline Depart Commencer(const Contexte& c, Vers& v, int k, const Ref& ped, const HnhEtat& e, const float ici[3], float cap, bool immobile, bool arme, std::uint32_t t, float dt) {
+    Recu r = v.file[k];
+    const auto attendre = [&](Perte p) { v.file[k].cause = p; return Depart::kAttend; };
+    const auto perdre = [&] { Perdre(v, kPasDeCopie, k); return Depart::kPerdu; };
     const float loin = Plat(ici, r.pos);
     std::uint32_t duree = 0;  // zero : rien ne tient la copie
     float vers = r.cap;
@@ -597,8 +655,14 @@ inline void Commencer(const Contexte& c, Vers& v, const Ref& ped, const HnhEtat&
         const float* la = c.etat[r.cible - 1].pos;
         if (Plat(la, ici) > 0.3f && Plat(la, ici) < 6.0f) vers = std::atan2(-(la[0] - ici[0]), la[1] - ici[1]) * 57.29578f;
     }
-    const auto tourner = [&] {  // de travers : un quart de seconde pour se tourner, pas plus
-        if (EcartDeCap(vers, cap) <= 35.0f || !Sait(kFTourner)) return false;
+    const auto tourner = [&](float marge) {  // de travers : un quart de seconde pour se tourner, pas plus
+        const float a = std::remainder(vers - cap, 360.0f), pas = placement::kTourneVite * dt;
+        if (std::fabs(a) <= marge) return false;
+        if (placement::Glisse() && shvi::native_exists("SET_ENTITY_HEADING")) {  // 1.17 : tout de suite, sans un ordre qui coupe sa marche
+            placement::Orienter(ped, cap + std::clamp(a, -pas, pas));
+            return v.pivote = std::fabs(a) - pas > marge;
+        }
+        if (!Sait(kFTourner)) return false;
         if (!v.tourne) {
             v.tourne = true;
             v.redit = t;
@@ -609,29 +673,34 @@ inline void Commencer(const Contexte& c, Vers& v, const Ref& ped, const HnhEtat&
     };
     switch (r.quoi) {
         case kPoing: case kPied:
-            if (loin > kPresCoup || tourner()) return;
+            if (loin > kPresCoup && (!placement::Glisse() || t - r.quand < 300u)) return attendre(kTropLoin);  // 1.17 : sa copie n'arrive pas a temps ? Elle frappe la ou elle est
+            if (tourner(35.0f)) return attendre(kDeTravers);
             if (r.detail && Sait(kFMettreCoup) && Sait(kFDegats)) duree = kCoupMax, Frapper(ped, r.detail, t);
             else if (Sait(kFMain)) duree = 120, r.detail = 0, Jalon(Morceau::kCombat, "bras tendu", t);
-            else return Perdre(v, false);
+            else return perdre();
             break;
         case kFranchir:
-            if (!Sait(kFGrimper)) return Perdre(v, false);
-            if (loin > kPresMur || EcartDeCap(r.cap, cap) > 40.0f) return;
+            if (!Sait(kFGrimper)) return perdre();
+            if (loin > (placement::Glisse() && t - r.quand < 300u ? kPiedDuMur : kPresMur)) return attendre(kTropLoin);
+            vers = r.cap;
+            if (placement::Glisse() ? tourner(12.0f) : EcartDeCap(r.cap, cap) > 40.0f) return attendre(kDeTravers);
             duree = 3000;
             Jalon(Morceau::kPantins, "franchir", t);
             A::TASK_CLIMB(ped, false);
             break;
         case kRoulade: v.basJusqua = t + 650u; break;  // pas d'ordre public pour rouler : il se baisse et continue de courir
         case kCouverture:
-            if (!Sait(kFCouvrir)) return Perdre(v, false);
-            if (loin > 1.5f) return;
+            if (!Sait(kFCouvrir)) return perdre();
+            if (loin > 1.5f) return attendre(kTropLoin);
             duree = 60000;
             Jalon(Morceau::kPantins, "couverture", t);
             A::TASK_PUT_PED_DIRECTLY_INTO_COVER(ped, Vec3{r.pos[0], r.pos[1], r.pos[2], 0.0f}, -1, false, 0.5f, false, false, 0, false, false, false);
             break;
         case kChute:
             if (r.variante == kVide) {  // il est tombe du bord : la copie, au meme bord et dans le meme sens, saute dans le vide
-                if (loin > 2.5f || std::fabs(ici[2] - r.pos[2]) > 1.5f || EcartDeCap(r.cap, cap) > 45.0f) return;
+                if (loin > 2.5f || std::fabs(ici[2] - r.pos[2]) > 1.5f) return attendre(kTropLoin);
+                vers = r.cap;
+                if (placement::Glisse() ? tourner(30.0f) : EcartDeCap(r.cap, cap) > 45.0f) return attendre(kDeTravers);
                 duree = 2500;
                 Jalon(Morceau::kPantins, "tomber du bord", t);
                 A::TASK_JUMP(ped, true);
@@ -642,28 +711,28 @@ inline void Commencer(const Contexte& c, Vers& v, const Ref& ped, const HnhEtat&
             } else v.basJusqua = t + 1500u;
             break;
         case kRecharge:
-            if (!immobile || !arme || (e.drapeaux & (HNH_VISE | HNH_TIRE))) return;
-            if (!Recharger(ped, t)) return Perdre(v, false);
+            if (!immobile || !arme || (e.drapeaux & (HNH_VISE | HNH_TIRE))) return attendre(kBouge);
+            if (!Recharger(ped, t)) return perdre();
             duree = 3000;
             break;
         case kChoisi:
-            if (!immobile) return;
-            if (!Jouer(ped, r.suite, t)) return Perdre(v, false);
+            if (!immobile) return attendre(kBouge);
+            if (!Jouer(ped, r.suite, t)) return perdre();
             duree = kDureeChoix[r.suite];
             break;
         case kLancer: duree = 260; Jalon(Morceau::kCombat, "bras leve", t); break;
-        default: return Perdre(v, false);
+        default: return perdre();
     }
-    ++G().bilan.montres;
-    ++G().bilan.eux[r.quoi];
-    Passer(v);
-    if (!duree) return;
+    Montrer(r.quoi);
+    Oter(v, k);
+    if (!duree) return Depart::kParti;
     v.cours = r;
     v.actif = true;
     v.joue = false;
     v.essais = 0;
     v.debut = v.redit = v.verifie = t;
     v.dureeMax = duree;
+    return Depart::kParti;
 }
 // Ces gestes-la n'ont pas d'ordre qui les lance : un bras ne se tend que pendant nos passages.
 inline bool ParLeBras(const Recu& r) { return r.quoi == kLancer || ((r.quoi == kPoing || r.quoi == kPied) && !r.detail); }
@@ -673,8 +742,10 @@ inline bool Continuer(Vers& v, const Ref& ped, const HnhEtat& e, const float ici
     // « Commencer », le coup etait fini avant d'avoir ete montre.
     if (!v.joue && ParLeBras(v.cours)) {
         if (t - v.cours.quand > kPerime) {  // trop vieux : oublie, et pas compte comme montre
-            Bilan& b = G().bilan;
-            --b.montres, --b.eux[v.cours.quoi], ++b.oublies;
+            Memoire& g = G();
+            --g.bilan.montres, --g.bilan.eux[v.cours.quoi];
+            if (g.periode.montres) --g.periode.montres;
+            Compter(kTard);
             return false;
         }
         v.joue = true;
@@ -730,6 +801,8 @@ inline bool Suivre(const Contexte& c, std::uint32_t p, const Ref& ped, const Hnh
     if (!ModeStable() || p >= HNH_JOUEURS) return false;
     Vers& v = G().vers[p];
     const std::uint32_t t = c.temps_ms;
+    const float dt = static_cast<float>(std::clamp(t - std::exchange(v.vuA, t), 1u, 125u)) / 1000.0f;
+    v.pivote = false;
     if (!Meme(v.ped, ped)) {  // un corps neuf : debout, et rien en cours
         v.ped = ped;
         v.estBas = false;
@@ -738,12 +811,10 @@ inline bool Suivre(const Contexte& c, std::uint32_t p, const Ref& ped, const Hnh
     if (std::exchange(v.sautDemande, false) && sauter) {
         v.sauta = true;
         v.sautA = t;
-        ++G().bilan.montres;
-        ++G().bilan.eux[kSaut];
-        Passer(v);
+        if (v.saut < v.n && v.file[v.saut].quoi == kSaut) Montrer(kSaut), Oter(v, v.saut);
     }
     if (mourir) {
-        while (v.n) Perdre(v, true);
+        while (v.n) Perdre(v, kMort);
         Finir(v);
         return false;
     }
@@ -753,8 +824,18 @@ inline bool Suivre(const Contexte& c, std::uint32_t p, const Ref& ped, const Hnh
     if (v.actif && !Continuer(v, ped, e, ici, cap, t)) Finir(v);
     // Un geste en chasse un autre des qu'il s'est vu. Escalader, tomber : jusqu'au bout.
     const bool libre = !v.actif || (v.cours.quoi != kFranchir && v.cours.quoi != kChute && t - v.debut >= 250u);
-    if (v.n && libre && v.file[0].quoi != kSaut && dehors()) Commencer(c, v, ped, e, ici, cap, immobile, arme, t);
-    return v.actif || v.tourne;
+    // 1.17 : dans l'ordre ; mais celui qui attend sa place, ou que la copie s'arrete, ne retient pas les suivants. Un saut, lui, part par Devancer.
+    if (!libre) { for (int k = 0; k < v.n; ++k) if (v.file[k].cause == kPasDeCopie && v.file[k].quoi != kSaut) v.file[k].cause = kOccupe; }
+    else if (v.n && (v.file[0].quoi != kSaut || v.file[0].cause != kPasDeCopie) && dehors())
+        for (int k = 0; k < v.n;) {
+            if (v.file[k].quoi == kSaut) { if (v.file[k].cause == kPasDeCopie) break; ++k; continue; }
+            const Depart d = Commencer(c, v, k, ped, e, ici, cap, immobile, arme, t, dt);
+            if (d == Depart::kParti) break;
+            if (d != Depart::kAttend) continue;
+            if (v.pivote || v.tourne) break;  // il se tourne pour celui-la
+            ++k;
+        }
+    return v.actif || v.tourne || v.pivote;
 }
 
 // ------------------------------------------------------------------ chaque image
@@ -762,7 +843,7 @@ inline void DireLeBilan(std::uint32_t t) {
     Memoire& g = G();
     const Bilan& b = g.bilan;
     if (g.bilanA && t - g.bilanA < 10000u) return;
-    const unsigned somme = b.faits + b.envoyes + b.recus + b.montres + b.oublies + b.refuses;
+    const unsigned somme = b.faits + b.envoyes + b.recus + b.montres + b.oublies + b.refuses + b.fins;
     if (somme == g.bilanDit) return;
     g.bilanDit = somme;
     g.bilanA = t ? t : 1;
@@ -783,7 +864,8 @@ inline void Tour(Contexte& c) {
     g.commence = true;
     FinirDegats(t);
     for (Vers& v : g.vers)
-        while (v.n && t - v.file[0].quand > (v.file[0].quoi == kPoing || v.file[0].quoi == kPied ? kCoupPerime : kPerime)) Perdre(v, v.file[0].essaye);
+        for (int k = v.n - 1; k >= 0; --k)
+            if (t - v.file[k].quand > (v.file[k].quoi == kPoing || v.file[k].quoi == kPied ? kCoupPerime : kPerime)) Perdre(v, v.file[k].cause, k);
     Mien& m = g.moi;
     const HnhEtat& e = c.etat[c.ma_place];
     if (!m.connu || !Meme(m.qui, c.moi) || !c.api || !c.api->envoyer_evenement) return DireLeBilan(t);

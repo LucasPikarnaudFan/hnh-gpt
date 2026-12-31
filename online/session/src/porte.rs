@@ -14,6 +14,10 @@ pub(crate) fn verifier(x: &Exigences, e: &Entree) -> Result<(), Refus> {
     if e.protocole != PROTOCOLE {
         return Err(Refus::nouveau("protocole", "Vos deux versions de HNH Online ne se comprennent pas. Mettez-vous à jour tous les deux."));
     }
+    // Le texte entier : la version du launcher et la marque de ses fichiers en ligne. Deux jeux de fichiers differents ne se montrent pas pareil.
+    if e.hnh != x.hnh {
+        return Err(Refus::nouveau("version", "Vos deux HNH n'ont pas la même version. Mettez vos deux launchers à jour, puis réessayez."));
+    }
     if e.jeu != x.jeu {
         return Err(Refus::nouveau("jeu.version", format!("Version du jeu {} requise, {} installée.", phrase(&x.jeu, 24), phrase(&e.jeu, 24))));
     }
@@ -100,7 +104,7 @@ mod essais {
             jeu: "1".into(), hnh: "1".into(), protocole: PROTOCOLE, api_mods: Version(1, 0, 0),
             mods: vec![un_mod("Convoi", RoleMod::Commun), un_mod("Peinture", RoleMod::Apparence), un_mod("Trafic", RoleMod::Hote)],
         };
-        let e = |mods| Entree { nom: "Léa".into(), protocole: PROTOCOLE, jeu: "1".into(), hnh: "autre".into(), mods };
+        let e = |mods| Entree { nom: "Léa".into(), protocole: PROTOCOLE, jeu: "1".into(), hnh: "1".into(), mods };
         let bon = pret("Convoi", Version(1, 2, 0), 1);
         assert_eq!(verifier(&x, &e(vec![bon.clone()])), Ok(()), "sans l'apparence ni le mod de l'hote");
         assert_eq!(pour_heberger(&x, std::slice::from_ref(&bon)).unwrap_err().texte, "Mods à accorder : Trafic 1.2.0 manque.");
@@ -116,6 +120,10 @@ mod essais {
         }
         assert_eq!(verifier(&x, &Entree { protocole: 1, ..e(vec![bon.clone()]) }).unwrap_err().code, "protocole");
         assert_eq!(verifier(&x, &Entree { jeu: "2".into(), ..e(vec![bon.clone()]) }).unwrap_err().code, "jeu.version");
+        for hnh in ["1.16.1", "1-3fa2b1c4", ""] {
+            let r = verifier(&x, &Entree { hnh: hnh.into(), jeu: "2".into(), ..e(vec![]) }).unwrap_err();
+            assert!(r.code == "version" && r.texte.contains("Mettez vos deux launchers à jour"), "avant tout le reste : c'est la premiere chose a faire. {r}");
+        }
         assert_eq!(verifier(&x, &Entree { nom: "a\u{202e}b".into(), ..e(vec![bon.clone()]) }).unwrap_err().code, "nom.faux");
         assert_eq!(verifier(&x, &e(vec![bon; MODS_MAX + 1])).unwrap_err().code, "mods.trop");
         let cinq = Exigences { mods: (0..5).map(|i| un_mod(&format!("m{i}"), RoleMod::Commun)).collect(), ..x };

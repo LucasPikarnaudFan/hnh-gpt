@@ -228,11 +228,11 @@ namespace Hnh {
             }
             p.Children.Add(ZoneClub(CarteEtat));
             string prudence=Prudence1160.Message??"";
-            if(prudence.Length>0)p.Children.Add(CarteMonde(Prudence1160.Monde,prudence,Prudence1160.Retablir));
+            if(prudence.Length>0)p.Children.Add(CarteMonde(prudence,Prudence1160.Retablir));
             if(champAmi)p.Children.Add(CarteAjout(false));
-            p.Children.Add(Briques.Grille(420,2,ZoneClub(CarteAmis),Ui.Pile(ZoneClub(CarteRencontres),CarteSoirees())));
-            p.Children.Add(ZoneClub(AccordsInvitations));
-            if(prudence.Length==0)p.Children.Add(CarteMonde(Prudence1160.Monde,"",null));
+            p.Children.Add(ZoneClub(AmisEtSoirees));
+            // (Dire oui se fait dans la liste d'amis. Ici, de quoi changer d'avis : avant, il n'y a rien à couper.)
+            p.Children.Add(ZoneClub(()=>accord115?AccordsInvitations():null));
             var reglages=Briques.Tuile("club-reglages",Icones.Curseurs,NomPage(PageReglagesClubNo),L("L’image, ta sauvegarde en ligne, les campagnes, le bilan et l’aide.","Graphics, your online save, campaigns, the report and help."),()=>Aller(PageReglagesClubNo));
             reglages.Background=Ui.B("Carte");
             p.Children.Add(reglages.Marge(0,0,0,16));
@@ -290,7 +290,7 @@ namespace Hnh {
             // (Le repère reste lisible en entier : c'est lui qu'un ami compare.)
             string dessous=!O.Outil.Present?L("Ta carte arrive après la préparation.","Your card comes after getting ready."):moi==null?L("Lecture…","Reading…"):!lu?moi.Texte:
                 (nom.Length==0?L("Choisis le nom que tes amis verront.","Choose the name your friends will see."):!ClubSu?LienDuClub==Club1160.Lien.Cache?L("Tu apparais absent","You appear away"):L("Membre du HNH Club","HNH Club member"):L("Visible par tes amis","Visible to your friends"))+(repere==null?"":"   ·   "+repere);
-            var pseudo=B("perso-direct",nom.Length>0||!lu?L("Mon pseudo","My name"):L("Choisir mon pseudo","Choose my name"),()=>Aller(PagePersoNo),lu&&nom.Length==0?"Principal":null,lu);
+            var pseudo=B("perso-direct",nom.Length>0||!lu?L("Mon pseudo","My name"):L("Choisir mon pseudo","Choose my name"),()=>{if(nom.Length>0)Aller(PagePersoNo);else _=PseudoIci();},lu&&nom.Length==0?"Principal":null,lu);
             var copier=Copie("mon-id-copier",lu?O.Mot(moi.R,"id"):"");
             copier.Content=L("Copier mon identifiant","Copy my ID");
             copier.ToolTip=L("Donne-le à un ami : il pourra t’ajouter.","Give it to a friend: they can add you.");
@@ -386,7 +386,7 @@ namespace Hnh {
             var phrase=Ui.Txt(e.Phrase,14.5,"Doux");
             // (Un lecteur d'écran dit le changement sans qu'on aille le chercher.)
             AutomationProperties.SetAutomationId(phrase,"club-phrase");AutomationProperties.SetLiveSetting(phrase,AutomationLiveSetting.Polite);
-            var pile=Ui.Pile(titre,phrase.Marge(36,4,0,0));
+            var pile=Ui.Pile(titre,e.Phrase.Length>0?phrase.Marge(36,4,0,0):null);
             if(e.Etape>0)pile.Children.Add(EtapesClub(e.Etape,s.EnPartie?s.Hote:s.Invitation.Length==0&&hoteDemande).Marge(36,14,0,0));
             if(e.Gestes.Length>0){
                 var rangee=Ui.Rangee(e.Gestes.Select(GesteClub).ToArray());
@@ -506,15 +506,16 @@ namespace Hnh {
                 amis=Carnet(r);
             }
             var lien=LienDuClub;
+            // (Sans cet accord, la demande d'un ami n'arrive jamais : le bouton est là aussi quand la liste est vide.)
+            if(lien==Club1160.Lien.SansAccord)pile.Children.Add(Ui.Pile(
+                B("club-connecter",amis.Count==0?L("Me connecter au HNH Club","Connect to HNH Club"):L("Voir qui est connecté","See who is online"),()=>ChoisirClub(true),"Principal",O.Allume&&!E.JeuLance&&!onlineOccupe),
+                Ui.Txt(AccordClub,13,"Doux").Marge(0,8,0,0)).Marge(0,0,0,14));
             if(amis.Count==0){
-                pile.Children.Add(Ui.Note(L("Personne pour l’instant. Envoie ton identifiant à un ami : il l’ajoute, tu acceptes, et vous vous voyez ici.",
-                    "Nobody yet. Send your ID to a friend: they add it, you accept, and you see each other here.")));
+                pile.Children.Add(Ui.Note(L("Personne pour l’instant. Clique sur « Copier mon identifiant » et envoie-le à un ami : il t’ajoute, tu acceptes, et vous vous voyez ici.",
+                    "Nobody yet. Click “Copy my ID” and send it to a friend: they add you, you accept, and you see each other here.")));
                 return carte;
             }
-            if(lien==Club1160.Lien.SansAccord)pile.Children.Add(Ui.Pile(
-                B("club-connecter",L("Voir qui est connecté","See who is online"),()=>ChoisirClub(true),"Principal",O.Allume&&!E.JeuLance&&!onlineOccupe),
-                Ui.Txt(AccordClub,13,"Doux").Marge(0,8,0,0)).Marge(0,0,0,14));
-            else if(!ClubSu)pile.Children.Add(Ui.Note(Club1160.DireLien(lien)).Marge(0,0,0,12));
+            if(lien!=Club1160.Lien.SansAccord&&!ClubSu)pile.Children.Add(Ui.Note(Club1160.DireLien(lien)).Marge(0,0,0,12));
             bool hote=CodeSession.Hote&&E.JeuLance;
             var invitations=InvitationsClub();
             int n=0,vus=hote?amis.Count:Math.Max(AmisVus,ClubSu?amis.Count(a=>a.Present):0);
@@ -561,6 +562,12 @@ namespace Hnh {
 
         // ---------- Les dernières soirées, le monde partagé ----------
 
+        // Mes amis, et à côté ce qui s'est passé. Rien à y mettre : la liste d'amis prend toute la largeur.
+        FrameworkElement AmisEtSoirees(){
+            var droite=Ui.Pile(CarteRencontres(),CarteSoirees());
+            return droite.Children.Count==0?CarteAmis():Briques.Grille(420,2,CarteAmis(),droite);
+        }
+
         List<Club1160.Soiree> soireesClub;
         string soireesDe,soireesEnRoute;
         List<Club1160.Soiree> LesSoirees(){
@@ -578,11 +585,11 @@ namespace Hnh {
             if(Page==PageOnlineNo&&question==null)Rafraichir();
         }
         FrameworkElement CarteSoirees(){
+            var soirees=LesSoirees();
+            if(soirees==null||soirees.Count==0)return null;
             Panel pile;
             var carte=CarteListe("club-soirees",L("Dernières soirées","Last sessions"),null,out pile);
-            var soirees=LesSoirees();
-            if(soirees==null||soirees.Count==0)pile.Children.Add(Ui.Note(soirees==null?L("Lecture…","Reading…"):L("Tes parties en ligne s’afficheront ici.","Your online sessions will show up here.")));
-            else for(int i=0;i<soirees.Count;i++){
+            for(int i=0;i<soirees.Count;i++){
                 var s=soirees[i];var partie=new Partie{Date=s.Date,Minutes=s.Minutes};
                 string quand=partie.Quand;
                 if(i>0)pile.Children.Add(Briques.Trait(9,9));
@@ -591,10 +598,9 @@ namespace Hnh {
             }
             return carte;
         }
-        // Une ligne. « message » : ce que le launcher a baissé après un arrêt du jeu, et de quoi le remettre.
-        FrameworkElement CarteMonde(int niveau,string message,Action remettre){
-            var ligne=Ui.Puce(niveau>=2?"Bon":"Doux",Club1160.Monde(niveau),15);
-            var carte=message.Length==0?Ui.Carte(ligne.Marge(0,0,0,2)):Ui.Carte(Ui.Puce("Alerte",message,15),ligne,
+        // Ce que le launcher a baissé après un arrêt du jeu, et de quoi le remettre tout de suite. Rien de baissé : rien à lire.
+        FrameworkElement CarteMonde(string message,Action remettre){
+            var carte=Ui.Carte(Ui.Puce("Alerte",message,15),
                 Ui.Rangee(B("prudence-retablir",L("Remettre comme avant","Put it back as before"),()=>{
                     try{remettre();}catch(Exception e){Dire(e.Message,"Alerte");}
                     Rafraichir();
@@ -616,7 +622,7 @@ namespace Hnh {
             if(DisponibleAuto)p.Children.Add(Ui.Carte(ReglageGenerationOnline(!VerrouVersion&&!onlineOccupe)));
             var pendant=Briques.Groupe(L("Pendant la partie","During the session"),
                 ReglageClub("online-passation",L("Garder la partie quand l’hôte s’en va","Keep the session when the host leaves"),
-                    L("L’hôte choisit F4 → Quitter et laisse le jeu ouvert quelques secondes : un ami reprend la partie.","The host picks F4 → Leave and keeps the game open for a few seconds: a friend takes over."),OnlineXS.Passation,v=>OnlineXS.Passation=v),
+                    L("L’hôte peut quitter quand il veut : la partie continue toute seule chez l’ami le mieux placé.","The host can leave at any time: the session goes on by itself with the best-placed friend."),OnlineXS.Passation,v=>OnlineXS.Passation=v),
                 ReglageClub("online-tenues",L("Voir les tenues des autres joueurs","See other players’ outfits"),null,OnlineXS.TenuesDistantes,v=>OnlineXS.TenuesDistantes=v),
                 ReglageClub("online-passants",L("Comparer les passants proches","Compare nearby pedestrians"),L("Pour un diagnostic, à allumer sur les deux PC.","For diagnostics, turn it on on both PCs."),OnlineXS.PassantsProches,v=>OnlineXS.PassantsProches=v));
             ((FrameworkElement)((Panel)pendant.Child).Children[0]).Margin=new Thickness(0,0,0,14);

@@ -16,7 +16,7 @@ use crate::reseau::Partie;
 use crate::reseau::salon::{Route, club as fil};
 use cahier::{Action, Avis, Cahier, Dits, Issue, Ms, Sens, Soiree, Suite, Tableau, VueAmi};
 use fichiers::{Souvenirs, Verrou};
-use hnh_contrat::{Chemin, Faire, Genre, JoueurId, Ordre, PROTOCOLE, Refus, Regles, ecrire_ligne, nom_propre};
+use hnh_contrat::{Chemin, EDITION, Faire, Genre, JoueurId, Ordre, Refus, Regles, ecrire_ligne, nom_propre};
 use hnh_social::{Amis, Blocages, Personnage, bloquer};
 use iroh::SecretKey;
 use phrases::Phrase;
@@ -136,7 +136,7 @@ impl Club {
         let racine = racine.filter(|r| std::fs::create_dir_all(r.join("club")).is_ok());
         let present = racine.as_ref().filter(|_| role == Role::Jeu).and_then(|r| fichiers::prendre(&r.join("club").join("jeu.present")));
         let c = Arc::new(Self {
-            cahier: Mutex::new(Cahier::nouveau(moi, PROTOCOLE, millis())),
+            cahier: Mutex::new(Cahier::nouveau(moi, EDITION, millis())),
             racine, role, present, debut: Instant::now(), reveil: Notify::new(), ligne: Mutex::default(), jeu_tient: AtomicBool::new(false), jeu_present: AtomicBool::new(false), launcher_present: AtomicBool::new(false),
             jeu_dit: AtomicBool::new(role == Role::Jeu), miroir: Mutex::default(), clics: Mutex::default(), ici: Mutex::default(), atelier: Mutex::default(), ecran: Mutex::default(),
             departs: Mutex::default(), promises: Mutex::default(), modele: Mutex::default(), relais: Mutex::default(), passage: Mutex::default(), fin: AtomicBool::new(false),
@@ -199,13 +199,30 @@ impl Club {
 
     /// Ce programme prend la ligne, et relit ce que l'autre a laissé.
     pub(crate) fn prendre_la_ligne(self: &Arc<Self>) -> Ligne {
+        // Avant de la prendre : dès qu'elle est à moi, l'écran montre mon carnet. Vide, il dirait tous mes amis absents.
+        let laisse = self.laisse_par_le_launcher();
+        self.cahier().reprendre(&laisse);
         if self.role == Role::Jeu {
             *verrou(&self.ligne) = self.sous("jeu.verrou").and_then(|f| fichiers::prendre(&f));
         }
         self.se_souvenir();
+        let mut c = self.cahier();
         // Avant le premier mot : un ami lirait « launcher ouvert » de quelqu'un qui joue.
-        self.cahier().jouer(self.role == Role::Jeu);
+        c.jouer(self.role == Role::Jeu);
+        // Encore : ce carnet me croyait peut-être caché jusqu'à cette relecture.
+        c.reprendre(&laisse);
+        drop(c);
         Ligne(self.clone())
+    }
+    /// Mes amis, tels que le launcher de ce PC les montre. Rien s'il est fermé, ou s'il n'a rien récrit depuis ma partie précédente : mon carnet en sait
+    /// alors plus que lui.
+    fn laisse_par_le_launcher(&self) -> Vec<VueAmi> {
+        let (Some(f), Some(present)) = (self.sous("launcher.json"), self.sous("launcher.present")) else { return Vec::new() };
+        let vieux = verrou(&self.atelier).perime.is_some_and(|(m, _)| m == fichiers::marque(&f));
+        if self.role != Role::Jeu || vieux || !fichiers::occupe(&present) {
+            return Vec::new();
+        }
+        fichiers::lire::<Tableau>(&f).map(|vu| vu.amis).unwrap_or_default()
     }
     fn tient(&self) -> bool {
         match self.role {
@@ -326,6 +343,11 @@ impl Club {
         drop(a);
         if revient {
             self.se_souvenir();
+            // Mes amis restent à l'écran comme le jeu les montrait, le temps que chacun me réponde.
+            let laisse = verrou(&self.miroir).take();
+            if let Some(vu) = laisse {
+                self.cahier().reprendre(&vu.amis);
+            }
         }
         clics.into_iter().for_each(|q| self.traiter(q));
         for q in fichiers::recevoir(&club.join(format!("vers-{moi}"))) {
@@ -571,6 +593,7 @@ impl Club {
             // Une partie restée sur son réseau, puis un ami du Club : celle-ci passe par le relais qu'il a accepté pour le Club.
             (ordre.chemin, ordre.relais, ordre.accord) = (Chemin::Relais, relais, true);
         }
+        let creer = matches!(x, Action::Creer { .. });
         // Les mods de l'autre partie ne sont pas ceux de celle-ci : l'hôte dira ce qu'il faut.
         match x {
             Action::Rejoindre { code, .. } => {
@@ -589,7 +612,8 @@ impl Club {
             }
         }
         *verrou(&self.passage) = Some(Passage { id, ordre, nom: nom.clone(), fin: Instant::now() + PASSAGE });
-        poser(&mut verrou(&self.ecran), MODULE, &json!({"k": "partir", "id": id, "nom": nom}));
+        // `creer` : c'est ma partie qui s'ouvre. Le menu ne ferme pas pour cela celle où l'on joue sans que son joueur l'ait dit.
+        poser(&mut verrou(&self.ecran), MODULE, &json!({"k": "partir", "id": id, "nom": nom, "creer": creer}));
     }
     /// Pris une fois : `hnh_online_ouvrir` l'ouvre à la place de l'ordre du launcher.
     pub fn prendre_le_passage(&self) -> Option<Ordre> {
@@ -613,7 +637,7 @@ impl Club {
         if self.role != Role::Jeu {
             return;
         }
-        let (vu, ferme, ici) = (self.voir(), self.ferme(), verrou(&self.ici).tous());
+        let (vu, ferme, relais, ici) = (self.voir(), self.ferme(), self.tient(), verrou(&self.ici).tous());
         let e = &mut *verrou(&self.ecran);
         if e.lignes.len() > LIGNES_MAX {
             // Le jeu ne lit plus : tout lui sera redit quand il redemandera.
@@ -633,7 +657,8 @@ impl Club {
             let partir = std::mem::take(&mut e.lignes).into_iter().filter(|l| l.starts_with("club\tpartir\t") || l.starts_with("refus\t")).collect();
             *e = Ecran { ouvert: true, dits: e.dits, lignes: partir, ..Ecran::default() };
         }
-        let moi = vu.moi.as_ref().map(|m| json!({"k": "moi", "id": m.id, "nom": m.nom, "visible": vu.visible}));
+        // `relais` : ma partie passe par le relais du Club. Sinon, y inviter un ami en ouvre une autre.
+        let moi = vu.moi.as_ref().map(|m| json!({"k": "moi", "id": m.id, "nom": m.nom, "visible": vu.visible, "relais": relais}));
         if e.moi != moi && let Some(m) = &moi {
             poser(e, MODULE, m);
         }
@@ -843,6 +868,9 @@ pub fn tenir_pour_le_launcher(racine: &Path, cle: SecretKey, local: bool, premie
     let sien = club.clone();
     let reseau = std::thread::Builder::new().name("hnh-club-reseau".into()).spawn(move || tenir_la_ligne(&sien, &route, &cle)).map_err(|_| Refus::nouveau("panne", "Le Club n'a pas pu démarrer."))?;
     let (mut dit, mut dits) = (None, [millis(); 2]);
+    // Le jeu tenait la ligne ; quand elle a changé de main ; quand le relais répondait encore.
+    let (mut tenait, mut change, mut relie) = (false, None::<Instant>, None::<Instant>);
+    let recent = |quand: Option<Instant>| quand.is_some_and(|q| q.elapsed() < PRISE);
     'vie: loop {
         loop {
             match entree.try_recv() {
@@ -853,6 +881,15 @@ pub fn tenir_pour_le_launcher(racine: &Path, cle: SecretKey, local: bool, premie
         }
         club.battre();
         let mut vu = club.voir();
+        let tient = club.jeu_tient.load(SeqCst);
+        if std::mem::replace(&mut tenait, tient) != tient {
+            change = Some(Instant::now());
+        }
+        if vu.en_ligne {
+            relie = Some(Instant::now());
+        }
+        // Du launcher au jeu, la liaison se rouvre en une seconde. La dire coupée ferait clignoter tous les amis.
+        vu.en_ligne |= recent(change) && recent(relie);
         let phrases = [std::mem::take(&mut vu.avis), verrou(&club.ici).tous()];
         let mut lignes = Vec::new();
         for (qui, l) in phrases.into_iter().enumerate() {

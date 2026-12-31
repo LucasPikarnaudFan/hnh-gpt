@@ -72,6 +72,7 @@ inline void Toucher(Contexte& c, Suivie& s, std::uint32_t genre) {
     Memoire& m = M();
     const std::uint32_t t = c.temps_ms, j = s.e.cible;
     if (!MonDependant(c, j) || !c.frais[j]) return;
+    if (s.police && pouvoirs::SansPolice(j)) return;  // 1.17 : la police le laisse tranquille
     const HnhEtat& lui = c.etat[j];
     if (!(lui.drapeaux & HNH_VIVANT) || (lui.drapeaux & (HNH_PAUSE | HNH_EN_MISSION))) return;
     const V3 la = De(lui.pos), ici = De(s.e.pos);
@@ -145,7 +146,7 @@ inline void Rediriger(Contexte& c) {
         const float deMoi = Long(Moins(ici, m.moi));
         for (std::uint32_t j = 0; j < HNH_JOUEURS; ++j) {
             const Ref lui = LeJoueur(c, j);
-            if (!MonDependant(c, j) || !c.frais[j] || !Vivant(lui) || (c.etat[j].drapeaux & (HNH_PAUSE | HNH_EN_MISSION)) || !(c.etat[j].drapeaux & HNH_VIVANT)) continue;
+            if (!MonDependant(c, j) || pouvoirs::SansPolice(j) || !c.frais[j] || !Vivant(lui) || (c.etat[j].drapeaux & (HNH_PAUSE | HNH_EN_MISSION)) || !(c.etat[j].drapeaux & HNH_VIVANT)) continue;
             const float deLui = Long(Moins(ici, De(c.etat[j].pos)));
             if (deLui > 40 || deLui > deMoi * 0.5f || !tables::Entier(s->r, deMoi < kEntierM) || !tables::Entier(lui, Long(Moins(De(c.etat[j].pos), m.moi)) < kEntierM)) continue;
             s->reactionA.Mettre(t);
@@ -153,6 +154,22 @@ inline void Rediriger(Contexte& c) {
             Jeu("TASK_COMBAT_PED", s->r.lo, s->r.hi, lui.lo, lui.hi, 0u, 0, 0, 16);
             return;
         }
+    }
+}
+// 1.17, « Plus de police » : un policier de ma rue qui se bat deja contre quelqu'un qu'elle doit laisser reprend sa ronde. Un par passage, et deux secondes
+// avant de le redire au meme : le jeu met un instant a changer de tache.
+inline void CalmerLaPolice(Contexte& c) {
+    Memoire& m = M();
+    const std::uint32_t t = c.temps_ms;
+    for (Suivie* s : m.rang) {
+        const std::uint32_t j = s->e.cible;
+        if (s->voiture || !s->police || !s->combat || j >= HNH_JOUEURS || j == c.ma_place || !pouvoirs::SansPolice(j) || s->reactionA.Recent(t, 2000) || s->mission) continue;
+        const float loin = Long(Moins(De(s->e.pos), m.moi));
+        if (loin > 72 || !tables::Entier(s->r, loin < kEntierM) || !m.a[kFlaner] || Quelquun(SaVoiture(s->r))) continue;
+        s->reactionA.Mettre(t);
+        Ordonner("policier rappele", t);
+        Jeu("TASK_WANDER_STANDARD", s->r.lo, s->r.hi, Jeu<float>("GET_ENTITY_HEADING", s->r.lo, s->r.hi), 0);
+        return;
     }
 }
 // A chaque image : qui tire, qui frappe. IS_PED_SHOOTING n'est vrai qu'un instant : lu six fois par seconde, un tir sur deux passait inapercu.
@@ -175,13 +192,14 @@ inline void LireLesTirs(Contexte& c) {
     }
     DireLesBlessures(c);
     Rediriger(c);
+    CalmerLaPolice(c);
 }
 // Un ami vient de frapper celui-ci. Le vrai ne le savait pas : sa vie baissait, et il continuait sa route. Il se defend, ou il fuit.
 inline void Riposter(Contexte& c, Suivie& s, std::uint32_t de) {
     Memoire& m = M();
     const std::uint32_t t = c.temps_ms;
     const Ref lui = LeJoueur(c, de), &r = s.r;
-    if (!combat::Montre(1) || s.animal || s.mission || !Vivant(lui) || s.reactionA.Recent(t, 4000) || s.e.cible == de || Quelquun(SaVoiture(r)) ||
+    if (!combat::Montre(1) || s.animal || s.mission || (s.police && pouvoirs::SansPolice(de)) || !Vivant(lui) || s.reactionA.Recent(t, 4000) || s.e.cible == de || Quelquun(SaVoiture(r)) ||
         Jeu<bool>("IS_PED_DEAD_OR_DYING", r.lo, r.hi, true)) return;
     if (!tables::Entier(r, Long(Moins(De(s.e.pos), m.moi)) < kEntierM) || !tables::Entier(lui, Long(Moins(Ou(lui), m.moi)) < kEntierM)) return;
     const std::uint32_t arme = EnMain(r);
@@ -344,7 +362,7 @@ inline bool JamaisRecherche() { return M().s[kMaximum] && Jeu<int>("GET_MAX_WANT
 inline void PoserLesEtoiles(const Contexte& c, int n) {
     Memoire& m = M();
     const int la = MesEtoiles(c);
-    if (n == la || (n > 0 && JamaisRecherche())) return;
+    if (n == la || (n > 0 && (JamaisRecherche() || pouvoirs::SansPolice(c.ma_place)))) return;
     m.poseeA.Mettre(c.temps_ms);
     m.etoilesVues = m.etoiles = n;
     Ordonner("etoiles du groupe", c.temps_ms);
@@ -374,15 +392,17 @@ inline void LaPolice(Contexte& c, bool mission) {
         if (!mission && !m.poseeA.Recent(t, 1000) && (la > m.groupe || (la < m.groupe && m.baisseA.Depuis(t, 1500)))) m.groupe = la;
         for (std::uint32_t j = 0; j < HNH_JOUEURS; ++j) {
             if (!MonDependant(c, j)) { m.etoilesDites[j] = 0; continue; }
-            if (m.etoilesDites[j] != m.groupe && c.frais[j] && DireLesEtoiles(c, j, m.groupe, true)) m.etoilesDites[j] = m.groupe;
+            const int pour = pouvoirs::SansPolice(j) ? 0 : m.groupe;  // 1.17 : les etoiles du groupe ne sont pas pour lui
+            if (m.etoilesDites[j] != pour && c.frais[j] && DireLesEtoiles(c, j, pour, true)) m.etoilesDites[j] = pour;
         }
         return;
     }
     const std::uint32_t chef = Maitre(c, c.ma_place);
-    if (m.verrouA.Depuis(t, 2000) || (m.groupe > 0) != m.ignore) {  // sa police a lui ne nait plus ; celle qui le chercherait deja le laisse au maitre
+    const bool ignore = m.groupe > 0 || JamaisRecherche() || pouvoirs::SansPolice(c.ma_place);  // 1.17 : sinon la case du menu etait defaite toutes les deux secondes
+    if (m.verrouA.Depuis(t, 2000) || ignore != m.ignore) {  // sa police a lui ne nait plus ; celle qui le chercherait deja le laisse au maitre
         m.verrouA.Mettre(t);
         m.verrou = true;
-        m.ignore = m.groupe > 0;
+        m.ignore = ignore;
         if (m.s[kFlics]) Jeu("SET_CREATE_RANDOM_COPS", false);
         if (m.s[kIgnore]) Jeu("SET_POLICE_IGNORE_PLAYER", c.moi.lo, c.moi.hi, m.ignore);
     }
@@ -405,7 +425,7 @@ inline void ApprendreLesEtoiles(Contexte& c, const HnhEvenement& e) {
     if (!PoliceCommune() || e.numero > 5 || e.de >= HNH_JOUEURS || e.de == c.ma_place || e.vers != c.ma_place || !(c.presents >> e.de & 1u) || !Quelquun(c.moi)) return;
     const int n = static_cast<int>(e.numero);
     if (e.a == 0) {  // un ami vient d'en prendre : le groupe aussi
-        if (m.role != 1 || !MonDependant(c, e.de) || EnMission(c, c.ma_place)) return;
+        if (m.role != 1 || !MonDependant(c, e.de) || EnMission(c, c.ma_place) || pouvoirs::SansPolice(e.de)) return;
         m.etoilesDites[e.de] = n;
         if (n > m.groupe) { m.groupe = n; m.baisseA.Oter(); PoserLesEtoiles(c, n); }
         return;

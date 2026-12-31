@@ -107,7 +107,7 @@ namespace Hnh {
         internal string Etat="absent",Partie="aucune";      // absent, launcher, en_jeu, dans_la_partie ; aucune, ouverte, pleine
         internal int Joueurs;
         internal long Depuis;                               // secondes depuis 1970 ; 0 : jamais vu
-        internal bool Rejoindre,Attente,AutreVersion;
+        internal bool Rejoindre,Attente,AutreVersion,PlusAncien;     // PlusAncien : c'est à lui de mettre à jour, sinon à moi
         internal bool Present {get{return Etat!="absent";}}
         internal bool AvecMoi {get{return Etat=="dans_la_partie";}}
         // Bleu dans son launcher, vert en jeu, vide absent : comme dans le menu F4.
@@ -119,7 +119,9 @@ namespace Hnh {
             if(AvecMoi)return Langue.L("Dans ta partie","In your session");
             string mot=Etat=="launcher"?Langue.L("Connecté","Online"):Partie=="ouverte"?Langue.L("Partie ouverte","Open session"):Partie=="pleine"?Langue.L("Partie pleine","Full session"):Langue.L("En jeu","Playing");
             if(Etat!="launcher"&&Partie!="aucune"&&Joueurs>0)mot+=" · "+Club1160.Joueurs(Joueurs);
-            if(AutreVersion&&Partie!="aucune")return mot+" · "+Langue.L("version différente : mettez le launcher à jour","different version: update both launchers");
+            // Toujours dit, avec ce qu'il faut faire : sans cela, « Inviter » manque à côté de son nom et rien n'explique pourquoi.
+            if(AutreVersion)return mot+" · "+(PlusAncien?Langue.L("son HNH est plus ancien : demande-lui de le mettre à jour","their HNH is older: ask them to update it"):
+                Langue.L("ton HNH est plus ancien : mets-le à jour","your HNH is older: update it"));
             return duree.Length==0?mot:mot+(mot.Contains("·")?" · ":" ")+Langue.L("depuis ","for ")+duree;
         }
         internal static string Duree(long depuis,DateTime utc){
@@ -156,7 +158,7 @@ namespace Hnh {
                 a.Partie=partie=="ouverte"||partie=="pleine"?partie:"aucune";
                 Int32.TryParse(O.Mot(o,"joueurs"),NumberStyles.None,CultureInfo.InvariantCulture,out a.Joueurs);
                 Int64.TryParse(O.Mot(o,"depuis"),NumberStyles.None,CultureInfo.InvariantCulture,out a.Depuis);
-                a.Rejoindre=O.Oui(o,"rejoindre");a.Attente=O.Oui(o,"attente");a.AutreVersion=O.Oui(o,"autre_version");
+                a.Rejoindre=O.Oui(o,"rejoindre");a.Attente=O.Oui(o,"attente");a.AutreVersion=O.Oui(o,"autre_version");a.PlusAncien=O.Oui(o,"plus_ancien");
                 e.Amis.Add(a);
             }
             e.Demandes.AddRange(O.Liste(r,"demandes").Select(JoueurClub.Lire<JoueurClub>).Where(j=>j!=null));

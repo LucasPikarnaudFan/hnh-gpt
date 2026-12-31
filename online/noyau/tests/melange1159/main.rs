@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Une partie ou tout le monde n'a pas la meme version. A cote : le noyau de la 1.15.9, copie telle quelle et jamais retouchee (`crate::`) ;
-//! celui d'aujourd'hui est `hnh_noyau`. Un ami qui n'a pas mis a jour joue comme avant, et personne ne coupe sa liaison.
+//! Une partie ou tout le monde n'a pas la meme version. A cote : le noyau de la 1.15.9, copie telle quelle et jamais retouchee (`crate::`), avec
+//! le meme numero de version que celui des 1.16 ; celui d'aujourd'hui est `hnh_noyau`. Ils se refusent des le premier message, des deux cotes, et
+//! ceux qui ont la meme version que l'hote jouent comme si de rien n'etait.
 #![forbid(unsafe_code)]
 #![allow(dead_code)]
 
@@ -174,6 +175,12 @@ impl Un {
             Un::Neuf(n) => n.a_envoyer(ici).into_iter().map(|e| (e.vers as usize, e.canal == neuf::Canal::Sur, e.octets)).collect(),
         }
     }
+    fn depart(&mut self, place: u32, ici: u64) {
+        match self {
+            Un::Vieux(n) => n.depart(place, ici),
+            Un::Neuf(n) => n.depart(place, ici),
+        }
+    }
     fn poser_etat(&mut self, e: HnhEtat, ici: u64) {
         match self {
             Un::Vieux(n) => n.poser_etat(&e, ici).unwrap(),
@@ -244,6 +251,10 @@ struct Partie {
     autos: [u32; 4],
     recus: [Vec<HnhEvenement>; 4],
     partis: (u64, u64),
+    /// Un bit par place : sa version, puis sa liaison coupee, et combien de messages il a fallu pour s'en rendre compte.
+    neufs: u32,
+    coupes: u32,
+    refus: Vec<(usize, usize)>,
 }
 
 impl Partie {
@@ -262,7 +273,7 @@ impl Partie {
                 Un::Neuf(n) => n.arrivee(i, 0),
             }
         }
-        Self { t: 0, noyaux, vols: Vec::new(), graine, perte, dernier: [[0; 4]; 4], autos: [0; 4], recus: Default::default(), partis: (0, 0) }
+        Self { t: 0, noyaux, vols: Vec::new(), graine, perte, dernier: [[0; 4]; 4], autos: [0; 4], recus: Default::default(), partis: (0, 0), neufs, coupes: 0, refus: Vec::new() }
     }
     fn alea(&mut self, n: u64) -> u64 {
         self.graine = self.graine.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -295,7 +306,7 @@ impl Partie {
             }
         }
     }
-    /// Aucun message n'est refuse, chez personne : un refus coupe la liaison.
+    /// Aucun message d'une meme version n'est refuse, chez personne. Celui d'une autre l'est toujours, et coupe la liaison, comme le transport.
     fn avancer(&mut self, ms: u64) {
         for _ in 0..ms {
             self.t += 1;
@@ -304,7 +315,18 @@ impl Partie {
             self.vols = reste;
             la.sort_by_key(|v| v.0);
             for (_, de, vers, sur, octets) in la {
-                assert_eq!(self.noyaux[vers].recevoir(de as u32, sur, &octets, t), Ok(()), "de {de} vers {vers}");
+                let invite = de.max(vers);
+                if self.coupes >> invite & 1 == 1 { continue; }
+                let r = self.noyaux[vers].recevoir(de as u32, sur, &octets, t);
+                if self.neufs >> de & 1 == self.neufs >> vers & 1 {
+                    assert_eq!(r, Ok(()), "de {de} vers {vers}");
+                } else {
+                    assert_eq!(r, Err(-9), "de {de} vers {vers} : un message d'une autre version ne passe jamais");
+                    self.refus.push((de, vers));
+                    self.coupes |= 1 << invite;
+                    self.noyaux[0].depart(invite as u32, t);
+                    self.noyaux[invite].depart(0, t);
+                }
             }
             self.jouer();
             if t.is_multiple_of(5) {
@@ -344,31 +366,29 @@ impl Partie {
     }
 }
 
-/// Toutes les parties possibles entre les deux versions, hote compris.
+/// Tous les melanges possibles, hote compris. Le premier message de l'autre version est refuse, dans un sens comme dans l'autre : rien n'en est
+/// montre ni rendu au jeu. Le reste de la partie continue.
 #[test]
-fn les_deux_versions_jouent_ensemble() {
+fn les_deux_versions_se_refusent_proprement() {
     for neufs in 0..16_u32 {
         let mut p = Partie::nouvelle(neufs, 7 + u64::from(neufs), 3);
-        p.avancer(5000);
-        if neufs % 3 == 0 {
-            p.conduire();
+        let meme = |i: usize| neufs >> i & 1 == neufs & 1;
+        p.avancer(400);
+        let restent: u32 = (0..4).filter(|i| meme(*i)).map(|i| 1 << i).sum();
+        assert_eq!(p.coupes, 15 & !restent, "versions {neufs:04b} : coupes en moins d'une demi-seconde");
+        assert_eq!(p.refus.len() as u32, (15 & !restent).count_ones(), "un seul message suffit : {:?}", p.refus);
+        p.avancer(4600);
+        for de in (0..4).filter(|i| meme(*i)) {
+            p.noyaux[de].poser_evenement(HnhEvenement { sorte: EV_MESSAGE, vers: TOUS, numero: 0x4854_0001, a: 70 + de as u64, ..HnhEvenement::default() });
         }
-        for de in 0..4 {
-            for (sorte, a) in [(EV_MESSAGE, 70 + de as u64), (EV_TIR, 0)] {
-                let numero = if sorte == EV_MESSAGE { 0x4854_0001 } else { 0 };
-                p.noyaux[de].poser_evenement(HnhEvenement { sorte, vers: TOUS, numero, a, ..HnhEvenement::default() });
-            }
-            // Un geste (1.16.1) de chaque joueur neuf : `avancer` verifie que personne ne refuse rien.
-            if neufs >> de & 1 == 1 {
-                p.noyaux[de].poser_evenement(HnhEvenement { sorte: EV_MESSAGE, vers: TOUS, numero: 0x4847_0001, b: 5, ..HnhEvenement::default() });
-            }
-        }
-        for _ in 0..200 {
+        for _ in 0..100 {
             p.avancer(50);
             for i in 0..4 {
-                assert_eq!(p.noyaux[i].presents(), 15);
+                assert_eq!(p.noyaux[i].presents(), if meme(i) { restent } else { 0 }, "versions {neufs:04b}, place {i}");
                 for j in (0..4).filter(|j| *j != i) {
-                    let vu = p.noyaux[i].lire_etat(j as u32, p.t).expect("chacun voit les autres");
+                    let vu = p.noyaux[i].lire_etat(j as u32, p.t);
+                    assert_eq!(vu.is_some(), meme(i) && meme(j), "versions {neufs:04b} : {i} voit {j}");
+                    let Some(vu) = vu else { continue };
                     let vrai = Partie::ou(j, u64::from(vu.temps_ms).saturating_sub(1000));
                     let ecart = (0..3).map(|k| (vu.pos[k] - vrai[k]).powi(2)).sum::<f32>().sqrt();
                     assert!(ecart < 0.5, "versions {neufs:04b}, {i} voit {j} a {ecart} m");
@@ -376,28 +396,9 @@ fn les_deux_versions_jouent_ensemble() {
             }
         }
         for i in 0..4 {
-            let messages: Vec<_> = p.recus[i].iter().filter(|e| e.sorte == EV_MESSAGE && e.numero >> 16 == 0x4854).map(|e| (e.de, e.a)).collect();
-            let autres: Vec<_> = (0..4).filter(|j| *j != i as u32).map(|j| (j, 70 + u64::from(j))).collect();
-            assert_eq!(messages.len(), 3);
-            assert!(autres.iter().all(|m| messages.contains(m)), "{messages:?}");
-            // Un ancien menu recoit une annonce d'une famille qu'il ne connait pas, et l'ignore. Un neuf ne la voit jamais.
-            let annonces = p.recus[i].iter().filter(|e| e.sorte == EV_MESSAGE && e.numero >> 16 == 0x4843).count();
-            let neuf_ici = neufs >> i & 1 == 1;
-            let attendues = if neuf_ici { 0 } else if i == 0 { neufs.count_ones() as usize } else { (neufs & 1) as usize };
-            assert_eq!(annonces, attendues, "versions {neufs:04b}, place {i}");
-            let gestes = p.recus[i].iter().filter(|e| e.sorte == EV_MESSAGE && e.numero == 0x4847_0001).count();
-            assert_eq!(gestes, (neufs & !(1 << i)).count_ones() as usize, "versions {neufs:04b}, place {i}");
-            // Un neuf sait qui, en face, a une version d'avant : l'hote de chacun, un invite de l'hote.
-            if neuf_ici {
-                assert_eq!(p.noyaux[i].savent(), if i == 0 { neufs & 14 } else { neufs & 1 }, "versions {neufs:04b}, place {i}");
-            }
-            // Avec un vieil hote, rien n'est partage ; avec un neuf, seuls les neufs le sont.
-            let maitre = |place: u32| u32::from(p.noyaux[i].maitres()) >> (4 * place) & 15;
-            let commun = |place: u32| if neufs & 1 == 0 { 15 } else if neufs >> place & 1 == 1 { 0 } else { place };
-            if neuf_ici {
-                assert_eq!((0..4).map(maitre).collect::<Vec<_>>(), (0..4).map(commun).collect::<Vec<_>>(), "versions {neufs:04b}, place {i}");
-            }
-            assert_eq!(p.noyaux[i].foule_lue(p.t) >= 40, neuf_ici && i != 0 && neufs & 1 == 1, "versions {neufs:04b}, place {i}");
+            let messages: Vec<_> = p.recus[i].iter().filter(|e| e.sorte == EV_MESSAGE && e.numero >> 16 == 0x4854).map(|e| e.de as usize).collect();
+            let attendus = (0..4).filter(|j| *j != i && meme(i) && meme(*j)).count();
+            assert!(messages.len() == attendus && messages.iter().all(|j| meme(*j)), "versions {neufs:04b}, place {i} : {messages:?}");
         }
     }
 }

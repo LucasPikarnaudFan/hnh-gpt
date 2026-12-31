@@ -21,8 +21,14 @@ pub use session::{
 
 /// Les numeros de fait et d'epoque restent en dessous : aucun fichier ni aucun langage n'en perd un, et compter ne deborde jamais.
 pub const NUMERO_MAX: u64 = 1 << 53;
-/// Le protocole de HNH Online. Deux numeros differents ne jouent pas ensemble.
+/// Le protocole de HNH Online. Deux numeros differents ne jouent pas ensemble. Il est ecrit dans les campagnes gardees : le changer les rendrait
+/// illisibles.
 pub const PROTOCOLE: u32 = 2;
+/// L'edition de HNH. Deux editions differentes ne jouent pas ensemble : le premier mot entre deux PC la dit, avant toute invitation.
+pub const EDITION: u32 = 1170;
+/// La place d'un joueur ne change jamais ; etre l'hote est un role. Faux : au canal rapide, l'hote est toujours a la place 0, et la partie repart de
+/// rien quand il change, comme en 1.16. Le meme pour tous : c'est une constante, pas un reglage.
+pub const PLACES_FIXES: bool = true;
 /// L'interface offerte aux mods declaratifs.
 pub const API_MODS: Version = Version(1, 0, 0);
 

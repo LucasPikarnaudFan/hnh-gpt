@@ -233,7 +233,8 @@ namespace Hnh {
             else{
                 string s="- Programmes de l’image";
                 if(depart!=null)s+=" · au départ "+depart[0]+" connus, "+depart[1]+" relus, "+depart[2]+" fabriqués, "+depart[6]+" manquants";
-                s+=" · en jeu "+jeu[3]+" manqués, "+jeu[4]+" attentes ("+(jeu[5]/1000.0).ToString("0.0",CultureInfo.GetCultureInfo("fr-FR"))+" s), "+jeu[6]+" manquants au dernier relevé";
+                // (Le moteur compte depuis son démarrage : ce qui était déjà fait au départ n'est pas du temps de jeu.)
+                s+=" · en jeu "+(jeu[1]-(depart==null?0:depart[1]))+" relus, "+(jeu[2]-(depart==null?0:depart[2]))+" fabriqués, "+jeu[3]+" manqués, "+jeu[4]+" attentes ("+(jeu[5]/1000.0).ToString("0.0",CultureInfo.GetCultureInfo("fr-FR"))+" s), "+jeu[6]+" manquants au dernier relevé";
                 b.AppendLine(s+".");
             }
             b.AppendLine("- Préparation avant la partie · "+(derniere.Length>0?derniere:"jamais finie sur ce profil, faite au chargement")+".");

@@ -47,6 +47,13 @@ pub(crate) fn closing_key(vk: u8, closing: u32) -> bool {
 
 /// `F5` toggles Force On-Foot Mode live (disables vehicle/aircraft overrides).
 static FORCE_ON_FOOT_MODE: AtomicBool = AtomicBool::new(false);
+/// HNH build: only with `LARP_HNH_F5=1`. F5 sits next to F4, the mod menu's key: a slip took W and S away from
+/// the wheel for the rest of the run, and nothing on the screen said so. F10, "Keyboard driving", makes the same
+/// choice on purpose.
+fn f5_toggles() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_HNH_F5").is_ok_and(|v| v.trim() == "1"))
+}
 /// `F6` toggles manual cursor unlock so the player can free the mouse anytime.
 static USER_UNLOCKED: AtomicBool = AtomicBool::new(false);
 /// True while `F10 -> Controls` is listening for the next key or Mouse1..Mouse5 click.
@@ -3144,7 +3151,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
             let is_repeat = (lparam & (1 << 30)) != 0;
             if !is_repeat && !MENU_OPEN.load(Relaxed) {
                 match wparam {
-                    0x74 /* VK_F5 */ => {
+                    0x74 /* VK_F5 */ if f5_toggles() => {
                         let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
                         tracing::info!(active = next, "mouse and keyboard: force on-foot mode toggled (F5)");
                     }

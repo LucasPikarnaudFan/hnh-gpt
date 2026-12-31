@@ -260,23 +260,55 @@ struct Reseau {
     std::size_t parJoueur = 48;   // PAR_JOUEUR du noyau
     std::vector<HnhEvenement> blessures, recherches;  // 1.16.1 : HB et HNH_EV_RECHERCHE
     std::array<std::set<std::uint16_t>, kPcs> connus;                // ce que chacun a recu a sa derniere lecture
+    std::array<std::uint32_t, kPcs> rangs{0, 1, 2, 3};               // 1.17 : dans quel ordre les places menent ; l'hote d'abord
+    std::uint32_t chef = 0, relies = 0, tuA = 0;                     // l'hote de ces rangs ; qui etait la au dernier choix ; depuis quand l'hote se tait
 };
 Reseau* g_r = nullptr;
 Soiree* g_s = nullptr;  // les quatre PC de la rue en cours
 const hnh_online::Contexte& g_joueurs(int k) { return g_s->Vue(k); }
+
+// 1.17 : l'hote est un role, et sa place peut etre une autre que la 0. Un faux reseau sans les lignes de « releve » ne le sait pas : c'est toujours la place 0.
+template <class C> constexpr bool SaitChanger(const C&) { return requires(const C& c) { c.p.chef; }; }
+template <class C> int LHoteDe(const C& c) { if constexpr (requires { c.p.chef; }) return c.p.chef; else return 0; }
 
 void Maitres() {
     Reseau& r = *g_r;
     Soiree& s = *r.s;
     if (s.cable.ms - r.choisiA < 200) return;
     r.choisiA = s.cable.ms;
+    const bool suite = SaitChanger(s.cable);
+    const auto chef = static_cast<std::uint32_t>(LHoteDe(s.cable));
+    const auto* const postes = s.cable.p.data();
+    // L'hote s'est tu net : sa derniere liste vaut trois secondes et demie (MAITRES_VALIDES_MS), puis chacun retrouve sa rue.
+    if (suite && !postes[chef].ouvert) {
+        if (!r.tuA) r.tuA = s.cable.ms;
+        if (s.cable.ms - r.tuA < 3500) return;
+    } else r.tuA = 0;
+    std::uint32_t la = 0;
+    for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {  // pendant que la partie change de mains, qui se relie au nouvel hote y est toujours
+        const bool relie = (postes[chef].presents >> k & 1u) || (suite && postes[chef].ouvert && postes[k].ouvert && postes[k].phase == HNH_REJOINT);
+        if (!(r.caches >> k & 1u) && relie && s.P(static_cast<int>(k)).partie.Dedans()) la |= 1u << k;
+    }
+    if (suite) {  // « serveur » (noyau\src\monde.rs, « rangs ») : l'hote mene, puis ceux que quelqu'un suivait deja, puis les autres ; qui arrive passe derriere
+        if (std::exchange(r.chef, chef) != chef) {
+            const auto rang = [&r, chef](std::uint32_t m) {
+                bool suivi = false;
+                for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) suivi = suivi || (p != m && r.maitre[p] == m);
+                return (m == chef ? 0u : suivi ? 10u : 20u) + m;
+            };
+            std::sort(r.rangs.begin(), r.rangs.end(), [&](std::uint32_t a, std::uint32_t b) { return rang(a) < rang(b); });
+        }
+        for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k)
+            if (k != chef && ((la & ~r.relies) >> k & 1u)) std::stable_partition(r.rangs.begin(), r.rangs.end(), [k](std::uint32_t p) { return p != k; });
+        r.relies = la;
+    }
     const auto avant = r.maitre;
-    for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) {
-        const auto la = [&](std::uint32_t k) { return !(r.caches >> k & 1u) && (s.cable.p[0].presents >> k & 1u) && s.P(static_cast<int>(k)).partie.Dedans(); };
+    for (std::size_t rang = 0; rang < r.rangs.size(); ++rang) {
+        const std::uint32_t p = r.rangs[rang];
         r.maitre[p] = p;
-        if (!la(p)) continue;
-        for (std::uint32_t m = 0; m < p; ++m)
-            if (la(m) && r.maitre[m] == m && ve::Long(ve::Moins(s.Joueur(static_cast<int>(p)).pos, s.Joueur(static_cast<int>(m)).pos)) < (avant[p] == m ? 220.0f : 150.0f)) { r.maitre[p] = m; break; }
+        if (!(la >> p & 1u)) continue;
+        for (std::size_t i = 0; i < rang; ++i)
+            if (const std::uint32_t m = r.rangs[i]; (la >> m & 1u) && r.maitre[m] == m && ve::Long(ve::Moins(s.Joueur(static_cast<int>(p)).pos, s.Joueur(static_cast<int>(m)).pos)) < (avant[p] == m ? 220.0f : 150.0f)) { r.maitre[p] = m; break; }
     }
 }
 std::int32_t EnvoyerMonde(const HnhMonde* liste, std::uint32_t n) {
@@ -392,6 +424,7 @@ std::uint64_t Passant(int k) { return k % 5 == 4 ? quatre::kPassant : quatre::kM
 struct Quartier {
     Soiree& s;
     float portee = 1e9f;  // plus loin que cela du joueur, le jeu retire ses passants et ses voitures
+    std::function<void(int)> essaimer;  // 1.17 : le jeu dur entretient sa foule a sa facon
     int serie = 0;        // chaque PC peut avoir une autre rue (tests\\Reel1160.cpp) ; 0 : celle des essais
     explicit Quartier(Soiree& soiree) : s(soiree) {
         g_rues.clear();
@@ -443,6 +476,7 @@ struct Quartier {
     }
     // Le jeu entretient sa foule : il en fait naitre hors de vue tant que personne ne met ses multiplicateurs a zero.
     void Essaimer(int k) {
+        if (essaimer) return essaimer(k);
         Monde& m = s.P(k).monde;
         Rue& r = R(k);
         if (!r.cible || m.ms - r.essaimA < 400) return;
@@ -1145,13 +1179,16 @@ const shvi_api& LeJeu() {
         if (quatre::SelonLeScript(*g_m, quatre::g_nom, quatre::g_cases.data()) && (quatre::g_nom != reprendre || !g_m->Droit())) return quatre::g_rendu;
         const auto it = Fonctions().find(quatre::g_nom);
         const auto autre = quatre::Fonctions().find(quatre::g_nom);
-        if (it != Fonctions().end()) it->second(*g_m, quatre::g_cases.data(), quatre::g_rendu);
+        if (const auto dur = quatre::Ajouts().find(quatre::g_nom); g_m->dur && dur != quatre::Ajouts().end()) dur->second(*g_m, quatre::g_cases.data(), quatre::g_rendu);  // 1.17
+        else if (it != Fonctions().end()) it->second(*g_m, quatre::g_cases.data(), quatre::g_rendu);
         else if (autre != quatre::Fonctions().end()) autre->second(*g_m, quatre::g_cases.data(), quatre::g_rendu);
         else g_m->Faute("une fonction que personne n'a prevue");
         return quatre::g_rendu;
     };
     static const auto connue = jeu.native_exists;
     jeu.native_exists = [](std::uint64_t h) { return connue(h) || (Fonctions().count(h) && h != g_m->absente && !g_m->coupees.count(h)) ? 1 : 0; };
+    static const auto sues = jeu.native_exists;
+    jeu.native_exists = [](std::uint64_t h) { const auto la = sues(h); if (!la && g_m->dur) ++quatre::Manquantes()[h]; return la; };  // 1.17 : dit a la fin de la soiree
     jeu.world_get_all = [](std::uint32_t sorte, shvi_entity_ref* la, int max) {
         ++LaRue().listes;
         static const auto lister = quatre::Interface().world_get_all;

@@ -131,6 +131,14 @@ public:
     };
 
     std::function<void(const std::string&)> dire, noter;
+    std::function<void(const char*)> geste;  // juste avant de charger, puis de poser la tenue d'une copie : le temoin des derniers gestes
+    bool tolerer = false;                    // une copie peut perdre une piece sans nom que le jeu a rangee, plutot que d'attendre toujours
+
+    // Deux tenues posees trop pres l'une de l'autre ferment le jeu (VI:MP : un lot toutes les 350 ms). Une seule horloge pour mon personnage et pour
+    // les copies : une copie attend apres n'importe quelle pose, mon personnage seulement apres celle d'une copie. C'est leur seul lien.
+    struct Cadence { std::uint32_t quand = 0; bool vue = false, copie = false; };
+    static Cadence& LaCadence() { static Cadence c; return c; }
+    static constexpr std::uint32_t kEspace = 350, kAttenteCopie = 8000, kVerifieCopie = 200;
 
     // Les listes a montrer.
     std::vector<std::string> corps{kPasLu}, parties{kPasLu}, choix{kPasLu}, etats{kPasLu};
@@ -141,6 +149,7 @@ public:
     bool Lu(const Ref& ped) const { return !porte_.empty() && Same(ped, ped_); }
     bool EnCours() const { return etape_ != 0 || !attente_.empty(); }
     bool Arrive() const { return EnCours() && !retour_; }  // une piece demandee se charge encore, et ce n'est pas un retour
+    bool Posee() const { return etape_ == 2; }              // envoyee au jeu : la demande doit vivre jusqu'a la verification
     const std::vector<Item>& LesCorps() const { return lesCorps_; }
     const std::vector<Item>& LesChoix() const { return lesChoix_; }
     const std::vector<std::uint32_t>& LesParties() const { return lesParties_; }
@@ -342,7 +351,7 @@ public:
         if (EnCours() || (!replique_ && Valid(ped_))) return false;
         replique_=true;
         avant_.clear();
-        corpsReplique_=0;
+        corpsReplique_=corpsVoulu_=0;
         if ((actualiser || tout_.empty()) && !LireTout()) return false;
         if (!Lire(ped) || !RepliqueComplete()) return false;
         corpsReplique_=Porte(kCorps)->item;
@@ -352,8 +361,9 @@ public:
         // Un chargement peut momentanément ne fournir qu'une partie des
         // composants. Une telle lecture ne doit pas servir de tenue de départ.
         if (!replique_ || porte_.size()<2 || porte_.size()>=kPieces) return false;
+        // Le corps change avec le reste (1.17) : celui d'avant, ou celui qu'on vient de lui donner.
         const auto* pieceCorps=Porte(kCorps);
-        return pieceCorps && (!corpsReplique_ || pieceCorps->item==corpsReplique_) &&
+        return pieceCorps && (!corpsReplique_ || pieceCorps->item==corpsReplique_ || (corpsVoulu_ && pieceCorps->item==corpsVoulu_)) &&
                std::count_if(porte_.begin(),porte_.end(),[](const Piece& p){return p.part==kCorps;})==1 &&
                std::none_of(porte_.begin(),porte_.end(),[](const Piece& p){return !p.item || !p.part;});
     }
@@ -374,7 +384,7 @@ public:
         const bool nouveau = !Same(ped, ped_);
         porte_ = std::move(w);
         ped_ = ped;
-        if (nouveau || replique_) sexe_ = LireSexe();
+        if (nouveau || replique_ || !sexe_) sexe_ = LireSexe();  // une premiere lecture sans corps ne dit rien : les listes resteraient sans tri
         if (replique_) return !tout_.empty();
         if (toutes_.empty()) {
             if (!LireTout()) { porte_.clear(); return false; }
@@ -497,7 +507,9 @@ public:
         Oublier();
         rend_ = false;
         fin_ = std::move(fin);
-        if (!prouve_ && Autres()) ParEtapes(l);
+        if (replique_)
+            for (const Swap& s : l) if (s.part == kCorps && s.add) corpsVoulu_ = s.add;
+        if (!replique_ && !prouve_ && Autres()) ParEtapes(l);  // une copie : tout d'un coup, son corps avec
         if (!l.empty()) attente_.push_back(std::move(l));
         Prochain(ped, now);
         return true;
@@ -542,11 +554,13 @@ public:
         }
         if (etape_ == 1) {
             // (quand la tenue d'avant a du partir sans son dernier niveau de detail, inutile de l'attendre aussi longtemps)
-            const bool tard = now - depuis_ >= (marche_ == kMoinsFin ? kVerification : seul_ ? kAttenteSeul : kAttente);
+            const bool tard = now - depuis_ >= (marche_ == kMoinsFin ? kVerification : replique_ ? kAttenteCopie : seul_ ? kAttenteSeul : kAttente);
             if (refuseA_ && !tard && now - refuseA_ < kReessai) return;
+            if (TropPres(now)) return;
             int rc = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_LOOK_READY"), demande_);
             const bool prete = rc == 1;
             facon_ = marche_ == kParLaFile ? kParLaFile : kParDemande;  // d'abord celle qui a marche
+            if (replique_ && geste && (prete || tard)) geste("tenue poser");
             if (prete) rc = Poser(ped, facon_);
             else if (!rc) rc = kPasCharge;
             if (rc == kSansRaison && facon_ == kParDemande && Autres()) rc = Poser(ped, facon_ = kParLaFile);
@@ -567,15 +581,26 @@ public:
             }
             etape_ = 2;
             depuis_ = now;
+            Battre(now);
             return;
         }
-        if (now - depuis_ < 500) return;
-        bool bon = true;
-        for (const Swap& s : echanges_) bon = bon && Fait(ped, s);
-        const bool autre = !bon && facon_ == kParDemande && Autres();
-        if (!bon && now - depuis_ < (autre ? kVerification / 2 : kVerification)) return;
+        if (now - depuis_ < (replique_ ? kVerifieCopie : 500u)) return;
+        // Une copie : des qu'elle porte une piece neuve, la pose est passee. Ce qui manque alors, le jeu n'en veut pas : inutile de tout reposer, et
+        // les autres copies attendent. Sans piece neuve (un etat, un ordre), rien ne le prouve : lui laisser le meme temps qu'a mon personnage.
+        bool bon = true, passee = false;
+        for (const Swap& s : echanges_) {
+            const bool fait = Fait(ped, s);
+            bon = bon && fait;
+            passee = passee || (replique_ && fait && s.add != s.remove);
+        }
+        if (replique_ && !passee && now - depuis_ < 500) return;
+        const bool autre = !bon && !passee && facon_ == kParDemande && Autres();
+        if (!bon && now - depuis_ < (passee ? 1000u : autre ? kVerification / 2 : kVerification)) return;
+        if (autre && TropPres(now)) return;  // entre-temps un autre a pu changer d'habits : celle-ci attend son tour aussi
+        if (autre && replique_ && geste) geste("tenue poser");
         if (autre && Poser(ped, facon_ = kParLaFile) == 1) {  // le jeu a dit oui, et rien n'a change : la meme tenue, par la file
             depuis_ = now;
+            Battre(now);
             return;
         }
         Rendre();
@@ -616,6 +641,12 @@ public:
         Tag t[64];
         const int n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_LOOK_TAGS"), c->item, reinterpret_cast<std::uintptr_t>(t), 64);
         for (int k = 0; k < std::min(n, 64); ++k) noter("trainer: corps porte, etiquette " + Code(t[k].type) + " = " + Code(t[k].value));
+    }
+
+    // Sans elles, un personnage a un trou : elles se remplacent, elles ne s'enlevent pas.
+    static bool Vitale(std::uint32_t part) {
+        static const std::uint32_t l[] = {kCorps, HashName32("heads"), HashName32("eyes"), HashName32("teeth"), kPeauHaut, kPeauBas};
+        return std::find(std::begin(l), std::end(l), part) != std::end(l);
     }
 
 private:
@@ -673,6 +704,8 @@ private:
         return a == b || (x >= 0 && x == Endroit(b, -1000));
     }
     static bool Autres() { return shvi::native_exists("HNH_LOOK_PLACE_BY"); }
+    void Battre(std::uint32_t now) const { LaCadence() = {now, true, replique_}; }
+    bool TropPres(std::uint32_t now) const { const Cadence& c = LaCadence(); return c.vue && (replique_ || c.copie) && now - c.quand < kEspace; }
     int Poser(const Ref& ped, int facon) const {
         return facon == kParDemande ? shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_LOOK_PLACE"), ped.lo, ped.hi, demande_)
                                     : shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_LOOK_PLACE_BY"), ped.lo, ped.hi, demande_, facon);
@@ -717,6 +750,12 @@ private:
             if (std::find(groupes.begin(), groupes.end(), s.groupe) == groupes.end()) groupes.push_back(s.groupe);
         if (groupes.size() < 2) {
             if (!groupes.empty()) Refuser(groupes.front(), pourquoi);
+        } else if (replique_) {  // quarante pieces : la fautive se trouve en quelques lots, pas en quarante
+            const auto milieu = groupes.begin() + static_cast<std::ptrdiff_t>((groupes.size() + 1) / 2);
+            std::vector<Swap> un, deux;
+            for (const Swap& s : echanges_) (std::find(groupes.begin(), milieu, s.groupe) != milieu ? un : deux).push_back(s);
+            attente_.insert(attente_.begin(), std::move(deux));
+            attente_.insert(attente_.begin(), std::move(un));
         } else {
             noter(std::string("trainer: apparence : ") + pourquoi + ", les groupes un par un");
             for (int g : groupes) {
@@ -905,6 +944,8 @@ private:
         std::vector<std::uint32_t> refaits;
         for (const Piece& p : porte_) {
             if (Connu(p.item) || std::any_of(l.begin(), l.end(), [&](const Swap& s) { return s.remove == p.item; })) continue;
+            // Une copie n'a pas d'avant. Un habit de moins ne se perd pas longtemps : le vrai revient des que le jeu le recharge. Jamais la tete ni le corps.
+            if (replique_ && !Vitale(p.part) && (tolerer || !NomDePartie(p.part).empty())) continue;
             if (std::any_of(refaits.begin(), refaits.end(), [&](std::uint32_t h) { return MemeEndroit(h, p.part); })) continue;
             Piece a;
             if (!Dorigine(ped, p.part, a) || a.item == p.item || std::any_of(l.begin(), l.end(), [&](const Swap& s) { return MemeEndroit(s.part, p.part); })) return false;
@@ -953,6 +994,7 @@ private:
                      "Looks: the game put away a piece you wear, so nothing is changed to keep it. Try again later."), "une piece portee est oubliee du jeu");
             return;
         }
+        if (replique_ && geste) geste("tenue charger");
         if (shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_LOOK_LOAD"), demande_) != 1) {
             Rendre();
             if (!doux) { dire(Dit("Apparence : le jeu ne veut pas charger ça.", "Looks: the game will not load that.")); return; }
@@ -992,7 +1034,7 @@ private:
     std::unordered_map<std::uint32_t, std::vector<std::size_t>> parPartie_;
     std::uint64_t revision_ = 0;
     bool replique_ = false;
-    std::uint32_t corpsReplique_ = 0;
+    std::uint32_t corpsReplique_ = 0, corpsVoulu_ = 0;
     mutable std::unordered_map<std::uint32_t, std::vector<garde::Etiquette>> dites_;  // par partie
     std::vector<std::uint32_t> toutes_, lesParties_, lesEtats_;
     std::uint32_t partie_ = 0, sexe_ = 0, faits_ = 0;

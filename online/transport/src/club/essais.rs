@@ -30,6 +30,8 @@ struct Monde {
     t: Ms,
     l: Vec<Pc>,
     coupes: BTreeSet<usize>,
+    /// Leur ligne change de main : elle refuse tout de suite, au lieu de se taire.
+    fermes: BTreeSet<usize>,
 }
 
 fn cle(n: u8) -> SecretKey {
@@ -49,7 +51,7 @@ impl Monde {
             c.en_ligne(true);
             Pc { id, nom, c, amis: BTreeMap::new(), bloques: BTreeSet::new(), ecartes: BTreeSet::new(), partis: 0, actions: Vec::new() }
         }).collect();
-        let mut m = Self { t: 0, l, coupes: BTreeSet::new() };
+        let mut m = Self { t: 0, l, coupes: BTreeSet::new(), fermes: BTreeSet::new() };
         (0..m.l.len()).for_each(|i| m.relire(i));
         m
     }
@@ -88,6 +90,10 @@ impl Monde {
                 for (vers, mot, suite) in dits {
                     let j = self.l.iter().position(|p| p.id == vers).unwrap();
                     let moi = self.id(i);
+                    if self.fermes.contains(&i) || self.fermes.contains(&j) {
+                        self.a(i).reponse(&vers, suite, None);
+                        continue;
+                    }
                     let perdu = self.coupes.contains(&i) || self.coupes.contains(&j);
                     let reponse = if !perdu && self.a(j).frappe(&moi) { self.a(j).recu(&moi, &mot) } else { None };
                     if reponse.is_none() {
@@ -193,6 +199,157 @@ fn un_ami_coupe_devient_absent_en_moins_de_trente_secondes() {
     m.a(1).en_ligne(true);
     m.passer(1);
     assert_eq!(m.vue(0, 1).etat, "launcher");
+}
+
+/// Il quitte ma partie : il joue toujours, et se voit « en jeu » tout de suite, même si je ne lui avais plus rien demandé depuis longtemps.
+#[test]
+fn un_ami_qui_sort_de_ma_partie_reste_la() {
+    for dedans in [2, 60] {
+        let mut m = Monde::amis(&["Lea", "Tom"]);
+        m.passer(2);
+        m.ouvrir(0, Genre::Code, &[1], 4);
+        m.passer(dedans);
+        assert_eq!(m.vue(0, 1).etat, "dans_la_partie");
+        m.ouvrir(0, Genre::Code, &[], 4);
+        let v = m.vue(0, 1);
+        assert_eq!((v.etat.as_str(), v.partie, v.rejoindre, v.autre_version, v.attente), ("en_jeu", Place::Aucune, false, false, false), "sorti après {dedans} s");
+        // Il répond : rien ne bouge, pas même l'heure.
+        m.a(1).soiree(None);
+        m.passer(1);
+        assert_eq!(m.vue(0, 1).etat, "en_jeu");
+        assert!(m.vue(0, 1).depuis.abs_diff(v.depuis) <= 5, "il joue depuis qu'il est sorti");
+    }
+    // Son PC s'est coupé : deux questions sans réponse, et il est absent.
+    let mut m = Monde::amis(&["Lea", "Tom"]);
+    m.passer(2);
+    m.ouvrir(0, Genre::Code, &[1], 4);
+    m.passer(60);
+    m.coupes.insert(1);
+    m.ouvrir(0, Genre::Code, &[], 4);
+    assert_eq!(m.vue(0, 1).etat, "en_jeu");
+    m.passer(12);
+    assert_eq!(m.vue(0, 1).etat, "absent");
+}
+
+/// Sa ligne passe du jeu au launcher, ou d'une partie à l'autre : elle refuse deux questions coup sur coup, et il est toujours là. Vu dans la soirée à quatre
+/// menus : « absent » pendant 0,8 s, et le bouton « Inviter » avec.
+#[test]
+fn une_ligne_qui_change_de_main_ne_rend_pas_absent() {
+    for sort_de_ma_partie in [true, false] {
+        let mut m = Monde::amis(&["Lea", "Tom"]);
+        m.passer(2);
+        m.a(1).jouer(true);
+        m.passer(3);
+        if sort_de_ma_partie {
+            m.ouvrir(0, Genre::Code, &[1], 4);
+            m.passer(10);
+        }
+        m.fermes.insert(1);
+        if sort_de_ma_partie {
+            m.ouvrir(0, Genre::Code, &[], 4);
+        } else {
+            m.passer(17); // ma question de routine tombe pendant ce passage-là
+        }
+        for s in 1..=3 {
+            assert_eq!(m.vue(0, 1).etat, "en_jeu", "à {s} s, sorti de ma partie : {sort_de_ma_partie}");
+            m.passer(1);
+        }
+        m.fermes.clear();
+        m.a(1).soiree(None);
+        m.passer(1);
+        assert_eq!(m.vue(0, 1).etat, "en_jeu");
+        // Elle ne revient pas : il est parti, et cela se dit sans attendre longtemps.
+        m.fermes.insert(1);
+        m.passer(28);
+        assert_eq!(m.vue(0, 1).etat, "absent");
+    }
+}
+
+/// Il se montre absent, et joue avec moi : après la partie, le Club n'en dit rien de plus. Celui qui n'a pas encore accepté ma demande non plus.
+#[test]
+fn un_ami_discret_le_reste_apres_la_partie() {
+    let mut m = Monde::amis(&["Lea", "Tom"]);
+    let (lea, tom) = (m.id(0), m.id(1));
+    m.passer(2);
+    m.a(1).se_montrer(false);
+    let adieux = m.a(1).adieux_dus().unwrap();
+    m.a(0).recu(&tom, &adieux[0].1).unwrap();
+    m.ouvrir(0, Genre::Code, &[1], 4);
+    let vus = m.a(0).tableau().amis;
+    assert_eq!((vus[0].etat.as_str(), vus[0].discret), ("dans_la_partie", true));
+    m.ouvrir(0, Genre::Code, &[], 4);
+    assert_eq!(m.vue(0, 1).etat, "absent");
+    // Le programme qui prend la suite n'en sait pas plus.
+    m.l[0].c = Cahier::nouveau(lea, 2, BASE);
+    m.relire(0);
+    m.a(0).reprendre(&vus);
+    assert_eq!(m.vue(0, 1).etat, "absent");
+    // Il se cache en pleine partie : pareil.
+    let mut m = Monde::amis(&["Lea", "Tom"]);
+    m.passer(2);
+    m.ouvrir(0, Genre::Code, &[1], 4);
+    m.a(1).se_montrer(false);
+    let adieux = m.a(1).adieux_dus().unwrap();
+    m.a(0).recu(&tom, &adieux[0].1).unwrap();
+    m.ouvrir(0, Genre::Code, &[], 4);
+    assert_eq!(m.vue(0, 1).etat, "absent");
+    let mut m = Monde::nouveau(&["Lea", "Max"]);
+    m.ajouter(0, 1);
+    m.passer(2);
+    m.ouvrir(0, Genre::Code, &[1], 4);
+    m.ouvrir(0, Genre::Code, &[], 4);
+    let v = m.vue(0, 1);
+    assert_eq!((v.etat.as_str(), v.attente), ("absent", true));
+}
+
+/// Un carnet neuf prend la suite d'un autre : il croit ce que l'autre savait, jusqu'à la réponse de chacun, et vingt secondes au plus.
+#[test]
+fn un_carnet_neuf_croit_ce_que_l_autre_savait() {
+    let suite = |m: &mut Monde| {
+        let (lea, vus) = (m.id(0), m.a(0).tableau().amis);
+        m.l[0].c = Cahier::nouveau(lea, 2, BASE);
+        m.relire(0);
+        assert_eq!(m.vue(0, 1).etat, "absent", "sans l'autre, il ne sait rien");
+        m.a(0).reprendre(&vus);
+        assert_eq!(m.vue(0, 1), vus[0]);
+    };
+    let ouverte = || {
+        let mut m = Monde::amis(&["Lea", "Tom"]);
+        m.ouvrir(1, Genre::Code, &[], 4);
+        m.passer(5);
+        assert!(m.vue(0, 1).rejoindre);
+        m
+    };
+    // Le relais répond : Tom aussi, et rien n'a bougé.
+    let mut m = ouverte();
+    let avant = m.vue(0, 1);
+    suite(&mut m);
+    m.a(0).en_ligne(true);
+    m.passer(1);
+    let v = m.vue(0, 1);
+    assert_eq!((v.etat, v.partie, v.joueurs, v.rejoindre), (avant.etat, avant.partie, avant.joueurs, avant.rejoindre));
+    assert!(v.depuis.abs_diff(avant.depuis) <= 5);
+    // Tom s'est coupé pendant ce temps-là.
+    let mut m = ouverte();
+    suite(&mut m);
+    m.coupes.insert(1);
+    m.a(0).en_ligne(true);
+    m.passer(12);
+    assert_eq!(m.vue(0, 1).etat, "absent");
+    // Le relais ne me répond pas : rien ne part, rien n'arrive.
+    let mut m = ouverte();
+    suite(&mut m);
+    m.coupes.insert(0);
+    m.passer(19);
+    assert_eq!(m.vue(0, 1).etat, "en_jeu");
+    m.passer(2);
+    assert_eq!(m.vue(0, 1).etat, "absent");
+    // Caché, je ne sais rien de personne.
+    let mut m = ouverte();
+    let vus = m.a(0).tableau().amis;
+    m.a(0).se_montrer(false);
+    m.a(0).reprendre(&vus);
+    m.ne_sait_rien_de(0, 1);
 }
 
 #[test]
@@ -457,7 +614,9 @@ fn une_autre_version_se_voit() {
     m.ouvrir(1, Genre::Code, &[], 4);
     m.passer(3);
     let v = m.vue(0, 1);
-    assert_eq!((v.partie, v.rejoindre, v.autre_version), (Place::Ouverte, false, true));
+    assert_eq!((v.partie, v.rejoindre, v.autre_version, v.plus_ancien), (Place::Ouverte, false, true, true), "c'est à lui de mettre à jour");
+    let v = m.vue(1, 0);
+    assert_eq!((v.autre_version, v.plus_ancien), (true, false), "chez lui, c'est à lui aussi");
     let tom = m.id(1);
     m.a(0).rejoindre(&tom);
     assert_eq!(m.phrase(0), "club.version");
@@ -652,7 +811,7 @@ fn un_depart_trop_tard_se_recommence() {
         assert!(j.demander(json!({"k": "inviter", "id": tom})));
         tour();
         let vues = lues();
-        assert!(vues.iter().any(|l| l.starts_with("club\tpartir")), "fois {fois} : {vues:#?}");
+        assert!(vues.iter().any(|l| l.starts_with("club\tpartir") && l.contains("creer=true")), "fois {fois} : {vues:#?}");
         // Les cinq minutes sont passées.
         verrou(&j.passage).as_mut().unwrap().fin = Instant::now();
         tour();
@@ -752,6 +911,70 @@ fn la_ligne_revient_au_launcher() {
     assert_eq!(etat(&j), "absent");
 }
 
+/// La ligne va du launcher au jeu, puis revient. Tom joue, puis entre dans ma partie : aucun des deux programmes ne le dit absent un seul instant.
+#[test]
+fn personne_ne_disparait_quand_la_ligne_change_de_main() {
+    let d = tempfile::tempdir().unwrap();
+    let [moi, tom, zoe] = [1, 2, 3].map(|n| JoueurId([n; 32]));
+    let mut amis = Amis::ouvrir(&d.path().join("social"));
+    [(tom, "Tom"), (zoe, "Zoe")].iter().for_each(|(q, n)| amis.ajouter(*q, n).unwrap());
+    let ouvrir = |role| Club::nouveau(Some(d.path().to_owned()), role, moi);
+    let (l, j) = (ouvrir(Role::Launcher), ouvrir(Role::Jeu));
+    let _ouvert = fichiers::prendre(&d.path().join("club").join("launcher.present")).unwrap();
+    let ami = |c: &Club, q: JoueurId| c.voir().amis.into_iter().find(|a| a.id == q).unwrap();
+    let mot = |version: u64| format!(r#"{{"v":1,"etat":{{"nom":"Tom","ou":"partie","partie":"ouverte","joueurs":2,"hote":true,"libre":true,"version":{version},"depuis":100}},"dit":{{"k":"presence"}}}}"#);
+    l.battre();
+    // Tom a la même version que moi : celle que ce Club annonce dans sa réponse, quel que soit son nom dans le code.
+    let reponse: serde_json::Value = serde_json::from_slice(&l.recu(&tom, mot(0).as_bytes()).unwrap()).unwrap();
+    l.recu(&tom, mot(reponse["etat"]["version"].as_u64().unwrap()).as_bytes()).unwrap();
+    l.battre();
+    let avant = ami(&l, tom);
+    assert_eq!((avant.etat.as_str(), avant.rejoindre), ("en_jeu", true));
+    // Le jeu prend la ligne : son carnet est neuf, et Tom n'a pas encore eu le temps de lui répondre.
+    let ligne = j.prendre_la_ligne();
+    assert_eq!((ami(&j, tom), ami(&j, zoe).etat.as_str()), (avant.clone(), "absent"));
+    for _ in 0..2 {
+        l.battre();
+        assert_eq!(ami(&l, tom), avant, "chez le launcher, qui montre le miroir du jeu");
+        j.battre();
+    }
+    // Tom entre dans ma partie, et je la quitte.
+    let joueurs = vec![(moi, "Lea".to_owned()), (tom, "Tom".to_owned())];
+    j.soiree(Some(Soiree { hote: true, code: "HNH1-ESSAI".into(), pleine: false, genre: Genre::Code, joueurs }));
+    j.battre();
+    l.battre();
+    assert_eq!((ami(&j, tom).etat.as_str(), ami(&l, tom).etat.as_str()), ("dans_la_partie", "dans_la_partie"));
+    drop(ligne);
+    // Le launcher ne l'a pas encore vu : il montre toujours le miroir du jeu.
+    assert_eq!((ami(&j, tom).etat.as_str(), ami(&l, tom).etat.as_str()), ("en_jeu", "dans_la_partie"));
+    for _ in 0..2 {
+        l.battre();
+        j.battre();
+        for c in [&j, &l] {
+            let a = ami(c, tom);
+            assert_eq!((a.etat.as_str(), a.partie, a.rejoindre), ("en_jeu", Place::Aucune, false), "{:?}", c.role);
+        }
+    }
+}
+
+/// Le menu sait si ma partie passe par le relais du Club : sinon, y inviter un ami en ouvre une autre, et il prévient avant de fermer celle-ci.
+#[test]
+fn le_menu_sait_par_ou_passe_ma_partie() {
+    let d = tempfile::tempdir().unwrap();
+    let j = Club::nouveau(Some(d.path().to_owned()), Role::Jeu, JoueurId([1; 32]));
+    let _ouvert = fichiers::prendre(&d.path().join("club").join("launcher.present")).unwrap();
+    let moi = |quoi: &str| {
+        j.battre();
+        std::iter::from_fn(|| j.ligne(|l| (true, l.to_owned()))).any(|l| l.starts_with("club\tmoi") && l.contains(quoi))
+    };
+    assert!(j.demander(json!({"k": "lister"})));
+    assert!(moi("relais=false"));
+    let ligne = j.prendre_la_ligne();
+    assert!(moi("relais=true"));
+    drop(ligne);
+    assert!(moi("relais=false"));
+}
+
 /// Le jeu a ouvert une partie sur son propre réseau, puis un ami du Club l'attend : il y va par le relais accepté dans le launcher.
 #[test]
 fn d_une_partie_sur_son_reseau_a_un_ami_du_club() {
@@ -768,6 +991,8 @@ fn d_une_partie_sur_son_reseau_a_un_ami_du_club() {
         exigences, chemin: Chemin::CePc, relais: None, accord: false, cree_a: 0, reprise: false,
     });
     c.obeir(depart);
+    // Je vais chez lui : ce n'est pas ma partie qui s'ouvre.
+    assert!(std::iter::from_fn(|| c.ligne(|l| (true, l.to_owned()))).any(|l| l.starts_with("club\tpartir") && l.contains("creer=false")));
     let o = c.prendre_le_passage().unwrap();
     assert_eq!((o.faire, o.chemin, o.relais.as_deref(), o.accord, o.code.as_deref()), (Faire::Rejoindre, Chemin::Relais, Some("https://relais.essai/"), true, Some("HNH1-ESSAI")));
     assert!(c.prendre_le_passage().is_none(), "un départ ne sert qu'une fois");

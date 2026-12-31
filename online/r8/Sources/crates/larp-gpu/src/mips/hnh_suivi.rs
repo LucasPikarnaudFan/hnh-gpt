@@ -281,6 +281,7 @@ impl Suivi {
         m.releves += 1;
         m.vides.tour(vides, t);
         m.floues.tour(floues, t);
+        crate::hnh_artefacts::textures(vides, floues);
         let allure = &mut m.vitesses[if vitesse >= 28.0 { 2 } else { usize::from(vitesse >= 3.0) }];
         *allure = (allure.0 + u64::from(floues), allure.1 + 1);
     }

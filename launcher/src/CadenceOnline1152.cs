@@ -153,6 +153,14 @@ namespace Hnh {
                      .Append(Ms(i.Gpu)).Append(" | ").Append(Ms(i.Present)).AppendLine(" |");
                 }
             }
+            internal double Fps {get{return deltas.N<Minimum||deltas.Total<=0?0:1000000.0*deltas.N/deltas.Total;}}
+            // Le centième le plus lent. Se demande après Rapport, qui a trié la série.
+            internal double Lents {get{
+                int n=(deltas.N+99)/100;
+                double total=0;
+                for(int k=deltas.N-n;k<deltas.N;++k)total+=deltas.Valeurs[k];
+                return deltas.N<100||total<=0?0:1000000.0*n/total;
+            }}
             internal string Rapport() {
                 var s=new StringBuilder(Titre);
                 s.Append(mesures).Append(" relevés valides, ").Append(deltas.N).Append(" intervalles consécutifs, ")
@@ -205,6 +213,12 @@ namespace Hnh {
         }
 
         internal static string Analyser(string partie) {
+            double fps,lents;
+            return Mesurer(partie,out fps,out lents);
+        }
+        // « fps » et « lents » : zéro quand rien de fiable n'a été mesuré.
+        internal static string Mesurer(string partie,out double fps,out double lents) {
+            fps=lents=0;
             const string absent=Titre+"Aucune trace locale de simulation accessible pour cette partie.\n";
             const string limite=Titre+"Trace de simulation inexploitable ou hors limites de lecture (128 Mio, un million de lignes, 1 024 caractères par ligne et 24 h). Aucun résultat partiel publié.\n";
             try {
@@ -233,7 +247,9 @@ namespace Hnh {
                         }
                     }
                 }
-                return analyse.Rapport();
+                string rapport=analyse.Rapport();
+                fps=analyse.Fps;lents=analyse.Lents;
+                return rapport;
             } catch(InvalidDataException) { return limite; }
               catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is ArgumentException ||
                                       e is System.Security.SecurityException || e is NotSupportedException) { return absent; }

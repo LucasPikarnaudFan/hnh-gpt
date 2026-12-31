@@ -43,6 +43,20 @@ $d=New-Item -ItemType Directory -Path "$racine\autre"
 Copy-Item "$racine\partie\shvi.log" $d.FullName
 $b=Importer-Bilan
 if($b -notmatch 'Suivi absent' -or $b -match '175 ms' -or (Test-Path "$d\suivi-online.csv")){throw 'Fuite entre parties'}
+# Une carte graphique perdue est un signal grave, compté une fois même si le moteur le redit sans heure ; les derniers gels avant l'arrêt sont gardés, pas seulement les premiers.
+$origine=[DateTime]::UtcNow.AddSeconds(-600)
+$d=New-Item -ItemType Directory -Path "$racine\carte-perdue"
+$perte='host GPU device removed after a submission of 4 lists; device removed: The GPU device instance has been suspended. (0x887A0005)'
+$l=@(0..79|ForEach-Object{$origine.AddSeconds(5*$_+1).ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')+"  WARN gpu: hitch: frame interval exceeded threshold dt_ms=$(100+$_).5 draws=1"})
+$l+=$origine.AddSeconds(420).ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')+'  ERROR larp_gpu::host: '+$perte
+$l+='larp: host GPU failure: '+$perte
+$l+=$origine.AddSeconds(421).ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')+'  WARN larp_gpu::pipeline: pipeline library refused the blob (0x887A0020)'
+$l|Set-Content "$d\play.log.err" -Encoding UTF8
+'-1'|Set-Content "$d\sortie.txt" -Encoding ASCII
+$b=Importer-Bilan
+if($b -notmatch 'graves reconnus · 1\.' -or $b -notmatch 'Erreur de périphérique graphique'){throw 'Carte perdue non reconnue, ou comptée deux fois'}
+$gels=@([regex]::Matches($b,'(?m)^- [0-9:.]+ · Intervalle moteur ([0-9.]+) ms')|ForEach-Object{$_.Groups[1].Value})
+if($gels.Count -ne 48 -or $gels[31] -ne '131.5' -or $gels[32] -ne '164.5' -or $gels[47] -ne '179.5' -or $b -notmatch '16 derniers intervalles'){throw "Derniers gels perdus : $gels"}
 "OK export, anonymisation, etats, incident, ancien journal, CSV, compteurs, index"
 # Même ordonnanceur de sortie que la partie, un petit processus Windows en guise de moteur
 $echantillon=Join-Path $racine 'echantillon.txt'
@@ -167,7 +181,7 @@ foreach($element in '0xC0000005','Écriture incomplète','2 s avant la fin','Mod
     if(!$b.Contains($element)){throw "Contexte d'incident, élément absent $element"}
 }
 if($b -match "codeSECRET|Dernier motif · mission|retour de la commande de placement|place refusée par l’hôte"){throw 'Fuite ou ligne hors période'}
-if(!$b.StartsWith("# HNH Online $($as.GetName().Version.ToString(3)) · bilan de partie`n`nÉdition du bilan 1.16.0`n`n")){throw 'Édition du bilan absente sous le titre'}
+if(!$b.StartsWith("# HNH Online $($as.GetName().Version.ToString(3)) · bilan de partie`n`nÉdition du bilan 1.17.0`n`n")){throw 'Édition du bilan absente sous le titre'}
 foreach($element in 'Ma tenue · 1 confirmation(s)', 'Tenues déjà identiques · 1. Chargements lancés · 1.', 'corps non lu 1, corps différent sans pièce à charger 1, lecture instable 1, sélection partielle 1.', 'Reports liés au corps · 2.', "Reports d’apparence signalés · 3.", '· tenue déjà identique.'){
     if(!$b.Contains($element)){throw "Diagnostic d’apparence absent ou incorrect $element"}
 }
@@ -200,7 +214,7 @@ $d=New-Item -ItemType Directory -Path "$racine\demarrage"
 $b=Importer-Bilan
 if(!$b.Contains('Module véhicules 1.15.6 B détecté')){throw 'Lecture de la version précédente'}
 if($b -match 'Liaisons ·|Passants ·|Visibilité des répliques'){throw 'Les anciens journaux ne contiennent pas ces mesures'}
-if(!$b.Contains('Édition du bilan 1.16.0') -or $b.Contains('Tenues déjà identiques')){throw 'Confusion entre édition du bilan et version du module'}
+if(!$b.Contains('Édition du bilan 1.17.0') -or $b.Contains('Tenues déjà identiques')){throw 'Confusion entre édition du bilan et version du module'}
 if(!$b.Contains('Aucun rôle actif observé')-or (Get-FileHash $incident).Hash -ne (Get-FileHash "$d\BILAN-ONLINE.md").Hash){throw 'Sortie avant connexion non archivée'}
 $drainer=$as.GetType('Hnh.OnlineXS',$true).GetMethod('DrainerJournal',[Reflection.BindingFlags]'Static,NonPublic')
 $entree=[IO.MemoryStream]::new([byte[]]::new(220000))

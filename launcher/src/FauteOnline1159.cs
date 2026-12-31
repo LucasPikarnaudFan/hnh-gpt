@@ -21,6 +21,43 @@ namespace Hnh {
             "nvwgf2umx.dll","nvldumdx.dll","atidxx64.dll","amdxx64.dll","amdxc64.dll","igd12umd64.dll","d3d12.dll","d3d12core.dll","dxgi.dll","vulkan-1.dll",
             "sl.interposer.dll","sl.common.dll","sl.dlss_g.dll","nvngx_dlss.dll","nvngx_dlssg.dll","dstorage.dll","dstoragecore.dll","xaudio2_9.dll",
             "rtsshooks64.dll","discordhook64.dll","gameoverlayrenderer64.dll","graphics-hook64.dll","medal-hook64.dll","owclient.dll"};
+        static readonly HashSet<string> Carte=new HashSet<string>(StringComparer.OrdinalIgnoreCase){
+            "nvwgf2umx.dll","nvldumdx.dll","nvgpucomp64.dll","atidxx64.dll","amdxx64.dll","amdxc64.dll","igd12umd64.dll","d3d12.dll","d3d12core.dll","dxgi.dll","vulkan-1.dll",
+            "sl.interposer.dll","sl.common.dll","sl.dlss_g.dll","nvngx_dlss.dll","nvngx_dlssg.dll"};
+        // Ce que le moteur écrit quand la carte ne répond plus, et les codes avec lesquels il s'arrête alors de lui-même : Windows n'en note rien.
+        internal static readonly Regex CartePerdue=new Regex(@"DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|device removed|host GPU failure|0x887A000[567]\b",Sans|RegexOptions.IgnoreCase);
+        static bool CodeDeCartePerdue(int code){
+            uint c=unchecked((uint)code);
+            return c>=0x887A0005&&c<=0x887A0007;
+        }
+        // Le jeu est-il tombé dans la carte graphique ou son pilote ? « categorie » vient de Windows (Incident1153) ; quand il se tait,
+        // le code de fin et le journal du moteur disent le reste.
+        internal static bool DansLaCarte(string partie,string categorie,int code){
+            if(CodeDeCartePerdue(code))return true;
+            if(categorie=="pilote graphique"||categorie=="interface graphique")return true;
+            if(categorie=="menu Online"||categorie=="module réseau HNH")return false;
+            foreach(string nom in new[]{"play.log.err","play.log"}){
+                string f=System.IO.Path.Combine(partie,nom);
+                if(!DetectionLocale.Local(f)||!System.IO.File.Exists(f))continue;
+                bool? dedans=null;
+                using(var flux=new System.IO.FileStream(f,System.IO.FileMode.Open,System.IO.FileAccess.Read,System.IO.FileShare.ReadWrite|System.IO.FileShare.Delete)){
+                    flux.Position=Math.Max(0,flux.Length-4194304);
+                    using(var sr=new System.IO.StreamReader(flux,Encoding.UTF8)){
+                        string l;
+                        while((l=sr.ReadLine())!=null){
+                            if(l.Length>16384)continue;
+                            if(CartePerdue.IsMatch(l)){dedans=true;continue;}
+                            if(!l.Contains("larp: unhandled exception"))continue;
+                            var m=Faute.Match(l);
+                            // (La première faute compte : les suivantes sont celles des autres fils, emportés par elle.)
+                            if(m.Success&&m.Groups[1].Value=="unhandled"&&dedans==null)dedans=Carte.Contains(m.Groups[3].Value);
+                        }
+                    }
+                }
+                if(dedans.HasValue)return dedans.Value;
+            }
+            return false;
+        }
         enum Lecture { Rien, Pile, Fils }
         Lecture lecture;
         bool separee=true;
@@ -202,9 +239,10 @@ namespace Hnh {
         static readonly Regex Part=new Regex(@"\A([0-9]{1,9})/([0-9]{1,9})\z",Sans);
         // Un seul nombre peut encore dire où est un joueur, ou qui il est : ces noms-là ne passent jamais.
         static readonly HashSet<string> Interdits=new HashSet<string>(StringComparer.Ordinal){"x","y","z","px","py","pz","pos","position","positions",
-            "coord","coords","coordonnees","lieu","lat","lon","code","codes","pin","cle","jeton","id","ids","identite","ip","adresse","port","joueur","modele","pid"};
+            "coord","coords","coordonnees","lieu","lat","lon","code","codes","pin","cle","jeton","id","ids","identite","ip","adresse","port","joueur","modele","pid","nom","pseudo"};
+        internal static bool Reservee(string cle){return cle.Split('_').Any(Interdits.Contains);}
         static bool Permise(string cle,string valeur){
-            if(cle.Split('_').Any(Interdits.Contains))return false;
+            if(Reservee(cle))return false;
             if(Nombre.IsMatch(valeur)||Petits.IsMatch(valeur))return true;
             var p=Part.Match(valeur);
             return p.Success&&int.Parse(p.Groups[1].Value,CultureInfo.InvariantCulture)<=int.Parse(p.Groups[2].Value,CultureInfo.InvariantCulture);

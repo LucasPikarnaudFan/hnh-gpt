@@ -86,19 +86,25 @@ fn arrivee(demande: bool, fabriquer: impl Fn(&Pending) + Sync) {
     crate::hnh_fond::reveiller();
     let debut = Instant::now();
     let logiques = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let renforts = effective_compile_slots(
-        (logiques * 3 / 4).clamp(2, RENFORTS_MAX),
-        avail_memory_headroom().map(|(engagee, vive)| engagee.min(vive)),
-    );
+    let fils = (logiques * 3 / 4).clamp(2, RENFORTS_MAX);
+    let memoire = avail_memory_headroom();
+    let base = effective_compile_slots(fils, memoire.map(|(engagee, vive)| engagee.min(vive)));
+    let prets = manquent.iter().filter(|p| pret(p)).count();
+    let renforts = hnh_juste::renforts(hnh_juste::demande(), base, fils, memoire, prets, manquent.len());
     tenir(&manquent, debut + au_plus, renforts, fabriquer);
     let ms = debut.elapsed().as_millis() as u64;
     ATTENTES[0].fetch_add(1, Ordering::Relaxed);
     ATTENTES[1].fetch_add(ms, Ordering::Relaxed);
     let restent = manquent.iter().filter(|p| p.made.get().is_none()).count();
     tracing::info!(
-        image, manquaient = manquent.len(), restent, renforts, ms,
+        image, manquaient = manquent.len(), restent, renforts, ms, prets, memoire_mb = ?memoire.map(|(e, v)| (e >> 20, v >> 20)),
         "arrivée (HNH, images) : l'image a attendu les programmes du monde (LARP_HNH_ATTENDRE_MONDE)"
     );
+}
+
+/// Prêt sur le disque : il n'y a qu'à le relire.
+fn pret(p: &Pending) -> bool {
+    super::super::manifest::expected(&p.key).is_some_and(|nom| super::super::blobs::on_disk(&nom))
 }
 
 /// Les programmes de `manquent`, faits ici par `renforts` fils à côté des ouvriers de la base, jusqu'à `fin`.

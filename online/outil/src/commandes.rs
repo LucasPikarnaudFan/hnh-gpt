@@ -17,6 +17,18 @@ use std::path::Path;
 const JEU: &str = "1";
 const HNH: &str = env!("CARGO_PKG_VERSION");
 
+/// La version que ce PC annonce : celle que le launcher donne ici, avec la marque de ses fichiers (« 1.17.0-3fa2b1c4 »). Sans launcher, celle de ce
+/// programme. Deux versions differentes ne jouent pas ensemble.
+fn hnh() -> String {
+    edition(std::env::var("HNH_EDITION").ok())
+}
+
+/// Chiffres, petites lettres, « . » et « - », quarante au plus : c'est ce qu'une fiche de partie peut porter.
+fn edition(dite: Option<String>) -> String {
+    let permise = |c: char| c.is_ascii_digit() || c.is_ascii_lowercase() || c == '.' || c == '-';
+    dite.filter(|v| (1..=40).contains(&v.len()) && v.chars().all(permise)).unwrap_or_else(|| HNH.to_owned())
+}
+
 pub struct Ici<'a> {
     pub racine: &'a Racine,
     /// La cle de cette installation : la liaison la garde, pas nous.
@@ -78,7 +90,7 @@ impl Ici<'_> {
     }
 
     fn profils(&self) -> Result<Profils, Refus> {
-        Profils::ouvrir(&self.racine.sous("mods")?, JEU, HNH)
+        Profils::ouvrir(&self.racine.sous("mods")?, JEU, &hnh())
     }
 
     /// Les personnages permis : une liste posee par HNH, jamais par un autre joueur. Absente : seulement l'apparence de repli.
@@ -160,6 +172,8 @@ impl Ici<'_> {
             "ordre-reprendre" => {
                 let (mut o, _) = liaison::reprise::lire(self.racine.chemin()).ok_or_else(|| Refus::nouveau("reprise.absente", "Il n'y a plus de partie à reprendre."))?;
                 o.reprise = true;
+                // Le launcher a pu changer entre-temps : c'est la version d'aujourd'hui qui compte, l'hote la compare a la sienne.
+                o.exigences.hnh = hnh();
                 self.ordre(o.faire, json_de(&o)?)
             }
             "ordre-rejoindre" => self.ordre(Faire::Rejoindre, d),
@@ -312,7 +326,7 @@ impl Ici<'_> {
         let ou = |c: &str, defaut: Value| d.get(c).filter(|v| !v.is_null()).cloned().unwrap_or(defaut);
         let brut = json!({
             "v": 1, "faire": faire, "nom": ou("nom", "Partie".into()), "genre": ou("genre", "invitation".into()), "places": ou("places", 4.into()),
-            "regles": ou("regles", json!({"combat": "cooperation", "passif_permis": false})), "campagne": campagne, "code": ou("code", Value::Null),
+            "regles": ou("regles", json!(hnh_contrat::Regles::default())), "campagne": campagne, "code": ou("code", Value::Null),
             "profil": profil, "exigences": exigences, "chemin": ou("chemin", "ce_pc".into()), "relais": ou("relais", Value::Null),
             "accord": ou("accord", false.into()), "cree_a": self.secs, "reprise": ou("reprise", false.into()),
         });
@@ -343,7 +357,7 @@ mod tests {
                 let convoi = json!({"id": "hnh.convoi", "nom": "Convoi", "role": "commun", "version": "1.0.0", "empreinte": Empreinte([1; 32]), "dependances": [],
                     "parametres": {}, "sauvegarde": 0, "redistribuable": true, "octets": 1});
                 let mods = if code.contains("MODS") { json!([convoi]) } else { json!([]) };
-                let exigences = json!({"jeu": JEU, "hnh": HNH, "protocole": 1, "api_mods": "1.0.0", "mods": mods});
+                let exigences = json!({"jeu": JEU, "hnh": hnh(), "protocole": 1, "api_mods": "1.0.0", "mods": mods});
                 let f = json!({"session": Id::tire(), "nom": code, "hote": format!("{c:?}"), "genre": "invitation", "places": 4, "presents": 1, "regles": hnh_contrat::Regles::default(), "campagne": null, "exigences": exigences});
                 Ok(serde_json::from_value(f).unwrap())
             };
@@ -351,6 +365,15 @@ mod tests {
             let permis = |j: &JoueurId| hnh_contrat::permis_dans(liste, j);
             Ici { racine: &racine, moi: &|_| Ok(MOI), fiche: &fiche, hote: &hote, permis: &permis, secs: 1_800_000_000 }.faire(c, q).map_err(|r| r.code)
         }
+    }
+
+    #[test]
+    fn la_version_annoncee_est_celle_du_launcher_ou_celle_d_ici() {
+        assert_eq!(edition(Some("1.17.0-3fa2b1c4".into())), "1.17.0-3fa2b1c4");
+        for fausse in [None, Some(String::new()), Some("1.17.0 d'ici".into()), Some("..\\ordre".into()), Some("1.17.0-ABCD".into()), Some("1".repeat(41))] {
+            assert_eq!(edition(fausse.clone()), env!("CARGO_PKG_VERSION"), "{fausse:?}");
+        }
+        assert_eq!(env!("CARGO_PKG_VERSION"), "1.17.0", "la version du launcher et celle de son service vont ensemble");
     }
 
     #[test]

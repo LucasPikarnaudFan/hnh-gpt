@@ -397,9 +397,9 @@ void CodeEtSuivi() {
         Banc b;
         b.Parler(true);
         CHECK(d.Texte(nom)==g_f.code && !AuJournal(g_f.code.c_str()));
-        CHECK(b.La("online.perso.ouvrir"));
-        b.Dire("agir\tonline.perso.ouvrir"); CHECK(b.La("online.perso.fermer"));
-        b.Dire("agir\tonline.perso.fermer"); b.Attendre(5,300); CHECK(b.La("online.perso.ouvrir"));
+        // 1.17 : la page est toujours ouverte, sans « Modifier » ni « Plus tard ». Garde-robe pas encore lisible : elle le dit, et rien d'autre.
+        CHECK(b.Ligne("C","createur") && b.La("online.perso.etat") && !b.La("online.perso.ouvrir") && !b.La("online.perso.enregistrer"));
+        CHECK(b.Aide("online.perso.etat").find("garde-robe")!=std::string::npos);
         CHECK(b.La("online.amis") && b.Nom("online.ami.0")=="Zoé" && !b.La("online.ami.1"));
         b.Dire("agir\tonline.ami.0"); CHECK(!fs::exists(d.ou/req));
         b.Dire("agir\tonline.ami.0"); CHECK(d.Texte(req.c_str())==id && !AuJournal(id.c_str()));
@@ -426,9 +426,8 @@ void CodeEtSuivi() {
     {
         Banc b;
         b.Parler(false,"droits\tmoi\tmods=false");
-        CHECK(b.La("online.perso.ouvrir") && b.Ligne("C","createur") && !b.La("online.perso.fermer") && !b.La("player.god"));
-        b.Dire("agir\tonline.perso.ouvrir");
-        CHECK(!b.La("online.perso.apercu") && !b.La("online.perso.enregistrer"));
+        CHECK(b.La("online.perso.etat") && b.Ligne("C","createur") && !b.La("player.god"));
+        CHECK(!b.La("online.perso.ouvrir") && !b.La("online.perso.enregistrer"));
         CHECK(!fs::exists(chemin) && !fs::exists(d.ou/req) && !b.La("online.amis"));
         b.Dire("agir\tonline.amis"); CHECK(!fs::exists(d.ou/req));
         g_f.frais[0]=true;
@@ -447,7 +446,7 @@ void CodeEtSuivi() {
     {
         Banc b;
         b.Parler(true,"droits\tmoi\tmods=false");
-        CHECK(b.La("online.amis") && b.La("online.perso.ouvrir") && !b.La("player.god"));
+        CHECK(b.La("online.amis") && b.La("online.perso.etat") && !b.La("player.god"));
         b.Dire("agir\tonline.amis"); CHECK(d.Texte(req.c_str())=="ami");
         b.Dire("agir\tonline.quitter");
         CHECK(!fs::exists(chemin) && !fs::exists(d.ou/req));
@@ -1799,29 +1798,28 @@ static void ParcoursCreateur() {
         b.Dire("ouvre");
         CHECK(!b.Ligne("A","createur"));
         CHECK(b.La("player.god"));
-        CHECK(b.La("online.perso.apercu") && b.La("online.perso.trait.2") && b.La("online.amis")==false);
-        b.Dire("agir\tonline.perso.fermer"); b.Attendre(8,250); CHECK(!b.La("online.perso.apercu") && b.La("online.perso.ouvrir"));
-        b.Dire("agir\tonline.perso.ouvrir");
+        CHECK(b.La("online.perso.enregistrer") && b.La("online.perso.trait.2") && b.La("online.amis")==false);
+        // 1.17 : un choix se met tout de suite. Ni « Modifier », ni « Aperçu », ni « Plus tard » : la page est toujours ouverte.
+        CHECK(!b.La("online.perso.ouvrir") && !b.La("online.perso.fermer") && !b.La("online.perso.apercu"));
         CHECK(!b.f.LaPageEnLigne().Regler("online.perso.trait.2",99999.0));
         b.Dire("regler\tonline.perso.trait.2\t1");
         CHECK(b.Valeur("online.perso.trait.2")=="1");
-        b.Dire("agir\tonline.perso.apercu"); b.Attendre(12,400);
+        b.Attendre(12,400);
         CHECK(b.La("online.perso.retablir") && !fs::exists(perso) && j.Element(jam::M("hair"))==jam::kRideau);
         b.Dire("agir\tonline.perso.enregistrer"); b.Attendre(3,250);
-        CHECK(fs::exists(perso) && b.La("online.perso.ouvrir"));
+        CHECK(fs::exists(perso) && b.La("online.perso.trait.2"));
         CHECK(trainer::hnh::LireStyleSession(hnh_online::CodeLocal::LirePetit(perso.wstring(),1024))[2]==jam::kRideau);
-        b.Dire("agir\tonline.perso.ouvrir");
         b.Dire("agir\tonline.perso.retablir"); b.Attendre(8,600);
-        CHECK(j.Comme() && !b.La("online.perso.retablir"));
+        CHECK(j.Comme() && b.Valeur("online.perso.trait.2")=="0");
     }
     {
         enl::Banc b;
         jam::Penderie j;
         b.Parler(false); b.Attendre(40,250);
-        CHECK(j.Element(jam::M("hair"))==jam::kRideau && b.La("online.perso.ouvrir"));
+        CHECK(j.Element(jam::M("hair"))==jam::kRideau && b.Valeur("online.perso.trait.2")=="1");
         b.Entendre({"droits\tmoi\tmods=false"});
         b.Attendre(8,600);
-        CHECK(b.La("online.perso.ouvrir") && !b.La("player.god") && j.Element(jam::M("hair"))==jam::kRideau);
+        CHECK(b.La("online.perso.trait.2") && !b.La("player.god") && j.Element(jam::M("hair"))==jam::kRideau);
         b.Dire("agir\tonline.quitter"); b.Attendre(12,400);
         CHECK(!b.Ligne("C","createur") && j.Comme());
     }
@@ -1835,14 +1833,12 @@ static void ParcoursCreateur() {
         b.Dire("ouvre"); CHECK(!b.Ligne("A","createur") && b.La("online.perso.trait.2"));
         CHECK(!b.f.LaPageEnLigne().Regler("online.perso.trait.0",0));
         CHECK(!b.f.LaPageEnLigne().Regler("online.perso.trait.22",1));
-        b.Dire("regler\tonline.perso.trait.2\t1");
-        b.Dire("agir\tonline.perso.apercu"); b.Attendre(10,400);
+        b.Dire("regler\tonline.perso.trait.2\t1"); b.Attendre(10,400);
         CHECK(j.Element(jam::M("hair"))==jam::kRideau && !fs::exists(perso));
         b.Dire("agir\tplayer.god");
         CHECK(!b.O("player.god").on && !b.fx.t.Activate("tp.waypoint"));
-        b.Dire("agir\tonline.perso.fermer"); b.Attendre(10,400);
+        b.Dire("agir\tonline.perso.retablir"); b.Attendre(10,400);
         CHECK(j.Comme() && !fs::exists(perso) && !b.Ligne("A","createur"));
-        b.Dire("agir\tonline.perso.ouvrir");
         b.Dire("regler\tonline.perso.trait.2\t1");
         b.Dire("agir\tonline.perso.enregistrer"); b.Attendre(10,400);
         CHECK(j.Element(jam::M("hair"))==jam::kRideau && fs::exists(perso) && !b.La("player.god"));

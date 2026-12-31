@@ -2547,6 +2547,7 @@ fn streamline_frame(
         *earlier = None;
         if SL_WAS_ON.swap(false, Relaxed) {
             tracing::info!(reason, "DLSS frame generation: paused for frame");
+            crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::PauseIa);
             // HNH (`LARP_HNH_FG_REGULIER`): the kit's thread first shows what it made of the frame before.
             crate::hnh_regulier::laisser_finir();
         }
@@ -2795,6 +2796,7 @@ fn streamline_frame(
             generated_each = rearmed,
             "DLSS frame generation: window focus regained; DLSS-G re-enable scheduled"
         );
+        crate::hnh_artefacts::compter(crate::hnh_artefacts::Sorte::RetourIa);
         rearmed
     } else {
         let Some(active) = crate::streamline::dlssg(true, count) else {

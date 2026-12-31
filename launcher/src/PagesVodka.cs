@@ -636,7 +636,7 @@ namespace Hnh
                 }
             }
             c.Children.Add(Ui.Rangee(Ui.Bouton("Touches d'origine…", () => Agir(() => TouchesOrigineVodka()), null, !E.Occupe)).Marge(0, 8, 0, 4));
-            c.Children.Add(Ui.Note("Déjà prises : F5 (clavier « à pied » au volant), F6 (souris libre), F7 (première personne), F8 (caméra en voiture), F9 (compteur), F10 (menu), « " + ClavierWindows.Nom("LBracket", active, installees) + " » et « " + ClavierWindows.Nom("RBracket", active, installees) + " » (sensibilité), Alt + Entrée (fenêtre). Dans les réglages de la manette du jeu, le schéma doit être « Classique ». Un changement compte tout de suite, même en pleine partie."));
+            c.Children.Add(Ui.Note("Déjà prises : F5 en solo (clavier « à pied » au volant), F6 (souris libre), F7 (première personne), F8 (caméra en voiture), F9 (compteur), F10 (menu), « " + ClavierWindows.Nom("LBracket", active, installees) + " » et « " + ClavierWindows.Nom("RBracket", active, installees) + " » (sensibilité), Alt + Entrée (fenêtre). Dans les réglages de la manette du jeu, le schéma doit être « Classique ». Un changement compte tout de suite, même en pleine partie."));
             return carte;
         }
 

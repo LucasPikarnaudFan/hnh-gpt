@@ -221,7 +221,7 @@ public:
                 for (const Fiche& x : r.fiches) Rangee(rayon, x);
                 if (!rayon.empty()) page += Ligne({"S", Dit(r.fr, r.en), r.avance ? "1" : "0"}) + rayon;
             }
-            if (!page.empty()) s += Ligne({"C", v.id, v.icone, Dit(v.fr, v.en), Dit(v.resume, v.summary)}) + page;
+            if (!page.empty()) s += Ligne({"C", v.id, v.icone, Dit(v.fr, v.en), Dit(v.resume, v.summary)}) + enLigne_.LignePour(v.id) + page;
             if (std::string_view(v.id) == "vehicules") s += LeGarage();
         }
 
@@ -237,6 +237,7 @@ public:
 private:
     friend class Aides<Fenetre>;
     friend class PageEnLigne<Fenetre>;
+    friend class PagePerso<Fenetre>;
     enum Ton { Bien, Non, Info };
     struct Bornes { double min, max, pas; };
     struct Liste {
@@ -425,7 +426,7 @@ private:
         if (id == "money.show" && f->i >= 0)  // la somme, deja lue ; et celle du compte BuckMe s'il est ouvert
             out += Option(x, "i", drapeaux, Ecrit(*f, x) + (t_.CompteBuckme() < 0 ? "" : ", BuckMe " + objets::Dollars(t_.CompteBuckme())), {0, 0, 0}, boutons, aide);
         else if (f->kind == Kind::Action) out += Option(x, "b", drapeaux, Dit(x.verbe, x.verb), {0, 0, 0}, boutons, aide);
-        else if (f->kind == Kind::Toggle) out += Option(x, "t", drapeaux, f->on ? "1" : "0", {0, 1, 1}, boutons, aide);
+        else if (f->kind == Kind::Toggle) out += Option(x, "t", drapeaux, enLigne_.Montree(*f) ? "1" : "0", {0, 1, 1}, boutons, aide);
         else if (f->kind == Kind::Choice || id == "tp.slot") {
             const Liste& l = LaListe(*f);
             const int dernier = static_cast<int>(l.noms.size()) - 1;
@@ -433,7 +434,7 @@ private:
             std::vector<std::string_view> champs{"L", id};
             champs.insert(champs.end(), l.noms.begin(), l.noms.end());
             out += EnLigne(champs);
-        } else out += Option(x, "n", drapeaux, Brut(std::clamp(Montre(*f, x), b.min, std::max(b.min, b.max))), b, boutons, aide);
+        } else out += Option(x, "n", drapeaux, Brut(std::clamp(enLigne_.Nombre(*f, Montre(*f, x), x.facteur), b.min, std::max(b.min, b.max))), b, boutons, aide);
     }
 
     // La page « Garage » : ses rangees dependent de la voiture (hnh_garage.hpp). Rien si le jeu n'est pas celui qui a ete lu, ou si

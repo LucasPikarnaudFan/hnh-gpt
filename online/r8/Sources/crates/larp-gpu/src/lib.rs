@@ -116,6 +116,8 @@ mod hnh_longues;
 /// `LARP_HNH_PASSES_SONDE`, coupés par défaut).
 pub mod hnh_passes;
 mod hnh_vides;
+/// Ce que le moteur faisait quand le jeu s'est arrêté net (HNH, `LARP_HNH_TEMOIN`, coupé d'office).
+mod hnh_temoin;
 /// Les programmes connus de l'autre profil, et les objets absents (HNH, `LARP_HNH_DESSINS_CONNUS`).
 mod hnh_connus;
 #[cfg(test)]
@@ -164,6 +166,8 @@ mod hnh_nettete;
 mod hnh_usure;
 /// HNH build: `LARP_HNH_GELS`, what stops each thread during a frozen image, one line each (off by default).
 mod hnh_gels;
+/// HNH build: `LARP_HNH_ARTEFACTS`, what shows as an artefact, counted by kind, one line every ten seconds at most (off by default).
+mod hnh_artefacts;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;

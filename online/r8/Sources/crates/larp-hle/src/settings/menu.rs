@@ -1016,7 +1016,7 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             "Conduite au clavier",
             if mnk::keyboard_driving_setting() { "on" } else { "off" }.to_owned(),
             "now",
-            "W/S accélérer et freiner, Maj/Ctrl incliner, Espace frein à main ou saut, Q/E pivoter, G changer de rapport. F5 active la conduite.",
+            "W/S accélérer et freiner, Maj/Ctrl incliner, Espace frein à main ou saut, Q/E pivoter, G changer de rapport.",
         ),
         ControlRow::VehicleAutoCenter => (
             "Recentrage en véhicule",
@@ -1123,7 +1123,7 @@ fn show_controls(s: &State) {
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
         format!("Par défaut · {}. Toute modification est enregistrée dans bindings.ini.", mnk::CONTROLS[i].default_text)
     } else {
-        "Réglages enregistrés dans bindings.ini. F5 déplacement, F6 curseur, F8 recentrage, [ et ] sensibilité.".to_owned()
+        "Réglages enregistrés dans bindings.ini. F6 curseur, F8 recentrage, [ et ] sensibilité.".to_owned()
     };
     let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());

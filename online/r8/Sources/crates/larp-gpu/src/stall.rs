@@ -358,11 +358,16 @@ pub(crate) fn start() {
             // Said at the time, and once more at three times it (what
             // moved between the two tells a slow wait from a stuck one).
             let mut said = 0;
+            // HNH (`LARP_HNH_TEMOIN`, off by default): what goes on, kept in a file a sudden end cannot take back.
+            let mut temoin = crate::hnh_temoin::Temoin::ouvrir();
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 COARSE.store(now_ms(), Relaxed);
                 crate::host::tick();
                 let now = crate::frame::current();
+                if let Some(temoin) = &mut temoin {
+                    temoin.tour(now_ms(), now);
+                }
                 #[cfg(feature = "diagnostics")]
                 ticks::report(&mut last_tick_report, now);
                 if now != frame {

@@ -62,9 +62,9 @@ void AuxPortieres(Soiree& s) {
 void Touches(Soiree& s, std::initializer_list<int> qui, int touche) {
     for (int k : qui) s.P(k).monde.touches.insert(touche);
     s.Passe(120);
-    // Script a trous : le menu peut ne pas passer pendant un quart de seconde. Le joueur garde le doigt sur la touche jusqu'a ce qu'il passe.
-    if (s.P(0).monde.passage == Passage::kTrous) s.Jusque(400, [&] { return std::none_of(qui.begin(), qui.end(), [&](int k) { return s.P(k).monde.sansPassage; }); }), s.Passe(60);
     for (int k : qui) s.P(k).monde.touches.erase(touche);
+    // Script a trous : le menu peut ne pas etre passe pendant tout ce temps. Le joueur leve le doigt quand meme ; on laisse seulement au menu le temps de repasser.
+    if (s.P(0).monde.passage == Passage::kTrous) s.Jusque(400, [&] { return std::none_of(qui.begin(), qui.end(), [&](int k) { return s.P(k).monde.sansPassage; }); }), s.Passe(60);
 }
 void ToutLeMondeDescend(Soiree& s) {
     for (int k = 0; k < kPcs; ++k) if (s.Joueur(k).dans) s.P(k).monde.Descendre(Monde::moi);
@@ -410,9 +410,8 @@ void CopieReprise() {
     CHECK(!s.P(0).monde.etres.count(neuve) || s.P(0).monde.etres[neuve].rendue);
     for (int k = 0; k < kPcs; ++k) CHECK(s.Propre(k, "une copie reprise"));
 }
-// Loin de lui, le jeu d'un joueur ne fait pas avancer la copie : la vitesse donnee se perd. Hors de sa vue, elle est videe, replacee, et ses
-// occupants s'y rasseyent. Une voiture occupee n'est jamais deplacee d'un coup (Fautes).
-// Simplifies par le jeu, aucun ordre ne les en sort : elle s'en va avec eux, et une autre nait a la bonne place.
+// Loin de lui, le jeu d'un joueur ne fait pas avancer la copie : la vitesse donnee se perd. Elle est posee a chaque image, avec ses occupants (1.17).
+// Simplifies par le jeu, la poser l'arreterait peut-etre : elle s'en va alors avec eux, et une autre nait a la bonne place.
 void CopieSourde(bool simplifies) {
     if (!hnh_online::ModeStable()) return;  // en classique elle est remise en place d'un coup, au-dela de quinze metres
     const Lecture lecture(simplifies ? 75.0f : 1e9f);
@@ -432,14 +431,16 @@ void CopieSourde(bool simplifies) {
     s.Passe(9000);
     s.P(0).roule = 0;
     s.Passe(18000);
-    CHECK(MemesPlaces(s, "une copie sourde") && s.P(2).monde.reveils > 0 && s.P(2).monde.Lignes("hnh_veh1160 etape=replacer") > 0);
-    CHECK((s.P(2).monde.Lignes("hnh_veh1160 etape=remplacer") > 0) == simplifies);
+    // 1.17 : elle est posee a chaque image, et personne n'en descend plus pour cela. Simplifies, ses occupants ne sont remplaces que si la poser arreterait le jeu.
+    const bool laissee = simplifies && !PlacesGardees();
+    CHECK(MemesPlaces(s, "une copie sourde") && !s.P(2).monde.Lignes("hnh_veh1160 etape=replacer"));
+    CHECK((s.P(2).monde.Lignes("hnh_veh1160 etape=remplacer") > 0) == laissee);
     s.Poser(2, ve::Plus(s.Joueur(0).pos, {14, 6, 0}));  // il les rejoint : chacun est a sa place, sous ses yeux
     s.Passe(4000);
     CHECK(MemesPlaces(s, "une copie sourde, de pres"));
     for (int j : {0, 1, 3}) CHECK(s.P(2).monde.Lui(s.Vue(2).pantin[j])->dans == s.Vue(2).vehicule[s.Vue(0).assis[0]].lo);
-    for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.Voitures(kHistoire) == (k == 2 && simplifies ? 2 : 1));  // celle de la rue est restee la-bas, vide
-    CHECK(s.P(2).monde.ANous(false) == 3 && !s.P(2).monde.Assis(simplifies ? 10 : 0, ve::kVolant));
+    for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.Voitures(kHistoire) == (k == 2 && laissee ? 2 : 1));  // celle de la rue est restee la-bas, vide
+    CHECK(s.P(2).monde.ANous(false) == 3 && !s.P(2).monde.Assis(laissee ? 10 : 0, ve::kVolant));
 }
 
 // A plus de quatre-vingts metres, le jeu simplifie ses personnages : aucune copie n'y recoit d'ordre (Fautes). L'ami monte la-bas, dans une voiture qui
@@ -615,8 +616,8 @@ void SiegeQuiManque() {
     s.Passe(3000);
     CHECK(passager() == 0 && s.Fautes("a l'arriere d'une deux places, revenu"));
 }
-// Trois voitures laissees dans la rue. Chez celui qui arrive, la place de la plus proche est prise par une autre : les deux autres naissent quand meme,
-// et elle aussi des que sa place se libere. `dedans` : un ami est assis dans celle qui ne peut pas naitre.
+// Trois voitures laissees dans la rue. Chez celui qui arrive, la place de la plus proche est prise par une autre : les trois naissent quand meme (1.17 : une place
+// prise ne retarde plus), et elle est toujours la quand sa place se libere. `dedans` : un ami est assis dans celle qui ne peut pas naitre.
 void UneSeuleBloquee(bool dedans) {
     const auto banc = std::make_unique<Soiree>();
     Soiree& s = *banc;
@@ -636,8 +637,8 @@ void UneSeuleBloquee(bool dedans) {
     s.Poser(3, {108, 72, 30});
     CHECK(s.Rejoindre(3));
     s.Passe(12000);
-    if (m.Voitures(kVerte) != 2) std::printf("  a quatre, une place prise : chez l'arrivant, %d voitures vertes au lieu de 2\n", m.Voitures(kVerte));
-    CHECK(m.Voitures(kVerte) == 2 && s.Fautes("une seule voiture bloquee"));
+    if (m.Voitures(kVerte) != 3) std::printf("  a quatre, une place prise : chez l'arrivant, %d voitures vertes au lieu de 3\n", m.Voitures(kVerte));
+    CHECK(m.Voitures(kVerte) == 3 && MemesPlaces(s, "une place prise") && s.Fautes("une seule voiture bloquee"));
     for (int i = 0; i < (dedans ? 9 : 1); ++i) { m.Effacer(60 + static_cast<unsigned>(i)); --s.P(3).debut; }
     s.Passe(4000);
     CHECK(m.Voitures(kVerte) == 3 && MemesPlaces(s, "sa place est libre"));
@@ -877,6 +878,8 @@ void PlacePrise(bool ami) {
         for (const auto& [id, v] : m.etres) {
             if (!v.voiture || !avant.count(id) || ve::Long(ve::Moins(v.pos, avant[id])) < 15) continue;
             for (const auto& [qui, p] : m.etres) {
+                const auto coupe = m.ecartes.find({qui, id});  // 1.17 : elle y est posee tout de suite, et ne le touche pas (Dessous)
+                if (coupe != m.ecartes.end() && m.ms - coupe->second <= 45) continue;
                 const V3 d = ve::Moins(p.pos, v.pos);
                 dessus += !p.voiture && !p.dans && std::fabs(std::cos(v.cap) * d.y - std::sin(v.cap) * d.x) < 2.6f && std::fabs(std::cos(v.cap) * d.x + std::sin(v.cap) * d.y) < 1.3f;
             }

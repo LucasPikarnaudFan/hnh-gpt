@@ -84,7 +84,7 @@ void* Fonction(const char* nom) {
         const auto& c = *quatre::g_c;
         const auto& q = c.p[static_cast<std::size_t>(quatre::g_qui)];
         if (!q.connu || place >= HNH_JOUEURS || q.etats[place].empty()) return 0xFFFFFFFFu;
-        const std::uint32_t age = c.ms - q.etats[place].back().quand, retard = quatre::Cable::Retard(quatre::g_qui, place);
+        const std::uint32_t age = c.ms - q.etats[place].back().quand, retard = c.Retard(quatre::g_qui, place);
         return std::min(age, 0xFFFFFFu) | (age > retard ? 1u << 24 : 0u) | (age > retard + 250 ? 1u << 25 : 0u);
     });
 }
@@ -943,12 +943,12 @@ void Soirees(std::uint32_t de, std::uint32_t a, bool dire = std::getenv("HNH_VIE
     }
 }
 // Pour les grandes suites : la vraie partie, puis douze soirees. En mode stable seulement : c'est le seul ou l'on joue en ligne.
-// Ces douze-la sont bonnes sur la 1.16.1, avec et sans trous : elles gardent ce qui marche. Celles qui ratent encore (34 sur 200) sont dans rendus vie.md ;
-// une graine corrigee s'ajoute ici.
+// Les douze premieres sont bonnes sur la 1.16.1, avec et sans trous : elles gardent ce qui marche. Celles qui ratent encore (34 sur 200) sont dans rendus vie.md ;
+// une graine corrigee s'ajoute ici : 7 (un coup recu pendant une sauvegarde), 53 (deux sauts de suite).
 void Tout() {
     if (!hnh_online::ModeStable()) return;
     RejouerLe31(false);
-    for (const std::uint32_t g : {1u, 3u, 6u, 9u, 10u, 12u, 13u, 14u, 16u, 18u, 19u, 20u}) Soirees(g, g);
+    for (const std::uint32_t g : {1u, 3u, 6u, 9u, 10u, 12u, 13u, 14u, 16u, 18u, 19u, 20u, 7u, 53u}) Soirees(g, g);
 }
 
 }  // namespace vie

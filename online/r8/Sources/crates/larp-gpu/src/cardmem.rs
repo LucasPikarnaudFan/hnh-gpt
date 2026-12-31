@@ -57,6 +57,7 @@ pub(crate) mod adaptatif;
 mod hnh_copies;
 pub(crate) mod hnh_memoire;
 pub(crate) mod hnh_refonte;
+pub(crate) mod hnh_reserve_windows;
 
 // Compute the optional soft ceiling from the sample already shared by this frame.
 pub(crate) fn adaptive(f: Figures) -> Option<adaptatif::Plan> {
@@ -228,7 +229,7 @@ fn pressure_figures(card: Option<Figures>) -> Option<Figures> {
 pub(crate) fn fresh_figures() -> Option<Figures> {
     let asked = ASKED.load(Relaxed);
     crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
+        budget: hnh_reserve_windows::borne(if asked == 0 { system } else { system.min(asked) }, used),
         system,
         used,
     })
@@ -905,7 +906,11 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
          placed {} on 4 KiB, {} MB less than at 64 KiB{report}",
         mb(f.target()),
         mb(f.budget),
-        if f.budget < f.system { " (--card-budget)" } else { "" },
+        match (f.budget < f.system, hnh_reserve_windows::agit()) {
+            (false, _) => "",
+            (true, true) => " (LARP_HNH_RESERVE_WINDOWS)",
+            (true, false) => " (--card-budget)",
+        },
         if f.used > f.target() { "over" } else { "under" },
         mb(f.used.abs_diff(f.target())),
         c[LOOKS_OVER],

@@ -215,6 +215,8 @@ void* Fonction(const char* nom) {
     });
 }
 
+// Le jeu garde-t-il la « place d'avant » de ceux qu'il simplifie (tables::SePose) ? Personne ne l'a lu : non, le pire, ou oui (HNH_BANC_PLACE=garde).
+bool PlaceGardee() { const char* v = std::getenv("HNH_BANC_PLACE"); return v && std::strcmp(v, "garde") == 0; }
 struct Rue : Nuit {
     std::vector<HnhEvenement> demandes;
     Rue() {
@@ -224,6 +226,7 @@ struct Rue : Nuit {
         g_vides = g_tropTot = g_suite = g_souffles = 0;
         g_lent = false;
         ta::Essai().simplifie = Simplifie;
+        if (PlaceGardee()) ta::Essai().sansPlace = [](const Ref&) { return false; };
     }
     ~Rue() { g_toles.clear(); }
     Monde& Hote() { return s.P(0).monde; }
@@ -395,14 +398,18 @@ void Percutee() {
     CHECK(ici && n.Copie(2, garee));
     if (!ici) return;
     Monde &moi = n.Chez(1), &hote = n.Hote();
-    const V3 avant = hote.etres[garee].pos;
-    Etre& e = moi.etres[ici];
-    e.vit = {7, 0, 0}, e.lanceA = moi.ms, e.caisse -= 0.06f, e.par = Monde::moi;
-    n.Passe(4000);
-    const V3 la = hote.etres[garee].pos;
-    const float parti = ve::Long(ve::Moins(la, avant)), un = ve::Long(ve::Moins(moi.etres[ici].pos, la)), deux = ve::Long(ve::Moins(n.Chez(2).etres[n.Copie(2, garee)].pos, la));
-    std::printf("  il percute une voiture garee : la vraie part de %.1f m ; sa copie a %.2f m d'elle, celle du troisieme a %.2f m\n", parti, un, deux);
-    CHECK(parti > 1 && un < 1 && deux < 1 && n.Copie(1, garee) == ici && n.Fautes("percuter une voiture"));
+    for (std::uint32_t coup = 0; coup < 5; ++coup) {  // la copie est relue quatre fois par seconde, et ses degats aussi, pas toujours a la meme image
+        n.Passe(53 * coup);
+        const V3 avant = hote.etres[garee].pos;
+        Etre& e = moi.etres[ici];
+        const float loin = ve::Long(ve::Moins(e.pos, moi.Moi().pos));
+        e.vit = {coup % 2 ? -7.0f : 7.0f, 0, 0}, e.lanceA = moi.ms, e.caisse -= 0.06f, e.par = Monde::moi;
+        n.Passe(4000);
+        const V3 la = hote.etres[garee].pos;
+        const float parti = ve::Long(ve::Moins(la, avant)), un = ve::Long(ve::Moins(moi.etres[ici].pos, la)), deux = ve::Long(ve::Moins(n.Chez(2).etres[n.Copie(2, garee)].pos, la));
+        std::printf("  il percute une voiture garee, a %.0f m : la vraie part de %.1f m ; sa copie a %.2f m d'elle, celle du troisieme a %.2f m\n", loin, parti, un, deux);
+        CHECK(parti > 1 && un < 1 && deux < 1 && n.Copie(1, garee) == ici && n.Fautes("percuter une voiture"));
+    }
 }
 
 // ================================================================== 5. une demande folle, ou d'un inconnu
@@ -463,6 +470,31 @@ void Assise() {
 
 // ================================================================== une voiture qui roule nait a l'arret, et part quand la vraie passe
 void Elan() {
+#ifdef HNH_AVEC_CIRCULATION
+    namespace ci = hnh_online::circulation;
+    namespace fidele = hnh_online::fidele;
+    for (const float pente : {0.0f, 0.12f, -0.12f}) for (const float vire : {0.0f, 24.0f}) {  // la ou elle nait : la place de la vraie, sur sa route, dans son virage
+        HnhMonde e{};
+        ci::Route r;
+        const float allure = 12, tourne = vire * 0.017453292f, rayon = vire > 0 ? allure / tourne : 0;  // la reponse, sans passer par le code qu'on juge
+        const auto vraie = [&](float s) { return vire > 0 ? V3{100 + std::sin(tourne * s) * rayon, 60 + (1 - std::cos(tourne * s)) * rayon, 0} : V3{100 + allure * s, 60, 0}; };
+        for (std::uint32_t t = 1000; t <= 2000; t += 100) {
+            const float s = static_cast<float>(t) / 1000.0f - 2, cap = -1.5707963f + tourne * s;
+            const V3 p = vraie(s);
+            e.temps_ms = t, e.cap = cap * 57.29578f, e.tangage = std::atan(pente) * 57.29578f;  // des degres, comme sur le reseau
+            e.pos[0] = p.x, e.pos[1] = p.y, e.pos[2] = 30 + pente * (p.x - 100);
+            e.vitesse[0] = -std::sin(cap) * allure, e.vitesse[1] = std::cos(cap) * allure, e.vitesse[2] = pente * e.vitesse[0];
+            ci::Suivre(r, e);
+        }
+        const fidele::Cible c = ci::LaVraie(e, r, 2400, true, false);  // quatre dixiemes plus tard
+        const V3 la = vraie(0.4f);
+        const float plat = std::hypot(c.pos[0] - la.x, c.pos[1] - la.y), haut = c.pos[2] - (30 + pente * (la.x - 100));
+        std::printf("  une pente de %.0f %%, un virage de %.0f degres par seconde : 0,4 s plus tard, a %.2f m de la vraie, %.2f m trop haut\n", pente * 100, vire, plat, haut);
+        CHECK(plat < 0.15f && std::fabs(haut) < 0.1f);
+        const fidele::Cible perdue = ci::LaVraie(e, r, 9000, false, false);  // plus personne n'en parle : elle s'arrete
+        CHECK(perdue.vitesse[0] == 0 && perdue.vitesse[1] == 0 && std::hypot(perdue.pos[0] - 100, perdue.pos[1] - 60) < 20);
+    }
+#endif
     Rue n;
     n.Ville(0, {100, 95, 30}, 20, 16);
     n.Commencer({1}, 1000);
@@ -516,7 +548,7 @@ void Loin() {
         int la = 0, menees = 0;
         float pire = 0;
         std::uint32_t ms = 0;
-        const bool conduites = lent && AuLoin();
+        const bool conduites = lent && AuLoin() && PlaceGardee();  // sinon sa voiture ne pourrait plus etre posee : elle roule a sa place, vide
         if (conduites) n.Attendre(90000, [&] { compter(la, menees, pire); return la >= 5 && menees >= la - 1; }, &ms);
         else n.Passe(75000);
         n.Passe(5000);
@@ -525,7 +557,17 @@ void Loin() {
         for (const auto& [id, e] : n.Chez(1).etres) rendus += !e.voiture && e.neeA && !e.aNous && !e.dans;
         std::printf("  au loin (%s) : %d voitures montrees, %d avec un conducteur%s, au pire a %.1f m de la vraie ; %d personnages rendus au jeu\n", lent ? "simplifies apres une demi-seconde" : "simplifies des leur naissance", la, menees,
                     conduites ? (" au bout de " + std::to_string(62 + ms / 1000) + " s").c_str() : "", pire, rendus);
-        CHECK(la >= 5 && (conduites ? menees >= la - 1 : menees == 0) && pire < 3 && rendus <= 3);
+        // Place d'avant perdue : un seul part au loin, l'eclaireur, pour savoir si sa voiture s'y laisse encore poser (circulation::Lointains). Et aucun sans
+        // HNH_CONDUCTEURS_LOIN=1, comme chez le joueur.
+        const int eclaireur = lent && AuLoin() ? 1 : 0;
+        if (!conduites && menees > eclaireur)
+            for (unsigned k = 0; k < 6; ++k)
+                if (const std::uint64_t v = n.Copie(1, 500 + k), lui = v ? n.Chez(1).Assis(v, ve::kVolant) : 0; lui > 1) {
+                    const Etre& e = n.Chez(1).etres[lui];
+                    std::printf("    dans la voiture %u, a %.0f m : %llu, %s, ne il y a %.1f s\n", 500 + k, ve::Long(ve::Moins(n.Chez(1).etres[v].pos, n.Chez(1).Moi().pos)), static_cast<unsigned long long>(lui),
+                                e.aNous ? "a nous" : "au jeu", static_cast<float>(n.Chez(1).ms - e.neeA) / 1000.0f);
+                }
+        CHECK(la >= 5 && (conduites ? menees >= la - 1 : menees <= eclaireur) && pire < 3 && rendus <= 3);
         CHECK(n.Fautes(lent ? "des conducteurs au loin" : "au loin, jamais d'ordre a quelqu'un de simplifie"));
         foule::g_simple = 1e9f;
     }
@@ -626,6 +668,108 @@ void Montee() {
     }
 }
 
+// ================================================================== une coupure : ce qui nait pour personne ne reste pas, et l'ancienne copie ne fait pas double avec la voiture d'un joueur
+void Coupure() {
+    const auto vues = [](Rue& n, std::uint64_t modele) {
+        int c = 0;
+        for (const auto& [id, e] : n.Chez(1).etres) c += e.voiture && e.modele == modele && e.visible && e.alpha > 0;
+        return c;
+    };
+    for (const std::uint32_t apres : {0u, 300u}) {  // il quitte la partie a l'image ou la voiture est demandee, et personne ne l'attend plus ; ou juste apres sa naissance
+        Rue n;
+        n.Ville(0, {100, 95, 30}, 10, 0);
+        n.Commencer({1}, 62000);
+        n.Garer(500, kVolee, {108, 70, 30});
+        CHECK(n.Attendre(20000, [&] { return n.s.P(1).foule.naissance.epingle && n.s.P(1).foule.naissance.voiture; }));
+        if (apres) {
+            CHECK(n.Attendre(5000, [&] { return vues(n, kVolee) > 0; }));
+            n.Passe(apres);
+        }
+        n.s.Quitter(1);
+        int pire = 0;
+        for (int k = 0; k < 40; ++k) n.Passe(100), pire = std::max(pire, vues(n, kVolee));
+        int restent = 0;
+        for (const auto& [id, e] : n.Chez(1).etres) restent += e.voiture && e.modele == kVolee;
+        std::printf("  il part %s : %d voiture(s) vide(s) vue(s) dans sa rue, %d encore la quatre secondes apres\n", apres ? "300 ms apres une naissance" : "pendant une naissance", pire, restent);
+        CHECK(!pire && !restent);
+        CHECK(n.Fautes("une naissance pour personne"));
+    }
+    {   // il part et revient ; l'ancienne copie est restee dans la rue ; l'hote prend la vraie et s'eloigne un peu avant qu'il la voie
+        Rue n;
+        n.Ville(0, {100, 95, 30}, 10, 0);
+        n.Garer(500, kVolee, {108, 70, 30});
+        n.Commencer({1}, 62000);
+        CHECK(n.Attendre(20000, [&] { return n.Copie(1, 500) != 0; }));
+        n.Passe(4000);
+        n.s.Quitter(1);
+        n.Passe(1500);
+        const int laissees = vues(n, kVolee);
+        CHECK(n.s.Rejoindre(1));
+        n.Passe(3000);
+        n.Hote().etres[500].pos.y += 3.2f;  // elle a bouge pendant ce temps
+        n.s.Poser(0, quatre::Porte(n.Hote().etres[500]));
+        n.Hote().Monter(Monde::moi, 500, ve::kVolant);
+        int deux = 0, a = 0;
+        for (int k = 0; k < 120; ++k) n.Passe(100), deux += vues(n, kVolee) > 1, a = std::max(a, vues(n, kVolee));
+        std::printf("  il part et revient, l'hote prend la voiture : %d ancienne(s) copie(s) dans sa rue, %d vue(s) au plus, deux pendant %.1f s, %d a la fin\n", laissees, a, static_cast<float>(deux) * 0.1f, vues(n, kVolee));
+        CHECK(laissees == 1 && vues(n, kVolee) == 1 && deux <= 10);
+        CHECK(n.Fautes("une ancienne copie en double"));
+    }
+}
+
+// ================================================================== le jeu sauvegarde : l'heure passe, une voiture neuve n'y vieillit pas. Personne n'en veut plus : elle ne part que finie
+void Jeune() {
+    for (const std::uint32_t arret : {0u, 4000u}) for (const bool parti : {false, true}) {
+        Rue n;
+        n.Ville(0, {100, 95, 30}, 10, 0);
+        n.Commencer({1}, 40000);
+        n.Garer(500, kVolee, {108, 70, 30});
+        const auto vues = [&](bool toutes) {
+            int c = 0;
+            for (const auto& [id, e] : n.Chez(1).etres) c += e.voiture && e.aNous && e.modele == kVolee && (toutes || e.visible);
+            return c;
+        };
+        CHECK(n.Attendre(20000, [&] { return vues(true) != 0; }));
+        n.Passe(300);
+        if (arret) n.Chez(1).Arreter(true), n.Passe(arret), n.Chez(1).Arreter(false);
+        if (parti) n.s.Quitter(1);
+        else n.Hote().Effacer(500);
+        std::uint32_t la = 0, montree = 0;
+        for (int k = 0; k < 90; ++k) n.Passe(100), la += vues(true) != 0, montree += vues(false) != 0;
+        std::printf("  neuve, %s, puis %s : elle est la %.1f s encore, visible %.1f s\n", arret ? "et le jeu sauvegarde 4 s" : "sans arret", parti ? "je quitte la partie" : "la vraie s'en va", static_cast<float>(la) * 0.1f,
+                    static_cast<float>(montree) * 0.1f);
+        CHECK(!vues(true));
+        CHECK(n.Fautes("une voiture neuve ne part pas trop jeune"));
+    }
+}
+
+// ================================================================== prise par un joueur a peine nee chez l'ami, au loin : vide, elle y finit son temps a l'arret
+void PriseNeuve() {
+    for (const std::uint32_t age : {100u, 500u, 1100u}) {
+        Rue n;
+        n.Ville(0, {100, 95, 30}, 10, 0);
+        n.Commencer({1}, 40000);
+        n.s.Poser(1, {104, 190, 30});  // a quatre-vingt-quinze metres : la-bas, le corps de l'hote est simplifie, aucun ordre ne l'assied
+        n.Passe(20000);
+        n.Garer(500, kVolee, {104, 95, 30});
+        const auto neuve = [&]() -> const Etre* {
+            for (const auto& [id, e] : n.Chez(1).etres) if (e.voiture && e.aNous && e.modele == kVolee) return &e;
+            return nullptr;
+        };
+        CHECK(n.Attendre(20000, [&] { return neuve() != nullptr; }));
+        n.Passe(age);
+        n.Chez(1).sansPilote = 0;
+        n.Hote().Monter(Monde::moi, 500, ve::kVolant);
+        n.s.P(0).roule = 9;
+        n.Passe(7000);
+        const Etre* e = neuve();
+        const float ecart = e ? ve::Long(ve::Moins(e->pos, n.Hote().etres[500].pos)) : 999.0f;
+        std::printf("  prise %u ms apres sa naissance chez l'ami, a 95 m : poussee vide et trop jeune %d fois ; a %.1f m de la vraie ensuite\n", age, n.Chez(1).sansPilote, ecart);
+        CHECK(e && !n.Chez(1).sansPilote && ecart < 6);
+        CHECK(n.Fautes("prise a peine nee"));
+    }
+}
+
 // ================================================================== 11. deux joueurs prennent la meme voiture au meme instant : une seule, le meme conducteur partout
 void Ensemble() {
     for (const int essai : {0, 1, 2, 3, 4, 5, 6, 7}) {  // deux invites, garee puis roulante ; un invite et l'hote, qui est le maitre, garee puis roulante
@@ -689,21 +833,69 @@ void VoleeAuLoin() {
         if (const std::uint64_t la = lui.Assis(sienne, ve::kVolant)) lui.Descendre(la);  // il l'arrache de sa place
         lui.etres[sienne].vit = {};
         lui.Monter(Monde::moi, sienne, ve::kVolant);
-        int deux = 0, cachees = 0;
+        int deux[3] = {}, cachees = 0;  // chez l'hote, chez moi, chez l'autre invite
         for (int k = 0; k < 300; ++k) {
             n.Passe(50);
-            int vues = 0;
-            for (const auto& [id, e] : n.Chez(1).etres) if (e.voiture && e.modele == kVolee) vues += e.visible, cachees += !e.visible;
-            deux += vues > 1;
+            for (int j = 0; j < 3; ++j) {
+                int vues = 0;
+                for (const auto& [id, e] : n.Chez(j).etres) if (e.voiture && e.modele == kVolee) vues += e.visible, cachees += j == 1 && !e.visible;
+                deux[j] += vues > 1;
+            }
         }
-        std::printf("  volee a %.0f m de moi, par %s : %d chez moi a la fin, deux pendant %.1f s, cachee pendant %.1f s, au volant %s\n", loin, voleur ? "un autre invite" : "l'hote", n.Chez(1).Voitures(kVolee),
-                    static_cast<float>(deux) * 0.05f, static_cast<float>(cachees) * 0.05f, n.s.Vue(1).assis[static_cast<std::size_t>(voleur)] ? "oui" : "NON");
+        std::printf("  volee a %.0f m de moi, par %s : %d chez moi a la fin, deux pendant %.1f s (chez l'hote %.1f s, chez l'autre invite %.1f s), cachee pendant %.1f s, au volant %s\n", loin,
+                    voleur ? "un autre invite" : "l'hote", n.Chez(1).Voitures(kVolee), static_cast<float>(deux[1]) * 0.05f, static_cast<float>(deux[0]) * 0.05f, static_cast<float>(deux[2]) * 0.05f,
+                    static_cast<float>(cachees) * 0.05f, n.s.Vue(1).assis[static_cast<std::size_t>(voleur)] ? "oui" : "NON");
+        CHECK(deux[1] < 20 && n.Chez(1).Voitures(kVolee) == 1);  // moins d'une seconde
         // Son conducteur est rendu au jeu un instant avant elle : le menu la pousse encore quelques images. Sans danger ; compte, et borne.
         for (int k = 0; k < kPcs; ++k) CHECK(std::exchange(n.Chez(k).maVoiture, 0) <= 10);
+        // Il s'en va avec : la mienne le suit. Je le rejoins : dans cette seule voiture, c'est lui qui est au volant.
+        const auto lauto = [&]() -> const Etre* {
+            for (const auto& [id, e] : n.Chez(1).etres) if (e.voiture && e.modele == kVolee) return &e;
+            return nullptr;
+        };
+        n.s.P(voleur).roule = 9;
+        n.Passe(4000);
+        n.s.P(voleur).roule = 0;
+        n.Passe(2500);
+        const V3 la = n.s.Joueur(voleur).pos;
+        const Etre* mienne = lauto();
+        const float ecart = mienne ? ve::Long(ve::Moins(mienne->pos, la)) : 999.0f;
+        n.s.Poser(1, {la.x + 25, la.y, la.z});
+        n.Passe(12000);
+        const std::uint64_t ami = n.s.Vue(1).pantin[voleur].lo;
+        const Etre* corps = ami ? n.Chez(1).Lui(n.s.Vue(1).pantin[voleur]) : nullptr;
+        const bool auVolant = corps && corps->dans && corps->siege == ve::kVolant && corps->visible && n.Chez(1).etres[corps->dans].modele == kVolee;
+        std::printf("    il roule : la mienne est a %.1f m de lui ; je le rejoins : %d voiture(s), %s\n", ecart, n.Chez(1).Voitures(kVolee), auVolant ? "lui au volant" : "PERSONNE de lui au volant");
+        CHECK(ecart < 6 && n.Chez(1).Voitures(kVolee) == 1 && auVolant);
         CHECK(n.Fautes("une voiture volee au loin, avec son conducteur"));
         foule::g_simple = 1e9f;
     }
 }
+
+// La copie en double vient d'etre cachee, trop jeune pour partir, et je monte dedans : elle est a moi, elle se montre.
+#ifdef HNH_AVEC_CIRCULATION
+void CacheeSousMoi() {
+    Rue n;
+    n.Ville(0, {100, 95, 30}, 10, 0);
+    n.Commencer({1}, 62000);
+    n.Garer(500, kVolee, {108, 70, 30});
+    CHECK(n.Attendre(20000, [&] { return n.Copie(1, 500) != 0; }));
+    const std::uint64_t ici = n.Copie(1, 500);
+    if (!ici) return;
+    {
+        const Soiree::Chez chez(n.s, 1);
+        for (auto& [cle, k] : mo::M().copies) if (k.voiture && k.r.lo == ici) { mo::RetirerDouble(k, n.Chez(1).ms); break; }
+    }
+    Monde& moi = n.Chez(1);
+    const bool cachee = moi.etres.count(ici) && !moi.etres[ici].visible;
+    if (moi.etres.count(ici)) n.s.Poser(1, quatre::Porte(moi.etres[ici])), moi.Monter(Monde::moi, ici, ve::kVolant);
+    n.Passe(6000);
+    const bool la = moi.etres.count(ici) && moi.Moi().dans == ici, vue = la && moi.etres[ici].visible;
+    std::printf("  en double, cachee, et je monte dedans : %s ; six secondes apres, %s\n", cachee ? "cachee tout de suite" : "PAS CACHEE", !la ? "ELLE A DISPARU SOUS MOI" : vue ? "je la vois" : "TOUJOURS CACHEE");
+    CHECK(cachee && la && vue);
+    CHECK(n.Fautes("une voiture cachee, et je monte dedans"));
+}
+#endif
 
 // Celle de la foule est retiree parce que « vehicules » en a fait naitre une autre au meme endroit : vide ou conduite, tout pres ou au loin.
 void RetraitDouble() {
@@ -876,8 +1068,14 @@ void Tout() {
     essai("volants", Volants);
     essai("volee", Volee);
     essai("montee", Montee);
+    essai("priseneuve", PriseNeuve);
+    essai("jeune", Jeune);
+    essai("coupure", Coupure);
     essai("ensemble", Ensemble);
     essai("voleeauloin", VoleeAuLoin);
+#ifdef HNH_AVEC_CIRCULATION
+    essai("cacheesousmoi", CacheeSousMoi);
+#endif
     essai("retraitdouble", RetraitDouble);
     essai("remorque", Remorque);
     essai("emportee", Emportee);

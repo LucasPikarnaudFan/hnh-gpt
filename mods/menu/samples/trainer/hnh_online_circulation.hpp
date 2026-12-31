@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// HNH en ligne : la circulation commune, 1.16.1. hnh_online_monde.hpp dit quelles voitures de la foule existent et ou elles sont. Ici, tout ce
-// qu'une voiture PORTE : chocs, vitres, pneus, portes, fumee, feu, epave, sirene, phares, couleur, et son assiette quand elle vole ou s'est retournee.
+// HNH en ligne : la circulation commune, 1.17. hnh_online_monde.hpp dit quelles voitures de la foule existent. Ici, ou est chacune en ce moment (LaVraie ;
+// hnh_online_fidele.hpp y tient la copie), et tout ce qu'une voiture PORTE : chocs, vitres, pneus, portes, fumee, feu, epave, sirene, phares, couleur.
 //
 //   Le maitre LIT la vraie (Decrire) et range son etat dans la liste qu'il envoie deja : `sante` = carrosserie, `arme` = le masque d'en bas,
 //   `habit` = sa version (couleur et pieces), `tangage` et `roulis`. Aucun octet de plus sur le reseau tant que rien ne change.
@@ -14,6 +14,7 @@
 #pragma once
 #include "hnh_online_contexte.hpp"
 #include "hnh_online_degats.hpp"
+#include "hnh_online_fidele.hpp"
 #include "hnh_online_registre.hpp"
 #include "hnh_online_tables.hpp"
 
@@ -41,7 +42,7 @@ inline constexpr std::uint32_t kDemandeMs = 250, kReponseMs = 2500, kRefaireMs =
 // ------------------------------------------------------------------ ce que ce jeu sait faire
 struct Fonctions {
     bool version = false, peindre = false, angles = false, ancre = false, bateau = false, helico = false, avion = false, exploser = false, prive = false;
-    bool parQui = false, oublier = false, phares = false, heure = false, sol = false, relire = false;
+    bool parQui = false, oublier = false, phares = false, heure = false, paire = false, relire = false;
 };
 inline constexpr const char* kPeindre = "_0x6641A3E95C5A9BCF";   // (voiture, version) : la pose si elle est de ce modele (hnh_garage.hpp s'en sert)
 inline constexpr const char* kHelico = "_0x6241EB3F464A92E9";    // IS_THIS_MODEL_A_HELI ; hnh_online_vehicules.hpp s'en sert deja
@@ -53,7 +54,7 @@ inline Fonctions& F() {
         f.ancre = registre::La("SET_BOAT_ANCHOR"), f.bateau = registre::La("IS_THIS_MODEL_A_BOAT"), f.helico = registre::La(kHelico), f.avion = registre::La(kAvion);
         f.exploser = registre::La("EXPLODE_VEHICLE"), f.prive = registre::La("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER");
         f.parQui = registre::La("HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY"), f.oublier = registre::La("CLEAR_ENTITY_LAST_DAMAGE_ENTITY");
-        f.phares = registre::La("SET_VEHICLE_LIGHTS"), f.heure = registre::La("GET_CLOCK_HOURS"), f.sol = registre::La("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD");
+        f.phares = registre::La("SET_VEHICLE_LIGHTS"), f.heure = registre::La("GET_CLOCK_HOURS"), f.paire = registre::La("SET_ENTITY_NO_COLLISION_ENTITY");
         return f;
     };
     static Fonctions f = chercher();
@@ -66,6 +67,12 @@ inline bool Permis(const char* variable) { const char* v = std::getenv(variable)
 inline bool ConducteursAuLoin() { static const bool oui = [] { const char* v = std::getenv("HNH_CONDUCTEURS_LOIN"); return v && std::strcmp(v, "1") == 0; }(); return oui; }
 // HNH_CIRCULATION=0 : comme avant, une copie ne porte rien (ni degats, ni feu, ni couleur, ni sirene) et rien ne se demande au maitre.
 inline bool Habillees() { static const bool oui = Permis("HNH_CIRCULATION"); return oui; }
+// HNH_CADENCE=0 : tout se redemande au jeu a chaque image, comme avant. Pour comparer, et si une voiture lointaine se voyait mal.
+inline bool Menager() { static const bool oui = Permis("HNH_CADENCE"); return oui; }
+// HNH_RUE_VOL=0 : l'hote ne donne plus telle quelle sa vraie voiture, avec son conducteur simplifie, a l'ami qui la prend au loin. Il en montre deux un moment.
+inline bool Donnees() { static const bool oui = Permis("HNH_RUE_VOL"); return oui; }
+// HNH_RUE_SEULE=0 : une voiture qui n'existe qu'ici arrete de nouveau celles que tout le monde voit.
+inline bool Traversent() { static const bool oui = Permis("HNH_RUE_SEULE"); return oui; }
 // HNH_CIRCULATION=2 : aussi les helicopteres et les avions de la foule. Sans lui ils restent a chacun, comme en 1.16.0 : en l'air, une copie qui vient de
 // naitre ne peut pas attendre a l'arret que le jeu la finisse, et personne ne l'a encore vue en jeu.
 inline bool Vols() { static const bool oui = [] { const char* v = std::getenv("HNH_CIRCULATION"); return v && std::strcmp(v, "2") == 0; }(); return oui; }
@@ -112,12 +119,11 @@ inline void Unite(int& unite, float z, float cap) {
 }
 struct Genre { bool bateau = false, vole = false, su = false; };
 
-// ------------------------------------------------------------------ le depart arrete
-// Une voiture qui roule nait a l'arret, et n'est pas poussee pendant une seconde et quatre dixiemes : le jeu finit de la construire, son conducteur s'assied.
-// Les deux arrets du jeu du 31 decembre ont ceci en commun : une copie toute neuve, poussee (rendus\crash.md ; ce n'est pas une preuve). Elle nait donc la ou
-// la vraie arrivera quand elle partira : un arc de cercle, avec ce que le cap et l'allure ont change entre les dernieres nouvelles.
+// ------------------------------------------------------------------ ou est la vraie, maintenant
+// Une copie a peine nee n'est ni lancee ni tournee pendant une seconde et quatre dixiemes : le jeu finit de la construire, son conducteur s'assied. Les deux
+// arrets du jeu du 31 decembre ont ceci en commun : une copie toute neuve, poussee (rendus\crash.md ; ce n'est pas une preuve). Elle n'attend pas pour autant :
+// d'ici la, elle est posee a sa place, image apres image (monde::Guider).
 inline constexpr std::uint32_t kElanMs = 1400;
-inline constexpr float kElan = 22.0f;                         // m/s2, pendant la seconde qui suit
 struct Route { float cap = 0, allure = 0, tourne = 0, pousse = 0; std::uint32_t a = 0; bool su = false; };  // degres et m/s2, par seconde
 inline void Suivre(Route& r, const HnhMonde& e) {
     const float allure = std::hypot(e.vitesse[0], e.vitesse[1]);
@@ -129,39 +135,40 @@ inline void Suivre(Route& r, const HnhMonde& e) {
     r.pousse = std::clamp(0.5f * r.pousse + 0.5f * (allure - r.allure) / s, -6.0f, 4.0f);
     r.cap = e.cap, r.allure = allure, r.a = e.temps_ms;
 }
-struct La { float x = 0, y = 0, cap = 0, loin = 0; };          // ou, vers ou (degres), et le chemin d'ici la
+struct La { float x = 0, y = 0, cap = 0, loin = 0, z = 0, va = 0, sens = 0; };  // ou, vers ou (degres), le chemin d'ici la ; sa vitesse, et vers ou elle va (radians)
+// Dans `s` secondes, sur un arc de cercle, avec ce que le cap et l'allure ont change entre les dernieres nouvelles ; la hauteur suit la pente ou elle roule.
 inline La Avance(const HnhMonde& e, const Route& r, float s) {
-    float allure = std::hypot(e.vitesse[0], e.vitesse[1]), cap = allure > 0.5f ? std::atan2(-e.vitesse[0], e.vitesse[1]) : e.cap * kEnRad;
+    const float plat = std::hypot(e.vitesse[0], e.vitesse[1]);
+    float allure = plat, cap = allure > 0.5f ? std::atan2(-e.vitesse[0], e.vitesse[1]) : e.cap * kEnRad;
     const float debut = cap;
     La la{e.pos[0], e.pos[1], e.cap, 0};
     for (float u = 0; u < s; u += 0.1f) {
-        const float d = std::min(0.1f, s - u);
-        cap += r.tourne * kEnRad * d;
+        const float d = std::min(0.1f, s - u), tourne = r.tourne * kEnRad * d;
         allure = std::max(0.0f, allure + r.pousse * d);
-        la.x -= std::sin(cap) * allure * d, la.y += std::cos(cap) * allure * d, la.loin += allure * d;
+        la.x -= std::sin(cap + tourne / 2) * allure * d, la.y += std::cos(cap + tourne / 2) * allure * d, la.loin += allure * d;
+        cap += tourne;
     }
     la.cap = e.cap + (cap - debut) * kEnDeg;
+    la.z = e.pos[2] + e.vitesse[2] * (plat > 1 ? la.loin / plat : s);
+    la.va = allure, la.sens = cap;
     return la;
 }
-// Dans combien de temps elle partira, compte depuis la derniere nouvelle : l'age de celle-ci, la creation, l'attente, et ce que coute de prendre son elan.
-inline float Avant(const HnhMonde& e, std::uint32_t t) {
+// Une nouvelle decrit toujours un instant passe (temps_ms). De la, elle est menee jusqu'a cette image, et `plus` encore. Sans nouvelles fraiches, six dixiemes
+// de seconde ; plus decrite du tout, elle finit d'avancer une seconde et demie, et s'arrete la : un autre maitre la reprend peut-etre.
+inline float Retard(const HnhMonde& e, std::uint32_t t, bool decrite) {
     const std::uint32_t age = t - e.temps_ms;
-    return static_cast<float>(age < 0x7FFFFFFFu ? std::min(age, 600u) : 0u) / 1000.0f + 0.1f + static_cast<float>(kElanMs) / 1000.0f + std::min(1.0f, std::hypot(e.vitesse[0], e.vitesse[1]) / (2 * kElan));
+    return static_cast<float>(age < 0x7FFFFFFFu ? std::min(age, decrite ? 600u : 1500u) : 0u) / 1000.0f;
 }
-// La hauteur du sol la-bas, a la meme garde au sol qu'ici ; sans reponse du jeu, la pente ou roule la vraie.
-inline float Hauteur(const HnhMonde& e, const La& la, bool surLEau) {
-    const float z = e.pos[2];
-    if (surLEau) return z;
-    const float pente = z + la.loin * std::tan(std::clamp(e.tangage, -0.35f, 0.35f));
-    const auto sol = [](float x, float y, float haut, float& s) {
-        alignas(16) float ou[4] = {}, vers[4] = {};
-        const std::uint64_t xy = shvi_f2u(x) | (shvi_f2u(y) << 32);
-        if (!Jeu<bool>("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", xy, haut, reinterpret_cast<std::uint64_t>(ou), reinterpret_cast<std::uint64_t>(vers)) || !std::isfinite(ou[0])) return false;
-        return s = ou[0], true;
-    };
-    float ici = 0, bas = 0;
-    if (F().sol && sol(e.pos[0], e.pos[1], z + 1.0f, ici) && std::fabs(ici - z) < 3 && sol(la.x, la.y, std::max(z, pente) + 2.0f, bas) && std::fabs(bas - pente) < 6) return bas + (z - ici) + 0.1f;
-    return pente + 0.3f;
+inline fidele::Cible LaVraie(const HnhMonde& e, const Route& r, std::uint32_t t, bool decrite, bool vole) {
+    fidele::Cible c;
+    const float plat = std::hypot(e.vitesse[0], e.vitesse[1]);
+    const bool roule = plat > 0.3f || (vole && std::fabs(e.vitesse[2]) > 0.3f), finie = !decrite && t - e.temps_ms >= 1500u;
+    const La la = roule ? Avance(e, r, Retard(e, t, decrite)) : La{e.pos[0], e.pos[1], e.cap, 0, e.pos[2]};
+    c.pos[0] = la.x, c.pos[1] = la.y, c.pos[2] = la.z;
+    fidele::DesDegres(c.quat, la.cap, e.tangage, e.roulis);
+    if (roule && !finie) c.vitesse[0] = -std::sin(la.sens) * la.va, c.vitesse[1] = std::cos(la.sens) * la.va, c.vitesse[2] = e.vitesse[2] * (plat > 1 ? la.va / plat : 1.0f);
+    c.vole = vole;
+    return c;
 }
 inline Genre Reconnaitre(std::uint64_t modele) {
     Genre g;
@@ -185,7 +192,8 @@ struct Vraie {
 // Quatre questions en moyenne par lecture, une dizaine quand elle vient d'etre touchee ; au-dela de 130 m, une par lecture.
 inline void Decrire(const Ref& v, Vraie& s, HnhMonde& e, std::uint8_t rond, bool epave, float allant, float distance, int& unite, std::uint32_t t) {
     const bool loin = distance > 130;
-    if (F().angles && rond % (s.genre.vole ? 1 : allant > 0.5f && !loin ? 2 : 8) == 0) {
+    // Sa pente et son devers font sa hauteur et ses roues chez les autres : relus a chaque fois tant qu'elle roule.
+    if (F().angles && rond % (s.genre.vole || allant > 0.5f ? 1 : loin ? 8 : 4) == 0) {
         const auto a = Jeu<Point>("GET_ENTITY_ROTATION", v.lo, v.hi, 2);
         Unite(unite, a.z, e.cap * kEnRad);
         const float u = unite == 2 ? 1.0f : kEnDeg;
@@ -254,14 +262,21 @@ struct Montree {
     Genre genre;
     std::uint32_t arme = 0, version = 0;
     std::uint16_t sante = 0;
-    std::uint32_t versionA = 0, regardA = 0, demandeA = 0, morteA = 0;
+    std::uint32_t versionA = 0, regardA = 0, etatA = 0, demandeA = 0, morteA = 0, exploseeA = 0;
     std::uint8_t tranche = 0, demandes = 0;
     bool mure = false, lue = false, vive = false, prive = false, sirene = false, phares = false, ancree = false, explosee = false, morte = false;
     bool demandee = false, peinte = false, reste = false;
-    Route route;                              // comment roule la vraie, avant que la copie naisse
+    Route route;                              // comment roule la vraie : relue meme avant que la copie naisse
     std::uint32_t vecu = 0;                   // depuis sa naissance, le jeu arrete ne compte pas
 };
-struct Compte { unsigned etats = 0, demandes = 0, recues = 0, explosions = 0, peintes = 0, refaites = 0, loin = 0, loinRatees = 0; };
+// Ce que montre cet ecran, pese cinq fois par seconde (monde::Peser), et ecrit au journal toutes les dix secondes.
+struct Pesee {
+    unsigned fois = 0, attendus = 0, montres = 0, copies = 0, manquantes = 0, trop = 0, doubles = 0, sansConducteur = 0, refus = 0;
+    double ecart = 0;                         // en metres, hauteur comprise, additionne sur `copies`
+    float pire = 0, hauteur = 0, refusM = 1e9f;  // refus : Lointains
+    int auLoin = 0;
+};
+struct Compte { unsigned etats = 0, demandes = 0, recues = 0, explosions = 0, peintes = 0, refaites = 0, loin = 0, loinRatees = 0, donnees = 0; Pesee vu; };
 // Ce que hnh_online_monde.hpp sait de la scene a cette image.
 struct Scene {
     Ref moi{}, maVoiture{};
@@ -333,8 +348,10 @@ inline Suite Habiller(const Ref& v, Montree& m, const HnhMonde& e, const Scene& 
         if (s.mort || m.morte || !F().exploser || Jeu<bool>("IS_ENTITY_DEAD", v.lo, v.hi)) return Suite::kRien;  // elle a deja saute ici : une seule fois
         if (!m.vive && s.pres < kSouffleM) return m.explosee = false, Suite::kRien;        // nee epave, et je suis venu tout pres : plus tard
         if (m.prive) Jeu("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER", v.lo, v.hi, false), m.prive = false;
-        // Je l'avais sous les yeux intacte : elle saute. Je l'apprends detruite : elle devient une epave sans bruit ni flammes.
+        // Je l'avais sous les yeux intacte : elle saute. Je l'apprends detruite : elle saute aussi, sans bruit seulement (le jeu ne lit jamais le reglage
+        // « sans flammes »), donc jamais a moins de vingt metres de moi.
         Jalon(Morceau::kMonde, "exploser une voiture", t);
+        m.exploseeA = t ? t : 1;
         Jeu("EXPLODE_VEHICLE", v.lo, v.hi, m.vive, !m.vive, std::uint64_t{0}, std::uint64_t{0});
         ++s.compte->explosions;
         *s.ordres -= 2;
@@ -362,13 +379,16 @@ inline Suite Habiller(const Ref& v, Montree& m, const HnhMonde& e, const Scene& 
     if (m.genre.bateau && F().ancre)
         if (const bool ancree = (e.drapeaux & HNH_W_GARE) != 0; ancree != m.ancree) m.ancree = ancree, Jeu("SET_BOAT_ANCHOR", v.lo, v.hi, ancree), --*s.ordres;
     // Mes coups : ce que porte la copie de pire que ce qui lui a ete pose. Un message par quart de seconde et par voiture, le plus grave d'abord.
-    if (t - m.regardA >= (s.pres < kFrappeM ? kDemandeMs : 1000u) && s.pres < kFrappeLoinM) {
-        m.regardA = t;
+    // L'ai-je touchee ? Une question ou deux. Son etat en demande une dizaine : relu si oui, et de loin en loin sinon, elle a pu s'user seule.
+    const bool regarder = t - m.regardA >= (s.pres < kFrappeM ? kDemandeMs : 1000u) && s.pres < kFrappeLoinM, moi = regarder && Menager() && ParMoi(v, m, s);
+    if (regarder) m.regardA = t;
+    if (regarder && (moi || !Menager() || t - m.etatA >= (s.pres < kFrappeM ? 1000u : 3000u))) {
+        m.etatA = t;
         Etat lu = m.fait;
         degats::LireVoiture(v, lu, m.tranche++);
         lu.feux = m.fait.feux, lu.ouvertes = m.fait.ouvertes;
         if (Pire(lu, m.fait)) {
-            if (!ParMoi(v, m, s)) m.fait = lu;  // usee toute seule : rien a dire, et rien a reposer par-dessus
+            if (Menager() ? !moi : !ParMoi(v, m, s)) m.fait = lu;  // usee toute seule : rien a dire, et rien a reposer par-dessus
             else {
                 for (int k = 0; k < degats::kTranches; ++k) degats::LireVoiture(v, lu, k);
                 lu.feux = m.fait.feux, lu.ouvertes = m.fait.ouvertes;
@@ -406,28 +426,50 @@ inline void Lacher(const Ref& v, Montree& m) {
     if (m.ancree && F().ancre) Jeu("SET_BOAT_ANCHOR", v.lo, v.hi, false);
     m.prive = m.phares = m.ancree = false;
 }
-// En vol, l'assiette et la hauteur du vrai. Au sol, la physique s'en charge : une voiture suit la route de ce PC. En radians.
 inline bool EnVol(const Montree& m, const HnhMonde& e) { return m.genre.vole && (e.drapeaux & HNH_W_MOTEUR) != 0; }
-inline void Assiette(const HnhMonde& e, float dt, float& tangage, float& roulis) {
-    const float pas = 1.6f * dt + 0.005f;
-    tangage += std::clamp(std::remainder(e.tangage * kEnRad - tangage, kTour), -pas, pas);
-    roulis += std::clamp(std::remainder(e.roulis * kEnRad - roulis, kTour), -pas, pas);
-}
-inline float Monter(const HnhMonde& e, float ecart) { return std::clamp(e.vitesse[2] + std::clamp(ecart * 2.0f, -8.0f, 8.0f), -40.0f, 40.0f); }
-// Sur le toit ou sur le flanc.
-inline bool Couchee(float tangage, float roulis) { return std::fabs(std::remainder(roulis, 360.0f)) > 60 || std::fabs(std::remainder(tangage, 360.0f)) > 60; }
 
 // ------------------------------------------------------------------ un conducteur au loin
-// Aucun ordre a un personnage simplifie. Assis tout de suite apres sa naissance, tant que le jeu le dit entier (la lecture exacte, pas une distance),
-// il n'en recoit plus jamais d'autre : il reste au volant, simplifie ou non.
+// La vraie limite. De 72 a 80 m, le jeu retire a ses personnages les morceaux 0x12, 0x03 et 0x40. SET_PED_INTO_VEHICLE et tous les ordres de siege les lisent
+// sans regarder s'ils sont la : le jeu s'arrete. Personne n'est donc assis plus loin. Assis avant, quelqu'un le reste, simplifie ou non, aussi loin que va sa
+// voiture : il ne recoit plus aucun ordre. Un nouveau-ne est entier un court instant : la lecture exacte (pas une distance) le dit, et il s'assied alors
+// (HNH_CONDUCTEURS_LOIN=1, jamais vu en jeu).
 inline bool Complet(const Ref& ped) { return tables::Morceaux(ped, {0x12, 0x03, 0x40}) == tables::Avis::kOui; }
+// Poser une voiture ecrit une « place d'avant » chez chacun de ceux qui y sont assis, sans regarder s'ils l'ont (tables::SePose). Le jeu la retire-t-il, elle
+// aussi, a ceux qu'il simplifie ? Personne ne l'a lu : on le lui demande, sans rien ecrire, au premier simplifie qu'on voit. S'il l'a perdue, une voiture ou il
+// est assis ne peut plus etre posee : chacun s'en va donc avant, encore entier, et elle continue, vide, a sa place (monde::Eloigner).
+inline constexpr float kAssisM = 65, kAssisMinM = 25;
+struct Lointains {
+    bool su = false, perdu = false;
+    float jusqua = kAssisM;                   // perdue : personne n'est assis plus loin ; moins, si un refus est arrive de plus pres
+    unsigned refus = 0;                       // et le plus proche, pour le journal (monde::Peser)
+    float refusM = 1e9f;
+    void Apprendre(const Ref& q, float pres) {
+        if (perdu || tables::G().posesMuettes) return;
+        const tables::Avis entier = tables::Morceaux(q, {0x12, 0x03, 0x40});
+        if (entier == tables::Avis::kOui || (entier == tables::Avis::kInconnu && pres < 100)) return;  // entier, il ne dit rien des autres
+        const tables::Avis a = tables::PlaceLue(q);
+        su = su || a == tables::Avis::kOui, perdu = a == tables::Avis::kNon;
+    }
+    void Refuser(float pres) {
+        ++refus, refusM = std::min(refusM, pres);
+        perdu = true, jusqua = std::clamp(pres - 7, kAssisMinM, jusqua);
+    }
+};
 
 inline void Compter(Compte& c) {
     int places = 0;
     if (const int n = TenuesLibres(&places); n >= 0 && places) Noter("hnh_tenues libres=%d places=%d", n, places);
-    if (c.etats || c.demandes || c.recues || c.explosions || c.peintes || c.refaites || c.loin || c.loinRatees)
-        Noter("hnh_circulation1161 etats=%u demandes=%u recues=%u explosions=%u peintes=%u refaites=%u loin=%u/%u", c.etats, c.demandes, c.recues, c.explosions, c.peintes,
-              c.refaites, c.loin, c.loinRatees);
+    // Moyennes sur dix secondes, sauf ce qui commence par pire_, hauteur_cm, trop, doubles, manquantes et sans_conducteur : le plus mauvais moment.
+    // refus : poses que le jeu n'aurait pas supportees ; au_loin : 0, pas encore su ; 1, ceux qu'il simplifie se laissent poser ; 2, non, ou refuse.
+    if (const Pesee& v = c.vu; v.fois) {
+        const auto moyenne = [&v](unsigned n) { return (n + v.fois / 2) / v.fois; };
+        Noter("hnh_circulation1170 attendus=%u montres=%u trop=%u doubles=%u copies=%u ecart_cm=%d pire_cm=%d hauteur_cm=%d manquantes=%u sans_conducteur=%u refus=%u refus_m=%d au_loin=%d", moyenne(v.attendus),
+              moyenne(v.montres), v.trop, v.doubles, moyenne(v.copies), v.copies ? static_cast<int>(100 * v.ecart / v.copies + 0.5) : 0, static_cast<int>(100 * v.pire + 0.5f),
+              static_cast<int>(100 * v.hauteur + 0.5f), v.manquantes, v.sansConducteur, v.refus, v.refus ? static_cast<int>(v.refusM) : 0, v.auLoin);
+    }
+    if (c.etats || c.demandes || c.recues || c.explosions || c.peintes || c.refaites || c.loin || c.loinRatees || c.donnees)
+        Noter("hnh_circulation1161 etats=%u demandes=%u recues=%u explosions=%u peintes=%u refaites=%u loin=%u/%u donnees=%u", c.etats, c.demandes, c.recues, c.explosions, c.peintes,
+              c.refaites, c.loin, c.loinRatees, c.donnees);
     c = {};
 }
 

@@ -2,7 +2,7 @@
 //! La porte et les liaisons prouvees, sur 127.0.0.1 : une fausse seance, toute simple, a la place de la vraie.
 
 use hnh_contrat::{
-    Chemin, Combat, Entree, EtatModule, Exigences, Fait, FicheSession, Genre, Id, Instantane, JoueurId, PROTOCOLE, Paquet, Participant, Refus, Regles, Role, Version,
+    Chemin, Combat, EDITION, Entree, EtatModule, Exigences, Fait, FicheSession, Genre, Id, Instantane, JoueurId, PROTOCOLE, Paquet, Participant, Refus, Regles, Role, Version,
 };
 use hnh_online::api::*;
 use hnh_online::code::{self, Invitation};
@@ -396,17 +396,76 @@ fn son_adresse(b: &Endpoint) -> EndpointAddr {
 }
 async fn frapper(b: &Endpoint, code: &str, suite: &[u8]) -> Option<(Connection, SendStream, RecvStream)> {
     let i = code::lire(code).unwrap();
-    let conn = b.connect(i.adresse, b"hnh/en-ligne/2").await.ok()?;
+    frapper_en(b, code, (EDITION, VERSION), &[&i.secret, suite].concat()).await
+}
+/// Le premier mot d'un HNH de cette edition, avec ce canal rapide.
+async fn frapper_en(b: &Endpoint, code: &str, (edition, rapide): (u32, u32), suite: &[u8]) -> Option<(Connection, SendStream, RecvStream)> {
+    let conn = b.connect(code::lire(code).unwrap().adresse, b"hnh/en-ligne/2").await.ok()?;
     let (mut envoi, lecture) = conn.open_bi().await.ok()?;
-    let salut = [b"HNH2", &PROTOCOLE.to_le_bytes()[..], &VERSION.to_le_bytes(), &i.secret, suite].concat();
-    envoi.write_all(&salut).await.ok()?;
+    envoi.write_all(&[b"HNH2", &edition.to_le_bytes()[..], &rapide.to_le_bytes(), suite].concat()).await.ok()?;
     Some((conn, envoi, lecture))
+}
+async fn lire_un_paquet(l: &mut RecvStream) -> Option<Paquet> {
+    let mut t = [0u8; 5];
+    l.read_exact(&mut t).await.ok()?;
+    let mut b = vec![0u8; u32::from_le_bytes([t[0], t[1], t[2], t[3]]) as usize];
+    l.read_exact(&mut b).await.ok()?;
+    serde_json::from_slice(&b).ok()
 }
 /// Comme notre code les ecrit : au-dela de 256 Ko, en morceaux.
 fn trame(p: &Paquet) -> Vec<u8> {
     let j = serde_json::to_vec(p).unwrap();
     let n = j.len().div_ceil(262_144);
     j.chunks(262_144).enumerate().flat_map(|(i, c)| [&(c.len() as u32).to_le_bytes()[..], &[u8::from(i + 1 < n)], c].concat()).collect()
+}
+
+/// Une 1.16 (2, 1) frappe chez une 1.17, une plus neuve aussi. Non au premier mot, avec ce qu'il faut faire ; l'hote l'apprend une fois, sans nom ;
+/// la partie continue. Puis l'inverse : une 1.17 chez un hote 1.16, qui repond avec ses mots d'alors.
+#[test]
+fn deux_versions_se_refusent_en_le_disant() {
+    let h = heberger(4, 0);
+    let (ami, _r) = rejoindre(&h.p.code(), &SecretKey::generate());
+    attendre("l'ami", 8, || dedans(&ami));
+    let annonces = || std::iter::from_fn(|| h.p.ligne(|l| (true, l.to_owned()))).filter(|l| l.starts_with("annonce\t")).collect::<Vec<_>>();
+    let bon = code::lire(&h.p.code()).unwrap().secret;
+    let frappe = |sienne, secret: [u8; 16]| {
+        let t = Instant::now();
+        let refus = dans(async {
+            let b = bout().await;
+            let (conn, _e, mut l) = frapper_en(&b, &h.p.code(), sienne, &secret).await.unwrap();
+            let Some(Paquet::Ferme(r)) = lire_un_paquet(&mut l).await else { panic!("il ne sait pas pourquoi") };
+            tokio::time::timeout(Duration::from_secs(3), conn.closed()).await.expect("encore ouverte");
+            r
+        });
+        assert!(t.elapsed() < Duration::from_secs(3), "tout de suite : {:?}", t.elapsed());
+        assert!(refus.code == "version" && refus.texte.contains("launcher à jour"), "{refus}");
+        refus.texte
+    };
+    assert!(frappe((2, 1), [9; 16]).contains("plus ancien que celui de l'hôte"));
+    assert_eq!(annonces(), Vec::<String>::new(), "un inconnu, sans le code : l'hote n'en sait rien");
+    for (sienne, dit) in [((2, 1), "plus ancien que celui de l'hôte"), ((EDITION, VERSION - 1), "plus ancien que celui de l'hôte"), ((EDITION, VERSION + 1), "plus ancien que le tien"), ((EDITION + 10, 1), "plus ancien que le tien")] {
+        let texte = frappe(sienne, bon);
+        assert!(texte.contains(dit), "{sienne:?} : {texte}");
+    }
+    let dites = annonces();
+    assert!(dites.len() == 1 && dites[0].contains("ami.version") && dites[0].contains("Mettez vos deux launchers à jour"), "une seule, meme s'il insiste : {dites:?}");
+    assert!(dedans(&ami) && h.p.presents() == 0b11, "l'ami deja la n'a rien senti");
+
+    dans(async {
+        let b = bout().await;
+        let (neuf, _r) = rejoindre(&code::ecrire(&Invitation { adresse: son_adresse(&b), secret: [7; 16] }), &SecretKey::generate());
+        let conn = b.accept().await.unwrap().accept().unwrap().await.unwrap();
+        let (mut envoi, mut lecture) = conn.accept_bi().await.unwrap();
+        let mut salut = [0u8; 28];
+        lecture.read_exact(&mut salut).await.unwrap();
+        assert_ne!(salut[..12], [b"HNH2", &2u32.to_le_bytes()[..], &1u32.to_le_bytes()].concat(), "une 1.16 ne s'y trompe pas");
+        let alors = "L'hôte n'a pas la même version de HNH Online que toi. Mettez-la à jour tous les deux.";
+        envoi.write_all(&trame(&Paquet::Ferme(Refus::nouveau("version", alors)))).await.unwrap();
+        let _ = envoi.finish();
+        let _ = envoi.stopped().await;
+        conn.close(2u32.into(), b"");
+        refuse(&neuf, alors);
+    });
 }
 
 #[test]

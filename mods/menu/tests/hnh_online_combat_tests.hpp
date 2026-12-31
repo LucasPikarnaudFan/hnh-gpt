@@ -27,6 +27,8 @@ struct Monde {
     int heure = 12 * 3600, balles = 0, poses = 0, auPlus = 100000;
     // 1.16 : les tirs montres et les sursauts. `protege` : ce jeu sait reserver une replique aux coups du joueur de ce PC.
     int sursauts = 0, questions = 0;
+    int chutes = 0;                                 // 1.17 : combien de fois mon propre personnage a ete couche
+    signed char roues = 0;                          // et ce que le jeu repond a « une voiture l'a-t-elle touche ? »
     int bras = 0, gestes = 0, gauches = 0;  // les demandes de bras, les gestes (une demande apres un silence), et ceux de la main gauche
     std::uint32_t brasA = 0;
     bool saitTendre = true, brasGauche = false;
@@ -46,6 +48,9 @@ struct JeuFaux {
     int Maximum(const Poignee& p) const { return De(p).maximum; }
     int Vraie(const Poignee& p) const { return De(p).maximum; }
     bool Protege() const { return m->protege; }
+    bool Canon(std::uint32_t arme) const { return arme == 0x33; }
+    signed char ParVoiture(const Poignee&) const { return m->roues; }
+    void Tomber(const Poignee& p, int duree) const { CHECK(p.lo == 1 && duree > 0 && duree <= 2000); ++m->chutes; }
     bool Bouche(const Poignee&, Point*, Poignee*) const { return false; }
     void Sursaut(const Poignee& p, const Point& ou) const { ++m->sursauts, m->sursautDe = p.lo, m->sursautOu = ou; }
     bool Bras(const Poignee& p, const Point& cible, bool gauche) const {
@@ -143,6 +148,12 @@ void Regles() {
     CHECK(R::Juger(e, recu(1, Genre::kTir, 80, {0, 2, 0}), moi, nullptr, &f) == Refus::kDouble);  // un ancien
     CHECK(R::Juger(e, recu(3, Genre::kCoup, 80, {0, 30, 0}), moi, nullptr, &f) == Refus::kLoin);  // un poing a trente metres
     CHECK(R::Juger(e, recu(4, Genre::kTir, 80, {0, 30, 0}), moi, nullptr, &f) == Refus::kAucun);
+    {   // 1.17 : ils courent, et le poing arrive un trajet plus tard. La ou sa copie est ici, elle, n'a pas ce retard-la
+        R::Envoyeur autre;
+        const Point pres{0, 9, 0}, loin{0, 16, 0};
+        CHECK(R::Juger(autre, recu(1, Genre::kCoup, 80, {0, 9, 0}), moi, &pres, &f) == Refus::kAucun);
+        CHECK(R::Juger(autre, recu(2, Genre::kCoup, 80, {0, 9, 0}), moi, &loin, &f) == Refus::kLoin && R::Juger(autre, recu(3, Genre::kCoup, 80, {0, 13, 0}), moi, &pres, &f) == Refus::kLoin);
+    }
     CHECK(R::Juger(e, recu(5, Genre::kTir, 80, {0, 900, 0}), moi, nullptr, &f) == Refus::kLoin);
     const Point ailleurs{0, 3000, 0};
     CHECK(R::Juger(e, recu(6, Genre::kTir, 80, {0, 30, 0}), moi, &ailleurs, &f) == Refus::kLoin);  // il se dit pres, je le vois ailleurs
@@ -159,6 +170,17 @@ void Regles() {
     CHECK(R::Juger(e, recu(10, Genre::kTir, 80, {}), autre, nullptr, &f) == Refus::kRepit);
     CHECK(R::Juger(e, recu(9, Genre::kTir, 80, {}), moi, nullptr, &f) == Refus::kDouble);  // refuse une fois, il ne repasse pas ensuite
 
+    {   // 1.17 : sa numerotation a recommence. Un vieux numero est un double pendant cinq secondes, puis le debut d'une nouvelle suite
+        R::Envoyeur neuf;
+        R::Moi la = moi;
+        CHECK(R::Juger(neuf, recu(500, Genre::kTir, 80, {}), la, nullptr, &f) == Refus::kAucun);
+        la.maintenant += R::kMemoireMs - 1;
+        CHECK(R::Juger(neuf, recu(1, Genre::kTir, 80, {}), la, nullptr, &f) == Refus::kDouble && R::Juger(neuf, recu(500, Genre::kTir, 80, {}), la, nullptr, &f) == Refus::kDouble);
+        la.maintenant += 1;
+        CHECK(R::Juger(neuf, recu(1, Genre::kTir, 80, {}), la, nullptr, &f) == Refus::kAucun);
+        CHECK(R::Juger(neuf, recu(1, Genre::kTir, 80, {}), la, nullptr, &f) == Refus::kDouble && R::Juger(neuf, recu(2, Genre::kTir, 80, {}), la, nullptr, &f) == Refus::kAucun);
+    }
+
     R::Envoyeur vite;  // une rafale impossible : la seconde ne prend jamais plus que son plafond
     float total = 0;
     int passes = 0;
@@ -174,6 +196,108 @@ void Regles() {
     CHECK(R::Ecart(100, 160) == 60 && R::Ecart(160, 100) == -60 && R::Ecart(86390, 10) == 20 && R::Ecart(10, 86390) == -20);
     CHECK(R::Suivre(1000, 1030) == 1000 && R::Suivre(1000, 1500) == 1020 && R::Suivre(1500, 1000) == 1480 && R::Suivre(1000, 40000) == 40000 && R::Suivre(86395, 400) == 15);
     CHECK(R::Avance(86390, 5) == 15 && R::Avance(100, 90) == 0 && R::Avance(100, 5000) == 0);
+}
+
+// 1.17 : d'ou vient ce que sa copie a perdu par moi. Dans l'ordre : je tire, je frappe, une arme a feu en main, je suis en voiture, il l'est, une
+// voiture l'a touche, la distance.
+void DOu() {
+    using R::Source;
+    const auto dou = [](bool tire, bool frappe, bool canon, bool monte, bool assis, bool roues, float d) { return R::DOu({tire, frappe, canon, monte, assis, roues, d}); };
+    CHECK(dou(false, true, false, false, false, false, 1) == Source::kCoup && dou(false, false, false, false, false, false, 1) == Source::kCoup);
+    CHECK(dou(true, true, true, false, false, false, 1) == Source::kCoup);    // un coup de crosse
+    CHECK(dou(true, false, true, false, false, false, 1) == Source::kTir);
+    CHECK(dou(false, false, true, false, false, false, 1) == Source::kTir);   // l'image du tir est tombee dans un trou
+    CHECK(dou(false, false, false, false, false, false, 30) == Source::kTir);
+    for (const bool canon : {false, true})
+        for (const bool tire : {false, true})
+            for (const float d : {2.0f, 30.0f}) {
+                const bool balle = tire || canon || d > R::kPorteeCoup;  // de loin, une balle ou une explosion : jamais un poing, ni un pare-chocs
+                CHECK(dou(tire, false, canon, true, false, true, d) == Source::kVoiture);                       // je le renverse, meme en tirant
+                CHECK((dou(tire, false, canon, true, true, true, d) == Source::kTir) == tire);                  // nos voitures se cognent
+                CHECK((dou(tire, false, canon, true, false, false, d) == Source::kTir) == balle);               // de ma voiture
+                CHECK((dou(tire, false, canon, true, true, false, d) == Source::kTir) == balle);                // d'une voiture a l'autre
+                CHECK((dou(tire, false, canon, false, true, false, d) == Source::kTir) == balle);               // a pied, sur sa voiture
+                CHECK((R::DOu({tire, false, canon, true, false, false, d, true}) == Source::kTir) == (tire || d > R::kPorteeCoup));  // le jeu ne dit rien : pres, il faut avoir vu le tir
+            }
+}
+
+// 1.17 : je le renverse avec ma voiture. Son PC compte ce choc ; mon jeu l'a pris aussi a sa copie, et cela ne part pas une deuxieme fois.
+void Renverse() {
+    if (!hnh_online::ModeStable()) return;
+    for (const signed char roues : {1, 0, -1})
+        for (const float d : {3.0f, 9.0f})
+        for (const bool tire : {false, true}) {
+            g_fil.clear();
+            Pc a(0), b(1);
+            a.c.assis[0] = 7;
+            a.Tour(), b.Tour(), g_fil.clear();
+            a.Lui().ou = {0, d, 0}, a.monde.roues = roues;
+            a.Moi().tire = tire, a.Frapper(60), a.Tour(), a.Tour();
+            const signed char dit = K::Montre(2) ? roues : -1;  // plus bas, le jeu n'est pas interroge
+            const bool balle = dit <= 0 && (tire || d > R::kPorteeCoup);  // tout pres, sans tir vu : mon pare-chocs. De loin : une balle, comme en 1.16.1
+            CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == (balle ? 1 : 0) && b.Moi().sante == (balle ? 140 : 200) && a.Lui().sante == 2000);
+        }
+    g_fil.clear();
+}
+
+// 1.17 : un chargement remet tout a zero ici, mais pas la memoire des autres : mes numeros continuent.
+void ApresUnChargement() {
+    g_fil.clear();
+    Pc a(0), b(1);
+    a.Tour(), b.Tour(), Livrer(b);
+    for (int k = 0; k < 3; ++k) a.Frapper(5), a.Tour(), Livrer(b);
+    CHECK(b.Moi().sante == 185);
+    a.moteur.ToutRetirer(a.c), a.Tour(), Livrer(b);
+    a.Frapper(5), a.Tour(), Livrer(b);
+    CHECK(b.Moi().sante == 180 && b.moteur.DernierRefus() == R::Refus::kAucun);
+    b.Moi().sante = 0, b.Tour(), b.moteur.ToutRetirer(b.c), b.Moi().sante = 200, b.Tour(), g_fil.clear();  // mort, puis le chargement : le repit d'apres reste
+    a.Frapper(5), a.Tour(), Livrer(b);
+    CHECK(b.Moi().sante == 200 && b.moteur.DernierRefus() == R::Refus::kRepit);
+    g_fil.clear();
+}
+
+// 1.17 : il tombe, ou ses nouvelles tardent : le coup de poing compte. La reponse de celui qui est en voiture ou a la portiere ne change pas.
+void ATerre() {
+    if (!hnh_online::ModeStable()) return;
+    g_fil.clear();
+    Pc a(0), b(1);
+    a.Tour(), b.Tour(), g_fil.clear();
+    a.c.etat[1].drapeaux = b.c.etat[1].drapeaux = HNH_VIVANT | HNH_TOMBE;
+    a.Frapper(10), a.Tour(), Livrer(b);
+    CHECK(b.Moi().sante == 190);
+    a.c.etat[1].drapeaux = b.c.etat[1].drapeaux = HNH_VIVANT;
+    a.c.etat[1].temps_ms = a.monde.ms - 700, b.c.etat[0].temps_ms = b.monde.ms - 700;
+    a.Frapper(10), a.Tour(), Livrer(b);
+    CHECK(b.Moi().sante == 180);
+    b.c.frais[0] = false, b.monde.peds.erase(2);  // sa copie est en train d'etre refaite ici
+    a.Frapper(10), a.Tour(), Livrer(b);
+    CHECK(b.Moi().sante == 170);
+    g_fil.clear();
+}
+
+// 1.17, HNH_COMBAT_CHUTE=1 seulement : roue de coups, je tombe une fois ; jamais en voiture, en l'air, en mission, ni deux fois de suite.
+void Chutes() {
+    if (!hnh_online::ModeStable()) return;
+    for (const bool allume : {false, true}) {
+        _putenv_s("HNH_COMBAT_CHUTE", allume ? "1" : "");
+        g_fil.clear();
+        Pc a(0), b(1);
+        a.Tour(), b.Tour(), g_fil.clear();
+        const auto roue = [&](int coups) { for (int k = 0; k < coups; ++k) a.Frapper(8), a.Tour(250), b.Tour(250), Livrer(b), b.Moi().sante = 200; };
+        roue(8);
+        CHECK(!b.monde.chutes);        // huit coups : 320 sur 1000
+        roue(2);
+        CHECK(b.monde.chutes == (allume ? 1 : 0));
+        roue(12);
+        CHECK(b.monde.chutes == (allume ? 1 : 0));  // pas deux fois en huit secondes
+        b.Tour(9000), a.Tour(9000);
+        for (const std::uint32_t d : {HNH_TOMBE, HNH_SAUTE, HNH_PAUSE}) b.c.etat[1].drapeaux = HNH_VIVANT | d, roue(12);
+        CHECK(b.monde.chutes == (allume ? 1 : 0));
+        b.c.etat[1].drapeaux = HNH_VIVANT, roue(12);
+        CHECK(b.monde.chutes == (allume ? 2 : 0));
+    }
+    _putenv_s("HNH_COMBAT_CHUTE", "");
+    g_fil.clear();
 }
 
 void Coups() {
@@ -823,6 +947,6 @@ void Portieres() {
     CHECK(b.Moi().sante == vie - 20 * vu && !b.monde.orientations && b.monde.sursauts <= 1);
     g_fil.clear();
 }
-const bool g_faits = [] { Regles(); LignesDeTir(); Rafales(); AuLoin(); Sursauts(); OuVaLaMain(); LeBras(); Portieres(); Coups(); Melee1157(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
+const bool g_faits = [] { Regles(); DOu(); Renverse(); ApresUnChargement(); ATerre(); Chutes(); LignesDeTir(); Rafales(); AuLoin(); Sursauts(); OuVaLaMain(); LeBras(); Portieres(); Coups(); Melee1157(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
 
 }  // namespace combat_essais

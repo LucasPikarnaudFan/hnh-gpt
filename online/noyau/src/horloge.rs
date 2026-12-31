@@ -21,6 +21,9 @@ const SILENCE_MS: f64 = 1_500.0;
 /// Un doute de tant : mesurer plus souvent, pour savoir plus vite.
 const DOUTE_MS: f64 = 60.0;
 const DOUTE_PAS_MS: u64 = 15;
+/// Il se lève quand la mesure lancée alors revient : toute la route, et ce temps-là pour le doute lui-même, l'attente d'un groupe chez chacun
+/// et une perte de plus.
+const LEVER_MS: f64 = 150.0;
 /// Délai d'affichage du dernier RTT valide. Ne concerne pas la datation des états.
 pub(crate) const PING_VALIDE_MS: u64 = 5_000;
 
@@ -46,12 +49,18 @@ pub struct Horloge {
     meilleur: Option<f64>,
     /// La date la plus récente que l'autre a écrite, à son horloge : tout ce qu'il avait reçu avant, il y a déjà répondu.
     entendu: f64,
+    /// L'heure était déjà sue avant cette liaison : la première mesure la corrige sans à-coup.
+    suite: bool,
 }
 
 impl Horloge {
     /// L'horloge de l'hote : elle part de 1 000 ms a l'ouverture.
     pub fn hote(maintenant: u64) -> Self {
         Self { decalage: 1000.0 - maintenant as f64, connue: true, ..Self::default() }
+    }
+    /// L'hote a change, l'heure de tous continue : la meme, chez celui qui la tient maintenant comme chez ceux qui la suivent.
+    pub fn suite(d_avant: &Self) -> Self {
+        Self { decalage: d_avant.decalage, cible: d_avant.decalage, connue: d_avant.connue, suite: d_avant.connue, ..Self::default() }
     }
     pub fn connue(&self) -> bool {
         self.connue
@@ -94,6 +103,10 @@ impl Horloge {
         let suite: Vec<f64> = revenues.chain(muettes).collect();
         let confirmee = suite.windows(2).map(|p| p[0].min(p[1])).fold(0.0, f64::max);
         (confirmee, suite.iter().skip(1).take(2).copied().fold(0.0, f64::max))
+    }
+    /// Une seule mesure sans réponse ne dit rien avant ce temps : sur une longue route, une simple perte paraît attendre autant qu'une file.
+    pub fn savoir_ms(&self) -> f64 {
+        self.plus_court() + LEVER_MS
     }
     /// Il s'est tu tout entier, puis il reparle : ce qui attendait sa réponse n'a mesuré que ce silence, pas une file.
     pub fn oublier_le_silence(&mut self, maintenant: u64) {
@@ -182,7 +195,7 @@ impl Horloge {
             let garde = self.decalage.min(aller).max(-retour);
             garde + (milieu - garde).clamp(-DERIVE_MS, DERIVE_MS)
         };
-        if !self.connue || self.mesures.len() <= 8 {
+        if !self.connue || self.mesures.len() <= 8 && !self.suite {
             self.decalage = self.cible;
             self.connue = true;
         }

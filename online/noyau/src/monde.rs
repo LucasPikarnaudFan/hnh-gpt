@@ -68,8 +68,9 @@ pub struct Oeil {
 }
 
 /// Chez l'hote : le maitre de chaque place presente. Un maitre est toujours son propre maitre.
-#[derive(Default)]
 pub struct Maitres {
+    /// Dans quel ordre les places menent : l'hote, puis les autres, du plus ancien au dernier venu. Qui arrive rejoint la rue, il ne la change pas.
+    rangs: [usize; JOUEURS],
     de: [Option<usize>; JOUEURS],
     /// Jusqu'a quand il garde son maitre d'aujourd'hui, sauf s'il le perd.
     tenu: [u64; JOUEURS],
@@ -77,12 +78,32 @@ pub struct Maitres {
     avant: [Option<(usize, u64)>; JOUEURS],
 }
 
+impl Default for Maitres {
+    fn default() -> Self {
+        Self { rangs: std::array::from_fn(|p| p), de: [None; JOUEURS], tenu: [0; JOUEURS], avant: [None; JOUEURS] }
+    }
+}
+
 impl Maitres {
+    /// Chez le nouvel hote : la liste que l'ancien avait dite. Ceux qui suivaient un joueur encore la le suivent toujours.
+    pub fn reprendre(mot: u16, chef: usize) -> Self {
+        let de: [Option<usize>; JOUEURS] = std::array::from_fn(|p| maitre_de(mot, p));
+        let suivi = |m: usize| (0..JOUEURS).any(|p| p != m && de[p] == Some(m));
+        let mut rangs: [usize; JOUEURS] = std::array::from_fn(|p| p);
+        rangs.sort_by_key(|p| (*p != chef, !suivi(*p), *p));
+        Self { rangs, de, ..Self::default() }
+    }
+
+    /// Celui-ci vient d'arriver : il passe derriere les autres.
+    pub fn arrivee(&mut self, place: usize) {
+        self.rangs[1..].sort_by_key(|p| *p == place);
+    }
+
     /// `yeux` : `None`, il reste seul avec son monde. Un muet ne mene personne, mais il garde son maitre : il retrouve sa rue telle qu'il
     /// l'a laissee, au lieu de la voir changer deux fois. Vrai : quelqu'un a change.
     pub fn choisir(&mut self, presents: u32, yeux: &[Option<Oeil>; JOUEURS], maintenant: u64) -> bool {
-        let avant = self.de;
-        for p in 0..JOUEURS {
+        let (avant, rangs) = (self.de, self.rangs);
+        for (rang, p) in rangs.into_iter().enumerate() {
             if presents & 1 << p == 0 {
                 (self.de[p], self.tenu[p], self.avant[p]) = (None, 0, None);
                 continue;
@@ -95,7 +116,7 @@ impl Maitres {
                 (Some(a), Some(b)) => (!a.muet || sien(m)) && distance(a.pos, b.pos) < if sien(m) { SORTIE_M } else { ENTREE_M },
                 _ => false,
             };
-            let voulu = (0..p).find(|m| self.de[*m] == Some(*m) && pres(*m)).unwrap_or(p);
+            let voulu = rangs[..rang].iter().copied().find(|m| self.de[*m] == Some(*m) && pres(*m)).unwrap_or(p);
             if actuel == Some(voulu) {
                 continue;
             }
@@ -536,6 +557,14 @@ struct Copie {
     qui: Option<Identite>,
     tampon: Tampon<HnhMonde>,
     vu: u64,
+    /// Cette identite vient de l'hote d'avant : le neuf la redira, ou elle ne vaut plus rien.
+    a_redire: bool,
+}
+
+impl Copie {
+    fn neuve(vu: u64) -> Self {
+        Self { qui: None, tampon: Tampon::new(), vu, a_redire: false }
+    }
 }
 
 /// Par maitre et numero : pendant un changement de maitre, deux foules se croisent sur la ligne.
@@ -546,16 +575,21 @@ impl Copies {
     /// Faux : plus d'entites que notre code n'en annonce jamais.
     pub fn identite(&mut self, maitre: u8, numero: u16, qui: Identite, maintenant: u64) -> bool {
         let connue = self.0.get(&(maitre, numero)).is_some_and(|c| c.qui.is_some());
-        if !connue && self.0.values().filter(|c| c.qui.is_some()).count() >= MONDE_MAX {
+        if !connue && self.0.values().filter(|c| c.qui.is_some() && !c.a_redire).count() >= MONDE_MAX {
             return false;
         }
-        let c = self.0.entry((maitre, numero)).or_insert_with(|| Copie { qui: None, tampon: Tampon::new(), vu: maintenant });
+        let c = self.0.entry((maitre, numero)).or_insert_with(|| Copie::neuve(maintenant));
         // Le meme numero pour une autre : rien de l'ancienne ne se melange a la neuve.
         if c.qui.is_some_and(|a| (a.genre, a.modele) != (qui.genre, qui.modele)) {
             c.tampon = Tampon::new();
         }
-        c.qui = Some(qui);
+        (c.qui, c.a_redire) = (Some(qui), false);
         true
+    }
+
+    /// L'hote a change : le neuf redira qui est chacune. Celles dont il ne parle plus s'en vont comme les autres.
+    pub fn a_redire(&mut self) {
+        self.0.values_mut().for_each(|c| c.a_redire = true);
     }
 
     pub fn etat(&mut self, e: HnhMonde, commun: f64, maintenant: u64) {
@@ -563,7 +597,7 @@ impl Copies {
         if !self.0.contains_key(&cle) && self.0.len() >= 2 * MONDE_MAX {
             return;
         }
-        let c = self.0.entry(cle).or_insert_with(|| Copie { qui: None, tampon: Tampon::new(), vu: maintenant });
+        let c = self.0.entry(cle).or_insert_with(|| Copie::neuve(maintenant));
         // Revenue apres une absence : elle ne glisse pas depuis l'endroit ou on l'avait perdue.
         if c.vu + OUBLI_MS < maintenant {
             c.tampon = Tampon::new();
@@ -583,7 +617,7 @@ impl Copies {
 
     /// Un etat dont l'identite n'est jamais venue. L'identite, elle, reste : l'hote ne la redira pas.
     pub fn purger(&mut self, maintenant: u64) {
-        self.0.retain(|_, c| c.qui.is_some() || c.vu + OUBLI_MS >= maintenant);
+        self.0.retain(|_, c| c.qui.is_some() && !c.a_redire || c.vu + OUBLI_MS >= maintenant);
     }
 
     /// La foule de ce maitre a cet instant, les vehicules d'abord : le jeu les pose avant d'y asseoir quelqu'un. `silence` : depuis quand le maitre

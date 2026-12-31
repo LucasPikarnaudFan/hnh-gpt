@@ -35,11 +35,14 @@ struct Point { float x, y, z, w; };
 enum class Sorte : std::uint8_t { kPieton, kVoiture, kPietonRendu, kVoitureRendue };
 inline constexpr std::uint8_t kPersonne = 255;
 inline constexpr float kPresM = 80.0f;               // comme les ordres de « pantins » : au-dela, le jeu a pu simplifier un personnage
+inline constexpr float kMuetM = 60.0f;               // la lecture des morceaux ne repond pas : le jeu simplifie des 72 m, parfois avant dans une foule
 inline constexpr std::uint32_t kAbsentMs = 500;      // disparu sans nous : une demi-seconde pour en etre sur
 inline constexpr std::uint32_t kReprendreMs = 3000;  // noyau d'avant : son script ne repasse pas, on en redevient proprietaire. Avec le nouveau : tout de suite
 inline constexpr std::size_t kPlein = 24;            // tant de choses qui refusent de partir : on ne fait plus rien naitre
 inline constexpr std::uint32_t kOublierMs = 600000;  // rendu au jeu depuis dix minutes : il est au jeu
 inline constexpr std::uint32_t kVisageMs = 120000;   // le visage d'un ami parti, ou celui qu'il avait avant : pas un passant, deux minutes encore
+inline constexpr std::uint32_t kJeuneMs = 3000, kEnCoursMs = 20000;  // une voiture neuve : trois secondes, et vingt au plus si le jeu dit qu'elle n'est pas finie
+inline constexpr std::uint32_t kFileP = 3;           // passages du menu : le jeu pose une tenue une ou deux images apres l'ordre
 
 struct Fiche {
     Ref r{};
@@ -52,6 +55,7 @@ struct Fiche {
     bool retirer = false, cache = false, voile = false, rendu = false, ordre = false, tardif = false, dit = false;  // voile : transparent, faute de pouvoir etre cache
     bool tenue = false;              // assise dans une voiture partagee : « vehicules » la rendra avec elle, cachee en attendant
     bool lachee = false;             // le script de l'histoire a change : presente, mais a personne
+    std::uint32_t habillee = 0;      // le passage ou sa derniere tenue a ete donnee au jeu ; 0 : jamais
 };
 struct Livre {
     std::vector<Fiche> fiches;
@@ -62,7 +66,12 @@ struct Livre {
     std::size_t parti = 0;
     struct Vu { std::uint64_t modele = 0; std::uint32_t a = 0; };
     std::array<Vu, 2 * HNH_JOUEURS> visages{};  // ceux des joueurs, avec ceux qu'ils avaient avant
+    struct Assise { Ref r{}; std::uint32_t a = 0, vuA = 0, ordreA = 0; };
+    std::vector<Assise> passagers;          // de vrais passants du jeu, assis dans une voiture qu'un ami a prise (LaisserDedans)
+    struct Nee { Ref r{}; std::uint32_t vecu = 0; };
+    std::vector<Nee> nees;                  // les voitures nees ici il y a moins de vingt secondes (VoitureNee)
     std::uint32_t heure = 0;
+    std::uint32_t passes = 1, passeA = 0;   // les passages du menu, un par image (Tour)
 };
 // « pantins » le garde dans sa memoire (pantins::Tout) : elle survit a la partie, et chaque PC des essais a la sienne.
 inline Livre*& Ou() { static Livre* l = nullptr; return l; }
@@ -95,12 +104,25 @@ inline Fiche* De(const Ref& r) {
 }
 // Encore dans le monde alors qu'on l'a retire : ni decrit, ni compte, ni repris par personne.
 inline bool EnRetrait(const Ref& r) { const Fiche* f = De(r); return f && f->retirer; }
+// Un vrai passant de ce jeu, simplifie, au volant d'une voiture qu'un ami vient de prendre : ni a nous, ni a effacer. Il reste assis, sans un ordre, et il en
+// descend des qu'il est entier (Tour).
+inline bool Dedans(const Ref& r) {
+    return Quelquun(r) && std::any_of(L().passagers.begin(), L().passagers.end(), [&r](const Livre::Assise& x) { return Meme(x.r, r); });
+}
+inline void LaisserDedans(const Ref& r, std::uint32_t t) { if (Quelquun(r) && !Dedans(r)) L().passagers.push_back({r, t, t, 0}); }
+inline void OublierDedans(const Ref& r) { std::erase_if(L().passagers, [&r](const Livre::Assise& x) { return Meme(x.r, r); }); }  // sa voiture n'est plus a personne, ils sont de la rue
+// Quelqu'un de la rue, retire alors qu'il etait encore assis au loin : simplifie, il ne peut etre ni efface, ni cache. Transparent, il attend dans sa voiture
+// d'etre entier. Il ne la conduit pas : elle se pousse comme une voiture vide.
+inline bool DeLaRue(const Ref& r) {
+    const Fiche* f = De(r);
+    return (f && f->retirer && !f->rendu && f->sorte == Sorte::kPieton && f->qui == Morceau::kMonde) || Dedans(r);
+}
 // Efface il y a peu, et bien parti. Decrit une derniere fois par un maitre de la foule, il renaissait chez tous les autres.
 inline bool Parti(const Ref& r) {
     const auto& p = L().partis;
     return Quelquun(r) && std::any_of(p.begin(), p.end(), [&r](const Ref& x) { return Meme(x, r); }) && !Existe(r);
 }
-inline bool Connait(const Ref& r) { return De(r) || Parti(r); }
+inline bool Connait(const Ref& r) { return De(r) || Dedans(r) || Parti(r); }
 inline Fiche& Fait(const Ref& r, std::uint64_t modele, std::uint32_t script, Morceau qui, std::uint8_t place) {
     Fiche* f = De(r);
     if (!f) f = &L().fiches.emplace_back();
@@ -144,15 +166,15 @@ inline void Naitre(Morceau qui, const Ref& r, std::uint64_t modele, std::uint32_
 }
 // SET_ENTITY_VISIBLE lit le morceau 0x12 d'un personnage sans regarder s'il est la (0xb19f82) : au loin, simplifie, il ne l'a plus, et le jeu s'arrete.
 // Un « non » compte a toute distance ; sans reponse, c'est la distance qui decide.
-inline bool Proche(const Ref& r) {
+inline bool Proche(const Ref& r, float limite = kPresM) {
     const Ref moi = Jeu<Ref>("PLAYER_PED_ID");
     if (!Quelquun(moi)) return false;
     const Point la = Jeu<Point>("GET_ENTITY_COORDS", r.lo, r.hi, false), ici = Jeu<Point>("GET_ENTITY_COORDS", moi.lo, moi.hi, false);
-    return std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= kPresM;
+    return std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= limite;
 }
 inline bool PeutSeCacher(const Ref& r) {
     if (const tables::Avis a = tables::Morceaux(r, {0x12}); a != tables::Avis::kInconnu) return a == tables::Avis::kOui;
-    return Proche(r);
+    return Proche(r, kMuetM);
 }
 // Les places viennent du modele, comme dans hnh_online_vehicules.hpp (GabaritDe) : l'autre compte en donne trop a une deux places.
 inline int Passagers(const Ref& v) {
@@ -200,6 +222,36 @@ inline bool Fini(const Fiche& f, std::uint32_t t) {
     if (!Rendre(f.sorte)) l.partis[l.parti++ % l.partis.size()] = f.r;
     return true;
 }
+// Une tenue vient d'etre donnee a cette copie (hnh_online_habits.hpp). Elle attend dans la file du jeu, et personne n'a lu ce que la file fait de quelqu'un qui
+// n'est plus la : jusque-la, la copie reste, cachee si elle doit partir. Compte en passages, pas en millisecondes : une seule image peut durer une demi-seconde.
+// Tour les compte, apres la partie aussi : l'attente finit toujours.
+inline void Habiller(const Ref& r) { if (Fiche* f = De(r)) f->habillee = L().passes; }
+inline bool TenueEnFile(const Fiche& f) { return f.habillee && L().passes - f.habillee < kFileP; }
+// ------------------------------------------------------------------ une voiture trop jeune pour partir
+// Le jeu prepare chaque voiture neuve dans une table de cent cases, sans controle. Effacee ou rendue avant d'etre finie, elle garde sa case pour toujours, et la
+// cent unieme fige le jeu. « monde » et « vehicules » disent ici chaque naissance, a l'image ou elle est la. La regle n'est tenue qu'ici (Essayer), quel que
+// soit celui qui retire : trop jeune, elle attend, cachee et sans contact avec moi, puis elle part. L'age est celui qu'elle a vecu, image apres image (Tour) :
+// pendant une pause, la carte ou une sauvegarde, l'horloge avance, le menu passe encore, sans droit, et le jeu ne la finit pas.
+inline void VoitureNee(const Ref& r) {
+    if (!Quelquun(r)) return;
+    std::erase_if(L().nees, [&r](const Livre::Nee& x) { return Meme(x.r, r); });
+    L().nees.push_back({r, 0});
+}
+inline bool TropJeune(const Ref& r) {
+    for (const Livre::Nee& x : L().nees) if (Meme(x.r, r)) return x.vecu < kJeuneMs || tables::EncoreEnCours(r);
+    return false;
+}
+inline void Vieillir(std::uint32_t ms) {
+    std::erase_if(L().nees, [ms](Livre::Nee& x) { return (x.vecu += ms) >= kEnCoursMs; });
+}
+// Cachee, elle reste solide : je passe au travers, a pied comme en voiture. Une image a la fois (Tour).
+inline void Traverser(const Fiche& f) {
+    const Ref moi = Jeu<Ref>("PLAYER_PED_ID");
+    if (!Quelquun(moi) || !La("SET_ENTITY_NO_COLLISION_ENTITY") || !Existe(f.r) || !Proche(f.r, 15) || Jeu<bool>("IS_ENTITY_DEAD", f.r.lo, f.r.hi)) return;
+    const Ref dans = Jeu<Ref>("GET_VEHICLE_PED_IS_USING", moi.lo, moi.hi, false), p = Quelquun(dans) ? dans : moi;
+    if (Meme(dans, f.r) || Jeu<bool>("IS_ENTITY_DEAD", p.lo, p.hi)) return;
+    Jeu("SET_ENTITY_NO_COLLISION_ENTITY", p.lo, p.hi, f.r.lo, f.r.hi, true);
+}
 // Un essai. Vrai : c'est fini, sa fiche peut partir.
 inline bool Essayer(Fiche& f, std::uint32_t t) {
     f.essaiA = t;
@@ -215,17 +267,24 @@ inline bool Essayer(Fiche& f, std::uint32_t t) {
     const Ref moi = Jeu<Ref>("PLAYER_PED_ID");
     if (Meme(moi, f.r)) return true;
     const bool voiture = Voiture(f.sorte);
+    // Elle va rester au jeu : elle doit se voir. Cachee avant d'arriver ici (monde::CacherVoiture), cette fiche n'en sait rien : le jeu le dit. Faux : quelqu'un
+    // de simplifie y est assis, la remontrer arreterait aussi le jeu ; elle attend.
+    const auto montrer = [&f] {
+        if (!f.cache && (!La("IS_ENTITY_VISIBLE") || Jeu<bool>("IS_ENTITY_VISIBLE", f.r.lo, f.r.hi))) return true;
+        if (!VoiturePeutSeCacher(f.r)) return false;
+        Jeu("SET_ENTITY_VISIBLE", f.r.lo, f.r.hi, true);
+        f.cache = false;
+        return true;
+    };
     if (f.sorte == Sorte::kVoiture && Quelquun(moi) && Meme(Jeu<Ref>("GET_VEHICLE_PED_IS_USING", moi.lo, moi.hi, false), f.r)) {
+        if (!montrer()) return false;
         f.sorte = Sorte::kVoitureRendue;  // jamais sous le joueur : il la garde, le jeu la rangera
-        if (f.cache) Jeu("SET_ENTITY_VISIBLE", f.r.lo, f.r.hi, true);
     }
     if (const int assis = f.sorte == Sorte::kVoiture ? Assis(f.r) : 0) {
         // Personne n'a lu ce que fait DELETE_VEHICLE avec quelqu'un dedans. Entiers, ils ont trois secondes pour en partir. Simplifies, ils y resteront : elle
         // est rendue avec eux, comme toute voiture de la rue. Deja cachee, elle attend : la remontrer arreterait aussi le jeu.
-        const bool cachee = f.cache || (La("IS_ENTITY_VISIBLE") && !Jeu<bool>("IS_ENTITY_VISIBLE", f.r.lo, f.r.hi));
         if (assis == 1 && t - f.retireA < 3000u) return Cacher(f), false;
-        if (cachee && !VoiturePeutSeCacher(f.r)) return false;
-        if (cachee) Jeu("SET_ENTITY_VISIBLE", f.r.lo, f.r.hi, true), f.cache = false;
+        if (!montrer()) return false;
         f.sorte = Sorte::kVoitureRendue;
     }
     if (!Rendre(f.sorte)) Cacher(f);
@@ -234,17 +293,29 @@ inline bool Essayer(Fiche& f, std::uint32_t t) {
     if (f.tenue || !Quelquun(moi)) return false;  // personne : un chargement, on reprendra apres
     if (!Peut()) { ++L().sansDroit; return false; }
     if (f.ordre && t - f.ordreA < 250u) return false;  // demande et accepte : le jeu a quelques images pour le faire
+    if (TenueEnFile(f) || (voiture && TropJeune(f.r))) return false;  // ni effacee, ni rendue au jeu
     const int nous = ANous(f.r);
     if (!voiture) {
         const Point la = Jeu<Point>("GET_ENTITY_COORDS", f.r.lo, f.r.hi, false), ici = Jeu<Point>("GET_ENTITY_COORDS", moi.lo, moi.hi, false);
-        const bool pres = !ModeStable() || std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= kPresM;
+        // Sans reponse de la memoire, la copie d'un ami est tenue pour entiere jusqu'a 80 m : la dire simplifiee fait refaire la voiture ou elle est assise.
+        const bool pres = !ModeStable() || std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= (f.qui == Morceau::kMonde ? kMuetM : kPresM);
         if (!tables::Entier(f.r, pres) && !Rendre(f.sorte) && La("SET_PED_AS_NO_LONGER_NEEDED")) {
             // Simplifie : DELETE_PED ne ferait rien (0x1A233B3). Cache, il est rendu au jeu, qui le range loin des yeux ; on le suit jusqu'a son depart.
             if (f.rendu) return false;
             // Assis dans une voiture partagee, il partirait avec elle, en passant ordinaire. Il etait entier quand on l'a retire, et la voiture s'est eloignee
             // depuis : « vehicules » le garde, comme au premier essai ; sinon il attend, cache, qu'elle ne soit plus a nous.
-            if (GarderAssise() && GarderAssise()(f.r, f.modele)) { f.tenue = true; return false; }
-            if (const Ref dans = Jeu<Ref>("GET_VEHICLE_PED_IS_USING", f.r.lo, f.r.hi, false); Quelquun(dans) && ANous(dans) > 0) return false;
+            // Quelqu'un de la rue attend seulement : sa voiture n'est pas a refaire pour lui.
+            if (f.qui != Morceau::kMonde && GarderAssise() && GarderAssise()(f.r, f.modele)) { f.tenue = true; return false; }
+            if (const Ref dans = Jeu<Ref>("GET_VEHICLE_PED_IS_USING", f.r.lo, f.r.hi, false); Quelquun(dans)) {
+                if (ANous(dans) > 0 || (!nous && !NoyauNeuf())) return false;
+                if (const Fiche* elle = De(dans); f.qui == Morceau::kMonde && elle && elle->lachee && !elle->retirer) return false;  // l'histoire a change : elle va etre reprise
+                if (f.qui == Morceau::kMonde && !f.cache) {  // sa voiture est au jeu : lui aussi, visible, et il repart avec elle. Le corps d'un ami, jamais
+                    Jeu("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", f.r.lo, f.r.hi, false);
+                    Jeu("SET_PED_KEEP_TASK", f.r.lo, f.r.hi, false);
+                    if (f.voile) Jeu("SET_ENTITY_ALPHA", f.r.lo, f.r.hi, 255, false), f.voile = false;
+                    f.sorte = Sorte::kPietonRendu;
+                }
+            }
             if (nous) {
                 Jalon(f.qui, "rendre pieton", t);
                 Ref r = f.r;
@@ -262,6 +333,12 @@ inline bool Essayer(Fiche& f, std::uint32_t t) {
         Jalon(f.qui, voiture ? "rendre voiture" : "rendre pieton", t);
         Jeu(voiture ? "SET_VEHICLE_AS_NO_LONGER_NEEDED" : "SET_PED_AS_NO_LONGER_NEEDED", shvi_p2u(&r));
         return ANous(f.r) <= 0 && Fini(f, t);
+    }
+    // Lache par le script d'avant, et loin de moi : le reprendre est un ordre, et de si loin ni un corps ni une voiture n'en recoit. Il est deja au jeu, qui le
+    // range loin des yeux ; on le suit jusqu'a son depart, ou jusqu'a ce qu'il soit assez pres.
+    if (!nous && (!Proche(f.r) || (!voiture && !tables::Entier(f.r, Proche(f.r, kMuetM))))) {
+        if (!f.rendu) f.rendu = true, f.renduA = t ? t : 1;
+        return false;
     }
     if (!nous && !Reprendre(f, t)) return false;
     if (!ModeStable()) Jeu("SET_ENTITY_AS_MISSION_ENTITY", f.r.lo, f.r.hi, true, true);
@@ -335,14 +412,34 @@ inline void Rattacher(std::uint32_t t) {
         if (!f.lachee || f.retirer) continue;
         l.lacheeA = t;
         if (!Existe(f.r) || ANous(f.r) != 0) { f.lachee = false; continue; }
-        if (!Voiture(f.sorte) && !tables::Entier(f.r, false)) continue;
+        if (!Voiture(f.sorte) && (!Proche(f.r) || !tables::Entier(f.r, false))) continue;  // un corps lointain attend d'etre pres
         f.lachee = !Reprendre(f, t);
         if (!f.lachee) f.script = n;
         return;
     }
 }
+// Quatre fois par seconde. Descendu, parti, rendu avec sa voiture, ou la depuis dix minutes : c'est de nouveau un passant comme un autre.
+inline void FaireDescendre(std::uint32_t t) {
+    std::erase_if(L().passagers, [t](Livre::Assise& x) {
+        if (t - x.vuA < 250u) return false;
+        x.vuA = t;
+        const Ref dans = t - x.a <= kOublierMs && Existe(x.r) ? Jeu<Ref>("GET_VEHICLE_PED_IS_USING", x.r.lo, x.r.hi, false) : Ref{};
+        if (!Quelquun(dans)) return true;
+        if ((x.ordreA && t - x.ordreA < 3000u) || !Proche(x.r) || !tables::Entier(x.r, Proche(x.r, kMuetM))) return false;
+        x.ordreA = t ? t : 1;
+        Jalon(Morceau::kMonde, "faire descendre", t);
+        Jeu("TASK_LEAVE_ANY_VEHICLE", x.r.lo, x.r.hi, 0, 0);
+        return false;
+    });
+}
 inline bool Tour(std::uint32_t t) {
     Livre& l = L();
+    if (t != l.passeA) {  // « pantins » et « vehicules » l'appellent tous deux, dans la meme image
+        if (!l.nees.empty() && Peut()) Vieillir(std::min(t - l.passeA, 100u));
+        ++l.passes, l.passeA = t;
+        for (const Fiche& f : l.fiches) if (f.retirer && f.sorte == Sorte::kVoiture && f.cache) Traverser(f);
+    }
+    if (!l.passagers.empty()) FaireDescendre(t);
     if (l.fiches.empty() && l.modeles.empty()) return false;
     Rattacher(t);
     if (!l.modeles.empty() && Peut()) {

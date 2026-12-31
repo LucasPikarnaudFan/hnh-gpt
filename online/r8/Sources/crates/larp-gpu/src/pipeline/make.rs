@@ -49,6 +49,7 @@ mod c32_pipe;
 mod c34_demand;
 mod c35_pso;
 pub(crate) mod hnh_arrivee;
+mod hnh_juste;
 pub mod hnh_preparer;
 mod pc_dxil;
 
@@ -281,6 +282,18 @@ impl PreloadChecks {
     }
 
     fn allows(&self, tier: u8, floor: u64, sample: impl Fn() -> Option<(u64, u64)>) -> bool {
+        // HNH (`LARP_HNH_MEMOIRE_JUSTE`, off by default): a PC short of RAM alone.
+        self.allows_or(tier, floor, sample, |headroom, margin| hnh_juste::admet(tier, headroom, margin))
+    }
+
+    /// `also`: what may be admitted though under the floor, from the same sample and the margin asked for after a pause.
+    fn allows_or(
+        &self,
+        tier: u8,
+        floor: u64,
+        sample: impl Fn() -> Option<(u64, u64)>,
+        also: impl Fn(Option<(u64, u64)>, u64) -> bool,
+    ) -> bool {
         // The low bits count *attempts*, including skips. Retain that
         // generation across both transitions so a delayed healthy sample
         // cannot undo another worker's newer low-memory decision.
@@ -295,10 +308,12 @@ impl PreloadChecks {
                 headroom = sample();
                 if paused {
                     let resume = floor.saturating_add(PRELOAD_RECOVERY_MARGIN);
-                    if headroom.is_some_and(|(commit, ram)| commit.min(ram) >= resume) {
+                    if headroom.is_some_and(|(commit, ram)| commit.min(ram) >= resume)
+                        || also(headroom, PRELOAD_RECOVERY_MARGIN)
+                    {
                         next &= !paused_bit;
                     }
-                } else if !headroom_allows_preload(headroom, floor) {
+                } else if !headroom_allows_preload(headroom, floor) && !also(headroom, 0) {
                     next |= paused_bit;
                 }
             }
@@ -2165,6 +2180,11 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                 load_mode, began.elapsed().as_micros(), list.len(), containers.len());
         }
         let selected = list.len();
+        if lazy && hnh_juste::demande() {
+            // HNH: what this PC itself has drawn first, should its memory end before the list does.
+            let here = super::created::drawn();
+            hnh_juste::les_miens_d_abord(&mut list, |record| (record.computes(), here.contains(&record.key())));
+        }
         let stored_shaders = containers.len();
         let mut target_sets = HashSet::new();
         let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
@@ -2424,6 +2444,8 @@ pub fn wait_until_all_made() {
         "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
     );
     hnh_arrivee::bilan("depart");
+    // HNH (`LARP_HNH_RESERVE_WINDOWS`, off by default): from here on the world's memory comes in.
+    crate::cardmem::hnh_reserve_windows::jeu_charge();
     #[cfg(feature = "replay")]
     if let Some(dir) = crate::capture::folder() {
         capture_ready_graphics(dir);
