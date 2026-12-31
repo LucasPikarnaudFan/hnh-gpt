@@ -184,6 +184,8 @@ pub struct Partie {
     /// Messages recus et refuses.
     pub refus: AtomicU32,
     fige: AtomicBool,
+    /// Combien de fois le relais a dit qu'il freinait ce que ce PC envoie.
+    relais_freine: AtomicU32,
     /// Vide : la partie simple de la version 1.
     salon: Option<Salon>,
 }
@@ -240,6 +242,7 @@ impl Partie {
             hasard: AtomicU32::new(u32::from_le_bytes([secret[0], secret[1], secret[2], secret[3]]) | 1),
             refus: AtomicU32::new(0),
             fige: AtomicBool::new(false),
+            relais_freine: AtomicU32::new(0),
             salon,
         })
     }
@@ -371,6 +374,10 @@ impl Partie {
     }
     pub fn ping_ms(&self, place: u32) -> u32 {
         self.avec(|n, _| n.ping_ms(place)).unwrap_or(0)
+    }
+    /// Bits 0 à 7 : le rythme de chaque liaison (`Noyau::freins`) ; 8 à 15 : les freinages annoncés par le relais.
+    pub fn freins(&self) -> u32 {
+        self.avec(|n, _| n.freins()).unwrap_or(0) | self.relais_freine.load(SeqCst).min(255) << 8
     }
     pub fn poser_etat(&self, e: &HnhEtat) -> Result<(), Refus> {
         let vu = verrou(&self.heure).etat(e.temps_ms, self.ms_justes());

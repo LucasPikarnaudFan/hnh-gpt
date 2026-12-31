@@ -69,6 +69,9 @@ uint32_t hnh_online_presents(void);                                 // un bit pa
 uint32_t hnh_online_ping_ms(uint32_t place);
 /* Facultatif 1.15.7. 0xffffffff = inconnu. Bits 0..23 âge, 24 extrapolation, 25 prédiction épuisée. */
 uint32_t hnh_online_age_etat_ms(uint32_t place);
+/* Facultatif 1.15.9. Ce qui ralentit nos envois ; 0 : rien. Bits 0..7 : deux par place, 0 rythme normal, 3 le plus lent (place 0 chez un
+   invite). Bits 8..15 : combien de fois le relais a dit qu'il freinait ce PC. */
+uint32_t hnh_online_freins(void);
 void hnh_online_envoyer_etat(const HnhEtat*);
 void hnh_online_envoyer_vehicule(const HnhVehicule*);
 // 0 : il partira. Refuse : -1 pas en ligne, -2 hors bornes, -3 trop d'evenements (400 d'un coup, puis 200 par seconde), -4 reserve a l'hote

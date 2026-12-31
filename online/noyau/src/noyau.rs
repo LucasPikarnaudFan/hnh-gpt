@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! L'hote relaie et verifie ; l'invite propose. La place d'un joueur vient toujours de la liaison, jamais d'un message.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::horloge::{Horloge, PING_VALIDE_MS, Seau};
 use crate::lissage::Tampon;
@@ -18,6 +18,16 @@ const ENTRE_ETATS_MS: u64 = 25;
 const REPOS_MS: u64 = 200;
 /// L'hote groupe ce qu'il relaie, chacun groupe ses evenements : 67 messages par seconde au plus, l'autre en accepte 120.
 const GROUPE_MS: u64 = 15;
+/// Quand la ligne prend du retard, envoyer autant ne fait qu'allonger la file : seul le plus neuf part, vingt fois par seconde, puis
+/// huit, puis quatre. Peu de nouvelles fraîches se montrent bien ; soixante vieilles de deux secondes figent tout le monde.
+const RYTHMES_MS: [u64; 4] = [GROUPE_MS, 50, 120, 250];
+/// L'attente en trop qui fait passer au rythme suivant, puis celle où la file est considérée vide.
+const FILE_MS: [f64; 3] = [120.0, 250.0, 900.0];
+const FILE_VIDE_MS: f64 = 90.0;
+/// La file vide depuis ce temps, on reprend d'un cran. Si elle revient dans la minute, on attend deux fois plus, jusqu'au second.
+const TENIR_MS: (u64, u64) = (2_000, 30_000);
+/// Ce que l'hôte relaie a pu attendre sur sa ligne : l'invité l'accepte jusque-là, et le montre en retard.
+const RELAIS_MAX_MS: f64 = 4000.0;
 /// Le pire que le menu pose pour un joueur (hnh_online_combat.hpp) : un tir montre toutes les 90 ms, 11 par seconde ; une perte de vie par
 /// image et par victime, 180 par seconde si trois joueurs brulent ; un siege, une mort. Soit 192. Une fusillade a la mitraillette : 30.
 const EVENEMENTS_SECONDE: f64 = 200.0;
@@ -53,11 +63,16 @@ struct Liaison {
     ordre_sur: u32,
     recu_sur: u32,
     rapide: Vec<Element>,
-    /// Les etats du dernier paquet, redits une fois dans le suivant : une perte isolee ne se voit pas.
+    /// Les etats du dernier paquet, redits une fois dans le suivant si la ligne perd : une perte isolee ne se voit pas.
     redites: Vec<Element>,
     sur: Vec<Element>,
     prochain_rapide: u64,
     prochain_sur: u64,
+    /// Quel rythme de `RYTHMES_MS`, depuis quand la file est vide, combien de temps le tenir, et la dernière reprise.
+    frein: usize,
+    frein_a: u64,
+    tenir: u64,
+    reprise: Option<u64>,
 }
 
 impl Liaison {
@@ -78,6 +93,10 @@ impl Liaison {
             sur: Vec::new(),
             prochain_rapide: 0,
             prochain_sur: 0,
+            frein: 0,
+            frein_a: maintenant,
+            tenir: TENIR_MS.0,
+            reprise: None,
         }
     }
     fn poser(&mut self, e: Element) {
@@ -89,6 +108,39 @@ impl Liaison {
             }
         }
     }
+    /// Le rythme suit ce que nos envois attendent vraiment. Il baisse tout de suite, et ne remonte que la file vide.
+    fn regler(&mut self, maintenant: u64) {
+        let (attente, derniere) = self.horloge.attentes(maintenant);
+        // Un seul long retard ralentit déjà d'un cran ; deux de suite, ce n'est plus un hasard.
+        let voulu = FILE_MS.iter().filter(|seuil| attente > **seuil).count().max(usize::from(derniere > FILE_MS[1]));
+        if voulu > self.frein {
+            let rechute = self.reprise.is_some_and(|a| maintenant.saturating_sub(a) < 2 * TENIR_MS.1);
+            self.tenir = if rechute { (self.tenir * 2).min(TENIR_MS.1) } else { TENIR_MS.0 };
+            (self.frein, self.frein_a, self.reprise) = (voulu, maintenant, None);
+        } else if attente > FILE_VIDE_MS {
+            self.frein_a = maintenant;
+        } else if self.frein > 0 && maintenant.saturating_sub(self.frein_a) >= self.tenir {
+            (self.frein, self.frein_a, self.reprise) = (self.frein - 1, maintenant, Some(maintenant));
+        }
+    }
+}
+
+/// Un seul état par joueur et par voiture : le dernier posé.
+fn plus_neufs(elements: Vec<Element>) -> Vec<Element> {
+    let mut vus = BTreeSet::new();
+    let mut gardes: Vec<Element> = elements
+        .into_iter()
+        .rev()
+        .filter(|e| match e {
+            Element::MonEtat { .. } => vus.insert((0, 0)),
+            Element::Etat { place, .. } => vus.insert((1, u32::from(*place))),
+            Element::Vehicule { vehicule, .. } => vus.insert((2, vehicule.numero)),
+            Element::Pings(_) => vus.insert((3, 0)),
+            _ => true,
+        })
+        .collect();
+    gardes.reverse();
+    gardes
 }
 
 /// Un vehicule partage, tel qu'on le connait ici.
@@ -336,6 +388,12 @@ impl Noyau {
         (-300.0..=1000.0).contains(&(self.horloge().commun(self.maintenant) - f64::from(temps)))
     }
 
+    /// L'hôte a déjà refusé ce qui était trop vieux en arrivant chez lui. Le retard de sa propre ligne n'est la faute de personne :
+    /// le refuser ici figeait tous les personnages alors que leurs positions arrivaient encore.
+    fn relaye_a_temps(&self, temps: u32) -> bool {
+        (-300.0..=RELAIS_MAX_MS).contains(&(self.horloge().commun(self.maintenant) - f64::from(temps)))
+    }
+
     fn appliquer_hote(&mut self, de: u32, e: Element) {
         let i = de as usize;
         match e {
@@ -385,12 +443,12 @@ impl Noyau {
             Element::Presence { presents, generations } if self.place.is_some() => self.recevoir_presents(presents, generations),
             Element::Etat { place, generation, ordre, etat } => {
                 let (p, i) = (u32::from(place), place as usize);
-                if Some(p) != self.place && self.present(p) && self.generations[i] == generation && self.a_l_heure(etat.temps_ms) {
+                if Some(p) != self.place && self.present(p) && self.generations[i] == generation && self.relaye_a_temps(etat.temps_ms) {
                     let commun = self.horloge().commun(self.maintenant);
                     self.joueurs[i].ajouter(ordre, etat, commun);
                 }
             }
-            Element::Vehicule { ordre, vehicule } if self.place.is_some() && self.a_l_heure(vehicule.temps_ms) => {
+            Element::Vehicule { ordre, vehicule } if self.place.is_some() && self.relaye_a_temps(vehicule.temps_ms) => {
                 self.ranger(ordre, vehicule);
             }
             Element::Ping { id } => self.repondre(0, id),
@@ -427,10 +485,15 @@ impl Noyau {
     }
 
     fn repondre(&mut self, i: usize, id: u32) {
-        let recu = self.commun(self.maintenant);
+        // Une heure encore inconnue ne mesurerait rien.
+        if !self.horloge().connue() {
+            return;
+        }
+        // `rendu` garde l'heure d'ici jusqu'au départ : le temps passé chez nous ne dépend pas d'un réglage de l'heure commune.
+        let (recu, ici) = (self.commun(self.maintenant), self.maintenant as u32);
         let l = &mut self.liaisons[i];
         if l.rapide.iter().filter(|e| matches!(e, Element::Pong { .. })).count() < 8 {
-            l.poser(Element::Pong { id, recu, rendu: recu });
+            l.poser(Element::Pong { id, recu, rendu: ici });
         }
     }
 
@@ -663,10 +726,12 @@ impl Noyau {
             let pings = std::array::from_fn(|i| self.ping_ms(i as u32).min(9999) as u16);
             self.relayer(0, Element::Pings(pings));
         }
-        let commun = self.commun(maintenant);
         let mut envois = Vec::new();
         for (i, l) in self.liaisons.iter_mut().enumerate().filter(|(_, l)| l.active) {
-            if let Some(id) = l.horloge.lancer(maintenant) {
+            l.regler(maintenant);
+            let du = (!self.hote && l.frein == 0) || maintenant >= l.prochain_rapide;
+            // La mesure part avec ce groupe : attendre le suivant ressemblerait à une file.
+            if du && let Some(id) = l.horloge.lancer(maintenant) {
                 l.poser(Element::Ping { id });
             }
             let mut ajouter = |canal, messages: Vec<Vec<u8>>| {
@@ -676,17 +741,25 @@ impl Noyau {
                 l.prochain_sur = maintenant + GROUPE_MS;
                 ajouter(Canal::Sur, message::ecrire(Canal::Sur, &mut l.ordre_sur, &std::mem::take(&mut l.sur)));
             }
-            if !l.rapide.is_empty() && (!self.hote || maintenant >= l.prochain_rapide) {
-                l.prochain_rapide = maintenant + GROUPE_MS;
+            if !l.rapide.is_empty() && du {
+                l.prochain_rapide = maintenant + RYTHMES_MS[l.frein];
                 for e in &mut l.rapide {
-                    if let Element::Pong { rendu, .. } = e {
-                        *rendu = commun;
+                    if let Element::Pong { recu, rendu, .. } = e {
+                        *rendu = recu.wrapping_add((maintenant as u32).wrapping_sub(*rendu));
                     }
                 }
                 let neufs = std::mem::take(&mut l.rapide);
                 let mut elements = std::mem::take(&mut l.redites);
-                l.redites = neufs.iter().filter(|e| e.est_un_etat()).copied().collect();
-                elements.extend(neufs);
+                if l.frein == 0 {
+                    // Redire double l'envoi. Un relais ne perd rien, mais il cesse de lire qui lui en envoie trop : ne redire que si
+                    // cette ligne perd des paquets.
+                    if l.horloge.perd(maintenant) {
+                        l.redites = neufs.iter().filter(|e| e.est_un_etat()).copied().collect();
+                    }
+                    elements.extend(neufs);
+                } else {
+                    elements = plus_neufs(neufs);
+                }
                 ajouter(Canal::Rapide, message::ecrire(Canal::Rapide, &mut l.ordre_rapide, &elements));
             }
         }
@@ -825,6 +898,11 @@ impl Noyau {
     /// Un bit par place.
     pub fn presents(&self) -> u32 {
         self.presents
+    }
+
+    /// Le rythme de chaque liaison d'ici, deux bits par place : 0 normal, 3 le plus lent. Diagnostic seulement.
+    pub fn freins(&self) -> u32 {
+        self.liaisons.iter().enumerate().filter(|(_, l)| l.active).map(|(i, l)| (l.frein as u32) << (2 * i)).sum()
     }
 
     /// L'aller-retour entre cette place et l'hôte. Zéro si inconnu ou périmé.

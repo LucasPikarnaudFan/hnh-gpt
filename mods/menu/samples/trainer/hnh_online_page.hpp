@@ -780,6 +780,12 @@ private:
             releve_={};
             releve_.debut=now;
         }
+        // Par place, 0 normal à 3 plus lent ; et combien de fois le relais a annoncé qu'il freine ce PC. Seulement quand cela change.
+        if (const auto f=enJeu ? partie_.Freins() : 0xffffffffu;
+            f!=0xffffffffu && (!releve_.freinsLus || (f!=releve_.freins && now-releve_.freinsA>=1000u))) {
+            releve_.freinsLus=true; releve_.freins=f; releve_.freinsA=now;
+            hnh_online::Noter("hnh_freins places=%u,%u,%u,%u relais=%u",f&3u,f>>2&3u,f>>4&3u,f>>6&3u,f>>8&255u);
+        }
         if (!fin) {
             releve_.conflits=c.conflits; releve_.doublons=c.doublons; releve_.corrections=c.corrections;
             if (releve_.actif && signal==releve_.signal && now-releve_.dernier<5000u) return;
@@ -1507,6 +1513,8 @@ private:
         std::uint32_t debut=0, dernier=0, signal=0;
         unsigned conflits=0, doublons=0, corrections=0;
         bool actif=false;
+        std::uint32_t freins=0, freinsA=0;
+        bool freinsLus=false;
     } releve_;
     std::uint32_t droitsA_ = 0;  // depuis quand on attend de savoir
     bool droitsVus_ = false, droitsDits_ = false, modsFermes_ = false;

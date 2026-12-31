@@ -92,8 +92,10 @@ inline bool VestiaireCommun(const Look& look,const Tenue& cible,const Tenue& act
 }
 // Validation de chaque famille dans le catalogue du PC qui affiche. Un article
 // absent ou incompatible ne doit jamais provoquer une suppression sans remplaçant.
-inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,const Tenue& actuelle,bool& incomplet) {
+// `refuses` : un bit par groupe de pièces que ce PC ne peut pas montrer. Ni article, ni couleur, ni joueur.
+inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,const Tenue& actuelle,bool& incomplet,U* refuses=nullptr) {
     std::vector<Look::Swap> lot;
+    const auto refuser=[&](int g){incomplet=true;if(refuses)*refuses|=1u<<g;};
     if(!cible.corps || !actuelle.corps || !cible.modele || cible.modele!=actuelle.modele) return lot;
     const bool partiel=cible.corps!=actuelle.corps;
     if(partiel) {
@@ -106,7 +108,7 @@ inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,cons
         if(Groupe(g)!=g) continue;
         // Corps distincts : aucun échange de peau, visage, coiffure ou
         // morphologie. Seuls les vêtements et les accessoires sont éligibles.
-        if(partiel && !Accessoire(g) && g!=9 && g!=10 && g!=11)continue;
+        const bool etranger=partiel && !Accessoire(g) && g!=9 && g!=10 && g!=11;
         bool meme=true,demande=false;
         for(int i=0;i<static_cast<int>(kCases);++i) if(Groupe(i)==g) {
             if(doit[i]!=a[i]) meme=false;
@@ -114,7 +116,7 @@ inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,cons
         }
         // Un instantané incomplet ne déshabille ni le corps ni le visage.
         if(meme || (!demande && !Accessoire(g))) continue;
-        if(g==0 && !VisageCompatible(cible)) { incomplet=true;continue; }
+        if(etranger || (g==0 && !VisageCompatible(cible))) { refuser(g);continue; }
         if((g==23 || g==24) && cible.corps!=kCorpsDeJason) continue;
         std::vector<Look::Swap> groupe;
         std::vector<U> parties;
@@ -141,7 +143,7 @@ inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,cons
             if(partiel || !Look::Connu(p.item) || !(Accessoire(g) || (g==9 && !parties.empty()))){ok=false;break;}
             groupe.push_back({p.part,p.item,0,0,g});
         }
-        if(!ok){incomplet=true;continue;}
+        if(!ok){refuser(g);continue;}
         lot.insert(lot.end(),groupe.begin(),groupe.end());
     }
     return lot;
@@ -187,6 +189,9 @@ struct Vue {
     Tenue cible{};
     U essai=0;
     bool faite=false;
+    // Vérifications de suite où tout ce que ce PC peut montrer était déjà porté. Recommencer toutes les cinq secondes n'y changeait rien.
+    U calmes=0;
+    U Attente() const { return faite?10000u:!calmes?5000u:calmes==1?15000u:60000u; }
 };
 class Studio {
     // Une seule demande asynchrone pour toutes les répliques, avec un catalogue
@@ -305,7 +310,7 @@ public:
                     (r.complete && r.lue.modele!=c.etat[j].modele)) raison="modele";
             if(raison) stables_[j]={};
             else pret[j]=stables_[j].Suivre(ped.lo,ped.hi,c.etat[j],t,4000u) && stable;
-            if(r.complete && !pret[j] && !vues_[j].faite) Retenir(t,raison?raison:"stabilisation");
+            if(r.complete && !pret[j] && !vues_[j].faite && !vues_[j].calmes) Retenir(t,raison?raison:"stabilisation");
         }
         if(charge_!=kTous) {
             const auto j=charge_;
@@ -331,10 +336,11 @@ public:
             const auto& r=salon_.amis[j];
             if(!r.complete || !pret[j]) continue;
             const bool meme=trainer::Same(v.copie,c.pantin[j]) && r.lue==v.cible;
-            if(meme && t-v.essai<(v.faite?10000u:5000u)) continue;
+            if(meme && t-v.essai<v.Attente()) continue;
             if(!Possible(c,j)){stables_[j]={};Retenir(t,"etat");continue;}
             actif_=true;tentative_=t;prochain_=(j+1)%HNH_JOUEURS;
-            v={c.pantin[j],r.lue,t,false};
+            const U calmes=meme?v.calmes:0u;
+            v={c.pantin[j],r.lue,t,false,0u};
             Noter("hnh_style preparation=1");
             const auto deja=Relever(r.lue.modele,Look::Porter(v.copie));
             if(deja==r.lue){
@@ -350,7 +356,13 @@ public:
             }
             if(relire) catalogue_=t;
             bool manque=false;
-            auto lot=Preparer(atelier_,v.cible,deja,manque);
+            U refuses=0;
+            auto lot=Preparer(atelier_,v.cible,deja,manque,&refuses);
+            if(lot.empty() && atelier_.RepliqueComplete()) {
+                // Rien de plus à poser : les pièces compatibles sont déjà sur elle. Le dire une fois par réplique et par tenue.
+                v.calmes=std::min(calmes+1u,3u);
+                if(!calmes) Noter("hnh_style1159 etat=partiel corps=%s refuses=%07x",deja.corps==v.cible.corps?"egal":"different",refuses);
+            }
             if(deja.corps!=v.cible.corps) {
                 if(lot.empty()){Noter("hnh_style diagnostic=different");Retenir(t,"corps");return;}
                 Noter("hnh_style diagnostic=partiel");

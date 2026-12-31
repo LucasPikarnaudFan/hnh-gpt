@@ -216,6 +216,12 @@ pub extern "C" fn hnh_online_age_etat_ms(place: u32) -> u32 {
     garde(u32::MAX, || partie().map_or(u32::MAX, |p| p.age_etat_ms(place)))
 }
 
+/// Diagnostic facultatif lui aussi : ce qui ralentit nos envois. Zéro : rien.
+#[unsafe(no_mangle)]
+pub extern "C" fn hnh_online_freins() -> u32 {
+    garde(0, || partie().map_or(0, |p| p.freins()))
+}
+
 /// # Safety
 /// `etat` : un `HnhEtat` lisible, ou nul.
 #[unsafe(no_mangle)]

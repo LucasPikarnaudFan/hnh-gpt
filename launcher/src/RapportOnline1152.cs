@@ -157,6 +157,18 @@ namespace Hnh {
         int identiquesStyle,chargementsStyle,absentsStyle,differentsStyle,instablesStyle,partielsStyle,reportsCorps;
         bool vuStyle;
         string activation,finStyle,finConduite,dernierMotif;
+        readonly FauteOnline1159 faute=new FauteOnline1159();
+        readonly MenuOnline1159 ajouts=new MenuOnline1159();
+        // L'heure d'une ligne du menu, si elle est bien de cette partie.
+        bool Dater(string l,out DateTime t){
+            TimeSpan h;
+            DateTime reference=lignes==0?depart:dernier;
+            t=default(DateTime);
+            if(l.Length<14||l[0]!='['||!TimeSpan.TryParseExact(l.Substring(1,12),@"hh\:mm\:ss\.fff",Inv,out h))return false;
+            t=reference.Date.Add(h);
+            if(t<reference.AddHours(-12))t=t.AddDays(1);
+            return DansLaPartie(t);
+        }
         void Contexte(string l,Regex format){
             Match m=format.Match(l);
             TimeSpan h;
@@ -248,6 +260,7 @@ namespace Hnh {
                 if(avantException!=default(DateTime)&&apresException>=avantException)
                     b.AppendLine("- Lignes qui encadrent ce signal dans le journal · "+Stamp(avantException)+" à "+Stamp(apresException)+". Ce repère ne mesure pas l’instant exact de la faute.");
             }
+            faute.Ecrire(b);
             if(traceVeh.Count>0){
                 b.AppendLine("\n## Module véhicules "+versionVeh+" détecté\n");
                 foreach(var e in traceVeh)b.AppendLine("- "+e+".");
@@ -299,6 +312,7 @@ namespace Hnh {
                 if(finStyle!=null)b.AppendLine("- Dernier signal d’apparence distante · "+finStyle+". Les réceptions peuvent inclure des rafraîchissements périodiques.");
             }
             if(sortieAnormale)b.AppendLine("- Un code de sortie non nul ne prouve pas à lui seul un plantage. Les dernières opérations indiquent le contexte, sans identifier la cause.");
+            ajouts.Ecrire(b,dernier);
         }
         int incidents,defauts,mesuresTirs;
         long salves;
@@ -398,6 +412,7 @@ namespace Hnh {
             if(!Lisible(f)||File.GetLastWriteTimeUtc(f)<depart.ToUniversalTime())return;
             foreach(string l in LireFin(f,64,"réseau")){
                 if(l.Length>1024)continue;
+                if(MenuOnline1159.Reconnait(l)){DateTime quand;if(Dater(l,out quand)&&!ajouts.Lire(l,quand))anomalies++;continue;}
                 if(l.Contains("hnh_veh1157 ")||l.Contains("hnh_veh1156b ")){Contexte(l,Etape);continue;}
                 if(l.Contains("hnh_siege1157 ")){Contexte(l,Siege);continue;}
                 if(l.Contains("hnh_physique1157 ")){Contexte(l,Physique);continue;}
@@ -452,7 +467,7 @@ namespace Hnh {
             }
         }
         static string F(double n){return n.ToString("0.###",Inv);}
-        static DateTime HeureDuJournal(string ligne){
+        internal static DateTime HeureDuJournal(string ligne){
             if(ligne==null)return default(DateTime);
             int fin=ligne.IndexOf("Z ",StringComparison.Ordinal);
             DateTime heure;
@@ -468,6 +483,7 @@ namespace Hnh {
                 // Les exceptions du moteur ne portent pas toujours d'heure, et
                 // plusieurs fils écrivent parfois le même signal en même temps.
                 bool datee=l.Length>=21&&l[4]=='-'&&l[10]=='T'&&l.IndexOf("Z ",0,Math.Min(32,l.Length),StringComparison.Ordinal)>=19;
+                faute.Lire(l,datee,derniereLigne);
                 if(datee){
                     derniereLigne=l;
                     if(encadrer){apresException=HeureDuJournal(l);encadrer=false;}
@@ -534,7 +550,7 @@ namespace Hnh {
             try{Reseau(journal);}catch(Exception){limites.Add("Lecture du suivi interrompue.");}
             foreach(var nom in new[]{"play.log","play.log.err"})
                 try{Moteur(Path.Combine(partie,nom));}catch(Exception){limites.Add("Lecture moteur interrompue.");}
-            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n\nÉdition du bilan 1.15.7 C\n\n");
+            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n\nÉdition du bilan 1.15.9\n\n");
             string fin=codeObserve.HasValue?(codeObserve.Value==0?"code 0":"code non nul 0x"+unchecked((uint)codeObserve.Value).ToString("X8")):Fin(partie);
             bool anomalie=fin.StartsWith("code non nul",StringComparison.Ordinal);
             b.AppendLine("Series "+(serie=="S"?"S":"X")+" · "+depart.ToString("dd/MM/yyyy HH:mm:ss",Inv)+" · heure locale · "+fin+".");

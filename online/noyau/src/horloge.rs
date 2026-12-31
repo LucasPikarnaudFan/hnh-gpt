@@ -4,6 +4,14 @@
 use std::collections::VecDeque;
 
 const MESURES: usize = 64;
+/// Au-delà du trajet le plus court, une mesure a attendu dans une file : elle ne dit plus l'heure.
+const FILE_MS: f64 = 150.0;
+/// Une route durablement plus longue est réapprise après ce temps.
+const REAPPRENDRE_MS: u64 = 60_000;
+/// Les mesures perdues depuis ce temps disent si la ligne perd des paquets.
+const PERTES_MS: u64 = 15_000;
+/// Un doute de tant : mesurer plus souvent, pour savoir plus vite.
+const DOUTE_MS: f64 = 60.0;
 /// Délai d'affichage du dernier RTT valide. Ne concerne pas la datation des états.
 pub(crate) const PING_VALIDE_MS: u64 = 5_000;
 
@@ -19,6 +27,12 @@ pub struct Horloge {
     prochain: u64,
     aller_retour: f64,
     dernier_pong: Option<u64>,
+    /// Les deux derniers aller-retour, files d'attente comprises.
+    recents: VecDeque<(f64, f64)>,
+    /// Le départ de la plus récente mesure revenue : les plus vieilles encore en vol sont perdues.
+    repondu: u64,
+    /// La dernière mesure qui a servi à l'heure.
+    saine: u64,
 }
 
 impl Horloge {
@@ -38,12 +52,41 @@ impl Horloge {
     pub fn ping_ms(&self, maintenant: u64) -> u32 {
         if self.ping_frais(maintenant) { self.aller_retour as u32 } else { 0 }
     }
+    fn plus_court(&self) -> f64 {
+        self.mesures.iter().map(|m| m.0 + m.1).fold(f64::MAX, f64::min)
+    }
+    /// Ce que nos envois attendent avant d'arriver, en plus de leur trajet le plus court : confirmé par deux mesures de suite, puis
+    /// d'après la dernière seule. Ni le retard de ce que l'autre nous envoie, ni une heure encore mal apprise ne comptent.
+    pub fn attentes(&self, maintenant: u64) -> (f64, f64) {
+        let Some(derniere) = self.recents.back().filter(|_| self.recents.len() == 2) else { return (0.0, 0.0) };
+        let court = self.plus_court();
+        let (aller, retour) = self.mesures.iter().fold((f64::MAX, f64::MAX), |m, x| (m.0.min(x.0), m.1.min(x.1)));
+        let revenues = self.recents.iter().map(|m| (m.0 + m.1 - court).min(m.0 - aller).max(0.0));
+        // Une mesure sans réponse depuis plus longtemps que la route attend encore : inutile d'attendre qu'elle revienne le dire.
+        // Sauf si la ligne en perd : il faut alors autant de silences de plus.
+        let en_retour = (derniere.1 - retour).max(0.0);
+        let assez = if self.mesures.len() > 8 { 2 } else { 0 };
+        let muettes = self.en_vol.iter().filter(|v| v.1 > self.repondu).skip(self.perdues(maintenant)).take(assez);
+        let muettes = muettes.map(|v| (maintenant.saturating_sub(v.1) as f64 - court - en_retour).max(0.0));
+        let suite: Vec<f64> = revenues.chain(muettes).collect();
+        let confirmee = suite.windows(2).map(|p| p[0].min(p[1])).fold(0.0, f64::max);
+        (confirmee, suite.iter().skip(1).take(2).copied().fold(0.0, f64::max))
+    }
+    /// Les mesures récentes qui ne reviendront pas : une plus jeune est déjà rentrée.
+    fn perdues(&self, maintenant: u64) -> usize {
+        self.en_vol.iter().filter(|v| v.1 <= self.repondu && v.1 + PERTES_MS > maintenant).count()
+    }
+    /// Cette ligne perd des paquets, ou on ne le sait pas encore.
+    pub fn perd(&self, maintenant: u64) -> bool {
+        self.mesures.len() <= 8 || self.perdues(maintenant) > 0
+    }
     /// Le numero du prochain aller-retour, s'il est l'heure d'en lancer un.
     pub fn lancer(&mut self, maintenant: u64) -> Option<u32> {
-        if maintenant < self.prochain {
+        if maintenant < self.prochain && (maintenant + 150 < self.prochain || self.attentes(maintenant).1 <= DOUTE_MS) {
             return None;
         }
-        self.prochain = maintenant + if self.mesures.len() < 8 { 100 } else { 250 };
+        let presse = self.mesures.len() < 8 || self.attentes(maintenant).1 > DOUTE_MS;
+        self.prochain = maintenant + if presse { 100 } else { 250 };
         self.suivant = self.suivant.wrapping_add(1);
         self.en_vol.push_back((self.suivant, maintenant));
         if self.en_vol.len() > MESURES {
@@ -55,6 +98,7 @@ impl Horloge {
     pub fn reponse(&mut self, id: u32, recu: u32, rendu: u32, maintenant: u64) {
         let Some(i) = self.en_vol.iter().position(|v| v.0 == id) else { return };
         let Some((_, parti)) = self.en_vol.remove(i) else { return };
+        self.repondu = self.repondu.max(parti);
         let tenue = rendu.wrapping_sub(recu);
         let duree = maintenant.saturating_sub(parti) as f64;
         if tenue > 1000 || duree > 5000.0 {
@@ -68,12 +112,26 @@ impl Horloge {
         // sans vider les mesures qui servent à synchroniser le temps de jeu.
         self.aller_retour = if self.ping_frais(maintenant) { self.aller_retour * 0.8 + rtt * 0.2 } else { rtt };
         self.dernier_pong = Some(maintenant);
+        self.recents.push_back((aller, retour));
+        if self.recents.len() > 2 {
+            self.recents.pop_front();
+        }
+        // Une file ne retient souvent qu'un sens. La moitié de son retard passerait dans l'heure commune, et l'hôte croirait
+        // les invités en retard. Garder l'heure apprise avant elle, sauf si la route a changé pour de bon.
+        if rtt > self.plus_court() + FILE_MS {
+            if maintenant.saturating_sub(self.saine) < REAPPRENDRE_MS {
+                return;
+            }
+            self.mesures.clear();
+        }
+        self.saine = maintenant;
         self.mesures.push_back((aller, retour));
         if self.mesures.len() > MESURES {
             self.mesures.pop_front();
         }
         // Le trajet le plus court de chaque sens, pris a part : le retard au hasard s'y annule presque.
-        let (aller, retour) = self.mesures.iter().fold((f64::MAX, f64::MAX), |m, x| (m.0.min(x.0), m.1.min(x.1)));
+        let limite = self.plus_court() + FILE_MS;
+        let (aller, retour) = self.mesures.iter().filter(|m| m.0 + m.1 <= limite).fold((f64::MAX, f64::MAX), |m, x| (m.0.min(x.0), m.1.min(x.1)));
         self.cible = (aller - retour) / 2.0;
         if !self.connue || self.mesures.len() <= 8 {
             self.decalage = self.cible;

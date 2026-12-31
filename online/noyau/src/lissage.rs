@@ -12,6 +12,13 @@ const FRAIS_MS: f64 = 1000.0;
 const RETARD_MIN: f64 = 72.0;
 const CORRECTION_MS: f64 = 145.0;
 const RETARD_MAX: f64 = 300.0;
+/// Au-delà de `RETARD_MAX` pour huit nouvelles de suite, ce n'est plus de la gigue : toute la liaison attend dans une file.
+/// On montre alors plus tard, en mouvement, plutôt que de figer tout le monde.
+const SUITE: usize = 8;
+/// Huit nouvelles arrivées ensemble sont la fin d'une coupure, pas une file.
+const SUITE_MS: f64 = 150.0;
+/// Un écart plus grand se rattrape d'un coup : l'image reprend où elle s'était arrêtée, ou revient au présent.
+const REPRISE_MS: f64 = 500.0;
 
 pub trait Echantillon: Copy {
     fn temps(&self) -> u32;
@@ -132,11 +139,13 @@ pub struct Tampon<T> {
     retard: f64,
     correction: [f32; 3],
     corrige_a: f64,
+    /// Les dernières nouvelles : leur arrivée, et leur retard à cet instant.
+    ages: VecDeque<(f64, f64)>,
 }
 
 impl<T: Echantillon> Tampon<T> {
     pub fn new() -> Self {
-        Self { file: VecDeque::new(), vu: 0.0, retard: 100.0, correction: [0.0; 3], corrige_a: 0.0 }
+        Self { file: VecDeque::new(), vu: 0.0, retard: 100.0, correction: [0.0; 3], corrige_a: 0.0, ages: VecDeque::new() }
     }
 
     /// Le juge de l'hôte ne doit pas revenir à la position d'une redite :
@@ -171,6 +180,10 @@ impl<T: Echantillon> Tampon<T> {
             self.afficher(commun)
         } else { None };
         if i == self.file.len() {
+            self.ages.push_back((commun, commun - f64::from(e.temps())));
+            if self.ages.len() > SUITE {
+                self.ages.pop_front();
+            }
             self.vu = self.vu.max((commun - f64::from(e.temps())).min(RETARD_MAX));
         }
         self.file.insert(i, (ordre, e));
@@ -205,11 +218,27 @@ impl<T: Echantillon> Tampon<T> {
         Some(e)
     }
 
-    /// Le retard d'affichage suit la liaison : 72 ms si elle est bonne, jusqu'a 300 ms sinon, sans a-coup.
+    /// Le retard de toute la liaison, si même la nouvelle la plus rapide est en retard.
+    fn file_ms(&self) -> Option<f64> {
+        let (court, long) = self.ages.iter().fold((f64::MAX, 0.0_f64), |m, a| (m.0.min(a.1), m.1.max(a.1)));
+        let duree = self.ages.back()?.0 - self.ages.front()?.0;
+        (self.ages.len() == SUITE && duree >= SUITE_MS && court > RETARD_MAX - 40.0).then_some(long)
+    }
+
+    /// Le retard d'affichage suit la liaison : 72 ms si elle est bonne, jusqu'a 300 ms sinon, sans a-coup. Une file d'attente
+    /// l'allonge autant qu'il faut, puis il revient.
     pub fn glisser(&mut self, ecoule: f64) {
         self.vu = (self.vu - ecoule * 0.045).max(0.0);
-        let cible = (self.vu + 40.0).clamp(RETARD_MIN, RETARD_MAX);
-        self.retard += (cible - self.retard).clamp(-0.1 * ecoule, 0.1 * ecoule);
+        let cible = self.file_ms().map_or((self.vu + 40.0).clamp(RETARD_MIN, RETARD_MAX), |long| long + 40.0);
+        let ecart = cible - self.retard;
+        let pas = if cible.max(self.retard) > RETARD_MAX { 0.3 } else { 0.1 };
+        self.retard += if ecart.abs() > REPRISE_MS { ecart } else { ecart.clamp(-pas * ecoule, pas * ecoule) };
+    }
+
+    /// Ce que la file ajoute au retard ordinaire. Les dates données au jeu n'en tiennent pas compte : une voiture montrée en retard
+    /// roule encore, elle n'est pas une pose périmée. `age_source` dit le vrai retard.
+    fn file_montree(&self) -> f64 {
+        (self.retard - RETARD_MAX).max(0.0)
     }
 
     /// Age du dernier état source en horloge commune, avant redatation de l'affichage.
@@ -244,14 +273,14 @@ impl<T: Echantillon> Tampon<T> {
             }
             if saute(&a, &b, duree) { a } else { T::melange(&a, &b, ((t - f64::from(a.temps())) / duree) as f32) }
         };
-        vu.dater(t.max(0.0) as u32);
+        vu.dater((t + self.file_montree()).max(0.0) as u32);
         Some(vu)
     }
 
     /// Le dernier etat, immobile, aussi vieux soit-il.
     pub fn arret(&self, commun: f64) -> Option<T> {
         let mut e = self.file.back()?.1.prolonge((PROLONGE_MS / 1000.0) as f32, true);
-        e.dater((commun - self.retard).max(0.0) as u32);
+        e.dater((commun - self.retard + self.file_montree()).max(0.0) as u32);
         Some(e)
     }
 }
@@ -262,7 +291,7 @@ impl Tampon<HnhVehicule> {
     pub fn voiture(&self, commun: f64, occupe: bool) -> Option<HnhVehicule> {
         let mut v = self.afficher(commun).or_else(|| if occupe { self.arret(commun) } else { None })?;
         let source = self.file.back()?.1.temps_ms;
-        v.temps_ms = v.temps_ms.min(source.saturating_add(PROLONGE_MS as u32));
+        v.temps_ms = v.temps_ms.min(source.saturating_add((PROLONGE_MS + self.file_montree()) as u32));
         Some(v)
     }
 }

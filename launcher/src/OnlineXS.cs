@@ -83,7 +83,7 @@ namespace Hnh {
             }
         }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1158");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1159");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}

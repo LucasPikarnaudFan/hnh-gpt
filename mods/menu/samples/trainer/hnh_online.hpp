@@ -189,6 +189,8 @@ public:
     // Pourquoi la derniere partie est tombee, dans les mots du reseau. Vide : il ne l'a pas dit.
     const std::string& Fin(bool anglais) const { return fin_[anglais ? 1 : 0]; }
     std::uint32_t AgeReseau(std::uint32_t j) const {return Active() && age_ ? age_(j) : 0xffffffffu;}
+    // Le rythme choisi pour chaque joueur, et le frein du relais. Tout à un : cette bibliothèque ne sait pas le dire.
+    std::uint32_t Freins() const {return Active() && freins_ ? freins_() : 0xffffffffu;}
     std::uint32_t Delai(std::uint32_t place) const { return Active() ? api_.ping_ms(place) : 0; }
     // La fonction que ce jeu n'a pas, et sans laquelle les autres joueurs, ou les voitures, ne se montrent pas. Nul : rien ne manque.
     static const char* SansPersonnages() {
@@ -354,6 +356,7 @@ private:
         if (!manque_.empty()) return panne_ = Panne::Fonction, false;
         mots_ = {};  // celles-la peuvent manquer : le reste marche sans elles
         SiElleLa(age_, "hnh_online_age_etat_ms");
+        SiElleLa(freins_, "hnh_online_freins");
         SiElleLa(mots_.ouvrir, "hnh_online_ouvrir");
         SiElleLa(mots_.demander, "hnh_online_demander");
         SiElleLa(mots_.ligne, "hnh_online_ligne");
@@ -477,6 +480,7 @@ private:
     Source source_;
     Api api_;
     decltype(&::hnh_online_age_etat_ms) age_=nullptr;
+    decltype(&::hnh_online_freins) freins_=nullptr;
     lignes::Fonctions mots_;
     lignes::Lecteur lecteur_;
     Contexte c_;

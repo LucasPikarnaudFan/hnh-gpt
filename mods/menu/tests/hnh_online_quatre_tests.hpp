@@ -310,7 +310,8 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             e->pos = Vec(a + 2), e->va = false;
         });
         n("SET_ENTITY_HEADING", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); if (Etre* e = E(m, a)) e->cap = shvi_u2f(a[2]); });
-        n("SET_ENTITY_ROTATION", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); if (Etre* e = E(m, a)) e->cap = Vec(a + 2).z; });
+        // Lu dans le programme du jeu (0x3C25EB6, 0x2080950, 0x4E44170) : tourner une voiture la remet a la vitesse du sol, donc a zero.
+        n("SET_ENTITY_ROTATION", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); if (Etre* e = E(m, a)) { e->cap = Vec(a + 2).z; if (e->voiture) e->vit = {}; } });
         n("SET_ENTITY_VELOCITY", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             Bouge(m, a);
             Etre* e = E(m, a);

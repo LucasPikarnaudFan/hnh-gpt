@@ -634,6 +634,8 @@ fn demandes_en_boucle() {
             p.demander(2, 6, (p.t / 250 % 2) as i32); // le menu, au plus vite
         }
     });
+    // Un paquet sur cinq se perd et repart 200 ms plus tard : laisser arriver ce qui est encore en route avant de compter.
+    p.avancer(3000);
     let de = |j| p.vus(0, EV_MONTER).iter().filter(|e| e.de == j).count();
     println!("1000 demandes en boucle : {} arrivent au jeu de l'hote ; 20 du menu : {}", de(1), de(2));
     assert!(de(1) <= 46 && de(2) >= 19);

@@ -22,12 +22,33 @@ struct Observation {
         return motif;
     }
 };
+// L'observation ci-dessus attend que l'ami s'arrête. S'il marche sans cesse, sa réplique bloquée derrière un mur restait absente à
+// l'endroit de son nom. Seul un vrai rapprochement compte ici : trois secondes sans en gagner un, et elle n'y arrivera plus à pied.
+struct Blocage {
+    U debut=0,precedent=0;
+    float meilleur=0;
+    bool suit=false;
+    bool Lire(U t,bool ecart,float distance) {
+        if(!ecart){suit=false;return false;}
+        if(!suit || t-precedent>1050u || distance+.6f<meilleur){suit=true;debut=t;meilleur=distance;}
+        precedent=t;
+        return t-debut>=3000u;
+    }
+};
 struct Controle {
     Observation obs{};
+    Blocage blocage{};
     pantins::Ref ped{};
-    U lu=0,derniereNote=0,retabli=0,reprise=0;
+    U lu=0,derniereNote=0,retabli=0,reprise=0,attente=0;
     bool lecture=false,aRetabli=false,aRepris=false,note=false;
     const char* message=nullptr;
+    // Une réplique neuve qui se bloque encore au même endroit : 8, 16, 32 puis 60 s entre deux reprises, pour ne jamais la faire clignoter.
+    bool PeutReprendre(U t) const {return !aRepris || t-reprise>=attente;}
+    void Reprise(U t) {
+        attente=aRepris ? std::min<U>(attente*2u,60000u) : 8000u;
+        aRepris=true;reprise=t;obs={};blocage={};
+    }
+    void Bien(U t) {if(aRepris && t-reprise>=30000u)aRepris=false;}
     void Signaler(U t,const char* mot) {
         if(note && ((message==mot && t-derniereNote<30000u) || t-derniereNote<500u))return;
         Noter("hnh_visible etat=%s",mot);
@@ -58,9 +79,10 @@ struct Suivi {
             if(moi.temps_ms!=t) continue;
             if(s.lecture && t-s.lu<500u) continue;
             s.lecture=true;s.lu=t;
-            if(!P::Meme(s.ped,p.ped)){s.obs={};s.ped=p.ped;}
+            if(!P::Meme(s.ped,p.ped)){s.obs={};s.blocage={};s.ped=p.ped;}
             const U source=age(j);
-            if(source==0xffffffffu || (source&(1u<<25)) || (source&0xffffffu)>450u ||
+            // Bit 25 : plus rien de frais. L'âge seul ne dit rien : sur une ligne lente, un ami montré en retard bouge normalement.
+            if(source==0xffffffffu || (source&(1u<<25)) ||
                !P::La("IS_ENTITY_VISIBLE") || !P::La("GET_ENTITY_ALPHA") ||
                !A::DOES_ENTITY_EXIST(c.moi) || !A::DOES_ENTITY_EXIST(p.ped) ||
                P::Modele(p.ped)!=p.modele || P::DejaPris(p.ped,&p) ||
@@ -74,9 +96,10 @@ struct Suivi {
             const int alpha=A::GET_ENTITY_ALPHA(p.ped);
             if(alpha<0 || alpha>255){s.obs={};continue;}
             const bool bouge=std::abs(e.vitesse[0])+std::abs(e.vitesse[1])+std::abs(e.vitesse[2])>.65f;
-            const auto decision=s.obs.Lire(t,visible,alpha,ecart,std::abs(ici.z-e.pos[2]),bouge);
+            auto decision=s.obs.Lire(t,visible,alpha,ecart,std::abs(ici.z-e.pos[2]),bouge);
+            if(s.blocage.Lire(t,decision==Etat::Ecart,ecart) && bouge) decision=Etat::Reprendre;
             switch(decision) {
-                case Etat::Ok:s.Signaler(t,"verifie");break;
+                case Etat::Ok:s.Bien(t);s.Signaler(t,"verifie");break;
                 case Etat::Masque:s.Signaler(t,"masque");break;
                 case Etat::Transparent:s.Signaler(t,"transparent");break;
                 case Etat::Ecart:s.Signaler(t,"ecart");break;
@@ -88,12 +111,12 @@ struct Suivi {
                     s.aRetabli=true;s.retabli=t;s.obs={};s.Signaler(t,"retabli");
                     break;
                 case Etat::Reprendre:
-                    // Ecart persistant vers une cible immobile. Repasser par le
-                    // cycle normal de création. Jamais d'écriture de coordonnées.
-                    if((s.aRepris && t-s.reprise<60000u) || P::Meme(A::PLAYER_PED_ID(),p.ped) ||
+                    // Ecart qui ne se réduit plus. Repasser par le cycle
+                    // normal de création. Jamais d'écriture de coordonnées.
+                    if(!s.PeutReprendre(t) || P::Meme(A::PLAYER_PED_ID(),p.ped) ||
                        !A::DOES_ENTITY_EXIST(p.ped) || P::Modele(p.ped)!=p.modele ||
                        P::OccupeParUnePorte(p.ped)) {s.Signaler(t,"bloque");break;}
-                    s.aRepris=true;s.reprise=t;s.obs={};s.Signaler(t,"reprise");
+                    s.Reprise(t);s.Signaler(t,"reprise");
                     P::Retirer(p);c.pantin[j]={};P::Plus_tard(p,t,500);
                     break;
                 default:break;

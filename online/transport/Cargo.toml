@@ -25,7 +25,8 @@ hnh-monde = { path = "../monde" }
 hnh-session = { path = "../session" }
 hnh-social = { path = "../social" }
 hnh_noyau = { path = "../noyau" }
-iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
+# metrics : des compteurs en mémoire, rien ne sort du PC. Le seul moyen de savoir que le relais nous freine.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring", "metrics"] }
 netwatch = "0.20.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"

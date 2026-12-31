@@ -410,6 +410,45 @@ struct ProgressionRoute {
         return bloque;
     }
 };
+// Une voiture garée et vide que ce monde empêche d'atteindre sa place : un mur, ou une autre voiture. La pousser à chaque image
+// l'abîme et secoue la physique pour rien. Trois secondes sans gagner de terrain : la laisser au repos, et réessayer dix
+// secondes plus tard, ou dès que sa place change ou que quelqu'un s'en sert.
+struct Stationnement {
+    V3 place{};
+    float meilleur=0;
+    std::uint32_t debut=0, repos=0;
+    bool suit=false, pause=false;
+    // `garee` : vide, à l'arrêt chez l'ami, et pas encore à sa place ici.
+    bool Pousser(std::uint32_t t,bool garee,const V3& but,float distance) {
+        if(!garee || !Fini(but)) {*this={};return true;}
+        if(!suit || Long(Moins(but,place))>1.f) {
+            *this={};suit=true;place=but;meilleur=distance;debut=t;
+            return true;
+        }
+        if(pause) {
+            if(t-repos<10000u) return false;
+            pause=false;meilleur=distance;debut=t;
+            return true;
+        }
+        if(distance+.25f<meilleur) {meilleur=distance;debut=t;}
+        if(t-debut<3000u) return true;
+        pause=true;repos=t;
+        return false;
+    }
+};
+// Le jeu appelle le menu d'une à dix fois par image. Entre deux images la voiture n'a pas bougé : l'élan permis se compte depuis son
+// dernier vrai mouvement. Compté d'un passage à l'autre, il tombait à presque rien pendant les trois secondes qui suivent chaque
+// apparition, quand l'ami démarre.
+struct Elan {
+    V3 pos{}, vitesse{};
+    std::uint32_t passage=0, depuis=0;
+    float Voir(std::uint32_t t,const V3& ici,const V3& physique) {
+        if(!passage || t-passage>250u) depuis=t-25u;
+        else if(Long(Moins(ici,pos))>1e-4f || Long(Moins(physique,vitesse))>1e-4f) depuis=passage;
+        passage=t?t:1;pos=ici;vitesse=physique;
+        return static_cast<float>(std::min(t-depuis,50u))*0.001f;
+    }
+};
 inline bool DansLePassage(const V3& ici,const V3& but,const V3& obstacle) {
     const auto d=Moins(but,ici), a=Moins(obstacle,ici);
     const auto n=Long(d);
@@ -453,8 +492,9 @@ struct GuidageRoute {
     bool initialise=false;
     V3 derniere{};
     void Corriger(Consigne& s,const HnhVehicule& e,const V3& ici,const Quat& q,
-                  const V3& physique,float plafond,float dt,unsigned age,bool fragile,LimitesRoute& compte) {
+                  const V3& physique,float plafond,float dt,unsigned age,bool fragile,LimitesRoute& compte,float elan=0.f) {
         const float pas=std::clamp(dt,0.004f,0.05f);
+        const float pasElan=std::max(pas,std::clamp(elan,0.f,0.05f));  // depuis le dernier vrai mouvement de la voiture
         const auto cap=Devant(q);
         const auto cible=Devant(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]}));
         const auto v=Plan(De(e.vitesse));
@@ -486,7 +526,7 @@ struct GuidageRoute {
             // En cas d'arrêt net au-delà de 72 km/h, ne pas ajouter en
             // inertie plusieurs mètres au retard déjà présent dans le réseau.
             const float amortissement=Long(base)>20.f?.018f:.045f;
-            base=Fois(base,std::exp(-pas/amortissement));
+            base=Fois(base,std::exp(-pasElan/amortissement));
             ++compte.frein;
         }
         auto demandeV=Borner(Plan(s.vitesse),plafond);
@@ -499,7 +539,7 @@ struct GuidageRoute {
         }
         if(initialise && Long(Moins(base,derniere))>6.f) ++compte.recopie;
         const auto delta=Moins(demandeV,base);
-        const float pasV=(fragile?42.f:68.f)*pas;
+        const float pasV=(fragile?42.f:68.f)*pasElan;
         if(Long(delta)>pasV) ++compte.frein;
         derniere=Borner(Plus(base,Borner(delta,pasV)),plafond);
         initialise=true;
@@ -515,6 +555,9 @@ struct GuidageRoute {
 
 struct Copie {
     GuidageRoute route;
+    Elan elan;
+    Stationnement garee;
+    V3 commande{};           // la derniere vitesse donnee, pour voir ce que le jeu en a garde
     bool dirigee=false;
     Poursuite suivi;
     ProgressionRoute progression;
@@ -629,6 +672,9 @@ struct Memoire {
     LimitesRoute limites{};
     unsigned blocages=0,degagements=0,attentes=0,posesAgees=0;
     unsigned contactsVehicules=0, rattrapages=0, retraitsOccupes=0, etatsRejetes=0, posesEnvoyees=0;
+    // Les voitures conduites par les autres, vues d'ici, en millisecondes : a moins de trois metres de leur place, ou la vitesse donnee
+    // perdue. Le pire ecart. Ni identite, ni position.
+    struct Conduites { float total=0, pres=0, perdue=0, pire=0; unsigned renonce=0; } conduites{};
     std::uint32_t dernierContactLog=0;
     std::uint32_t releveA=0;
     Ref aReprendre{};
@@ -1316,7 +1362,7 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
         if(inactif) {
             if(!k.suspendue) {
                 ++M().posesAgees;k.suspendue=true;k.freinA=c.temps_ms;
-                k.suivi={};k.progression={};k.obstacle={}; k.trajet={};k.braque=false;k.route={};k.ecartDepuis=0;
+                k.suivi={};k.progression={};k.obstacle={}; k.trajet={};k.braque=false;k.route={};k.ecartDepuis=0;k.commande={};
             }
             if(k.faite && k.vitesseImposee && !dedans && c.temps_ms-k.freinA>=60u){
                 k.freinA=c.temps_ms;
@@ -1338,7 +1384,7 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     if (k.auteur!=static_cast<int>(e.fait_foi)) {
         k.auteur=static_cast<int>(e.fait_foi);
         k.suivi={}; k.trajet={}; k.braque=false; k.envoi=0;k.obstacle={};k.progression={};
-        k.route={};k.ecartDepuis=0;k.vitesseImposee=false;k.dirigee=false;
+        k.route={};k.ecartDepuis=0;k.vitesseImposee=false;k.dirigee=false;k.garee={};k.commande={};
     }
     const float plafond=Plafond(k,v,De(e.pos),c.temps_ms);
     Vers(e.vitesse,Borner(De(e.vitesse),plafond));
@@ -1354,6 +1400,19 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     auto s=stable ? CibleRoute(e,ici,q,avance,dt,M().limites) : Suivre(ici,q,e,avance,dt);
     const auto ecart=Moins(s.pos,ici);
     const float distance=Long(stable ? Plan(ecart) : ecart), vitesse=Long(stable ? Plan(De(e.vitesse)) : De(e.vitesse));
+    const float elan=k.elan.Voir(c.temps_ms,ici,reel);
+    const bool pousser=!stable || k.garee.Pousser(c.temps_ms,s.geste!=Geste::kRien && f->Vide() && vitesse<0.15f && !dedans && !enCours && !contact,
+                                                  s.pos,distance);
+    if(stable && f->Conducteur()>=0 && !dedans) {
+        auto& vues=M().conduites;
+        const float duree=dt*1000.f, voulue=Long(Plan(k.commande));
+        vues.total+=duree;
+        if(distance<=3.f) vues.pres+=duree;
+        // Un seul passage par image : le jeu a eu le temps d'avancer avec cette vitesse. Sinon la lecture ne prouve rien.
+        if(dt>=0.015f && voulue>3.f && Long(Plan(reel))<voulue*0.5f) vues.perdue+=duree;
+        vues.pire=std::max(vues.pire,distance);
+    }
+    k.commande={};
     const bool loin=s.geste==Geste::kReposer;
     const bool sensible=dedans || proteger || (loin && (APortee(ici,Ou(c.moi),12.f) || APortee(s.pos,Ou(c.moi),12.f)));
     const bool recaler=k.suivi.Confirme(loin,sensible,c.temps_ms,e.temps_ms,k.pose);
@@ -1416,11 +1475,12 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     // Une commande de vitesse dure jusqu'à la suivante. Ne jamais laisser sur
     // un véhicule garé la vitesse utilisée pour corriger son dernier écart.
     const bool stopPorte=proteger && vitesse<0.25f && distance<0.4f;
-    if (k.vitesseImposee && (stopPorte || (s.geste==Geste::kRien && vitesse<0.15f))) {
+    if (k.vitesseImposee && (stopPorte || !pousser || (s.geste==Geste::kRien && vitesse<0.15f))) {
+        if(!pousser) ++M().conduites.renonce;
         Lancer(v,V3{0,0,stable ? reel.z : 0.f});
         k.vitesseImposee=false;k.route={};
     }
-    if(s.geste!=Geste::kRien) {
+    if(s.geste!=Geste::kRien && pousser) {
         if (distance>3.f) ++M().rattrapages;
         if (proteger && vitesse<3.0f) {
             // Ralentir progressivement à l'approche du point d'arrêt. Le
@@ -1433,16 +1493,21 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
         if (!stopPorte) {
             if (contact || dedans || proteger)
                 s.vitesse=Plus(De(e.vitesse),Borner(stable?Plan(Moins(s.vitesse,De(e.vitesse))):Moins(s.vitesse,De(e.vitesse)),contact ? 3.f : 8.f));
+            // L'orientation d'abord, la vitesse ensuite. Dans le jeu, SET_ENTITY_ROTATION finit par remettre la voiture à la vitesse du
+            // sol, donc à zéro sur une route (lu dans le programme : 0x3C25EB6, 0x2080950, 0x4E44170). Donnée avant, la vitesse était
+            // perdue à chaque correction de cap : la copie restait sur place pendant que l'ami roulait.
             if (stable) {
-                k.route.Corriger(s,e,ici,q,reel,plafond,dt,avance,proteger || dedans,M().limites);
+                k.route.Corriger(s,e,ici,q,reel,plafond,dt,avance,proteger || dedans,M().limites,elan);
                 if(!Fini(s.vitesse) || !Vivant(v) || Meme(SurSiege(v,kVolant),c.moi))return;
-                Lancer(v,s.vitesse);
                 // Le cap provient du guidage, sans second braquage natif et
                 // sans correction artificielle du roulis ni du tangage.
-                if (EcartDeg(q,s.orientation)>0.085f && Vivant(v)) Orienter(v,s.orientation);
+                if (EcartDeg(q,s.orientation)>0.085f) Orienter(v,s.orientation);
+                if (!Vivant(v)) return;
+                Lancer(v,s.vitesse);
+                k.commande=s.vitesse;
             } else {
-                Lancer(v,Borner(s.vitesse,plafond));
                 if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
+                Lancer(v,Borner(s.vitesse,plafond));
             }
             k.vitesseImposee=true;
         }
@@ -1877,6 +1942,11 @@ inline void tour(Contexte& c) {
             Noter("hnh_conduite blocages=%u degagements=%u attentes=%u poses_agees=%u",m.blocages,m.degagements,m.attentes,m.posesAgees);
         if(m.limites.verticale || m.limites.rotation || m.limites.frein || m.limites.recopie)
             Noter("hnh_physique1157 verticale=%u rotation=%u frein=%u recopie=%u",m.limites.verticale,m.limites.rotation,m.limites.frein,m.limites.recopie);
+        if(m.conduites.total>=1.f || m.conduites.renonce)
+            Noter("hnh_voiture1159 conduite_ms=%u pres_ms=%u perdue_ms=%u pire_dm=%u renonce=%u",
+                  static_cast<unsigned>(m.conduites.total),static_cast<unsigned>(m.conduites.pres),static_cast<unsigned>(m.conduites.perdue),
+                  static_cast<unsigned>(std::min(m.conduites.pire,9999.f)*10.f),m.conduites.renonce);
+        m.conduites={};
         m.limites={};
         m.blocages=m.degagements=m.attentes=m.posesAgees=0;
         m.contactsVehicules=m.rattrapages=m.retraitsOccupes=m.etatsRejetes=m.posesEnvoyees=0;

@@ -782,7 +782,17 @@ impl Partie {
                 *verrou(&s.adresse) = mon_adresse(&s.route, &bout).await.ok();
             }
         };
-        tokio::join!(self.clone().accueillir_au_salon(bout.clone()), self.clone().relier_tout(bout.clone()), mon_adresse);
+        // Un relais cesse de lire qui lui en envoie trop : tout prend du retard sans que rien se perde. Il le dit une fois.
+        let relais = async {
+            loop {
+                self.relais_freine.store(bout.metrics().socket.relay_conns_ratelimited.get().min(255) as u32, SeqCst);
+                sleep(Duration::from_secs(1)).await;
+            }
+        };
+        tokio::select! {
+            _ = async { tokio::join!(self.clone().accueillir_au_salon(bout.clone()), self.clone().relier_tout(bout.clone()), mon_adresse) } => {}
+            () = relais => {}
+        }
     }
 
     /// Une tache par joueur du carnet. Chez un invite, sans hote depuis trop longtemps, la partie est perdue.

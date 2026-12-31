@@ -24,7 +24,7 @@ namespace Hnh {
         // Ne jamais déployer le kit du paquet dans le dossier du joueur.
         internal static string Racine {get{return Path.Combine(Gpt.Root,"Mods");}}
         // Contenu Online versionné. L'ancien kit solo et son retour restent intacts.
-        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1158");}}
+        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1159");}}
         internal static void InstallerOnline(){
             for(int i=0;i<PaquetPublic.Mods.Length;i++){
                 string l=PaquetPublic.Mods[i],chemin=l.Substring(66);
