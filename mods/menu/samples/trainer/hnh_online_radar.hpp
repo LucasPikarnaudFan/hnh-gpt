@@ -46,13 +46,25 @@ inline Trame Preparer(const Contexte& c, const HnhEtat& moi, std::uint32_t t, No
 // donnent au launcher la place du menu F4 et l'âge de chaque échantillon.
 // Pas de coordonnées supplémentaires ni de seconde prédiction du noyau Rust.
 inline constexpr std::uint32_t pas_ms=15;
-inline void Preciser(Trame& r,const Contexte& c,std::uint32_t t,bool menu,unsigned taille,bool anglais) {
+inline void Preciser(Trame& r,const Contexte& c,std::uint32_t t,bool menu,unsigned taille,bool anglais,unsigned impacts=0,const std::uint32_t* sources=nullptr) {
     r.visibles&=15u;
+    if(sources) for(unsigned i=0;i<4;i++) if((r.visibles&(1u<<i)) && sources[i]!=0xffffffffu &&
+                                            (sources[i]&0xffffffu)>1000u){
+        r.visibles &= ~(1u<<i);
+        r.amis[i]={};
+    }
     if(!r.visibles || r.moi>=4) return;
     if(menu) r.visibles|=16u | ((taille>=70 && taille<=150 ? taille : 100u)<<6);
     if(anglais) r.visibles|=32u;
+    // Bits 30 et 31, ignorés par les anciens launchers. Ni cible ni position.
+    r.visibles|=(impacts&3u)<<30;
     for (unsigned i=0;i<4;i++) if(r.visibles & (1u<<i)) {
-        const auto age=(t-c.etat[i].temps_ms)/64u;
+        auto ecoule=t-c.etat[i].temps_ms;
+        if(sources && sources[i]!=0xffffffffu) {
+            ecoule=sources[i]&0xffffffu;
+            if((sources[i]&(1u<<25)) && ecoule<384u)ecoule=384u;
+        }
+        const auto age=ecoule/64u;
         r.visibles|=(age<15u ? age : 15u)<<(14u+4u*i);
     }
 }

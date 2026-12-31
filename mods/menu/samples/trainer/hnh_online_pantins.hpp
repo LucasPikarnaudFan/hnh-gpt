@@ -117,7 +117,7 @@ inline float Cadence(const HnhEtat& e, const Vu& vu) {
     return std::clamp(1.0f + 0.15f * retard, kCadenceBas, kCadenceHaut);
 }
 
-inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t) {
+inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t, bool stable=false) {
     Ordre o;
     o.cap = e.cap;
     const auto garder = [&] {
@@ -147,7 +147,10 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         m.porte=t;
     }
     if (m.transition && t-m.porte<kPorteMs && (e.drapeaux&HNH_VIVANT)) {
-        m.sautait=m.visait=m.loin=false;
+        // La marche précédente ne vaut plus à la sortie. Un rattrapage
+        // engagé avant le trajet ne doit pas sauter sa nouvelle confirmation.
+        m.sautait=m.visait=m.loin=m.transfert=m.aSaute=false;
+        std::memcpy(m.cible,e.pos,sizeof(m.cible));
         m.vx=m.vy=0;
         o.geste=Geste::kAssis;
         o.nouveau=m.geste!=Geste::kAssis;
@@ -174,7 +177,7 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
     const float ecart = Loin(e.pos, vu.pos);
     // Une destination explicitement changée alors que les relevés passent
     // normalement n'est pas le simple retard que l'on accumule après un gel.
-    const bool deplace=!premier && !gel && Loin(e.pos,m.cible)>4.0f;
+    const bool deplace=!premier && !gel && m.geste!=Geste::kAssis && Loin(e.pos,m.cible)>4.0f;
     std::memcpy(m.cible,e.pos,sizeof(m.cible));
     const bool airborne=(e.drapeaux & (HNH_SAUTE|HNH_TOMBE|HNH_NAGE)) || (m.aSaute && t-m.saut<kEnLAir);
     if (gel || ecart<=1.5f || airborne) m.transfert=false;
@@ -193,7 +196,9 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
     const bool rupture = ecart >= kRupture || std::fabs(e.pos[2] - vu.pos[2]) > kLoin;
     const auto delai=rupture ? kRuptureMs : kConfirmer;
     const bool transfertConfirme=m.transfert && t-m.transfertDepuis>=kRuptureMs;
-    if ((transfertConfirme || (m.loin && ((premier && rupture) || t-m.loinDepuis>=delai))) &&
+    // En ligne stable le rattrapage reste une marche même en cas de rupture.
+    // Ne jamais basculer en « arrivé » à cause d'un ordre interdit dans Faire.
+    if (!stable && (transfertConfirme || (m.loin && ((premier && rupture) || t-m.loinDepuis>=delai))) &&
         (!m.aReplace || t-m.replace>=kRemettre)) {
         m.loin=m.transfert=false;
         o.replacer = true;
@@ -335,12 +340,16 @@ inline HnhEtat lire_moi(const Contexte& c) {
     si("IS_PED_RELOADING", HNH_RECHARGE, [](const Ref& r) { return A::IS_PED_RELOADING(r); });
     si("IS_PED_GETTING_INTO_A_VEHICLE", HNH_ENTRE, [](const Ref& r) { return A::IS_PED_GETTING_INTO_A_VEHICLE(r); });
     si("IS_PED_JUMPING_OUT_OF_VEHICLE", HNH_SORT, [](const Ref& r) { return A::IS_PED_JUMPING_OUT_OF_VEHICLE(r); });
-    if (La("IS_PLAYER_FREE_AIMING") && La("GET_PLAYER_INDEX") && A::IS_PLAYER_FREE_AIMING(A::GET_PLAYER_INDEX())) {
+    if (!ModeStable() && La("IS_PLAYER_FREE_AIMING") && La("GET_PLAYER_INDEX") && A::IS_PLAYER_FREE_AIMING(A::GET_PLAYER_INDEX())) {
         const Vec3 d = A::GET_ENTITY_FORWARD_VECTOR(moi);  // devant lui, a plat : la hauteur visee n'est pas lue
         e.drapeaux |= HNH_VISE;
         e.vise[0] = p.x + d.x * 20.0f; e.vise[1] = p.y + d.y * 20.0f; e.vise[2] = p.z + d.z * 20.0f;
     }
-    if (La("GET_CURRENT_PED_WEAPON")) {
+    // Une lecture de main pendant un tir ou un changement d'arme n'est pas
+    // nécessaire pour dessiner la réplique. La prochaine lecture à pied fait foi.
+    const bool interrompre=ModeStable() && (!(e.drapeaux&HNH_VIVANT) ||
+        (e.drapeaux&(HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE|HNH_ENTRE|HNH_SORT)));
+    if (!interrompre && La("GET_CURRENT_PED_WEAPON")) {
         alignas(16) std::uint64_t h[2] = {};
         A::GET_CURRENT_PED_WEAPON(moi, shvi_p2u(h), 0, false);
         e.arme = static_cast<std::uint32_t>(h[0]);
@@ -394,16 +403,54 @@ inline bool Confirme(Attente& a,const Ref& lu,std::uint32_t t) {
     if(!Meme(a.candidat,lu)){a.candidat=lu;a.vuA=t;return false;}
     return t-a.vuA>=48u;
 }
+// Une seule demande à la fois sur un personnage répliqué. Le don est
+// asynchrone : vérifier la possession avant de demander la prise en main,
+// puis lire la main réelle. Aucun projectile ou stock de munitions n'est créé.
+struct MainDistante {
+    std::uint32_t cible=0, depuis=0, lu=0, delai=0, donneA=0, prisA=0, noteA=0;
+    unsigned dons=0, prises=0;
+    bool recue=false, controle=false, donne=false, confirmee=false, note=false;
+    const char* dernier=nullptr;
+    bool Echeance(std::uint32_t cle,std::uint32_t t) {
+        if(!recue || cible!=cle) {
+            recue=true; cible=cle; depuis=t;
+            dons=prises=0;
+            confirmee=false;
+            delai=100; // éviter la rafale d'appels si l'autre change plusieurs fois d'avis
+        }
+        if((controle && t-lu<delai) || t-depuis<60u) return false;
+        controle=true;lu=t;delai=100u;
+        return true;
+    }
+    void Signaler(const char* etat,std::uint32_t t) {
+        if(note && ((dernier==etat && t-noteA<15000u) || t-noteA<200u))return;
+        note=true;dernier=etat;noteA=t;
+        Noter("hnh_arme etat=%s",etat);
+    }
+    bool PeutDonner(std::uint32_t t) const {
+        return dons<2 && (!donne || t-donneA>=3000u);
+    }
+    bool PeutEquiper(std::uint32_t t) const {
+        return !prises || t-prisA>=(prises<4u?250u:3000u);
+    }
+};
+inline bool SacsDistincts(std::int32_t local,std::int32_t copie) {
+    return local && copie && local!=-1 && copie!=-1 && local!=copie;
+}
 struct Corps {
     Phase phase = Phase::kAucun;
     Ref ped{};
     Attente attente;
     std::uint64_t modele = 0, annonce = 0;  // annonce : ce que dit l'autre PC. modele : ce que mon jeu fait naitre, le meme ou, refuse, le mien
-    std::uint32_t depuis = 0, prochain = 0, frais = 0, armeA = 0, arme = 0;
-    int refus = 0, dons = 0;
+    std::uint32_t depuis = 0, prochain = 0, frais = 0;
+    int refus = 0;
+    MainDistante suiviArme{};
     Arrivant arrivant{};
     std::uint32_t modeleVerifieA=0;
     bool prepare=false,ordreMarche=false;
+    Arrivant changement{};
+    std::uint32_t derniereRupture=0;
+    bool repris=false;
     bool attend = false;
     Memoire m;
 };
@@ -555,26 +602,15 @@ inline void Plus_tard(Corps& p, std::uint32_t t, std::uint32_t attendre) {
     p.depuis = t;
     p.prochain = attendre;
 }
-inline void Armer(Corps& p, std::uint32_t voulue, std::uint32_t t) {
-    if (!voulue || t - p.armeA < 1000 || !La("GET_CURRENT_PED_WEAPON") || !La("SET_CURRENT_PED_WEAPON") || !La("HAS_PED_GOT_WEAPON") || !La("IS_WEAPON_VALID")) return;
-    if (voulue != p.arme) { p.arme = voulue; p.dons = 0; }
-    p.armeA = t;
-    alignas(16) std::uint64_t h[2] = {};
-    A::GET_CURRENT_PED_WEAPON(p.ped, shvi_p2u(h), 0, false);
-    if (static_cast<std::uint32_t>(h[0]) == voulue || !A::IS_WEAPON_VALID(voulue)) return;  // elle aussi vient d'un autre PC
-    if (A::HAS_PED_GOT_WEAPON(p.ped, voulue, 0, false)) A::SET_CURRENT_PED_WEAPON(p.ped, voulue, true, 0, false, false, 4);
-    else if (p.dons < 3 && La("HNH_GIVE_ITEM")) {
-        ++p.dons;
-        shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_GIVE_ITEM"), p.ped.lo, p.ped.hi, voulue, 0u, 1);
-    }
-}
 inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
     const Ref ped = p.ped;
-    if (o.replacer && !(e.drapeaux & (HNH_ENTRE|HNH_SORT))) {
+    if (!ModeStable() && o.replacer && !(e.drapeaux & (HNH_ENTRE|HNH_SORT))) {
         A::SET_ENTITY_COORDS_NO_OFFSET(ped, V(e.pos), false, false, false, -1.0f);
         A::SET_ENTITY_HEADING(ped, e.cap * kRad);
     }
-    const bool viser = o.viser && La("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD");
+    // Le motif de tir de la tâche de visée n'a pas de sémantique vérifiée.
+    // En mode stable l'arme reste visuelle, sans ordre de viser ou de tirer.
+    const bool viser = !ModeStable() && o.viser && La("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD");
     // Deux nombres a virgule, trois entiers a zero, personne : l'ordre des cases est lu dans le programme (0x44C5F80), leur sens non.
     const auto marcherEnVisant = [&] { p.ordreMarche=true;A::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD(ped, V(o.but), V(e.vise), 1.0f, 0.5f, 0, 0, 0, Ref{}); };
     switch (o.geste) {
@@ -607,6 +643,70 @@ inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
 inline bool EncoreAssis(const Ref& ped) {
     return La("GET_VEHICLE_PED_IS_USING") && Quelquun(A::GET_VEHICLE_PED_IS_USING(ped,false));
 }
+// Le jeu peut déjà avoir pris la main sur l'animation sans renvoyer de
+// voiture, y compris si l'accord réseau et le geste arrivent dans le désordre.
+inline bool OccupeParUnePorte(const Ref& ped) {
+    return EncoreAssis(ped) || (La("IS_PED_GETTING_INTO_A_VEHICLE") && A::IS_PED_GETTING_INTO_A_VEHICLE(ped));
+}
+inline bool RepliqueAPied(const Contexte& c,std::uint32_t j,const Corps& p,const HnhEtat& e) {
+    return c.api && j<HNH_JOUEURS && j!=c.ma_place && c.ma_place<HNH_JOUEURS &&
+        &p==&g.corps[j] && p.phase==Phase::kLa && Quelquun(p.ped) && Quelquun(c.moi) &&
+        !Meme(c.moi,p.ped) && Meme(c.pantin[j],p.ped) && (c.presents&(1u<<j)) && c.frais[j] &&
+        e.modele && e.modele==p.annonce && (e.drapeaux&HNH_VIVANT) &&
+        !(e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_PAUSE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) &&
+        !(c.etat[c.ma_place].drapeaux&(HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) &&
+        !p.m.transition && !e.vehicule && !c.assis[j];
+}
+inline void Armer(const Contexte& c,std::uint32_t j,Corps& p,const HnhEtat& e) {
+    if(!RepliqueAPied(c,j,p,e))return;
+    const auto t=c.temps_ms;
+    const std::uint32_t cle=e.arme;
+    auto& suivi=p.suiviArme;
+    if(!suivi.Echeance(cle,t))return;
+    // Un paquet sans donnée ne demande pas une arme de substitution.
+    if(!cle){suivi.delai=1000u;suivi.Signaler("absente",t);return;}
+    if(!La("GET_CURRENT_PED_WEAPON") || !La("SET_CURRENT_PED_WEAPON") ||
+       !La("HAS_PED_GOT_WEAPON") || !La("IS_WEAPON_VALID") || !La("PLAYER_PED_ID")) {
+        suivi.delai=3000u;suivi.Signaler("indisponible",t);return;
+    }
+    if(!Meme(A::PLAYER_PED_ID(),c.moi) || !A::DOES_ENTITY_EXIST(p.ped) ||
+       Modele(p.ped)!=p.modele || A::IS_PED_DEAD_OR_DYING(p.ped,true) ||
+       OccupeParUnePorte(p.ped))return;
+    alignas(16) std::uint64_t h[2] = {};
+    A::GET_CURRENT_PED_WEAPON(p.ped,shvi_p2u(h),0,false);
+    if(static_cast<std::uint32_t>(h[0])==cle) {
+        suivi.delai=1000u;
+        if(!suivi.confirmee) suivi.Signaler("main",t);
+        suivi.confirmee=true;suivi.prises=0;
+        return;
+    }
+    suivi.confirmee=false;
+    if(!A::IS_WEAPON_VALID(cle)) {suivi.delai=3000u;suivi.Signaler("invalide",t);return;}
+    if(A::HAS_PED_GOT_WEAPON(p.ped,cle,0,false)) {
+        suivi.delai=250u;
+        if(!suivi.PeutEquiper(t))return;
+        if(suivi.prises<4u) ++suivi.prises;
+        suivi.prisA=t;
+        A::SET_CURRENT_PED_WEAPON(p.ped,cle,true,0,false,false,4);
+        suivi.Signaler(suivi.prises==4u?"non_confirmee":"equipement",t);
+        return;
+    }
+    // Ne jamais ajouter quoi que ce soit au joueur local, même si les
+    // deux personnages sont du même modèle et partagent un inventaire.
+    if(!suivi.PeutDonner(t)) {
+        if(suivi.dons>=2u && t-suivi.donneA>=3000u){suivi.delai=1000u;suivi.Signaler("non_recue",t);}
+        return;
+    }
+    if(!La("HNH_GIVE_ITEM") || !La("_INVENTORY_GET_INVENTORY_ID_FROM_PED") ||
+       !A::DOES_ENTITY_EXIST(c.moi) ||
+       !SacsDistincts(A::_INVENTORY_GET_INVENTORY_ID_FROM_PED(c.moi),
+                      A::_INVENTORY_GET_INVENTORY_ID_FROM_PED(p.ped))) {
+        suivi.delai=1000u;suivi.Signaler("inventaire",t);return;
+    }
+    ++suivi.dons;suivi.donne=true;suivi.donneA=t;
+    const auto code=shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_GIVE_ITEM"),p.ped.lo,p.ped.hi,cle,0u,1);
+    suivi.Signaler(code==1?"demande":"refuse",t);
+}
 // En cas d'accord de siège dans cette même image, la marche ordonnée
 // avant que la réponse ne parvienne au menu est encore active. N'arrêter
 // que cette tâche, sur notre propre réplique, hors de toute portière.
@@ -614,10 +714,12 @@ inline void FinDeMarche(const Contexte& c,std::uint32_t j,const Ref& ped) {
     if(j>=HNH_JOUEURS || j==c.ma_place || !Quelquun(ped) || Meme(ped,c.moi) ||
        !Meme(c.pantin[j],ped) || !Meme(corps(j),ped))return;
     Corps& p=g.corps[j];
-    if(!p.ordreMarche || !A::DOES_ENTITY_EXIST(ped) || EncoreAssis(ped) ||
-       Modele(ped)!=p.modele || A::IS_PED_DEAD_OR_DYING(ped,true))return;
-    A::TASK_STAND_STILL(ped,120);
+    if(!p.ordreMarche || !A::DOES_ENTITY_EXIST(ped)) return;
+    // Si le jeu anime déjà la portière, notre marche a été remplacée.
+    // Ne jamais répéter la vérification à chaque image pendant tout le trajet.
     p.ordreMarche=false;
+    if(OccupeParUnePorte(ped) || Modele(ped)!=p.modele || A::IS_PED_DEAD_OR_DYING(ped,true))return;
+    A::TASK_STAND_STILL(ped,120);
 }
 inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     const std::uint32_t t = c.temps_ms;
@@ -727,20 +829,56 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         if(Modele(p.ped)!=p.modele){Noter("hnh_arrivee refuse=1");return Plus_tard(p,t,500);}
     }
     if (!bon) {
-        if (p.m.geste == Geste::kAller && !e.vehicule && !(e.drapeaux & (HNH_ENTRE|HNH_SORT)) && t - p.frais > 700 && !EncoreAssis(p.ped)) { A::TASK_STAND_STILL(p.ped, -1); p.ordreMarche=false; p.m.geste = Geste::kRien; }  // plus de nouvelles : il s'arrete
+        if (p.m.geste == Geste::kAller && !e.vehicule && !(e.drapeaux & (HNH_ENTRE|HNH_SORT)) && t - p.frais > 700 && !OccupeParUnePorte(p.ped)) { A::TASK_STAND_STILL(p.ped, -1); p.ordreMarche=false; p.m.geste = Geste::kRien; }  // plus de nouvelles : il s'arrete
         return;
     }
     p.frais = t;
-    if (e.modele != p.annonce) { if(t-p.depuis>=kChanger) Retirer(p);return; }  // il a change de personnage : refait au tour suivant
+    if (e.modele != p.annonce) {
+        // Attendre un changement de modèle confirmé et la fin de la
+        // transition. Une place attribuée durablement n'est pas une entrée.
+        if(ModeStable()) {
+            if((e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_TIRE|HNH_FRAPPE|HNH_PAUSE)) ||
+               (La("IS_PED_GETTING_INTO_A_VEHICLE") && A::IS_PED_GETTING_INTO_A_VEHICLE(p.ped)) ||
+               (EncoreAssis(p.ped) && !e.vehicule)) {
+                p.changement={};
+                return;
+            }
+            if(!p.changement.Observer(e,t) || t-p.changement.debut<750u ||
+               Modele(p.ped)!=p.modele || DejaPris(p.ped,&p))return;
+        }
+        if(t-p.depuis>=kChanger) Retirer(p);
+        return;
+    }
+    p.changement={};
     Vu vu;
     const Vec3 ici = A::GET_ENTITY_COORDS(p.ped, false);
     vu.pos[0] = ici.x; vu.pos[1] = ici.y; vu.pos[2] = ici.z;
     vu.cap = A::GET_ENTITY_HEADING(p.ped) * kDeg;
     if (!std::isfinite(ici.x) || !std::isfinite(ici.y) || !std::isfinite(ici.z) || !std::isfinite(vu.cap)) return;
     vu.mort = A::IS_PED_DEAD_OR_DYING(p.ped, true);
-    const Ordre o = Decider(e, vu, p.m, t);
-    if (o.geste==Geste::kAssis) return;
-    if (o.geste!=Geste::kMourir && o.geste!=Geste::kRevenir && (o.nouveau || o.tourner || o.replacer) && EncoreAssis(p.ped)) {
+    if(ModeStable()) e.drapeaux&=~static_cast<std::uint32_t>(HNH_VISE);
+    const Ordre o = Decider(e, vu, p.m, t, ModeStable());
+    // Véritable changement de zone confirmé. Le nouveau corps passe par
+    // le chargement normal du modèle, sans téléporter une entité existante.
+    if(ModeStable() && p.m.transfert && t-p.m.transfertDepuis>=kRuptureMs &&
+       (!p.repris || t-p.derniereRupture>=2000u) && o.geste==Geste::kAller &&
+       RepliqueAPied(c,place,p,e) && !(e.drapeaux&HNH_SAUTE) &&
+       !OccupeParUnePorte(p.ped) && !DejaPris(p.ped,&p) && Modele(p.ped)==p.modele &&
+       A::DOES_ENTITY_EXIST(c.moi) && APortee(A::GET_ENTITY_COORDS(c.moi,false),e)) {
+        Retirer(p);
+        p.repris=true;p.derniereRupture=t;
+        p.arrivant={e.modele,t,t,e.temps_ms,true};
+        Noter("hnh_visible etat=reprise");
+        return;
+    }
+    if (o.geste==Geste::kAssis) {
+        // kAssis empêche les nouveaux ordres mais la dernière marche est
+        // persistante. L'arrêter une seule fois si elle appartient à HNH.
+        if(ModeStable() && p.ordreMarche && e.vehicule && !(e.drapeaux&(HNH_ENTRE|HNH_SORT)))
+            FinDeMarche(c,place,p.ped);
+        return;
+    }
+    if (o.geste!=Geste::kMourir && o.geste!=Geste::kRevenir && (o.nouveau || o.tourner || o.replacer) && OccupeParUnePorte(p.ped)) {
         p.m=Memoire{};
         p.m.geste=Geste::kAssis;
         p.m.transition=true;
@@ -749,7 +887,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     }
     if (o.geste == Geste::kRevenir) { Retirer(p); return; }  // vivant de nouveau : un corps neuf, la ou il est
     // Sa sante n'est jamais recopiee : « combat » y tient une reserve et y mesure les coups. Seule sa mort se montre (Geste::kMourir).
-    if (o.geste != Geste::kAssis && o.geste != Geste::kMourir) Armer(p, e.arme, t);
+    if (o.geste != Geste::kAssis && o.geste != Geste::kMourir) Armer(c,place,p,e);
     if (A::DOES_ENTITY_EXIST(p.ped)) Faire(p, e, o);
 }
 

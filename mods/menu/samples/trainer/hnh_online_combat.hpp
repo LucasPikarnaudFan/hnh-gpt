@@ -147,6 +147,10 @@ public:
     void Regle(bool oui) { blessures = permis_ = oui; }
     // Le mode passif de l'un des deux suffit : ni ses coups ni les miens ne comptent entre nous.
     static bool EnPaix(const Contexte& c, std::uint32_t lui) { return ((c.passifs >> c.ma_place | c.passifs >> lui) & 1u) != 0; }
+    // Deux bits locaux pour le radar. Aucune identité ni coordonnée.
+    unsigned Impact(std::uint32_t t) const {
+        return ((donne_ && t-porteA_<320u)?1u:0u) | ((recu_ && t-recuA_<320u)?2u:0u);
+    }
     regles::Refus DernierRefus() const { return refus_; }
 
     void Tour(Contexte& c) {
@@ -156,6 +160,8 @@ public:
         for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
             if (p != c.ma_place && !(c.presents >> p & 1u)) {
                 envoyeurs_[p] = {};
+                gestes_[p] = {};
+                suivis_[p] = {};
                 dus_[p] = {};  // la prochaine personne à cette place n'a reçu aucun coup
             }
         if (Valable(moi) && jeu.Existe(moi)) {
@@ -176,6 +182,7 @@ public:
         if (e.vers != regles::kTous && e.vers != c.ma_place) return;
         switch (e.sorte) {
             case HNH_EV_DEGATS: return Recevoir(c, e);
+            case HNH_EV_COUP: return Temoin(c, e);
             case HNH_EV_TIR:
                 // Un ancien client peut encore envoyer cet effet. Les dégâts
                 // restent des événements distincts contrôlés par Recevoir.
@@ -201,8 +208,10 @@ public:
             case HNH_EV_DEPART:
                 envoyeurs_[e.de] = {};
                 dus_[e.de] = {};
+                gestes_[e.de] = {};
+                suivis_[e.de] = {};
                 return;
-            default: return;  // HNH_EV_COUP : le geste appartient aux personnages ; HNH_EV_MORT : leur drapeau « vivant » suffit
+            default: return;  // HNH_EV_MORT : leur drapeau « vivant » suffit
         }
     }
 
@@ -243,10 +252,52 @@ private:
         const auto n=c.assis[c.ma_place];
         return n && (c.assis[p]==n || (c.frais[p] && c.etat[p].vehicule==n));
     }
+    static bool A_Pied(const Contexte& c,std::uint32_t p) {
+        const auto& e=c.etat[p];
+        const bool local=p==c.ma_place;
+        return (local || ((c.presents>>p&1u) && c.frais[p] && (e.drapeaux&HNH_VIVANT))) &&
+               (!e.temps_ms || c.temps_ms-e.temps_ms<=500u) && !c.assis[p] && !e.vehicule &&
+               !(e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_PAUSE|HNH_EN_MISSION|HNH_NAGE|HNH_TOMBE));
+    }
+    // Le seul ordre facultatif est l'orientation d'une copie immobile.
+    // Ne jamais lancer d'IA de combat qui pourrait blesser une deuxième fois.
+    struct Geste { std::uint32_t suite=0, quand=0; bool montre=false; };
+    std::array<Geste,HNH_JOUEURS> gestes_{};
+    bool donne_=false,recu_=false;
+    std::uint32_t porteA_=0,recuA_=0;
+    void Orienter(Contexte& c,std::uint32_t p,std::uint32_t suite,const Point& cible,std::uint32_t t) {
+        auto& g=gestes_[p];
+        if(!suite || (g.suite && static_cast<std::int32_t>(suite-g.suite)<=0))return;
+        g.suite=suite;
+        if((g.montre && t-g.quand<250u) || !A_Pied(c,p) || !regles::Fini(cible) ||
+            (c.etat[p].drapeaux&(HNH_VISE|HNH_TIRE|HNH_RECHARGE|HNH_MARCHE|HNH_COURT|HNH_SPRINTE|HNH_SAUTE))) return;
+        const auto ped=c.pantin[p];
+        if(!Valable(ped) || Meme(ped,c.moi) || !jeu.Existe(ped) || jeu.Mort(ped))return;
+        const float d=regles::Distance(jeu.Place(ped),cible);
+        if(!(d>.2f && d<=regles::kPorteeCoup))return;
+        g.montre=true;g.quand=t;
+        jeu.Face(ped,cible);
+    }
+    // L'événement visuel ne retire aucune santé. La victime utilise uniquement
+    // le DEGATS validé, même si ce second message arrive en premier.
+    void Temoin(Contexte& c,const HnhEvenement& e) {
+        if(e.vers!=regles::kTous || e.a>=HNH_JOUEURS || e.a==e.de || e.a==c.ma_place ||
+           !e.b || e.b>0xffffffffu || e.force!=0.f || !Permis(c.ma_place) ||
+           !A_Pied(c,c.ma_place) || !A_Pied(c,e.de) || EnPaix(c,e.de))return;
+        const auto cible=static_cast<std::uint32_t>(e.a);
+        if(!A_Pied(c,cible) || EnPaix(c,cible))return;
+        const auto autre=c.pantin[cible];
+        if(!Valable(autre) || Meme(autre,c.moi) || Meme(autre,c.pantin[e.de]) ||
+           !jeu.Existe(autre) || jeu.Mort(autre))return;
+        const auto la=jeu.Place(autre);
+        if(!(regles::Distance(la,{e.pos[0],e.pos[1],e.pos[2]})<=regles::kPorteeCoup))return;
+        Orienter(c,e.de,static_cast<std::uint32_t>(e.b),la,jeu.Maintenant());
+    }
     struct Du {  // ce que j'ai pris a un joueur, et que le reseau n'a pas encore accepte
         float force = 0.0f;
         regles::Genre genre = regles::Genre::kCoup;
         std::uint32_t arme = 0, depuis = 0;
+        Point lieu{};
     };
     // Jalons locaux sans arme, identifiant ni coordonnées. Au plus un
     // échantillon par seconde et par compteur, y compris en tir continu.
@@ -291,7 +342,9 @@ private:
         vivant_ = v;
     }
     void MesTirs(Contexte& c, const Poignee& moi, std::uint32_t t) {
-        if (!jeu.Tire(moi)) return;
+        // En mode stable l'état lu par pantins contient déjà le tir local.
+        // Aucun second appel à IS_PED_SHOOTING, ni caméra, marqueur ou arme.
+        if (ModeStable() ? !(c.etat[c.ma_place].drapeaux&HNH_TIRE) : !jeu.Tire(moi)) return;
         tireA_ = t ? t : 1;
         if (tirDitA_ && t - tirDitA_ < regles::kTirMs) return;
         tirDitA_ = tireA_;
@@ -371,8 +424,13 @@ private:
             s.pret=h>0;
         } else {
             if (h <= 0 || jeu.Mort(lui)) {
-                jeu.Relever(lui);
-                s.pret=jeu.Existe(lui) && !jeu.Mort(lui);
+                // Ne pas ressusciter un personnage que le jeu peut déjà avoir
+                // remplacé à l'impact. Pantins gère le prochain corps vivant.
+                if (ModeStable()) s.pret=false;
+                else {
+                    jeu.Relever(lui);
+                    s.pret=jeu.Existe(lui) && !jeu.Mort(lui);
+                }
             }
             if (s.pret) Rendre(s);
         }
@@ -381,7 +439,9 @@ private:
         if (Partage(c,p)) return;  // un choc de la voiture ou nous sommes tous les deux : son jeu le compte deja
         const Point ici = jeu.Place(moi);
         if (!regles::Fini(ici) || !regles::Fini(la)) return;
-        const bool balle = (tireA_ && t - tireA_ < 700) || regles::Distance(ici, la) > regles::kPorteeCoup;
+        const bool melee=(c.etat[c.ma_place].drapeaux&HNH_FRAPPE) && !(c.etat[c.ma_place].drapeaux&HNH_TIRE);
+        const bool balle = (!melee && tireA_ && t - tireA_ < 700) || regles::Distance(ici, la) > regles::kPorteeCoup;
+        if(!balle && (!A_Pied(c,p) || !A_Pied(c,c.ma_place)))return;
         const regles::Genre g = balle ? regles::Genre::kTir : regles::Genre::kCoup;
         const float f = regles::Perte(avant, h, s.vraie, g);
         if (!(f > 0.0f)) return;
@@ -392,16 +452,22 @@ private:
         // l'arme, de viser ou de créer un projectile en mode stable.
         d.arme = ModeStable() ? 0u : jeu.Arme(moi);
         if (balle) d.genre = g;
-        else Envoyer(c, HNH_EV_COUP, regles::kTous, d.arme, la, 0.0f, p, 0);
+        else d.lieu=la;
     }
     // Un coup refuse par le reseau n'est pas perdu : il part a l'image d'apres, avec ceux qui l'ont suivi. Au bout de deux secondes, il est trop tard.
     void DireLesCoups(Contexte& c, const Point& ici, std::uint32_t p, std::uint32_t t) {
         Du& d = dus_[p];
         if (!(d.force > 0.0f)) return;
+        if (d.genre==regles::Genre::kCoup && (!A_Pied(c,p) || !A_Pied(c,c.ma_place) || !vivant_)) { d={}; return; }
         if (t - d.depuis > 2000 || (ModeStable() && (Partage(c,p) || Porte(c,p))) || !Permis(c.ma_place) || EnPaix(c,p) || !regles::Fini(ici)) { d = {}; return; }
         const float f = std::min(d.force, regles::Plafond(d.genre));
-        if (!Envoyer(c, HNH_EV_DEGATS, p, d.arme, ici, f, regles::Numero(suite_ + 1, d.genre), c.temps_ms)) return;
-        ++suite_;
+        const std::uint32_t prochain=suite_==0xffffffffu ? 1u : suite_+1u;
+        if (!Envoyer(c, HNH_EV_DEGATS, p, d.arme, ici, f, regles::Numero(prochain, d.genre), c.temps_ms)) return;
+        suite_=prochain;
+        if(d.genre==regles::Genre::kCoup) {
+            donne_=true;porteA_=t;
+            Envoyer(c,HNH_EV_COUP,regles::kTous,d.arme,d.lieu,0.f,p,suite_);
+        }
         if (ModeStable() && Signaler(envois_,t)) Noter("hnh_combat envois=%u",envois_.compte);
         c.combat_ms = t ? t : 1;
         d.force -= f;
@@ -416,7 +482,9 @@ private:
         const bool la = c.frais[e.de] && Valable(lui) && !Meme(moi,lui) && jeu.Existe(lui);
         const Point chezMoi = la ? jeu.Place(lui) : Point{};
         const regles::Recu r{static_cast<std::uint32_t>(e.a), static_cast<regles::Genre>(e.a >> 32), e.force, {e.pos[0], e.pos[1], e.pos[2]}};
-        const regles::Moi m{vivant_ && !jeu.Mort(moi), Permis(c.ma_place) && !EnPaix(c, e.de), t, revenu_, jeu.Place(moi)};
+        const bool coup=r.genre==regles::Genre::kCoup;
+        const bool pied=!coup || (la && A_Pied(c,c.ma_place) && A_Pied(c,e.de));
+        const regles::Moi m{vivant_ && !jeu.Mort(moi), pied && Permis(c.ma_place) && !EnPaix(c, e.de), t, revenu_, jeu.Place(moi)};
         float force = 0.0f;
         refus_ = regles::Juger(envoyeurs_[e.de], r, m, la ? &chezMoi : nullptr, &force);
         if (refus_ != regles::Refus::kAucun || !jeu.PeutEtreBlesse(moi)) return;
@@ -426,6 +494,10 @@ private:
         const bool trace=ModeStable() && Signaler(demandes_,t);
         if (trace) Noter("hnh_combat demandes=%u",demandes_.compte);
         jeu.Blesser(moi, reste, la ? lui : Poignee{});
+        if(coup) {
+            recu_=true;recuA_=t;
+            if(reste>0) Orienter(c,e.de,r.suite,m.ici,t);
+        }
         if (trace) Noter("hnh_combat retours=%u",demandes_.compte);
     }
     // Le tir d'un autre : une balle sans degat, de son personnage vers le point qu'il visait, seulement s'il porte ici cette arme-la.
@@ -519,7 +591,7 @@ namespace N = shvi::nativedb::all;
 struct JeuReel {
     using P = Poignee;
     std::uint32_t ms = 0;                      // l'horloge du tour, donnee par la page : une seule pour les quatre morceaux
-    mutable std::array<signed char, 8> su{};   // ce que le jeu sait faire : 1 oui, -1 non, 0 pas encore demande ; redemande a chaque partie
+    mutable std::array<signed char, 9> su{};   // ce que le jeu sait faire : 1 oui, -1 non, 0 pas encore demande ; redemande a chaque partie
     template <std::size_t N>
     bool Sait(std::size_t groupe, const char* const (&noms)[N]) const {
         signed char& s = su[groupe];
@@ -581,9 +653,20 @@ struct JeuReel {
     Point Place(const P& p) const { const auto v = N::GET_ENTITY_COORDS(p, true); return {v.x, v.y, v.z}; }
     bool PeutEtreBlesse(const P& p) const {  // « Ne peut pas etre blesse », dans le menu de mods, vaut aussi en ligne
         static constexpr const char* n[] = {"GET_ENTITY_CAN_BE_DAMAGED"};
-        return !Sait(6, n) || N::GET_ENTITY_CAN_BE_DAMAGED(p);
+        return Sait(6, n) ? N::GET_ENTITY_CAN_BE_DAMAGED(p) : !ModeStable();
     }
-    void Blesser(const P& p, int reste, const P& par) const { N::SET_ENTITY_HEALTH(p, reste, par, false, false); }
+    void Blesser(const P& p, int reste, const P& par) const {
+        // La réplique distante peut être retirée par le jeu. Le crédit de la
+        // touche est déjà conservé par le protocole, sans lier les deux corps.
+        N::SET_ENTITY_HEALTH(p, reste, ModeStable()?P{}:par, false, false);
+    }
+    void Face(const P& p,const Point& cible) const {
+        static constexpr const char* n[]={"TASK_TURN_PED_TO_FACE_COORD","GET_VEHICLE_PED_IS_USING",
+                                         "GET_VEHICLE_PED_IS_ENTERING","IS_PED_JUMPING_OUT_OF_VEHICLE"};
+        if(!Sait(8,n) || Valable(N::GET_VEHICLE_PED_IS_USING(p,false)) ||
+           Valable(N::GET_VEHICLE_PED_IS_ENTERING(p,false)) || N::IS_PED_JUMPING_OUT_OF_VEHICLE(p))return;
+        N::TASK_TURN_PED_TO_FACE_COORD(p,{cible.x,cible.y,cible.z,0.f},180);
+    }
 
     bool BlessePar(const P& lui, const P& moi) const { return Coups() && N::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(lui, moi, true, true); }
     void Oublier(const P& p) const { if (Coups()) N::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(p); }

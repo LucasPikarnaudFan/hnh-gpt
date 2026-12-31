@@ -4,6 +4,8 @@
 use std::collections::VecDeque;
 
 const MESURES: usize = 64;
+/// Délai d'affichage du dernier RTT valide. Ne concerne pas la datation des états.
+pub(crate) const PING_VALIDE_MS: u64 = 5_000;
 
 #[derive(Default)]
 pub struct Horloge {
@@ -16,6 +18,7 @@ pub struct Horloge {
     suivant: u32,
     prochain: u64,
     aller_retour: f64,
+    dernier_pong: Option<u64>,
 }
 
 impl Horloge {
@@ -29,8 +32,11 @@ impl Horloge {
     pub fn commun(&self, local: u64) -> f64 {
         local as f64 + self.decalage
     }
-    pub fn ping_ms(&self) -> u32 {
-        self.aller_retour as u32
+    fn ping_frais(&self, maintenant: u64) -> bool {
+        self.dernier_pong.is_some_and(|vu| maintenant.saturating_sub(vu) < PING_VALIDE_MS)
+    }
+    pub fn ping_ms(&self, maintenant: u64) -> u32 {
+        if self.ping_frais(maintenant) { self.aller_retour as u32 } else { 0 }
     }
     /// Le numero du prochain aller-retour, s'il est l'heure d'en lancer un.
     pub fn lancer(&mut self, maintenant: u64) -> Option<u32> {
@@ -57,7 +63,11 @@ impl Horloge {
         let rtt = (duree - f64::from(tenue)).max(0.0);
         let aller = f64::from(recu) - parti as f64;
         let retour = maintenant as f64 - f64::from(rendu);
-        self.aller_retour = if self.mesures.is_empty() { rtt } else { self.aller_retour * 0.8 + rtt * 0.2 };
+        // Un doublon ou un aller-retour refusé plus haut ne prolonge pas
+        // l'affichage. Après expiration, repartir de la première mesure valide
+        // sans vider les mesures qui servent à synchroniser le temps de jeu.
+        self.aller_retour = if self.ping_frais(maintenant) { self.aller_retour * 0.8 + rtt * 0.2 } else { rtt };
+        self.dernier_pong = Some(maintenant);
         self.mesures.push_back((aller, retour));
         if self.mesures.len() > MESURES {
             self.mesures.pop_front();
@@ -77,6 +87,35 @@ impl Horloge {
         }
         let ecart = self.cible - self.decalage;
         self.decalage += if ecart.abs() > 500.0 { ecart } else { ecart.clamp(-0.05 * ecoule, 0.05 * ecoule) };
+    }
+}
+
+#[cfg(test)]
+mod tests_ping {
+    use super::*;
+
+    #[test]
+    fn ping_expire_sans_changer_le_temps_commun() {
+        let mut h = Horloge::default();
+        assert_eq!(h.ping_ms(0), 0);
+        let id = h.lancer(0).unwrap();
+        let trop_tard = h.lancer(100).unwrap();
+        h.reponse(id, 1300, 1300, 4000);
+        assert_eq!(h.ping_ms(4000), 4000);
+        let heure = h.commun(9000);
+        h.reponse(id, 4000, 4000, 5000); // doublon
+        h.reponse(trop_tard, 5100, 5100, 5101);
+        let invalide = h.lancer(5200).unwrap();
+        h.reponse(invalide, 5700, 6701, 6800); // traitement annoncé trop long
+        assert_eq!(h.ping_ms(8999), 4000);
+        assert_eq!(h.ping_ms(9000), 0);
+        assert!(h.connue());
+        assert_eq!(h.commun(9000), heure);
+        assert_eq!(h.mesures.len(), 1);
+        let neuf = h.lancer(9000).unwrap();
+        h.reponse(neuf, 9035, 9035, 9070);
+        assert_eq!(h.ping_ms(9070), 70); // pas de résidu du pic à 4000 ms
+        assert_eq!(h.mesures.len(), 2);
     }
 }
 

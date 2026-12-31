@@ -166,6 +166,15 @@ namespace Hnh {
                     MessageBox.Show(L("Impossible d’enregistrer ce choix.","Could not save this choice."));}
             };
             p.Children.Add(tenues.Marge(0,1,0,5));
+            var passants=new CheckBox{IsChecked=OnlineXS.PassantsProches,IsEnabled=!onlineOccupe,
+                Content=Ui.Txt(L("Comparer les passants proches avec l’hôte  ·  Diagnostic à activer des deux côtés","Compare nearby pedestrians with the host  ·  Enable on both PCs for diagnostics"))};
+            AutomationProperties.SetAutomationId(passants,"online-passants");
+            passants.Click+=(sender,args)=>{
+                try{OnlineXS.PassantsProches=passants.IsChecked==true;}
+                catch(Exception){passants.IsChecked=OnlineXS.PassantsProches;
+                    MessageBox.Show(L("Impossible d’enregistrer ce choix.","Could not save this choice."));}
+            };
+            p.Children.Add(passants.Marge(0,1,0,5));
             p.Children.Add(Ui.Note(L("Hôte, choisis F4 → Quitter et laisse le jeu ouvert quelques secondes. Le nouveau code apparaît chez ton ami.",
                                    "Host, choose F4 → Leave and keep the game open for a few seconds. Your friend receives the new code.")));
             p.Children.Add(AvisModsOnline());
@@ -184,7 +193,7 @@ namespace Hnh {
                 B("amis-direct",L("Mes amis","My friends"),()=>Aller(PageAmisNo),null,!onlineOccupe),
                 B("bilan-online",L("Bilan de partie","Session report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null),
                 B("incident-online",L("Dernier incident","Last incident"),RapportOnline1152.OuvrirIncident,null,RapportOnline1152.DernierIncident!=null)).Marge(0,6,0,4));
-            p.Children.Add(Ui.Note(L("F ou G pour monter. À l’arrêt, G reprend le volant libre et Maj + G change de place. F4 libère la souris pour les pseudos. À très courte distance, les voitures des joueurs peuvent se traverser.","F or G to enter. At rest, G takes a free wheel, Shift + G switches passenger seats. Use F4 to hover player arrows. Nearby player vehicles may pass through each other.")));
+            p.Children.Add(Ui.Note(L("G pour monter. Portière bloquée ? À pied, près de la voiture arrêtée, Maj + G demande une place passager sans animation. À bord, Maj + G change de siège et G reprend le volant libre. F4 pour les pseudos. Les voitures proches peuvent se traverser.","G to enter. If the door sticks, stand beside the stopped car and press Shift + G to request a passenger seat without animation. Inside, Shift + G changes seats and G takes a free wheel. F4 for names. Nearby player vehicles may pass through each other.")));
             p.Children.Add(AccordsInvitations());
             p.Children.Add(Ui.Rangee(B("online-options",optionsRapides?L("Masquer les options","Hide options"):L("Plus d’options","More options"),
                 ()=>{optionsRapides=!optionsRapides;Rafraichir();},null,!onlineOccupe),

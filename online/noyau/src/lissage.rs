@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use crate::{DETRUIT, HnhEtat, HnhVehicule, VISE};
 
 const GARDES: usize = 32;
-pub(crate) const PROLONGE_MS: f64 = 250.0;
+const PROLONGE_MS: f64 = 250.0;
 const FRAIS_MS: f64 = 1000.0;
 // Deux intervalles de mouvement sur une liaison rapide. Le budget augmente en cas de gigue.
 const RETARD_MIN: f64 = 72.0;
@@ -54,7 +54,11 @@ impl Echantillon for HnhEtat {
     }
     fn prolonge(&self, secondes: f32, fige: bool) -> Self {
         let vitesse = if fige { [0.0; 3] } else { self.vitesse };
-        Self { pos: avance(self.pos, self.vitesse, secondes), vitesse, ..*self }
+        // Un instantané périmé ne doit pas entretenir une course ou un tir.
+        // On conserve l'arme, la vie, la posture persistante et le siège.
+        const IMPULSIONS: u32 = (1<<1)|(1<<2)|(1<<3)|(1<<5)|VISE|(1<<9)|(1<<10)|(1<<11);
+        let drapeaux = if fige { self.drapeaux & !IMPULSIONS } else { self.drapeaux };
+        Self { pos: avance(self.pos, self.vitesse, secondes), vitesse, drapeaux, ..*self }
     }
 }
 
@@ -208,6 +212,15 @@ impl<T: Echantillon> Tampon<T> {
         self.retard += (cible - self.retard).clamp(-0.1 * ecoule, 0.1 * ecoule);
     }
 
+    /// Age du dernier état source en horloge commune, avant redatation de l'affichage.
+    /// Poids faibles 24 bits en ms, bit 24 au-delà du tampon, bit 25 au-delà de la prédiction.
+    pub fn age_source(&self, commun: f64) -> Option<u32> {
+        let age = commun - f64::from(self.file.back()?.1.temps());
+        let manque = age - self.retard;
+        Some((age as u32).min(0x00ff_ffff)
+            | (u32::from(manque > 0.0) << 24) | (u32::from(manque > PROLONGE_MS) << 25))
+    }
+
     pub fn lire(&self, commun: f64) -> Option<T> {
         let t = commun - self.retard;
         let dernier = self.file.back()?.1;
@@ -243,6 +256,17 @@ impl<T: Echantillon> Tampon<T> {
     }
 }
 
+impl Tampon<HnhVehicule> {
+    /// Ne pas rafraîchir indéfiniment la date d'une voiture dont on a
+    /// conservé les sièges. Le guide cessera de tirer sur la dernière pose.
+    pub fn voiture(&self, commun: f64, occupe: bool) -> Option<HnhVehicule> {
+        let mut v = self.afficher(commun).or_else(|| if occupe { self.arret(commun) } else { None })?;
+        let source = self.file.back()?.1.temps_ms;
+        v.temps_ms = v.temps_ms.min(source.saturating_add(PROLONGE_MS as u32));
+        Some(v)
+    }
+}
+
 /// Un trajet impossible : une teleportation, qu'il ne faut pas etaler.
 fn saute<T: Echantillon>(a: &T, b: &T, duree_ms: f64) -> bool {
     let (p, q) = (a.pos(), b.pos());
@@ -266,6 +290,41 @@ mod tests_pc {
         assert!(t.lire(1300.).unwrap().pos[0] < 0.21);
         assert!((t.afficher(1450.).unwrap().pos[0] - 0.2).abs() < 0.001);
         assert!(t.afficher(2500.).is_none());
+    }
+    #[test]
+    fn siege_conserve_sans_rajeunir_la_voiture() {
+        let mut t = Tampon::new();
+        let v = HnhVehicule { temps_ms: 1000, vitesse: [8.,0.,0.], orientation: [0.,0.,0.,1.], ..Default::default() };
+        assert!(t.ajouter(1,v,1030.));
+        let normale=t.voiture(1200.,true).unwrap();
+        assert_eq!(normale.temps_ms,t.afficher(1200.).unwrap().temps_ms);
+        let bloque=t.voiture(1850.,true).unwrap();
+        assert_eq!(bloque.temps_ms,1250);
+        let pause=t.voiture(4000.,true).unwrap();
+        assert_eq!((pause.temps_ms,pause.vitesse),(1250,[0.;3]));
+        assert!(t.voiture(4000.,false).is_none());
+        assert!(t.ajouter(2,HnhVehicule{temps_ms:4100,..v},4110.));
+        assert!(t.voiture(4300.,true).unwrap().temps_ms>=4100);
+    }
+    #[test]
+    fn actions_fugaces_et_age_avant_interpolation() {
+        let mut t = Tampon::new();
+        assert_eq!(t.age_source(900.), None);
+        let garde = 1 | (1 << 4);
+        let mut e = marche(1000, 0., 4.);
+        e.drapeaux = garde | VISE | (1 << 9) | (1 << 10) | (1 << 3);
+        assert!(t.ajouter(1, e, 1020.));
+        assert_eq!(t.age_source(1005.), Some(5));
+        assert_eq!(t.age_source(1001. + t.retard), Some((1 << 24) | ((1. + t.retard) as u32)));
+        assert_eq!(t.afficher(1080. + t.retard).unwrap().drapeaux, e.drapeaux);
+        let arrete = t.afficher(1400. + t.retard).unwrap();
+        assert_eq!(arrete.drapeaux, garde);
+        assert_eq!(arrete.vitesse, [0.;3]);
+        assert_eq!(t.age_source(1400. + t.retard).unwrap() >> 24, 3);
+        assert!(t.afficher(2400.).is_none());
+        assert_eq!(t.age_source(2400.),Some(0x0300_0000 | 1400));
+        assert!(t.ajouter(2, marche(2450, 2., 3.), 2460.));
+        assert_eq!(t.age_source(2460.), Some(10));
     }
     #[test]
     fn retard_se_retire_apres_un_pic() {

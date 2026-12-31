@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::horloge::{Horloge, Seau};
-use crate::lissage::{PROLONGE_MS, Tampon};
+use crate::horloge::{Horloge, PING_VALIDE_MS, Seau};
+use crate::lissage::Tampon;
 use crate::message::{self, Element};
 use crate::sieges::{Mot, Table};
 use crate::{
@@ -125,7 +125,10 @@ pub struct Noyau {
     mon_etat: Option<Mien<HnhEtat>>,
     ordre_etat: u32,
     miens: BTreeMap<u32, Mien<HnhVehicule>>,
+    // Invités uniquement. Le relevé de l'hôte est un datagramme, donc
+    // susceptible de se perdre, d'être répété ou d'arriver en retard.
     pings: [u16; JOUEURS],
+    liste_pings: Option<(u32, u64)>,
     evenements: VecDeque<HnhEvenement>,
     seau_evenements: Seau,
     /// Derniers meteo, heure et mission : redits a qui arrive.
@@ -163,6 +166,7 @@ impl Noyau {
             ordre_etat: 0,
             miens: BTreeMap::new(),
             pings: [0; JOUEURS],
+            liste_pings: None,
             evenements: VecDeque::new(),
             seau_evenements: Seau::new(EVENEMENTS_COUP, EVENEMENTS_SECONDE, maintenant),
             monde: [None; 3],
@@ -309,7 +313,7 @@ impl Noyau {
         let mut suite = Ok(());
         for e in elements {
             if !self.hote {
-                self.appliquer_invite(e);
+                self.appliquer_invite(e, ordre);
             } else if matches!(e, Element::Evenement(_)) && !self.liaisons[de as usize].seau_evenements.prendre(maintenant) {
                 suite = Err(Refus::TROP_SOUVENT);
             } else {
@@ -356,10 +360,7 @@ impl Noyau {
                 }
             }
             Element::Ping { id } => self.repondre(i, id),
-            Element::Pong { id, recu, rendu } => {
-                self.liaisons[i].horloge.reponse(id, recu, rendu, self.maintenant);
-                self.pings[i] = self.liaisons[i].horloge.ping_ms().min(9999) as u16;
-            }
+            Element::Pong { id, recu, rendu } => self.liaisons[i].horloge.reponse(id, recu, rendu, self.maintenant),
             // Refuse : l'invite n'en sait rien. Son propre noyau lui a deja dit non pour tout ce qui se voit de chez lui.
             Element::Evenement(e) => {
                 let _ = self.trancher(HnhEvenement { de, ..e });
@@ -368,7 +369,7 @@ impl Noyau {
         }
     }
 
-    fn appliquer_invite(&mut self, e: Element) {
+    fn appliquer_invite(&mut self, e: Element, ordre_paquet: u32) {
         match e {
             Element::Accueil { place, presents, generations, temps: _, assis } => {
                 if self.place.is_none() && (1..JOUEURS as u8).contains(&place) {
@@ -394,7 +395,10 @@ impl Noyau {
             }
             Element::Ping { id } => self.repondre(0, id),
             Element::Pong { id, recu, rendu } => self.liaisons[0].horloge.reponse(id, recu, rendu, self.maintenant),
-            Element::Pings(p) => self.pings = p.map(|x| x.min(9999)),
+            Element::Pings(p) if self.liste_pings.is_none_or(|(ordre, _)| ordre_paquet.wrapping_sub(ordre).cast_signed() > 0) => {
+                self.pings = std::array::from_fn(|i| if self.present(i as u32) { p[i].min(9999) } else { 0 });
+                self.liste_pings = Some((ordre_paquet, self.maintenant));
+            }
             Element::Evenement(e) if self.place.is_some() => {
                 self.asseoir(&e);
                 self.annoncer(e);
@@ -654,7 +658,10 @@ impl Noyau {
         }
         if self.hote && maintenant >= self.prochains_pings {
             self.prochains_pings = maintenant + 1000;
-            self.relayer(0, Element::Pings(self.pings));
+            // Relire aussi les liaisons sans réponse récente. Sinon une
+            // ancienne mesure serait rediffusée indéfiniment aux invités.
+            let pings = std::array::from_fn(|i| self.ping_ms(i as u32).min(9999) as u16);
+            self.relayer(0, Element::Pings(pings));
         }
         let commun = self.commun(maintenant);
         let mut envois = Vec::new();
@@ -762,6 +769,14 @@ impl Noyau {
         Ok(())
     }
 
+    /// Diagnostic ponctuel de la source, y compris si le dernier état ne peut plus être affiché.
+    pub fn age_etat_ms(&self, place: u32, maintenant_ms: u64) -> Option<u32> {
+        if place as usize >= JOUEURS || Some(place) == self.place || !self.present(place) || !self.horloge().connue() {
+            return None;
+        }
+        self.joueurs[place as usize].age_source(self.horloge().commun(maintenant_ms))
+    }
+
     /// Lisse, environ 100 ms en retard, date a l'heure commune. `None` : ma place, personne, ou plus rien de frais depuis 1 s.
     pub fn lire_etat(&self, place: u32, maintenant_ms: u64) -> Option<HnhEtat> {
         if Some(place) == self.place || !self.present(place) || !self.horloge().connue() {
@@ -792,15 +807,7 @@ impl Noyau {
             let v = match mien {
                 Some(m) => HnhVehicule { temps_ms: self.commun(m.vu), ..m.valeur },
                 None if f.releve || f.dernier.fait_foi != fait_foi => return None,
-                None => {
-                    let mut pose = f.tampon.afficher(commun)
-                        .or_else(|| f.tampon.arret(commun).filter(|_| self.table.occupe(*numero)))?;
-                    // Après la prédiction, une voiture immobile garde sa date. Sinon
-                    // le menu prend chaque lecture pour une nouvelle position du pilote.
-                    let fin = f.dernier.temps_ms.saturating_add(PROLONGE_MS as u32);
-                    pose.temps_ms = pose.temps_ms.min(fin);
-                    pose
-                }
+                None => f.tampon.voiture(commun, self.table.occupe(*numero))?,
             };
             Some(HnhVehicule { fait_foi, ..v })
         };
@@ -820,17 +827,87 @@ impl Noyau {
         self.presents
     }
 
-    /// L'aller-retour entre cette place et l'hote.
+    /// L'aller-retour entre cette place et l'hôte. Zéro si inconnu ou périmé.
     pub fn ping_ms(&self, place: u32) -> u32 {
-        if !self.hote && (place == 0 || Some(place) == self.place) {
-            return self.liaisons[0].horloge.ping_ms();
+        if self.hote {
+            return self.liaisons.get(place as usize).filter(|l| l.active).map_or(0, |l| l.horloge.ping_ms(self.maintenant));
         }
-        self.pings.get(place as usize).copied().map_or(0, u32::from)
+        if !self.liaisons[0].active {
+            return 0;
+        }
+        if place == 0 || Some(place) == self.place {
+            return self.liaisons[0].horloge.ping_ms(self.maintenant);
+        }
+        if !self.present(place) || self.liste_pings.is_none_or(|(_, vu)| self.maintenant.saturating_sub(vu) >= PING_VALIDE_MS) {
+            return 0;
+        }
+        u32::from(self.pings[place as usize])
     }
 }
 
 fn mouvement(sorte: u32, place: u32) -> HnhEvenement {
     HnhEvenement { sorte, de: place, vers: TOUS, numero: place, ..HnhEvenement::default() }
+}
+
+#[cfg(test)]
+mod tests_ping {
+    use super::*;
+
+    fn paquet(element: Element, ordre: u32) -> Vec<u8> {
+        let mut avant = ordre.wrapping_sub(1);
+        message::ecrire(Canal::Rapide, &mut avant, &[element]).remove(0)
+    }
+
+    #[test]
+    fn ping_hote_perime_relaye_zero_sans_changer_les_places() {
+        let mut h = Noyau::hote(0);
+        h.arrivee(1, 0);
+        h.arrivee(2, 0);
+        let id = h.liaisons[2].horloge.lancer(0).unwrap();
+        let reponse = paquet(Element::Pong { id, recu: 1035, rendu: 1035 }, 1);
+        h.recevoir(2, Canal::Rapide, &reponse, 70).unwrap();
+        let mut i = Noyau::invite(0);
+        let mut ancien = Vec::new();
+        for p in h.a_envoyer(70).into_iter().filter(|p| p.vers == 1) {
+            i.recevoir(0, p.canal, &p.octets, 100).unwrap();
+            if p.canal == Canal::Rapide {
+                ancien = p.octets;
+            }
+        }
+        assert_eq!((h.ping_ms(2), i.ping_ms(2)), (70, 70));
+        h.recevoir(2, Canal::Rapide, &reponse, 5069).unwrap(); // redite sans mesure
+        assert_eq!(h.ping_ms(2), 70);
+        for p in h.a_envoyer(5070).into_iter().filter(|p| p.vers == 1) {
+            i.recevoir(0, p.canal, &p.octets, 5075).unwrap();
+        }
+        // L'invité n'a pas encore épuisé ses propres 5 s. Le zéro vient de l'hôte.
+        assert_eq!((h.ping_ms(2), i.ping_ms(2)), (0, 0));
+        i.recevoir(0, Canal::Rapide, &ancien, 5080).unwrap();
+        assert_eq!(i.ping_ms(2), 0);
+        assert_eq!((h.presents(), i.presents()), (7, 7));
+    }
+
+    #[test]
+    fn ping_invite_expire_independamment_des_paquets_repetes() {
+        let mut i = Noyau::invite(0);
+        i.place = Some(1);
+        i.presents = 7;
+        let id = i.liaisons[0].horloge.lancer(0).unwrap();
+        let reponse = paquet(Element::Pong { id, recu: 1040, rendu: 1040 }, 1);
+        let liste = paquet(Element::Pings([0, 10, 4799, 0]), u32::MAX);
+        i.recevoir(0, Canal::Rapide, &reponse, 80).unwrap();
+        i.recevoir(0, Canal::Rapide, &liste, 120).unwrap();
+        i.recevoir(0, Canal::Rapide, &liste, 5079).unwrap();
+        assert_eq!((i.ping_ms(0), i.ping_ms(1), i.ping_ms(2)), (80, 80, 4799));
+        let _ = i.a_envoyer(5080);
+        assert_eq!((i.ping_ms(0), i.ping_ms(1), i.ping_ms(2)), (0, 0, 4799));
+        let _ = i.a_envoyer(5120);
+        assert_eq!(i.ping_ms(2), 0);
+        i.recevoir(0, Canal::Rapide, &paquet(Element::Pings([0, 0, 85, 0]), 0), 5130).unwrap();
+        assert_eq!(i.ping_ms(2), 85);
+        i.depart(0, 5131);
+        assert_eq!((i.ping_ms(0), i.ping_ms(2), i.ping_ms(u32::MAX)), (0, 0, 0));
+    }
 }
 
 #[cfg(test)]

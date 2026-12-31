@@ -210,6 +210,12 @@ pub extern "C" fn hnh_online_ping_ms(place: u32) -> u32 {
     garde(0, || partie().map_or(0, |p| p.ping_ms(place)))
 }
 
+/// Diagnostic facultatif, ne change aucun paquet ni aucune structure d'état.
+#[unsafe(no_mangle)]
+pub extern "C" fn hnh_online_age_etat_ms(place: u32) -> u32 {
+    garde(u32::MAX, || partie().map_or(u32::MAX, |p| p.age_etat_ms(place)))
+}
+
 /// # Safety
 /// `etat` : un `HnhEtat` lisible, ou nul.
 #[unsafe(no_mangle)]

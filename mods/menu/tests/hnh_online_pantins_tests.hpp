@@ -170,6 +170,21 @@ void VoitureEtVisee() {
     P::Ordre o = P::Decider(e, Ici(0, 100), m, 0);
     CHECK(o.geste == Geste::kAssis && o.nouveau && !o.replacer);  // les vehicules le portent : ici, plus rien
     CHECK(!P::Decider(e, Ici(0, 100), m, 16).nouveau);
+    // Un écart préexistant ne justifie aucun recalage à la sortie du véhicule.
+    P::Memoire avant;
+    P::Decider(Etat(0,100),Ici(0,100),avant,50);
+    CHECK(!P::Decider(Etat(0,160),Ici(0,100),avant,100).replacer && avant.transfert);
+    for(unsigned t=150;t<=550;t+=100) {
+        e.siege=t<350 ? 0 : 1;
+        const auto assis=P::Decider(e,Ici(0,100),avant,t);
+        CHECK(assis.geste==Geste::kAssis && !assis.replacer && !avant.transfert);
+    }
+    for(unsigned t=650;t<900;t+=100) {
+        const auto porte=P::Decider(Etat(0,200),Ici(0,100),avant,t);
+        CHECK(porte.geste==Geste::kAssis && !porte.replacer);
+    }
+    const auto sortie=P::Decider(Etat(0,200),Ici(0,190),avant,910);
+    CHECK(sortie.geste==Geste::kAller && !sortie.replacer && !avant.transfert);
     HnhEtat v = Etat(0, 100, 0, 0, HNH_VISE);
     v.vise[1] = 120;
     P::Memoire n;
@@ -232,6 +247,44 @@ void PremierContact() {
     P::evenement(c,ev);
     CHECK(!c.pantin[1].lo && !c.assis[1] && !c.frais[1] && !P::g.corps[1].arrivant.modele);
 }
+void MainReplique() {
+    P::MainDistante controle{};
+    CHECK(!controle.Echeance(7,100) && controle.Echeance(7,160));
+    controle.delai=1000;
+    CHECK(!controle.Echeance(7,300));
+    CHECK(!controle.Echeance(9,301) && controle.Echeance(9,370));
+    controle.donne=true; controle.donneA=370; controle.dons=1;
+    CHECK(!controle.PeutDonner(3369) && controle.PeutDonner(3370));
+    controle.dons=2;
+    CHECK(!controle.PeutDonner(4500));
+    controle.prises=1; controle.prisA=400;
+    CHECK(!controle.PeutEquiper(649) && controle.PeutEquiper(650));
+    controle.prises=4;
+    CHECK(!controle.PeutEquiper(3399) && controle.PeutEquiper(3400));
+    CHECK(P::SacsDistincts(5,6) && !P::SacsDistincts(6,6) && !P::SacsDistincts(0,6) && !P::SacsDistincts(5,-1));
+    hnh_online::Contexte c{};
+    hnh_online::Api api{};
+    c.api=&api;c.ma_place=1;c.presents=3;c.moi={10,20};
+    auto& p=P::g.corps[0];p={};
+    auto e=Etat(5,6);
+    p.phase=P::Phase::kLa;p.annonce=p.modele=e.modele;
+    p.ped=c.pantin[0]={30,40};c.frais[0]=true;
+    CHECK(P::RepliqueAPied(c,0,p,e));
+    CHECK(!P::RepliqueAPied(c,1,p,e));
+    for(auto drapeau:{HNH_TIRE,HNH_RECHARGE,HNH_ENTRE,HNH_SORT,HNH_TOMBE,HNH_NAGE,HNH_FRAPPE}) {
+        auto bloque=e;bloque.drapeaux|=drapeau;
+        CHECK(!P::RepliqueAPied(c,0,p,bloque));
+    }
+    c.etat[1].drapeaux=HNH_TIRE;
+    CHECK(!P::RepliqueAPied(c,0,p,e));
+    c.etat[1].drapeaux=0;c.assis[0]=5;
+    CHECK(!P::RepliqueAPied(c,0,p,e));
+    c.assis[0]=0;c.frais[0]=false;
+    CHECK(!P::RepliqueAPied(c,0,p,e));
+    c.frais[0]=true;c.moi=p.ped;
+    CHECK(!P::RepliqueAPied(c,0,p,e));
+    p={};
+}
 void Eteint() {
     hnh_online::Contexte c;
     P::tour(c);
@@ -253,11 +306,24 @@ const bool passes = [] {
     Marche();
     RemettreEnPlace();
     ReprendreApresGel();
+    {
+        P::Memoire m;
+        bool depart=false;
+        for(std::uint32_t t=0;t<=9000;t+=16) {
+            const auto o=P::Decider(Etat(60,100,0,0,HNH_TIRE),Ici(0,100),m,t,true);
+            CHECK(!o.replacer && o.geste==Geste::kAller);
+            depart|=o.nouveau;
+        }
+        CHECK(depart && !m.aReplace);
+        const auto fin=P::Decider(Etat(60,100),Ici(60,100),m,9020,true);
+        CHECK(!fin.replacer && fin.geste==Geste::kRester);
+    }
     Sauts();
     MortEtRetour();
     VoitureEtVisee();
     Impossible();
     PremierContact();
+    MainReplique();
     Eteint();
     std::printf("pantins en ligne : %d verifications\n", g_checks - avant);
     return true;

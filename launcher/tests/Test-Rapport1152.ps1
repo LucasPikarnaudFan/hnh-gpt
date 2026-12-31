@@ -78,42 +78,129 @@ $annonces=@(
     (Marquer-Suivi 2 'hnh_style envoi=1')
     (Marquer-Suivi 3 'hnh_style recu=1')
     (Marquer-Suivi 4 'hnh_style preparation=1')
+    (Marquer-Suivi 4 'hnh_style diagnostic=absent')
+    (Marquer-Suivi 4 'hnh_style retenue=corps')
+    (Marquer-Suivi 4 'hnh_style diagnostic=different')
+    (Marquer-Suivi 4 'hnh_style diagnostic=instable')
+    (Marquer-Suivi 4 'hnh_style retenue=corps')
+    (Marquer-Suivi 4 'hnh_style diagnostic=partiel')
+    (Marquer-Suivi 4 'hnh_style chargement=1')
     (Marquer-Suivi 5 'hnh_style retenue=vehicule')
     (Marquer-Suivi 6 'hnh_style annule=1')
     (Marquer-Suivi 7 'hnh_style pose=1 incomplet=0')
-    (Marquer-Suivi 7 'hnh_veh1156b etape=depart')
-    (Marquer-Suivi 7 'hnh_veh1156b etape=retour codeSECRET')
-    (Marquer-Suivi 8 'hnh_veh1156b etape=encombre')
-    (Marquer-Suivi 9 'hnh_veh1156b etape=siege')
+    (Marquer-Suivi 7 'hnh_veh1157 etape=depart')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=demande')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=accord')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=entree')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=place')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=confirme')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=attente')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=bloque')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=sortie')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=refus codeSECRET')
+    (Marquer-Suivi 7 'hnh_siege1157 etape=codeSECRET')
+    (Marquer-Suivi 7 'hnh_physique1157 verticale=0 rotation=1 frein=2 recopie=3')
+    (Marquer-Suivi 7 'hnh_physique1157 verticale=4 rotation=5 frein=6 recopie=7')
+    (Marquer-Suivi 7 'hnh_physique1157 verticale=9 rotation=9 frein=9 recopie=9 codeSECRET')
+    (Marquer-Suivi 7 'hnh_veh1157 etape=retour codeSECRET')
+    (Marquer-Suivi 8 'hnh_veh1157 etape=encombre')
+    (Marquer-Suivi 9 'hnh_veh1157 etape=siege')
     (Marquer-Suivi 8 'hnh_style retenue=codeSECRET')
     (Marquer-Suivi 9 'hnh_style recu=1 codeSECRET')
+    (Marquer-Suivi 9 'hnh_style confirme=1')
+    (Marquer-Suivi 9 'hnh_style confirme=1 codeSECRET')
+    (Marquer-Suivi 9 'hnh_style identique=1')
+    (Marquer-Suivi 9 'hnh_style identique=1 codeSECRET')
+    (Marquer-Suivi 9 'hnh_style diagnostic=absent codeSECRET')
+    (Marquer-Suivi 9 'hnh_style diagnostic=codeSECRET')
+    (Marquer-Suivi 9 'hnh_style retenue=corps codeSECRET')
+    (Marquer-Suivi 9 'hnh_style chargement=0')
+    (Marquer-Suivi 10 'hnh_liaisons pairs=2 mesures=2 extrapoles=2 figes=1 age_max_ms=270 sans_ping=1')
+    (Marquer-Suivi 10 'hnh_passants demandes=4 lots=3 emis=0 recus=5 lies=2 ambigus=1 rejetes=1 max_cm=180 indispo=0')
+    (Marquer-Suivi 10 'hnh_liaisons pairs=2 mesures=2 extrapoles=1 figes=2 age_max_ms=300 sans_ping=0')
+    (Marquer-Suivi 10 'hnh_liaisons pairs=2 mesures=2 extrapoles=0 figes=0 age_max_ms=4294967296 sans_ping=1')
+    (Marquer-Suivi 10 'hnh_liaisons pairs=2 mesures=2 extrapoles=0 figes=0 age_max_ms=16777216 sans_ping=1')
+    (Marquer-Suivi 10 'hnh_passants demandes=2 lots=2 emis=0 recus=1 lies=1 ambigus=1 rejetes=0 max_cm=100 indispo=0')
+    (Marquer-Suivi 10 'hnh_passants demandes=1 lots=1 emis=0 recus=1 lies=1 ambigus=0 rejetes=0 max_cm=251 indispo=0')
+    (Marquer-Suivi 10 'hnh_liaisons pairs=2 mesures=1 extrapoles=1 figes=0 age_max_ms=310 sans_ping=1 codeSECRET')
+    (Marquer-Suivi 10 'hnh_passants demandes=3 lots=2 emis=0 recus=2 lies=1 ambigus=0 rejetes=0 max_cm=230 indispo=0 codeSECRET')
+    (Marquer-Suivi 10 'hnh_visible etat=masque')
+    (Marquer-Suivi 10 'hnh_visible etat=transparent')
+    (Marquer-Suivi 10 'hnh_visible etat=retabli')
+    (Marquer-Suivi 10 'hnh_visible etat=ecart')
+    (Marquer-Suivi 11 'hnh_visible etat=ecart')
+    (Marquer-Suivi 11 'hnh_visible etat=bloque')
+    (Marquer-Suivi 12 'hnh_visible etat=reprise')
+    (Marquer-Suivi 12 'hnh_visible etat=verifie')
+    (Marquer-Suivi 12 'hnh_visible etat=codeSECRET')
+    (Marquer-Suivi 12 'hnh_visible etat=verifie codeSECRET')
+    (Marquer-Suivi 12 'hnh_visible etat=masque|transparent')
     (Marquer-Suivi 10 'hnh_conduite blocages=2 degagements=3 attentes=4 poses_agees=5')
     (Marquer-Suivi 11 'hnh_conduite blocages=1 degagements=2 attentes=3 poses_agees=4')
     (Marquer-Suivi 12 'hnh_conduite blocages=9 degagements=9 attentes=9 poses_agees=9 codeSECRET')
     (Marquer-Suivi 13 'hnh_route contacts=1 rattrapages=228 retraits=0 refus=0 poses=13')
     (Marquer-Suivi 15 $invite.Replace('t=0 hot','t=15000 hot').Replace('frais=2','frais=1'))
+    (Marquer-Suivi 15 'hnh_liaisons pairs=2 mesures=1 extrapoles=1 figes=0 age_max_ms=130 sans_ping=0')
     (Marquer-Suivi 20 $invite.Replace('t=0 hot','t=20000 hot').Replace('nb=3','nb=2').Replace('rep=2 frais=2','rep=1 frais=1'))
+    (Marquer-Suivi 20 'hnh_liaisons pairs=1 mesures=1 extrapoles=0 figes=0 age_max_ms=35 sans_ping=1')
+    (Marquer-Suivi 20 'hnh_passants demandes=3 lots=2 emis=0 recus=6 lies=3 ambigus=2 rejetes=2 max_cm=102 indispo=1')
     (Marquer-Suivi 25 $invite.Replace('t=0 hot','t=25000 hot').Replace('nb=3','nb=1').Replace('rep=2 frais=2','rep=0 frais=0'))
     (Marquer-Suivi 35 'hnh_style retenue=mission')
+    (Marquer-Suivi 35 'hnh_style chargement=1')
+    (Marquer-Suivi 35 'hnh_liaisons pairs=1 mesures=1 extrapoles=1 figes=1 age_max_ms=600 sans_ping=0')
+    (Marquer-Suivi 35 'hnh_passants demandes=1 lots=1 emis=0 recus=1 lies=1 ambigus=0 rejetes=0 max_cm=250 indispo=0')
+    (Marquer-Suivi 35 'hnh_visible etat=retabli')
 )
 $annonces |Set-Content "$d\shvi.log" -Encoding UTF8
+$avant=$origine.AddSeconds(22).ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
+$apres=$origine.AddSeconds(23).ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
+@(
+    "$avant  INFO lecture"
+    'larp: first-chance exception 0xc0000005 at codeSECRET'
+    'larp: unhandled exception 0xc0000005 at codeSECRET'
+    'autre ligne larp: Unhandled Exception 0xC0000005 at codeSECRET'
+    "$apres  INFO suite"
+) |Set-Content "$d\play.log.err" -Encoding UTF8
 $null=$observerFin.Invoke($null,[object[]]@([string]$d.FullName,[string]$racine,'S',"$d\shvi.log",$origine,'codeSECRET',[int]-1073741819,$origine.AddSeconds(27),$true))
 $b=Get-Content "$d\BILAN-ONLINE.md" -Encoding UTF8 -Raw
-foreach($element in '0xC0000005','Écriture incomplète','2 s avant la fin','Module véhicules 1.15.6 B détecté','placement demandé','place occupée','rôle actif sur ce PC · invité','3 → 2','2 → 1','encore frais','première anomalie de fraîcheur','blocages 3, dégagements 5, attentes 7, positions anciennes 9','228 corrections progressives','réceptions 1, préparations 1, applications complètes 1','annulations 1','Dernier motif · véhicule','Interruptions de plus de 12 s · 1'){
+foreach($element in '0xC0000005','Écriture incomplète','2 s avant la fin','Module véhicules 1.15.7 détecté','place demandée','place accordée','occupant confirmé à la relecture','siège libéré','accès au siège bloqué','verticale 4, rotation 6, frein 8, recopie 10',"Exception non gérée · violation d’accès mémoire",'Signaux graves reconnus · 1','Lignes qui encadrent ce signal','placement demandé','place occupée','rôle actif sur ce PC · invité','3 → 2','2 → 1','encore frais','première anomalie de fraîcheur','blocages 3, dégagements 5, attentes 7, positions anciennes 9','228 corrections progressives','réceptions 1, préparations 1, applications complètes 1','annulations 1','Dernier motif · véhicule','Interruptions de plus de 12 s · 1'){
     if(!$b.Contains($element)){throw "Contexte d'incident, élément absent $element"}
 }
-if(!$b.Contains('HNH Online '+$as.GetName().Version.ToString(3)+' · bilan de partie')){throw 'Version publiée absente du rapport'}
-if($b -match 'codeSECRET|Dernier motif · mission|retour de la commande de placement'){throw 'Fuite ou ligne hors période'}
+if($b -match "codeSECRET|Dernier motif · mission|retour de la commande de placement|place refusée par l’hôte"){throw 'Fuite ou ligne hors période'}
+if(!$b.StartsWith("# HNH Online $($as.GetName().Version.ToString(3)) · bilan de partie`n`nÉdition du bilan 1.15.7 C`n`n")){throw 'Édition du bilan absente sous le titre'}
+foreach($element in 'Ma tenue · 1 confirmation(s)', 'Tenues déjà identiques · 1. Chargements lancés · 1.', 'corps non lu 1, corps différent sans pièce à charger 1, lecture instable 1, sélection partielle 1.', 'Reports liés au corps · 2.', "Reports d’apparence signalés · 3.", '· tenue déjà identique.'){
+    if(!$b.Contains($element)){throw "Diagnostic d’apparence absent ou incorrect $element"}
+}
+foreach($element in 'Liaisons · 3 relevé(s)', 'Observations de joueurs distants 5, dont 2 sans ping exploitable.', "Positions avec âge connu 4, au-delà du tampon d’interpolation 3, dont 1 figée.", "horloge commune · 270 ms.", 'Passants · 2 intervalle(s)', 'Demandes 7, lots 5, observations émises 0, reçues 11, rejets 3, lectures indisponibles 1.', 'Correspondances possibles 5, cas ambigus 3.', 'Écart maximal des correspondances · 180 cm.'){
+    if(!$b.Contains($element)){throw "Bilan réseau incorrect $element"}
+}
+$dernierVisible=$heure.AddSeconds(12).ToString('HH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)
+foreach($element in 'masquages 1, transparences 1, écarts de position 2, blocages 1.', 'Rétablissements demandés 1, recréations demandées après écart prolongé 1.', 'Contrôles de visibilité réussis 1.', "Il ne garantit pas sa présence à l’écran.", "Dernier signal de visibilité · $dernierVisible · état de la réplique vérifié."){
+    if(!$b.Contains($element)){throw "Bilan de visibilité incorrect $element"}
+}
 $incident="$racine\dernier-incident-online.md"
 $empreinte=(Get-FileHash "$d\BILAN-ONLINE.md").Hash
 if((Get-FileHash $incident).Hash -ne $empreinte){throw 'Incident non archivé'}
 $d=New-Item -ItemType Directory -Path "$racine\partie-saine"
 '0' |Set-Content "$d\sortie.txt" -Encoding Ascii
+@(
+    (Marquer-Suivi 5 'hnh_liaisons pairs=1 mesures=0 extrapoles=0 figes=0 age_max_ms=0 sans_ping=1')
+    (Marquer-Suivi 10 'hnh_passants demandes=3 lots=3 emis=4 recus=0 lies=0 ambigus=0 rejetes=0 max_cm=0 indispo=0')
+    (Marquer-Suivi 10 'hnh_visible etat=retabli')
+) |Set-Content "$d\shvi.log" -Encoding UTF8
 $b=Importer-Bilan
+foreach($element in 'horloge commune · non mesuré.', 'observations émises 4, reçues 0', 'Écart maximal des correspondances · non mesuré.'){
+    if(!$b.Contains($element)){throw "Une donnée absente a été remplacée par zéro $element"}
+}
+if(!$b.Contains('Contrôles de visibilité réussis 0.') -or !$b.Contains('· rétablissement demandé.')){throw 'Une demande seule a été présentée comme une confirmation'}
 if(($b -match 'rôle actif|incomplète|0xC0000005')-or (Get-FileHash $incident).Hash -ne $empreinte){throw 'Une partie normale a remplacé le dernier incident'}
 $d=New-Item -ItemType Directory -Path "$racine\demarrage"
 '1' |Set-Content "$d\sortie.txt" -Encoding Ascii
+(Marquer-Suivi 2 'hnh_veh1156b etape=depart') | Set-Content "$d\shvi.log" -Encoding UTF8
 $b=Importer-Bilan
+if(!$b.Contains('Module véhicules 1.15.6 B détecté')){throw 'Lecture de la version précédente'}
+if($b -match 'Liaisons ·|Passants ·|Visibilité des répliques'){throw 'Les anciens journaux ne contiennent pas ces mesures'}
+if(!$b.Contains('Édition du bilan 1.15.7 C') -or $b.Contains('Tenues déjà identiques')){throw 'Confusion entre édition du bilan et version du module'}
 if(!$b.Contains('Aucun rôle actif observé')-or (Get-FileHash $incident).Hash -ne (Get-FileHash "$d\BILAN-ONLINE.md").Hash){throw 'Sortie avant connexion non archivée'}
 $drainer=$as.GetType('Hnh.OnlineXS',$true).GetMethod('DrainerJournal',[Reflection.BindingFlags]'Static,NonPublic')
 $entree=[IO.MemoryStream]::new([byte[]]::new(220000))

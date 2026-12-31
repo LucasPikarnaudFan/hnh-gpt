@@ -1,6 +1,6 @@
-# HNH GPT 1.15.7 pour Windows
+# HNH GPT 1.15.8 pour Windows
 
-[**Télécharger HNH GPT 1.15.7 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.15.7) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.15.8 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.15.8) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
@@ -30,7 +30,7 @@ Pour une sortie **0x80000003** pendant les trois premières minutes, le launcher
 
 ### HNH Online sur Series X et S
 
-1. Ouvrez la 1.15.7 sur chaque PC. Sur l’accueil, cliquez sur **Ouvrir HNH Online**. Si vous aviez désactivé ce mode, réactivez-le dans **Paramètres**. Chaque joueur peut choisir son propre profil X ou S. Le launcher prépare le moteur R8 PC, les 211 fichiers de rendu et le menu. Windows peut demander l’installation de Visual C++ x64.
+1. Ouvrez la 1.15.8 sur chaque PC. Sur l’accueil, cliquez sur **Ouvrir HNH Online**. Si vous aviez désactivé ce mode, réactivez-le dans **Paramètres**. Chaque joueur peut choisir son propre profil X ou S. Le launcher prépare le moteur R8 PC, les 211 fichiers de rendu et le menu. Windows peut demander l’installation de Visual C++ x64.
 2. Choisissez **Sans mods** pour le jeu en ligne. L’édition publique ne contient aucune autorisation personnelle de mods. Le kit solo reste disponible hors ligne.
 3. L’hôte clique sur **Créer une partie**. Une fois la partie ouverte, il clique sur **Copier** et envoie le code en privé aux autres joueurs. **Ce code donne accès à la partie.** Les invités le collent dans **Code de ton ami** et cliquent sur **Rejoindre**. Le launcher vérifie le profil avant la connexion.
 4. Ces deux boutons utilisent un relais Internet qui voit ton adresse IP. La partie accueille jusqu’à quatre joueurs, hôte compris. Pour changer le mode de connexion ou consulter le dernier diagnostic, ouvre **Plus d’options**.
@@ -39,13 +39,25 @@ Si ton ami n’a pas le launcher, tu peux lui envoyer le lien avec **Copier le l
 
 #### Voitures et reconnexion
 
+Pour monter, approche-toi de la voiture à l’arrêt et appuie sur **G**. Si l’animation reste bloquée, **Maj + G** à pied près de la voiture demande une place passager à l’hôte. Après son accord, le jeu tente le placement direct et vérifie que le siège est bien occupé. Une fois à bord, **Maj + G** sert à changer de place.
+
+Les voitures distantes rattrapent progressivement les écarts de position horizontale. Elles tournent par le chemin le plus court et freinent à l’arrêt du conducteur. La physique de chaque PC détermine la hauteur sur la route.
+
 Les voitures des autres joueurs apparaissent après plusieurs observations concordantes. Le jeu vérifie la place disponible avant de créer une voiture et vérifie le siège avant de placer un passager. Le changement de voiture attend la sortie de l’ancienne. Quand la liaison se dégrade, la prédiction du mouvement s’arrête après 250 ms. Le suivi reprend à la réception de nouvelles positions.
 
 La partie reste hébergée par un joueur. Le trafic local et la physique peuvent différer entre les PC. L’hôte contrôle les places et relaie les positions. Le conducteur transmet la position de sa voiture.
 
 Le code principal du salon est réutilisable tant que le même joueur héberge la partie et que le code reste valide. Garde-le privé. Le salon accepte quatre joueurs simultanés, hôte compris. Après une coupure, utilise **Rejoindre à nouveau** si le launcher est resté ouvert. **Oublier le code** efface le code conservé en mémoire. Après une révocation, une exclusion qui renouvelle le code ou un changement d’hôte, demande le code actuel.
 
-Si le jeu s’arrête, **HNH Online → Dernier incident** affiche le dernier bilan d’arrêt anormal de ce profil, même si une autre partie s’est terminée normalement depuis. Les étapes de chargement et de placement peuvent aider à situer l’arrêt. La mention **Module véhicules 1.15.6 B détecté** identifie la trace reconnue dans le journal. Le numéro en haut du bilan indique la version du launcher. Tu peux décocher **Afficher les tenues des autres joueurs** pour isoler un souci d’apparence.
+Si le jeu s’arrête, **HNH Online → Dernier incident** affiche le dernier bilan d’arrêt anormal de ce profil, même si une autre partie s’est terminée normalement depuis. Les étapes de chargement et de placement peuvent aider à situer l’arrêt. Lis la version du launcher en haut du bilan. **Module véhicules 1.15.7 détecté** et **Édition du bilan 1.15.7 C** désignent les composants intégrés à la 1.15.8. Tu peux décocher **Afficher les tenues des autres joueurs** pour isoler un souci d’apparence.
+
+#### Personnages et radar
+
+En mode stable, les joueurs à pied marchent ou courent pour rattraper leur position. Une flèche disparaît quand la dernière position reçue date de plus d’une seconde. Hors mission et hors combat, le jeu tente de rétablir les personnages proches qui restent invisibles ou bloqués. Un obstacle peut encore masquer un joueur.
+
+Pour vérifier une tenue, active **Afficher les tenues des autres joueurs** sur les deux PC, puis restez côte à côte, à pied et hors combat. Le bilan indique les confirmations reçues des autres PC pour les pièces compatibles. Vérifie aussi le résultat sur les deux écrans.
+
+Le radar signale brièvement les coups portés ou reçus. Les projectiles et l’ensemble des gestes de mêlée ne sont pas reproduits. Pour comparer le trafic à pied, active **Comparer les passants proches avec l’hôte** des deux côtés. Cette option de diagnostic, désactivée par défaut, compare jusqu’à trois positions sans modifier les passants.
 
 #### Inviter un ami depuis le jeu
 
@@ -72,7 +84,7 @@ R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible Direc
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.15.7 |
+| Action | Dans la 1.15.8 |
 | --- | --- |
 | Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
 | Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
@@ -124,7 +136,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.15.7 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.15.8 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -138,7 +150,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.15.7 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.15.8 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -198,7 +210,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.15.7 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel du seul kit Streamline fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.15.8 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel du seul kit Streamline fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les RTX 20 et 30 peuvent utiliser la reconstruction DLSS avec FSR ×2 dans Online. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -230,9 +242,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.15.7, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.15.8, un clic vérifie aussi les composants sans redémarrage.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.15.7 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.15.8 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

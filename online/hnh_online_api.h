@@ -67,6 +67,8 @@ uint32_t hnh_online_phase(void);                                    // a chaque 
 uint32_t hnh_online_place(void);                                    // la mienne
 uint32_t hnh_online_presents(void);                                 // un bit par place
 uint32_t hnh_online_ping_ms(uint32_t place);
+/* Facultatif 1.15.7. 0xffffffff = inconnu. Bits 0..23 âge, 24 extrapolation, 25 prédiction épuisée. */
+uint32_t hnh_online_age_etat_ms(uint32_t place);
 void hnh_online_envoyer_etat(const HnhEtat*);
 void hnh_online_envoyer_vehicule(const HnhVehicule*);
 // 0 : il partira. Refuse : -1 pas en ligne, -2 hors bornes, -3 trop d'evenements (400 d'un coup, puis 200 par seconde), -4 reserve a l'hote

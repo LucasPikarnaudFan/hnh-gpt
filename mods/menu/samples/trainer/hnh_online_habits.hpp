@@ -63,15 +63,50 @@ inline bool Compatible(int i,const Look::Item& article) {
         return Silhouette::Cran(i==1 ? Silhouette::Graisse : Silhouette::Muscles,article.item)!=Silhouette::kRien;
     return true;
 }
+// Certains avatars de même modèle naissent avec une variante de corps.
+// Comparer les deux fiches du catalogue local. Aucune valeur reçue du
+// réseau n'est utilisée directement pour interroger les étiquettes.
+inline U CategorieCorps(const Look& look,U corps) {
+    const auto* fiche=corps?look.Trouver(corps):nullptr;
+    if(!fiche || fiche->part!=kCorps || !Look::Connu(fiche->item) ||
+       !shvi::native_exists("HNH_LOOK_TAGS")) return 0;
+    Look::Tag tags[64]{};
+    const int n=shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_LOOK_TAGS"),
+        fiche->item,reinterpret_cast<std::uintptr_t>(tags),64);
+    if(n<=0 || n>64) return 0;
+    U valeur=0;
+    for(int i=0;i<n;++i) if(tags[i].type==garde::kSexe) {
+        const auto v=tags[i].value;
+        if((v!=garde::kHomme && v!=garde::kFemme) || (valeur && valeur!=v))return 0;
+        valeur=v;
+    }
+    return valeur;
+}
+inline bool VestiaireCommun(const Look& look,const Tenue& cible,const Tenue& actuelle) {
+    if(!cible.modele || cible.modele!=actuelle.modele || !cible.corps || !actuelle.corps ||
+       cible.corps==actuelle.corps || !look.RepliqueComplete()) return false;
+    const auto* porte=look.Porte(kCorps);
+    if(!porte || porte->item!=actuelle.corps)return false;
+    const U categorie=CategorieCorps(look,actuelle.corps);
+    return categorie && categorie==CategorieCorps(look,cible.corps);
+}
 // Validation de chaque famille dans le catalogue du PC qui affiche. Un article
 // absent ou incompatible ne doit jamais provoquer une suppression sans remplaçant.
 inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,const Tenue& actuelle,bool& incomplet) {
     std::vector<Look::Swap> lot;
-    if(!cible.corps || cible.corps!=actuelle.corps || cible.modele!=actuelle.modele) return lot;
+    if(!cible.corps || !actuelle.corps || !cible.modele || cible.modele!=actuelle.modele) return lot;
+    const bool partiel=cible.corps!=actuelle.corps;
+    if(partiel) {
+        incomplet=true;
+        if(!VestiaireCommun(look,cible,actuelle))return lot;
+    }
     const auto& doit=cible.pieces;
     const auto& a=actuelle.pieces;
     for(int g=0;g<=24;++g) {
         if(Groupe(g)!=g) continue;
+        // Corps distincts : aucun échange de peau, visage, coiffure ou
+        // morphologie. Seuls les vêtements et les accessoires sont éligibles.
+        if(partiel && !Accessoire(g) && g!=9 && g!=10 && g!=11)continue;
         bool meme=true,demande=false;
         for(int i=0;i<static_cast<int>(kCases);++i) if(Groupe(i)==g) {
             if(doit[i]!=a[i]) meme=false;
@@ -94,6 +129,7 @@ inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,cons
             parties.push_back(article->part);
             if(a[i]==doit[i]) continue;
             const auto* ancien=look.Porte(article->part);
+            if(partiel && (!ancien || !Look::Connu(ancien->item))) {ok=false;break;}
             U etat=Haut(doit[i]);
             if(!etat || !look.Accepte(*article,etat)) etat=look.EtatDe(code);
             if(ancien && ancien->item==code && ancien->state==etat) continue;
@@ -102,7 +138,7 @@ inline std::vector<Look::Swap> Preparer(const Look& look,const Tenue& cible,cons
         if(ok) for(const auto& p:look.LesPieces()) {
             const int c=Case(p.part);
             if(c<0 || Groupe(c)!=g || std::find(parties.begin(),parties.end(),p.part)!=parties.end()) continue;
-            if(!Look::Connu(p.item) || !(Accessoire(g) || (g==9 && !parties.empty()))){ok=false;break;}
+            if(partiel || !Look::Connu(p.item) || !(Accessoire(g) || (g==9 && !parties.empty()))){ok=false;break;}
             groupe.push_back({p.part,p.item,0,0,g});
         }
         if(!ok){incomplet=true;continue;}
@@ -136,7 +172,7 @@ inline float DistanceCarree(const HnhEtat& a,const HnhEtat& b) {
 inline const char* Transition(const Contexte& c,U j,const HnhEtat& moi) {
     const auto& e=c.etat[j];
     if(!c.frais[j] || !(c.presents&(1u<<j)) || !(e.drapeaux&HNH_VIVANT) ||
-       (e.drapeaux&(HNH_PAUSE|HNH_SAUTE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_FRAPPE)) ||
+       (e.drapeaux&(HNH_PAUSE|HNH_SAUTE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) ||
        !(DistanceCarree(e,moi)<120.f*120.f)) return "etat";
     if(e.drapeaux&HNH_EN_MISSION) return "mission";
     if(AUnePorte(c,j,e) || pantins::g.corps[j].m.transition || pantins::g.corps[j].m.transfert) return "vehicule";
@@ -162,6 +198,8 @@ class Studio {
     bool verifie_=false, possible_=false, actif_=false,lecture_=false;
     std::array<Stabilite,HNH_JOUEURS> stables_{};
     U retenue_=0,recu_=0;
+    Ped localLu_{};
+    U lectureSeul_=0;
     bool retenu_=false,reception_=false;
     void Retenir(U t,const char* raison) {
         if(retenu_ && t-retenue_<3000u) return;
@@ -183,14 +221,17 @@ class Studio {
             !e.vehicule && !c.assis[j] && trainer::Valid(ped) && !trainer::Same(ped,c.moi) &&
             trainer::Same(pantins::corps(j),ped) && pantins::A::DOES_ENTITY_EXIST(ped) &&
             !pantins::A::IS_PED_DEAD_OR_DYING(ped,true) && pantins::Modele(ped)==e.modele &&
-            !pantins::EncoreAssis(ped);
+            !pantins::OccupeParUnePorte(ped) && pantins::A::DOES_ENTITY_EXIST(c.moi) &&
+            !pantins::OccupeParUnePorte(c.moi);
     }
 public:
+    bool Habillage() const { return charge_!=kTous; }
     Studio(){
         atelier_.noter=atelier_.dire=[](const std::string&){};
     }
     void Oublier() {
         Arreter();
+        localLu_={};lectureSeul_=0;
         salon_={};vues_={};stables_={};actif_=verifie_=retenu_=reception_=false;
     }
     void Recevoir(const Contexte& c,const HnhEvenement& e) {
@@ -204,7 +245,9 @@ public:
         const auto& r=salon_.amis[e.de];
         const bool recu=r.complete;
         const auto avant=r.acceptee;
+        const U avantRetour=salon_.retours;
         salon_.Recevoir(c.ma_place,c.presents,c.temps_ms,e);
+        if(salon_.retours & ~avantRetour) Noter("hnh_style confirme=1");
         if(r.complete && (!recu || r.acceptee!=avant) && (!reception_ || c.temps_ms-recu_>=500u)) {
             reception_=true;recu_=c.temps_ms;
             Noter("hnh_style recu=1");
@@ -224,12 +267,26 @@ public:
         const bool lire=salon_.Relire(c.ma_place,c.presents,t);
         if(!lecture_) return;
         const bool local=trainer::Valid(c.moi) && moi.modele && (moi.drapeaux&HNH_VIVANT) &&
-            !(moi.drapeaux&(HNH_SAUTE|HNH_TOMBE|HNH_NAGE|HNH_TIRE|HNH_FRAPPE|HNH_EN_MISSION|HNH_PAUSE)) &&
+            !(moi.drapeaux&(HNH_SAUTE|HNH_TOMBE|HNH_NAGE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE|HNH_EN_MISSION|HNH_PAUSE)) &&
             !AUnePorte(c,c.ma_place,moi);
         if(!local) stables_[c.ma_place]={};
         const bool stable=local && stables_[c.ma_place].Suivre(c.moi.lo,c.moi.hi,moi,t,2000u);
-        if(lire && stable && pantins::A::DOES_ENTITY_EXIST(c.moi) &&
-                !pantins::A::IS_PED_DEAD_OR_DYING(c.moi,true) && pantins::Modele(c.moi)==moi.modele) {
+        if(!trainer::Same(localLu_,c.moi) || (salon_.vue.modele && salon_.vue.modele!=moi.modele)) {
+            localLu_=c.moi;
+            salon_.vue={};salon_.confirmee={};salon_.echantillon=false;
+            salon_.demande=true;
+        }
+        // Un ami qui rejoint alors qu'on roule peut recevoir la dernière tenue
+        // vérifiée. Aucune lecture de pièce en voiture ni pendant une transition.
+        const bool seul=!salon_.presents && stable && t-lectureSeul_>=(salon_.confirmee.modele?5000u:kLecture);
+        if(seul) lectureSeul_=t;
+        if(lire && !stable && moi.vehicule && (moi.drapeaux&HNH_VIVANT) &&
+           !(moi.drapeaux&(HNH_EN_MISSION|HNH_PAUSE|HNH_ENTRE|HNH_SORT)) &&
+           salon_.Rappeler(moi.modele,t,[&](const auto& e){return c.api->envoyer_evenement(&e);}))
+            Noter("hnh_style envoi=1");
+        if((lire || seul) && stable && pantins::A::DOES_ENTITY_EXIST(c.moi) &&
+                !pantins::A::IS_PED_DEAD_OR_DYING(c.moi,true) && pantins::Modele(c.moi)==moi.modele &&
+                !pantins::OccupeParUnePorte(c.moi)) {
             const auto tenue=Relever(moi.modele,Look::Porter(c.moi));
             if(salon_.Montrer(tenue,t,[&](const auto& e){return c.api->envoyer_evenement(&e);}))
                 Noter("hnh_style envoi=1");
@@ -254,10 +311,16 @@ public:
             const auto j=charge_;
             auto& v=vues_[j];
             if(!pret[j] || !trainer::Same(c.pantin[j],v.copie) || v.cible!=salon_.amis[j].lue || !Possible(c,j)) {
+                // La portière peut être animée ici avant l'annonce réseau.
+                // Repartir d'une fenêtre de stabilité complète après annulation.
+                stables_[j]={};
                 Arreter();v={};
             } else {
                 atelier_.Suite(v.copie,t);
-                if(!atelier_.EnCours()) charge_=kTous;
+                if(!atelier_.EnCours()) {
+                    charge_=kTous;
+                    if(v.faite) salon_.Acquitter(j,v.cible,t,[&](const auto& e){return c.api->envoyer_evenement(&e);});
+                }
             }
             return;
         }
@@ -274,22 +337,42 @@ public:
             v={c.pantin[j],r.lue,t,false};
             Noter("hnh_style preparation=1");
             const auto deja=Relever(r.lue.modele,Look::Porter(v.copie));
-            if(deja==r.lue){v.faite=true;return;}
-            if(!deja.corps || deja.corps!=r.lue.corps){Retenir(t,"corps");return;}
+            if(deja==r.lue){
+                v.faite=true;
+                salon_.Acquitter(j,deja,t,[&](const auto& e){return c.api->envoyer_evenement(&e);});
+                Noter("hnh_style identique=1");return;
+            }
+            if(!deja.corps){Noter("hnh_style diagnostic=absent");Retenir(t,"corps");return;}
             const bool relire=atelier_.Tout().empty() || (meme && t-catalogue_>=15000u);
             if(!atelier_.LireReplique(v.copie,relire)){Retenir(t,"catalogue");return;}
-            if(Relever(r.lue.modele,atelier_.LesPieces())!=deja){Retenir(t,"corps");return;}
+            if(Relever(r.lue.modele,atelier_.LesPieces())!=deja){
+                Noter("hnh_style diagnostic=instable");Retenir(t,"corps");return;
+            }
             if(relire) catalogue_=t;
             bool manque=false;
-            auto lot=Preparer(atelier_,v.cible,Relever(r.lue.modele,atelier_.LesPieces()),manque);
-            if(lot.empty()){v.faite=!manque;if(manque)Retenir(t,"catalogue");return;}
-            if(!Possible(c,j)){Retenir(t,"etat");return;}
+            auto lot=Preparer(atelier_,v.cible,deja,manque);
+            if(deja.corps!=v.cible.corps) {
+                if(lot.empty()){Noter("hnh_style diagnostic=different");Retenir(t,"corps");return;}
+                Noter("hnh_style diagnostic=partiel");
+            }
+            if(lot.empty()){v.faite=false;Retenir(t,"catalogue");return;}
+            if(!Possible(c,j)){stables_[j]={};Retenir(t,"etat");return;}
             charge_=j;
+            // Une préparation peut constater que la tenue est déjà identique.
+            // Distinguer cette simple lecture de la pose effectivement lancée.
+            Noter("hnh_style chargement=1");
             atelier_.Ensemble(v.copie,t,std::move(lot),[this,j,manque](bool stop,const auto& refus){
-                vues_[j].faite=!stop && refus.empty() && !manque;
+                auto& vue=vues_[j];
+                // Le succès de la transaction ne garantit pas que le moteur
+                // a conservé exactement les états et couleurs demandés.
+                vue.faite=!stop && refus.empty() && !manque && atelier_.RepliqueComplete() &&
+                    Relever(vue.cible.modele,atelier_.LesPieces())==vue.cible;
                 Noter("hnh_style pose=%u incomplet=%u",!stop && refus.empty()?1u:0u,vues_[j].faite?0u:1u);
             });
-            if(!atelier_.EnCours()) charge_=kTous;
+            if(!atelier_.EnCours()) {
+                charge_=kTous;
+                if(v.faite) salon_.Acquitter(j,v.cible,t,[&](const auto& e){return c.api->envoyer_evenement(&e);});
+            }
             return;
         }
     }

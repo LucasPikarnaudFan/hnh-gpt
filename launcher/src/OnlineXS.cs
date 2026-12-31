@@ -36,6 +36,18 @@ namespace Hnh {
             }
             set {Dossier(Local);Poser(ChoixTenues,Encoding.ASCII.GetBytes(value?"1":"0"));}
         }
+        static string ChoixPassants {get{return Path.Combine(Local,"comparaison-passants.txt");}}
+        internal static bool PassantsProches {
+            get {
+                var f=ChoixPassants;
+                try {
+                    if(!File.Exists(f))return false;
+                    Simple(f);
+                    return new FileInfo(f).Length==1&&File.ReadAllText(f)=="1";
+                }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+            }
+            set {Dossier(Local);Poser(ChoixPassants,Encoding.ASCII.GetBytes(value?"1":"0"));}
+        }
         static string ChoixPassation {get{return Path.Combine(Local,"passation-online.txt");}}
         internal static bool Passation {
             get {
@@ -71,7 +83,7 @@ namespace Hnh {
             }
         }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1157");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1158");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
@@ -232,6 +244,7 @@ namespace Hnh {
             env["HNH_ONLINE_STABILITE"]="1";
             env["HNH_PASSATION"]=Passation?"1":"0";
             env["HNH_STYLE_REPLIQUES"]=TenuesDistantes?"1":"0";
+            env["HNH_PASSANTS_PROCHES"]=PassantsProches?"1":"0";
             env["HNH_JOUEURS_CARTE"]="0";
             Designer1151.Configurer(env);
             env["LARP_HNH_EN_LIGNE"]="1";

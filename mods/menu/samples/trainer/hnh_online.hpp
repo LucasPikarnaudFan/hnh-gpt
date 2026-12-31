@@ -13,11 +13,16 @@
 #if __has_include("hnh_online_pantins.hpp")
 #include "hnh_online_pantins.hpp"
 #include "hnh_online_habits.hpp"
+#include "hnh_online_visibilite.hpp"
 #define HNH_ONLINE_PANTINS 1
 #endif
 #if __has_include("hnh_online_vehicules.hpp")
 #include "hnh_online_vehicules.hpp"
 #define HNH_ONLINE_VEHICULES 1
+#ifdef HNH_ONLINE_PANTINS
+#include "hnh_online_passants.hpp"
+#define HNH_ONLINE_PASSANTS 1
+#endif
 #endif
 #if __has_include("hnh_online_combat.hpp")
 #include "hnh_online_combat.hpp"
@@ -183,6 +188,7 @@ public:
     std::string Raison(bool anglais) const { return refuse_ ? Lu([&](char* b, std::uint32_t n) { return api_.statut(b, n, anglais ? 1 : 0); }) : std::string(); }
     // Pourquoi la derniere partie est tombee, dans les mots du reseau. Vide : il ne l'a pas dit.
     const std::string& Fin(bool anglais) const { return fin_[anglais ? 1 : 0]; }
+    std::uint32_t AgeReseau(std::uint32_t j) const {return Active() && age_ ? age_(j) : 0xffffffffu;}
     std::uint32_t Delai(std::uint32_t place) const { return Active() ? api_.ping_ms(place) : 0; }
     // La fonction que ce jeu n'a pas, et sans laquelle les autres joueurs, ou les voitures, ne se montrent pas. Nul : rien ne manque.
     static const char* SansPersonnages() {
@@ -278,6 +284,9 @@ public:
             c_.frais[p] = p != c_.ma_place && (c_.presents >> p & 1u) && api_.lire_etat(p, &e) > 0 && Sain(e);
             if (c_.frais[p]) c_.etat[p] = e;
         }
+        // Exposer aussi les protections locales avant de traiter les coups.
+        // La place locale n'est jamais marquée comme réplique fraîche.
+        c_.etat[c_.ma_place]=moi_;
         HnhEvenement e{};
         for (int n = 0; n < kParImage && Suivant(e); ++n) {
             if (!Sain(e)) continue;
@@ -296,9 +305,13 @@ public:
 #ifdef HNH_ONLINE_PANTINS
         pantins::tour(c_);
         studio_.Tour(c_,moi_);
+        visibilite_.Tour(c_,studio_.Habillage(),age_);
 #endif
 #ifdef HNH_ONLINE_VEHICULES
         vehicules::tour(c_);
+#ifdef HNH_ONLINE_PASSANTS
+        passants::tour(c_);
+#endif
 #endif
     }
 
@@ -340,6 +353,7 @@ private:
         Prendre(api_.statut, "hnh_online_statut");
         if (!manque_.empty()) return panne_ = Panne::Fonction, false;
         mots_ = {};  // celles-la peuvent manquer : le reste marche sans elles
+        SiElleLa(age_, "hnh_online_age_etat_ms");
         SiElleLa(mots_.ouvrir, "hnh_online_ouvrir");
         SiElleLa(mots_.demander, "hnh_online_demander");
         SiElleLa(mots_.ligne, "hnh_online_ligne");
@@ -397,9 +411,13 @@ private:
         combat::tout_retirer(c_);
 #endif
 #ifdef HNH_ONLINE_VEHICULES
+#ifdef HNH_ONLINE_PASSANTS
+        passants::tout_retirer(c_);
+#endif
         vehicules::tout_retirer(c_);
 #endif
 #ifdef HNH_ONLINE_PANTINS
+        visibilite_={};
         studio_.Oublier();
         pantins::tout_retirer(c_);
 #endif
@@ -416,6 +434,9 @@ private:
 #endif
 #ifdef HNH_ONLINE_VEHICULES
         vehicules::evenement(c_, e);
+#ifdef HNH_ONLINE_PASSANTS
+        passants::evenement(c_, e);
+#endif
 #endif
 #ifdef HNH_ONLINE_COMBAT
         combat::evenement(c_, e);
@@ -455,6 +476,7 @@ private:
 
     Source source_;
     Api api_;
+    decltype(&::hnh_online_age_etat_ms) age_=nullptr;
     lignes::Fonctions mots_;
     lignes::Lecteur lecteur_;
     Contexte c_;
@@ -467,6 +489,7 @@ private:
     std::deque<HnhEvenement> gardes_;
 #ifdef HNH_ONLINE_PANTINS
     style::Studio studio_;
+    visibilite::Suivi visibilite_;
 #endif
 };
 

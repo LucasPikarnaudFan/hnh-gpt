@@ -105,34 +105,95 @@ namespace Hnh {
                 Retenir(dernieresSorties,Stamp(t)+" · perte de liaison signalée sur ce PC.",6);
             }
         }
-        static readonly Regex Etape=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_veh1156b etape=(depart|reprise|encombre|demande|creee|siege|retour)\s*$");
+        static readonly Regex Etape=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_veh(1156b|1157) etape=(depart|reprise|encombre|demande|creee|siege|retour)\s*$");
+        static readonly Regex Siege=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_siege1157 etape=(demande|accord|refus|entree|place|confirme|attente|bloque|sortie)\s*$");
+        static readonly Regex Physique=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_physique1157 verticale=([0-9]{1,9}) rotation=([0-9]{1,9}) frein=([0-9]{1,9}) recopie=([0-9]{1,9})\s*$");
+        static readonly string[] ActionsSiege={"demande","accord","refus","entree","place","confirme","attente","bloque","sortie"};
+        static readonly string[] LibellesSiege={"place demandée","place accordée par l’hôte","place refusée par l’hôte","animation d’entrée engagée","placement direct demandé","occupant confirmé à la relecture","position ou véhicule en attente","accès au siège bloqué","siège libéré"};
+        readonly Queue<string> traceSiege=new Queue<string>();
+        readonly long[] physique=new long[4];
+        string versionVeh;
+        int intervallesPhysique;
+        string exceptionSansHeure;
+        DateTime avantException,apresException;
         static readonly string[] ActionsVeh={"depart","reprise","encombre","demande","creee","siege","retour"};
         static readonly string[] LibellesVeh={"démarrage","véhicule local réutilisé","apparition reportée, place occupée","demande de création","réplique disponible","placement demandé","retour de la commande de placement"};
         readonly System.Collections.Generic.Queue<string> traceVeh=new System.Collections.Generic.Queue<string>();
         static readonly Regex Conduite=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_conduite blocages=([0-9]{1,9}) degagements=([0-9]{1,9}) attentes=([0-9]{1,9}) poses_agees=([0-9]{1,9})\s*$");
-        static readonly Regex Style=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_style (envoi=1|activation=[01] lecture=[01]|recu=1|preparation=1|annule=1|pose=[01] incomplet=[01]|retenue=(local|stabilisation|vehicule|mission|etat|modele|corps|catalogue))\s*$");
+        static readonly Regex Passants=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_passants demandes=([0-9]{1,10}) lots=([0-9]{1,10}) emis=([0-9]{1,10}) recus=([0-9]{1,10}) lies=([0-9]{1,10}) ambigus=([0-9]{1,10}) rejetes=([0-9]{1,10}) max_cm=([0-9]{1,10}) indispo=([0-9]{1,10})\s*$");
+        static readonly Regex Liaisons=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_liaisons pairs=([0-3]) mesures=([0-3]) extrapoles=([0-3]) figes=([0-3]) age_max_ms=([0-9]{1,10}) sans_ping=([0-3])\s*$");
+        static readonly string[] EtatsVisibilite={"masque","transparent","retabli","ecart","reprise","bloque","verifie"};
+        static readonly string[] LibellesVisibilite={"réplique masquée","réplique transparente","rétablissement demandé","écart de position","recréation demandée après écart prolongé","blocage signalé","état de la réplique vérifié"};
+        static readonly Regex Visibilite=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_visible etat=("+string.Join("|",EtatsVisibilite)+@")\s*$");
+        readonly int[] visibilite=new int[EtatsVisibilite.Length];
+        string finVisibilite;
+        readonly long[] passants=new long[9],liaisons=new long[6];
+        int rapportsPassants,rapportsLiaisons;
+        void ReleverReseau(Match m,bool rue){
+            var total=rue?passants:liaisons;
+            var v=new long[total.Length];
+            for(int i=0;i<v.Length;i++){
+                uint n;
+                if(!UInt32.TryParse(m.Groups[i+2].Value,NumberStyles.None,Inv,out n))return;
+                v[i]=n;
+            }
+            if(rue){
+                // Un candidat reçu compte au plus une fois. Le rayon d'association est de 2,5 m.
+                if(v[4]+v[5]>v[3] || v[7]>250 || (v[4]==0&&v[7]!=0))return;
+                rapportsPassants++;
+            }else{
+                // Les positions figées sont déjà comprises dans celles au-delà du tampon.
+                if(v[0]==0 || v[1]>v[0] || v[2]>v[1] || v[3]>v[2] || v[4]>0xffffff || v[5]>v[0] || (v[1]==0&&v[4]!=0))return;
+                rapportsLiaisons++;
+            }
+            int maximum=rue?7:4;
+            for(int i=0;i<v.Length;i++)total[i]=i==maximum?Math.Max(total[i],v[i]):total[i]+v[i];
+        }
+        static readonly Regex Style=new Regex(@"^\[([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\] .{0,80}?hnh_style (envoi=1|confirme=1|activation=[01] lecture=[01]|recu=1|preparation=1|annule=1|pose=[01] incomplet=[01]|identique=1|chargement=1|diagnostic=(?:absent|different|instable|partiel)|retenue=(local|stabilisation|vehicule|mission|etat|modele|corps|catalogue))\s*$");
         static readonly string[] Retenues={"local","stabilisation","vehicule","mission","etat","modele","corps","catalogue"};
         static readonly string[] Causes={"joueur local","stabilisation","véhicule","mission","état","modèle","corps","catalogue"};
         readonly long[] conduite=new long[4];
-        int envoisStyle,recusStyle,attentesStyle,posesStyle,echecsStyle,annulationsStyle,preparationsStyle;
+        int envoisStyle,confirmesStyle,recusStyle,attentesStyle,posesStyle,echecsStyle,annulationsStyle,preparationsStyle;
+        int identiquesStyle,chargementsStyle,absentsStyle,differentsStyle,instablesStyle,partielsStyle,reportsCorps;
         bool vuStyle;
         string activation,finStyle,finConduite,dernierMotif;
-        void Contexte(string l,bool vehicule,bool etape=false){
-            Match m=(etape?Etape:vehicule?Conduite:Style).Match(l);
+        void Contexte(string l,Regex format){
+            Match m=format.Match(l);
             TimeSpan h;
             if(!m.Success||!TimeSpan.TryParseExact(m.Groups[1].Value,@"hh\:mm\:ss\.fff",Inv,out h))return;
             DateTime reference=lignes==0?depart:dernier;
             DateTime t=reference.Date.Add(h);
             if(t<reference.AddHours(-12))t=t.AddDays(1);
             if(!DansLaPartie(t))return;
-            if(etape){
-                int a=Array.IndexOf(ActionsVeh,m.Groups[2].Value);
-                if(a<0)return;
-                if(traceVeh.Count>=8)traceVeh.Dequeue();
-                traceVeh.Enqueue(Stamp(t)+" · "+LibellesVeh[a]);
+            if(format==Passants||format==Liaisons){
+                ReleverReseau(m,format==Passants);
                 return;
             }
-            if(vehicule){
+            if(format==Visibilite){
+                int i=Array.IndexOf(EtatsVisibilite,m.Groups[2].Value);
+                if(i<0)return;
+                visibilite[i]++;
+                finVisibilite=Stamp(t)+" · "+LibellesVisibilite[i];
+                return;
+            }
+            if(format==Etape){
+                int a=Array.IndexOf(ActionsVeh,m.Groups[3].Value);
+                if(a<0)return;
+                versionVeh=m.Groups[2].Value=="1157"?"1.15.7":"1.15.6 B";
+                Retenir(traceVeh,Stamp(t)+" · "+LibellesVeh[a],8);
+                return;
+            }
+            if(format==Siege){
+                int a=Array.IndexOf(ActionsSiege,m.Groups[2].Value);
+                if(a>=0)Retenir(traceSiege,Stamp(t)+" · "+LibellesSiege[a],12);
+                return;
+            }
+            if(format==Physique){
+                for(int i=0;i<4;i++)physique[i]+=long.Parse(m.Groups[i+2].Value,Inv);
+                intervallesPhysique++;
+                return;
+            }
+            if(format==Conduite){
                 bool actif=false;
                 for(int i=0;i<4;i++){
                     long n=long.Parse(m.Groups[i+2].Value,Inv);
@@ -146,8 +207,15 @@ namespace Hnh {
             var nature=m.Groups[2].Value;
             string libelle;
             if(nature=="envoi=1"){envoisStyle++;return;}
+            if(nature=="confirme=1"){confirmesStyle++;return;}
             if(nature=="recu=1"){recusStyle++;libelle="réception";}
             else if(nature=="preparation=1"){preparationsStyle++;libelle="préparation de l’application";}
+            else if(nature=="identique=1"){identiquesStyle++;libelle="tenue déjà identique";}
+            else if(nature=="chargement=1"){chargementsStyle++;libelle="chargement des pièces lancé";}
+            else if(nature=="diagnostic=absent"){absentsStyle++;libelle="corps non lu";}
+            else if(nature=="diagnostic=different"){differentsStyle++;libelle="corps différent, aucune pièce à charger";}
+            else if(nature=="diagnostic=instable"){instablesStyle++;libelle="lecture instable";}
+            else if(nature=="diagnostic=partiel"){partielsStyle++;libelle="corps différent, sélection partielle";}
             else if(nature=="annule=1"){annulationsStyle++;libelle="annulation";}
             else if(nature.StartsWith("activation=",StringComparison.Ordinal)){
                 activation=(nature.StartsWith("activation=1",StringComparison.Ordinal)?"active":"inactive")
@@ -160,6 +228,7 @@ namespace Hnh {
                 int index=Array.IndexOf(Retenues,m.Groups[3].Value);
                 if(index<0)return;
                 attentesStyle++;
+                if(nature=="retenue=corps")reportsCorps++;
                 dernierMotif=Causes[index];
                 libelle="report lié à "+dernierMotif;
             }
@@ -173,12 +242,24 @@ namespace Hnh {
             if(fluxIncomplet)b.AppendLine("- Écriture incomplète des journaux moteur. Des signaux peuvent manquer.");
             if(sortieAnormale&&dernierRole==null)b.AppendLine("- Aucun rôle actif observé avant cette sortie. Un arrêt précoce ou un suivi absent reste possible.");
             if(dernierRole!=null)b.AppendLine("- Dernier rôle actif sur ce PC · "+dernierRole+".");
-            if(dernierSignal!=default(DateTime))b.AppendLine("- Dernier signal grave du moteur à "+Stamp(dernierSignal)+" · "+finSignal+".");
+            if(dernierSignal!=default(DateTime))b.AppendLine("- Dernier signal grave horodaté du moteur à "+Stamp(dernierSignal)+" · "+finSignal+".");
+            if(exceptionSansHeure!=null){
+                b.AppendLine("- "+exceptionSansHeure+" · événement sans heure propre. Les répétitions entre deux horodatages sont regroupées.");
+                if(avantException!=default(DateTime)&&apresException>=avantException)
+                    b.AppendLine("- Lignes qui encadrent ce signal dans le journal · "+Stamp(avantException)+" à "+Stamp(apresException)+". Ce repère ne mesure pas l’instant exact de la faute.");
+            }
             if(traceVeh.Count>0){
-                b.AppendLine("\n## Module véhicules 1.15.6 B détecté\n");
+                b.AppendLine("\n## Module véhicules "+versionVeh+" détecté\n");
                 foreach(var e in traceVeh)b.AppendLine("- "+e+".");
                 b.AppendLine("- Les huit derniers jalons disponibles sont affichés. Les répétitions peuvent être regroupées. Le retour de la commande ne garantit pas la fin de l’animation.");
             }
+            if(traceSiege.Count>0){
+                b.AppendLine("\n## Accès aux sièges\n");
+                foreach(var e in traceSiege)b.AppendLine("- "+e+".");
+                b.AppendLine("- Douze derniers signaux au maximum, répétitions limitées. Seule la relecture confirme la présence au siège à cet instant sur ce PC.");
+            }
+            if(intervallesPhysique>0)
+                b.AppendLine("- Physique des véhicules sur "+intervallesPhysique+" intervalle(s) · verticale "+physique[0]+", rotation "+physique[1]+", frein "+physique[2]+", recopie "+physique[3]+". Compteurs cumulés, sans mesure des distances.");
             if(dernierSalon.Count>0){
                 b.AppendLine("\n## Fin du suivi Online\n");
                 foreach(var s in dernierSalon)b.AppendLine("- "+s+".");
@@ -191,8 +272,29 @@ namespace Hnh {
                 b.AppendLine("- Dernier intervalle avec rattrapage terminé à "+Stamp(dernierRattrapage)+" · "+derniereCorrection+" corrections progressives cumulées sur les véhicules.");
             if(finConduite!=null)
                 b.AppendLine("- Protections de conduite · blocages "+conduite[0]+", dégagements "+conduite[1]+", attentes "+conduite[2]+", positions anciennes "+conduite[3]+". Dernier signal retenu à "+finConduite+". Compteurs par intervalle.");
+            if(rapportsLiaisons>0){
+                b.AppendLine("- Liaisons · "+rapportsLiaisons+" relevé(s) toutes les 5 s et aux transitions. Observations de joueurs distants "+liaisons[0]+", dont "+liaisons[5]+" sans ping exploitable. Un joueur peut compter à chaque relevé.");
+                b.AppendLine("- Positions avec âge connu "+liaisons[1]+", au-delà du tampon d’interpolation "+liaisons[2]+", dont "+liaisons[3]+(liaisons[3]==1?" figée":" figées")+". Âge maximal du dernier état réseau sur l’horloge commune · "+(liaisons[1]==0?"non mesuré":liaisons[4]+" ms")+".");
+            }
+            if(rapportsPassants>0){
+                b.AppendLine("- Passants · "+rapportsPassants+" intervalle(s) d’environ 10 s. Demandes "+passants[0]+", lots "+passants[1]+", observations émises "+passants[2]+", reçues "+passants[3]+", rejets "+passants[6]+", lectures indisponibles "+passants[8]+".");
+                b.AppendLine("- Correspondances possibles "+passants[4]+", cas ambigus "+passants[5]+". Écart maximal des correspondances · "+(passants[4]==0?"non mesuré":passants[7]+" cm")+". Les comparaisons portent sur le modèle et la proximité. Elles ne prouvent ni l’identité ni la synchronisation des passants.");
+            }
+            if(finVisibilite!=null){
+                b.AppendLine("- Visibilité des répliques · masquages "+visibilite[0]+", transparences "+visibilite[1]+", écarts de position "+visibilite[3]+", blocages "+visibilite[5]+". Ces signaux peuvent concerner plusieurs fois la même réplique.");
+                b.AppendLine("- Rétablissements demandés "+visibilite[2]+", recréations demandées après écart prolongé "+visibilite[4]+". Une demande ne confirme pas son effet.");
+                b.AppendLine("- Contrôles de visibilité réussis "+visibilite[6]+". Le contrôle vérifie que la réplique est proche de la position attendue, marquée visible et non transparente. Il ne garantit pas sa présence à l’écran.");
+                b.AppendLine("- Dernier signal de visibilité · "+finVisibilite+".");
+            }
             if(vuStyle){
                 b.AppendLine("- Apparences · "+(activation==null?"activation non renseignée":activation)+". Envois "+envoisStyle+", réceptions "+recusStyle+", préparations "+preparationsStyle+", applications complètes "+posesStyle+", incomplètes ou refusées "+echecsStyle+", annulations "+annulationsStyle+".");
+                if(confirmesStyle>0||envoisStyle>0)
+                    b.AppendLine("- Ma tenue · "+confirmesStyle+" confirmation(s) de correspondance reçue(s) des autres PC. Même joueur possible plusieurs fois. Sans retour, le rendu distant est inconnu.");
+                if(identiquesStyle>0||chargementsStyle>0||absentsStyle>0||differentsStyle>0||instablesStyle>0||partielsStyle>0){
+                    b.AppendLine("- Tenues déjà identiques · "+identiquesStyle+". Chargements lancés · "+chargementsStyle+". Un chargement peut rester sans confirmation.");
+                    b.AppendLine("- Vérifications des répliques · corps non lu "+absentsStyle+", corps différent sans pièce à charger "+differentsStyle+", lecture instable "+instablesStyle+", sélection partielle "+partielsStyle+". Ces compteurs portent sur les vérifications, une même réplique peut être vérifiée plusieurs fois.");
+                }
+                if(reportsCorps>0)b.AppendLine("- Reports liés au corps · "+reportsCorps+". Un diagnostic et un report peuvent concerner la même tentative.");
                 if(attentesStyle>0)b.AppendLine("- Reports d’apparence signalés · "+attentesStyle+". Dernier motif · "+dernierMotif+". Les répétitions sont temporisées.");
                 if(finStyle!=null)b.AppendLine("- Dernier signal d’apparence distante · "+finStyle+". Les réceptions peuvent inclure des rafraîchissements périodiques.");
             }
@@ -296,9 +398,14 @@ namespace Hnh {
             if(!Lisible(f)||File.GetLastWriteTimeUtc(f)<depart.ToUniversalTime())return;
             foreach(string l in LireFin(f,64,"réseau")){
                 if(l.Length>1024)continue;
-                if(l.Contains("hnh_veh1156b ")){Contexte(l,true,true);continue;}
-                if(l.Contains("hnh_conduite ")){Contexte(l,true);continue;}
-                if(l.Contains("hnh_style ")){Contexte(l,false);continue;}
+                if(l.Contains("hnh_veh1157 ")||l.Contains("hnh_veh1156b ")){Contexte(l,Etape);continue;}
+                if(l.Contains("hnh_siege1157 ")){Contexte(l,Siege);continue;}
+                if(l.Contains("hnh_physique1157 ")){Contexte(l,Physique);continue;}
+                if(l.Contains("hnh_conduite ")){Contexte(l,Conduite);continue;}
+                if(l.Contains("hnh_passants ")){Contexte(l,Passants);continue;}
+                if(l.Contains("hnh_liaisons ")){Contexte(l,Liaisons);continue;}
+                if(l.Contains("hnh_visible ")){Contexte(l,Visibilite);continue;}
+                if(l.Contains("hnh_style ")){Contexte(l,Style);continue;}
                 if(l.Contains("hnh_route ")){SuiviRoute(l);continue;}
                 if(l.Contains("invoker: native ")||l.Contains("hnh_combat ")){TraiterAlerte(l);continue;}
                 if(!l.Contains("hnh_suivi t=")){if(l.Contains(" : "))Signal(l);continue;}
@@ -345,10 +452,26 @@ namespace Hnh {
             }
         }
         static string F(double n){return n.ToString("0.###",Inv);}
+        static DateTime HeureDuJournal(string ligne){
+            if(ligne==null)return default(DateTime);
+            int fin=ligne.IndexOf("Z ",StringComparison.Ordinal);
+            DateTime heure;
+            return fin>=19&&fin<=30&&DateTime.TryParse(ligne.Substring(0,fin+1),Inv,DateTimeStyles.RoundtripKind,out heure)
+                ?heure.ToLocalTime():default(DateTime);
+        }
         void Moteur(string f){
             if(!Lisible(f))return;
+            string derniereLigne=null;
+            bool encadrer=false;
             foreach(string l in LireFin(f,256,"moteur")){
                 if(l.Length>16384)continue;
+                // Les exceptions du moteur ne portent pas toujours d'heure, et
+                // plusieurs fils écrivent parfois le même signal en même temps.
+                bool datee=l.Length>=21&&l[4]=='-'&&l[10]=='T'&&l.IndexOf("Z ",0,Math.Min(32,l.Length),StringComparison.Ordinal)>=19;
+                if(datee){
+                    derniereLigne=l;
+                    if(encadrer){apresException=HeureDuJournal(l);encadrer=false;}
+                }
                 if(l.Contains("startup cache reuse")){
                     var m=Caches.Match(l);if(m.Success)cache=m.Groups[1].Value+" shaders réutilisés, "+m.Groups[2].Value+" manquants";
                 }
@@ -357,11 +480,22 @@ namespace Hnh {
                 bool ralenti=l.Contains("hitch: frame interval exceeded threshold");
                 bool gpu=l.Contains("DXGI_ERROR_DEVICE_REMOVED")||l.Contains("DXGI_ERROR_DEVICE_HUNG")||l.Contains("DXGI_ERROR_DEVICE_RESET");
                 bool mem=l.Contains("E_OUTOFMEMORY")||l.Contains("out of memory");
-                bool panic=l.Contains("panicked at")||l.Contains("EXCEPTION_ACCESS_VIOLATION")||l.Contains("Unhandled exception");
+                bool nonGeree=l.IndexOf("unhandled exception",StringComparison.OrdinalIgnoreCase)>=0;
+                bool panic=l.Contains("panicked at")||l.Contains("EXCEPTION_ACCESS_VIOLATION")||nonGeree;
+                if(nonGeree&&!datee){
+                    if(!encadrer){
+                        erreurs++;
+                        avantException=HeureDuJournal(derniereLigne);
+                        apresException=default(DateTime);
+                        exceptionSansHeure=l.IndexOf("unhandled exception 0xc0000005",StringComparison.OrdinalIgnoreCase)>=0
+                            ?"Exception non gérée · violation d’accès mémoire":"Exception non gérée";
+                        encadrer=true;
+                    }
+                    continue;
+                }
                 if(!ralenti&&!gpu&&!mem&&!panic)continue;
-                int fin=l.IndexOf("Z ",StringComparison.Ordinal); DateTime t;
-                if(fin<19||fin>30||!DateTime.TryParse(l.Substring(0,fin+1),Inv,DateTimeStyles.RoundtripKind,out t))t=depart;
-                else t=t.ToLocalTime();
+                DateTime t=HeureDuJournal(l);
+                if(t==default(DateTime))t=depart;
                 if(gpu||mem||panic){
                     erreurs++;
                     string libelle=gpu?"Erreur de périphérique graphique":mem?"Signal de mémoire insuffisante":"Arrêt interne signalé par le moteur";
@@ -400,7 +534,7 @@ namespace Hnh {
             try{Reseau(journal);}catch(Exception){limites.Add("Lecture du suivi interrompue.");}
             foreach(var nom in new[]{"play.log","play.log.err"})
                 try{Moteur(Path.Combine(partie,nom));}catch(Exception){limites.Add("Lecture moteur interrompue.");}
-            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n");
+            var b=new StringBuilder("# HNH Online "+Appli.VersionTexte+" · bilan de partie\n\nÉdition du bilan 1.15.7 C\n\n");
             string fin=codeObserve.HasValue?(codeObserve.Value==0?"code 0":"code non nul 0x"+unchecked((uint)codeObserve.Value).ToString("X8")):Fin(partie);
             bool anomalie=fin.StartsWith("code non nul",StringComparison.Ordinal);
             b.AppendLine("Series "+(serie=="S"?"S":"X")+" · "+depart.ToString("dd/MM/yyyy HH:mm:ss",Inv)+" · heure locale · "+fin+".");

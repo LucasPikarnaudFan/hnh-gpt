@@ -760,7 +760,13 @@ private:
                 });
                 unsigned taille=100;
                 if constexpr (requires { f_.taille_; }) taille=static_cast<unsigned>(f_.taille_);
-                hnh_online::radar::Preciser(r,c,now,f_.ouverte_,taille,anglais);
+                unsigned impacts=0;
+#if defined(HNH_ONLINE_COMBAT) && !defined(HNH_ONLINE_COMBAT_SANS_JEU)
+                impacts=hnh_online::combat::moteur().Impact(now);
+#endif
+                std::uint32_t sources[4]={};
+                for(unsigned i=0;i<4;++i) if(r.visibles&(1u<<i)) sources[i]=partie_.AgeReseau(i);
+                hnh_online::radar::Preciser(r,c,now,f_.ouverte_,taille,anglais,impacts,sources);
             }
             hnh_online::radar::Ecrire(r);
         }
@@ -779,6 +785,7 @@ private:
             if (releve_.actif && signal==releve_.signal && now-releve_.dernier<5000u) return;
         }
         unsigned nb=0,rep=0,frais=0,autos=0,assis=0,ping=0;
+        unsigned mesures=0,extrapoles=0,figes=0,ageMax=0,sansPing=0;
         if (enJeu) {
             for (std::uint32_t j=0;j<HNH_JOUEURS;++j) if (j==c.ma_place || (c.presents>>j & 1u)) {
                 ++nb;
@@ -788,11 +795,21 @@ private:
                 if (c.frais[j]) ++frais;
                 const auto delai=partie_.Delai(j);
                 if (delai && delai<=60000u) ping=std::max<unsigned>(ping,delai);
+                else ++sansPing;
+                const auto age=partie_.AgeReseau(j);
+                if(age!=0xffffffffu) {
+                    ++mesures;
+                    ageMax=std::max<unsigned>(ageMax,age&0xffffffu);
+                    if(age&(1u<<24)) ++extrapoles;
+                    if(age&(1u<<25)) ++figes;
+                }
             }
             for (const auto& v:c.vehicule) if (Valid(v)) ++autos;
         }
         hnh_online::Noter("hnh_suivi t=%u hot=%u nb=%u etat=%u mods=%u crea=%u rep=%u frais=%u auto=%u assis=%u ping=%u conflits=%u doublons=%u corrections=%u",
             now-releve_.debut,hote,nb,phase,mods,crea,rep,frais,autos,assis,ping,releve_.conflits,releve_.doublons,releve_.corrections);
+        if(nb>1) hnh_online::Noter("hnh_liaisons pairs=%u mesures=%u extrapoles=%u figes=%u age_max_ms=%u sans_ping=%u",
+            nb-1,mesures,extrapoles,figes,ageMax,sansPing);
         releve_.dernier=now; releve_.signal=signal; releve_.actif=!fin;
     }
 

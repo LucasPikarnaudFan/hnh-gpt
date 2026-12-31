@@ -45,10 +45,12 @@ struct Stabilite {
         return observations>=8u && t-debut>=delai;
     }
 };
+inline constexpr U kVu=0x48410000u; // retour privé, aucun vêtement en clair dans le bilan
 struct Reception {
     Tenue lue{}, brouillon{};
     U manque{}, numero{}, depuis{}, acceptee{};
-    bool commence=false, complete=false;
+    bool commence=false, complete=false, confirme=false;
+    U sequenceLue=0;
     void Lire(const HnhEvenement& e,U t) {
         const U no=(e.numero>>8)&255u, index=e.numero&255u;
         if(!index){
@@ -74,6 +76,8 @@ struct Reception {
         if(!manque){
             lue=brouillon;
             complete=true;
+            confirme=false;
+            sequenceLue=numero;
             acceptee=t;
         }
     }
@@ -81,8 +85,29 @@ struct Reception {
 struct Salon {
     std::array<Reception,HNH_JOUEURS> amis{};
     Tenue vue{}, partie{};
+    // Copie locale bornée, en mémoire, invalidée à la migration ou au changement de modèle.
+    Tenue confirmee{};
+    U observee=0;
+    template<class Envoi> bool Rappeler(Mot modele,U t,Envoi envoyer) {
+        if(!demande || !modele || confirmee.modele!=modele || vue!=confirmee || t-observee>120000u)
+            return false;
+        const auto instant=observee;
+        const bool ok=Montrer(confirmee,t,envoyer);
+        observee=instant; // un rappel n'est pas une nouvelle lecture
+        return ok;
+    }
     U place=kTous, presents=0, lecture=0, diffusion=0, tentative=0, numero=0;
     bool echantillon=false, demande=true, envoi=false, lu=false;
+    U attendus=0, retours=0, sequenceEmise=0;
+    template<class Envoi> bool Acquitter(U j,const Tenue& relue,U t,Envoi envoyer) {
+        if(j>=HNH_JOUEURS || place>=HNH_JOUEURS || j==place || !(presents&(1u<<j))) return false;
+        auto& r=amis[j];
+        if(!r.complete || r.confirme || r.lue!=relue || t-r.acceptee>kDuree) return false;
+        HnhEvenement e{};
+        e.sorte=HNH_EV_MESSAGE;e.de=place;e.vers=j;e.numero=kVu|r.sequenceLue;
+        if(envoyer(e)!=0) return false;
+        r.confirme=true;return true;
+    }
     void Place(U p) {
         if(p!=place){*this={};place=p;}
     }
@@ -91,7 +116,12 @@ struct Salon {
         Place(p);
         if(e.sorte==HNH_EV_DEPART || e.sorte==HNH_EV_ARRIVEE){
             amis[e.de]={};
+            attendus&=~(1u<<e.de);
             demande=true;
+        } else if(e.sorte==HNH_EV_MESSAGE && e.vers==p && e.numero==(kVu|sequenceEmise) &&
+                  (attendus&masque&(1u<<e.de)) && t-diffusion<=kDuree && !e.a && !e.b &&
+                  !e.force && !e.pos[0] && !e.pos[1] && !e.pos[2]) {
+            retours|=1u<<e.de;
         } else if (e.sorte==HNH_EV_MESSAGE && e.vers==kTous && (masque&(1u<<e.de))
                    && (e.numero&0xFFFF0000u)==kMarque && !e.force && !e.pos[0] && !e.pos[1] && !e.pos[2])
             amis[e.de].Lire(e,t);
@@ -102,6 +132,7 @@ struct Salon {
         masque&=((1u<<HNH_JOUEURS)-1u)&~(1u<<p);
         if(masque!=presents) {
             for(U j=0;j<HNH_JOUEURS;++j) if(!(masque&(1u<<j))) amis[j]={};
+            attendus&=masque;
             presents=masque;
             demande=true;
         }
@@ -112,7 +143,10 @@ struct Salon {
     template<class Envoi> bool Montrer(const Tenue& actuel,U t,Envoi envoyer) {
         // Deux observations identiques pour ne pas envoyer une tenue de transition.
         if(!echantillon || actuel!=vue){vue=actuel;echantillon=true;return false;}
-        if(!presents || !actuel.modele || !actuel.corps || !actuel.Masque() ||
+        if(!actuel.modele || !actuel.corps || !actuel.Masque()) return false;
+        confirmee=actuel;
+        observee=t;
+        if(!presents ||
            (envoi && (t-tentative<kIntervalle || (!demande && actuel==partie && t-diffusion<kDuree)))) return false;
         tentative=t; envoi=true; demande=true;
         const U marque=kMarque|((++numero&255u)<<8);
@@ -125,6 +159,7 @@ struct Salon {
         for(U i=0;i<kCases;i+=2)
             if((actuel.pieces[i] || actuel.pieces[i+1]) && !envoyerDeux(i/2+1,actuel.pieces[i],actuel.pieces[i+1])) return false;
         demande=false; diffusion=t; partie=actuel;
+        attendus=presents;retours=0;sequenceEmise=numero&255u;
         return true;
     }
 };

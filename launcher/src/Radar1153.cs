@@ -178,10 +178,11 @@ namespace Hnh {
         readonly Vector[] entrees=new Vector[4];
         int masque,survol=-1,anciensSignaux,dernierTop;
         bool grande,anglais,vue,transition;
+        internal int Impacts {get; private set;}
         double cap,portee;
         internal void Vider() {
             if(!vue)return;
-            masque=anciensSignaux=0;survol=-1;vue=transition=false;portee=0;
+            Impacts=0;masque=anciensSignaux=0;survol=-1;vue=transition=false;portee=0;
             Array.Clear(anciens,0,anciens.Length);
             Array.Clear(noms,0,4);Array.Clear(metres,0,4);
             Array.Clear(ancre,0,4);Array.Clear(pos,0,4);Array.Clear(entrees,0,4);
@@ -243,13 +244,14 @@ namespace Hnh {
             uint dt=unchecked((uint)(maintenant-dernierTop));
             bool reset=!vue || dt>180u || local!=BitConverter.ToInt32(anciens,12) || grande!=maximiser;
             dernierTop=maintenant;
-            if(!reset && !transition && presents==masque && perimes==anciensSignaux && anglais==en && Meme(b,anciens,20,328))return true;
+            int impacts=retard<320u ? ((flags>>30)&3) : 0;
+            if(!reset && !transition && impacts==Impacts && presents==masque && perimes==anciensSignaux && anglais==en && Meme(b,anciens,20,328))return true;
             if(reset || anglais!=en){survol=-1;OublierTextes();}
             if(grande!=maximiser){
                 grande=maximiser;
                 Width=grande?CarteL:Largeur;Height=grande?CarteH:Hauteur;
             }
-            anglais=en;vue=true;transition=false;
+            Impacts=impacts;anglais=en;vue=true;transition=false;
             double alpha=reset || dt==0 ? 1:1-Math.Exp(-dt/21d);
             cap=Tour(cap,-a,alpha);
             if(Math.Abs(Math.IEEERemainder(cap+a,360))>.10)transition=true;
@@ -359,10 +361,18 @@ namespace Hnh {
             dc.Pop();dc.Pop();
         }
         static string Distance(double m){return m>=1000?(m/1000).ToString("0.#")+" km":Math.Round(m)+" m";}
+        // Les coups remplacent le titre de la grande carte pour laisser le nord visible.
+        FormattedText TexteImpact() {
+            string message=Impacts==3 ? (anglais?"TRADED HITS":"ÉCHANGE DE COUPS") :
+                Impacts==1 ? (anglais?"HIT LANDED":"COUP PORTÉ") : (anglais?"HIT TAKEN":"COUP REÇU");
+            var couleurImpact=Impacts==1?menthe:rose;
+            return Texte(22,message,couleurImpact,12);
+        }
         void FondCarte(DrawingContext dc) {
             dc.DrawRoundedRectangle(panneau,bord,new Rect(1,1,CarteL-2,CarteH-2),18,18);
             dc.DrawRoundedRectangle(rose,null,new Rect(16,18,4,13),2,2);
-            dc.DrawText(Texte(0,anglais?"GROUP":"GROUPE",blanc,14),new Point(29,14));
+            if(Impacts==0)dc.DrawText(Texte(0,anglais?"GROUP":"GROUPE",blanc,14),new Point(29,14));
+            else dc.DrawText(TexteImpact(),new Point(29,16));
             var echelle=Texte(1,(anglais?"RADIUS   ":"RAYON   ")+Distance(portee),menthe,12);
             dc.DrawText(echelle,new Point(CarteL-17-echelle.Width,16));
             dc.DrawLine(trait,new Point(15,43),new Point(CarteL-15,43));
@@ -407,6 +417,13 @@ namespace Hnh {
             Pion(dc,grande?Pivot:Centre,cap,blanc,false);
             for(int i=0;i<4;i++)if((masque&(1<<i))!=0)
                 Pion(dc,pos[i],angle[i],(anciensSignaux&(1<<i))!=0?pale:couleurs[i],i==survol);
+            // Le retour visuel ne transmet ni joueur ciblé ni données de santé.
+            if(Impacts!=0 && !grande && survol<0){
+                var titre=TexteImpact();
+                double x=Centre.X-titre.Width/2, y=3;
+                dc.DrawRoundedRectangle(bulle,null,new Rect(x-12,y,titre.Width+24,25),11,11);
+                dc.DrawText(titre,new Point(x,y+4));
+            }
             if(survol<0 || grande)return;
             bool attend=(anciensSignaux&(1<<survol))!=0;
             Brush couleur=attend?pale:couleurs[survol];

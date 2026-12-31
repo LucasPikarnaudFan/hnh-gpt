@@ -22,7 +22,7 @@ struct Ped { int sante = 200, maximum = 200; Point ou; std::uint32_t arme = 0x11
 struct Monde {
     std::uint32_t ms = 1000, temps = 0xCF3A0F21u, pose = 0, rendu = 0;
     std::map<std::uint64_t, Ped> peds;
-    int lecturesArme=0, lecturesCamera=0, blessures=0, reservations=0, reprises=0;
+    int orientations=0, lecturesTir=0, lecturesArme=0, lecturesCamera=0, blessures=0, reservations=0, reprises=0;
     bool remplace=false;
     int heure = 12 * 3600, balles = 0, poses = 0, auPlus = 100000;
 };
@@ -45,7 +45,8 @@ struct JeuFaux {
         else if (De(p).sante <= 0) De(p).sante = 1;
     }
     void Preparer(const Poignee& p, int plein) const { ++m->reservations; De(p).maximum = De(p).sante = std::min(plein, m->auPlus); }
-    bool Tire(const Poignee& p) const { return De(p).tire; }
+    void Face(const Poignee& p,const Point&) const { CHECK(p.lo==2); ++m->orientations; }
+    bool Tire(const Poignee& p) const { ++m->lecturesTir; return De(p).tire; }
     std::uint32_t Arme(const Poignee& p) const { ++m->lecturesArme;return De(p).arme; }
     Point Vise() const { ++m->lecturesCamera;return {0, 100, 0}; }
     void MontrerTir(const Poignee&, std::uint32_t, const Point&, const Point&) const { ++m->balles; }
@@ -81,7 +82,13 @@ struct Pc {
     }
     Ped& Moi() { return monde.peds[1]; }
     Ped& Lui() { return monde.peds[2]; }
-    void Tour(std::uint32_t ms = 16) { monde.ms += ms; moteur.Tour(c); }
+    void Tour(std::uint32_t ms = 16) {
+        monde.ms += ms;
+        c.temps_ms=monde.ms;
+        auto& e=c.etat[c.ma_place];
+        e.drapeaux=Moi().tire ? (e.drapeaux|HNH_TIRE) : (e.drapeaux&~static_cast<std::uint32_t>(HNH_TIRE));
+        moteur.Tour(c);
+    }
     void Frapper(int perte) { Lui().sante -= perte, Lui().par = 1; }
 };
 std::vector<HnhEvenement> Livrer(Pc& a) {  // tout ce qui est parti arrive chez `a`
@@ -170,6 +177,10 @@ void Coups() {
     hote.Frapper(2000);  // une balle dans la tete : le pantin est mort ici, il se releve
     hote.Tour();
     hote.Moi().tire = false;
+    if(hnh_online::ModeStable()) {
+        CHECK(hote.Lui().sante==0 && !hote.monde.reprises);
+        hote.Lui()=Ped{};hote.Tour(); // simulation du remplacement par pantins
+    }
     CHECK(hote.Lui().sante == 2000);
     parti = Livrer(ami);
     const int effets=hnh_online::ModeStable()?0:1;
@@ -201,7 +212,9 @@ void Coups() {
     hote.Frapper(20), hote.Tour();
     CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 0 && hote.Lui().sante == (hnh_online::ModeStable()?1980:2000));
     hote.c.assis[0] = 8, hote.Tour(), hote.Frapper(20), hote.Tour();
-    CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 1);
+    CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 0); // pas de poing entre deux voitures
+    hote.Moi().tire=true; hote.Frapper(20); hote.Tour();
+    CHECK(Combien(Livrer(ami), HNH_EV_DEGATS) == 1); // un tir réel reste distinct
 
     Pc sec(0), autre(1);  // un jeu qui refuse la reserve : la perte se compte de ce qu'il a garde, pas de ce qu'on voulait
     sec.monde.auPlus = 200;
@@ -344,7 +357,9 @@ void TirsStables() {
         // La réplique disparue à l'impact ne doit pas être touchée une seconde fois.
         a.monde.remplace=true;
         a.Frapper(2000);a.Tour(100);
-        CHECK(!a.monde.peds.count(2) && Combien(Livrer(b),HNH_EV_DEGATS)==1);
+        CHECK(!a.monde.reprises && !a.monde.lecturesTir && a.Lui().sante==0);
+        a.monde.peds.erase(2);
+        CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==1);
         CHECK(b.Moi().sante==70 && b.monde.blessures==2);
         // Aucun tir en attente ne doit arriver au prochain occupant de la place.
         a.monde.remplace=false;
@@ -406,6 +421,52 @@ void VoituresStables() {
     }
     g_fil.clear();
 }
-const bool g_faits = [] { Regles(); Coups(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
+void Melee1157() {
+    for(unsigned source:{0u,1u}) {
+        const auto autre=1-source;
+        Pc a(source),b(autre),observateur(0);
+        a.Tour();b.Tour();g_fil.clear();
+        observateur.c.ma_place=2;observateur.c.presents=7;
+        observateur.c.pantin[source]={2,7};observateur.c.pantin[autre]={3,7};
+        observateur.c.frais[source]=observateur.c.frais[autre]=true;
+        observateur.c.etat[source].drapeaux=observateur.c.etat[autre].drapeaux=HNH_VIVANT;
+        observateur.monde.peds[3]=Ped{};
+        g_plein=true;a.Frapper(15);a.Tour();
+        CHECK(!a.moteur.Impact(a.monde.ms));
+        g_plein=false;a.Tour();
+        CHECK(a.moteur.Impact(a.monde.ms)==1 && !a.moteur.Impact(a.monde.ms+320));
+        auto fil=Livrer(b);
+        CHECK(Combien(fil,HNH_EV_COUP)==1 && b.moteur.Impact(b.monde.ms)==2);
+        CHECK(b.Moi().sante==185 && b.monde.blessures==1 && b.monde.orientations==1);
+        for(auto e:fil) {
+            b.moteur.Evenement(b.c,e);
+            observateur.moteur.Evenement(observateur.c,e);
+            observateur.moteur.Evenement(observateur.c,e);
+        }
+        CHECK(b.monde.blessures==1 && b.monde.orientations==1);
+        CHECK(observateur.monde.orientations==1 && !observateur.monde.blessures);
+        b.Tour(400);observateur.Tour(400);g_fil.clear();
+        for(auto e:fil) {
+            b.moteur.Evenement(b.c,e);
+            observateur.moteur.Evenement(observateur.c,e);
+        }
+        CHECK(!b.moteur.Impact(b.monde.ms) && b.monde.orientations==1 && observateur.monde.orientations==1);
+        for(auto drapeau:{HNH_ENTRE,HNH_SORT,HNH_EN_MISSION,HNH_PAUSE}) {
+            b.c.etat[autre].drapeaux=HNH_VIVANT|drapeau;
+            a.Frapper(10);a.Tour();Livrer(b);
+            CHECK(b.monde.blessures==1 && b.monde.orientations==1);
+        }
+        b.c.etat[autre].drapeaux=HNH_VIVANT;
+        b.c.assis[source]=1;
+        a.Frapper(10);a.Tour();Livrer(b);
+        CHECK(b.monde.blessures==1);
+        b.c.assis[source]=0;
+        a.c.etat[source].drapeaux=HNH_VIVANT|HNH_EN_MISSION;
+        a.Frapper(10);a.Tour();CHECK(!Combien(Livrer(b),HNH_EV_COUP));
+        CHECK(b.monde.blessures==1);
+    }
+    g_fil.clear();
+}
+const bool g_faits = [] { Regles(); Coups(); Melee1157(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
 
 }  // namespace combat_essais

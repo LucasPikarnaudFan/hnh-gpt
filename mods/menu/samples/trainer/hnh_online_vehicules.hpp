@@ -421,7 +421,101 @@ inline bool DansLePassage(const V3& ici,const V3& but,const V3& obstacle) {
     return Long(Moins(obstacle,but))>4.8f &&
         Long(Moins(a,Fois(d,projection/n)))<2.1f;
 }
+// Pilotage de la copie. Le conducteur distant fait foi pour le déplacement en
+// plan, la suspension et la gravité restent sur le PC qui dessine la copie.
+// L'écart entre deux niveaux de route ne doit jamais servir de tremplin.
+struct LimitesRoute {
+    unsigned verticale=0, rotation=0, frein=0, recopie=0;
+};
+inline V3 Plan(V3 v){v.z=0;return v;}
+inline float LacetRoute(float vitesse) {
+    return std::clamp(28.f/std::max(1.f,vitesse),0.78f,1.8f);
+}
+inline Consigne CibleRoute(const HnhVehicule& e,const V3& ici,const Quat& q,unsigned avance,float dt,LimitesRoute& compte){
+    // Ne jamais corriger la hauteur avec une vitesse calculée sur la distance
+    // en trois dimensions. Une route superposée doit rester un autre niveau.
+    HnhVehicule guide=e;
+    {
+        guide.pos[2]=ici.z;guide.vitesse[2]=0;
+        const float limite=LacetRoute(Long(Plan(De(e.vitesse))));
+        guide.rotation[0]=guide.rotation[1]=0;
+        guide.rotation[2]=std::fabs(e.rotation[2])>2.5f*limite ? 0.f : std::clamp(e.rotation[2],-limite,limite);
+    }
+    auto s=Suivre(ici,q,guide,avance,dt);
+    {
+        s.pos.z=e.pos[2];
+        if(std::fabs(s.pos.z-ici.z)>.4f || std::fabs(e.vitesse[2])>1.f) ++compte.verticale;
+    }
+    return s;
+}
+struct GuidageRoute {
+    float lacet=0;
+    bool initialise=false;
+    V3 derniere{};
+    void Corriger(Consigne& s,const HnhVehicule& e,const V3& ici,const Quat& q,
+                  const V3& physique,float plafond,float dt,unsigned age,bool fragile,LimitesRoute& compte) {
+        const float pas=std::clamp(dt,0.004f,0.05f);
+        const auto cap=Devant(q);
+        const auto cible=Devant(Norme({e.orientation[0],e.orientation[1],e.orientation[2],e.orientation[3]}));
+        const auto v=Plan(De(e.vitesse));
+        const float allure=Long(v);
+        const auto lim=LacetRoute(allure);
+        const bool aberrant=std::fabs(e.rotation[2])>2.5f*lim;
+        const float tour=aberrant ? 0.f : std::clamp(e.rotation[2],-lim,lim);
+        const float angle=std::atan2(cap.x*cible.y-cap.y*cible.x,cap.x*cible.x+cap.y*cible.y);
+        const float correction=std::remainder(angle+tour*std::min(age,100u)*0.001f,6.283185307f);
+        const float maxTour=fragile?std::min(lim,1.25f):lim;
+        const float demande=correction*6.f+(allure>0.8f?tour:0.f);
+        // Une seule rotation autour de la verticale, par le chemin court.
+        // L'inclinaison reçue peut provenir d'un trottoir absent ici.
+        const bool plat=Long(Plan(cap))>0.55f && Long(Plan(cible))>0.55f;
+        const float voulu=plat && !aberrant ? std::clamp(demande,-maxTour,maxTour) : 0.f;
+        if(!plat || std::fabs(e.rotation[2]-tour)>0.01f || std::fabs(voulu-demande)>0.01f)
+            ++compte.rotation;
+        lacet+=std::clamp(voulu-lacet,-12.f*pas,12.f*pas);
+        lacet=std::clamp(lacet,-maxTour,maxTour);
+        s.orientation=plat ? Avancer(q,{0,0,lacet},pas) : q;
+        // Calculer une accélération horizontale bornée dans le temps. Une
+        // position en retard ne justifie pas une nouvelle impulsion à chaque tour.
+        auto base=Plan(physique);
+        // Le véhicule source s'est arrêté mais sa copie roule encore à
+        // grande vitesse. Dissiper son élan au lieu de dépasser la porte
+        // puis de reculer pendant plusieurs secondes. Aucune accélération
+        // supplémentaire ni inversion de direction par ce freinage.
+        if(initialise && allure<.25f && Long(base)>6.f && Long(derniere)>4.f) {
+            // En cas d'arrêt net au-delà de 72 km/h, ne pas ajouter en
+            // inertie plusieurs mètres au retard déjà présent dans le réseau.
+            const float amortissement=Long(base)>20.f?.018f:.045f;
+            base=Fois(base,std::exp(-pas/amortissement));
+            ++compte.frein;
+        }
+        auto demandeV=Borner(Plan(s.vitesse),plafond);
+        if(allure>3.f){
+            // Le déplacement transversal d'un seul paquet n'est pas un coup
+            // de volant. Garder la vitesse longitudinale pour rattraper le retard.
+            const V3 cote={-v.y/allure,v.x/allure,0};
+            const float lateral=Scalaire(demandeV,cote);
+            demandeV=Plus(demandeV,Fois(cote,std::clamp(lateral,-5.5f,5.5f)-lateral));
+        }
+        if(initialise && Long(Moins(base,derniere))>6.f) ++compte.recopie;
+        const auto delta=Moins(demandeV,base);
+        const float pasV=(fragile?42.f:68.f)*pas;
+        if(Long(delta)>pasV) ++compte.frein;
+        derniere=Borner(Plus(base,Borner(delta,pasV)),plafond);
+        initialise=true;
+        const float dz=s.pos.z-ici.z;
+        float z=physique.z;
+        // Une montée du sol, un saut légitime et une chute restent physiques.
+        // Réduire uniquement une impulsion vers le haut qui s'écarte de la
+        // trajectoire distante. Ne jamais annuler une chute.
+        if(z>2.f && dz<-.65f && e.vitesse[2]<1.f) z=std::max(0.f,z-32.f*pas);
+        s.vitesse={derniere.x,derniere.y,z};
+    }
+};
+
 struct Copie {
+    GuidageRoute route;
+    bool dirigee=false;
     Poursuite suivi;
     ProgressionRoute progression;
     Ref obstacle{};
@@ -471,13 +565,36 @@ struct Assise {
     std::uint32_t vueDansAutre=0, sortieDemandee=0;
     Ref derniereVoiture{}; // une copie rendue au jeu ne disparait pas immediatement
     std::uint32_t libereA=0, stableDepuis=0;
+    int physique=kAucunSiege; // siège réellement visé, éventuellement différent du siège de mission
+    std::uint32_t relireA=0;
+    bool aVerifier=false;
+    // Une ligne par transition, sans identité, numéro de siège ou position.
+    std::array<std::uint32_t,9> traces{};
+    void Trace(std::uint32_t t,unsigned i) {
+        static constexpr const char* noms[]={"demande","accord","refus","entree","place","confirme","attente","bloque","sortie"};
+        if(i>=traces.size() || (traces[i] && t-traces[i]<1000u)) return;
+        traces[i]=t?t:1;
+        Noter("hnh_siege1157 etape=%s",noms[i]);
+    }
+    void Confirmer(std::uint32_t t,int ici) {
+        if(!placeVue || physique!=ici || aVerifier) Trace(t,5);
+        placeVue=true;physique=ici;aVerifier=false;monte=false;essais=0;
+    }
+    bool Relire(std::uint32_t t) const {
+        return !aVerifier || t-relireA>=120u;
+    }
+    bool Reessayer(std::uint32_t t) const {
+        if(!essais) return true;
+        const auto pause=essais<kEssais ? (essais<=2 ? 550u : kRasseoirMs) : kPatienceMs;
+        return t-quand>=pause;
+    }
 };
 struct Portiere {
     Ref ped{}, voiture{};
     std::uint32_t numero=0, depuis=0;
     int siege=kAucunSiege;
 };
-enum class Bouge { kNon, kSiDedans, kOui };  // kSiDedans : je change de siege ; ressorti entre-temps, on ne me remet pas dedans
+enum class Bouge { kNon, kSiDedans, kOui, kPassagerDirect };  // kSiDedans : je change de siege ; ressorti entre-temps, on ne me remet pas dedans
 struct Memoire {
     Registre registre;
     std::array<Copie, HNH_VEHICULES + 1> copies{};
@@ -509,6 +626,7 @@ struct Memoire {
     int siegeDemande = kAucunSiege;
     unsigned conflits=0, doublons=0, corrections=0;
     std::uint32_t traceSiege=0,traceObstacle=0;
+    LimitesRoute limites{};
     unsigned blocages=0,degagements=0,attentes=0,posesAgees=0;
     unsigned contactsVehicules=0, rattrapages=0, retraitsOccupes=0, etatsRejetes=0, posesEnvoyees=0;
     std::uint32_t dernierContactLog=0;
@@ -773,7 +891,7 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
     const auto cap=Devant(Norme({e.orientation[0], e.orientation[1], e.orientation[2], e.orientation[3]}));
     if (const Ref la = DejaLa(c, modele, De(e.pos),cap,bloque); Quelquun(la)) {
         ++m.doublons; ++c.doublons;
-        Noter("hnh_veh1156b etape=reprise");
+        Noter("hnh_veh1157 etape=reprise");
         c.vehicule[e.numero] = la;
         m.copies[e.numero] = Copie{};
         m.copies[e.numero].naissance=c.temps_ms;
@@ -783,7 +901,7 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
     if (bloque) {
         if(!m.traceObstacle || c.temps_ms-m.traceObstacle>=2500u) {
             m.traceObstacle=c.temps_ms;
-            Noter("hnh_veh1156b etape=encombre");
+            Noter("hnh_veh1157 etape=encombre");
         }
         ++m.doublons; ++c.doublons; return;
     }
@@ -799,7 +917,7 @@ inline void Creer(Contexte& c, const HnhVehicule& e) {
     a[8] = 1ull << 40;
     a[10] = shvi_f2u(-1.0f) << 32;
     std::uint64_t tache = 0, epingle = 0;
-    Noter("hnh_veh1156b etape=demande");
+    Noter("hnh_veh1157 etape=demande");
     if (shvi::script_function_call(0x48391B87u, 0xFFFFFF01u, a, 13, &tache, 1) != SHVI_OK || !tache) return;
     if (shvi::script_object_pin(tache, &epingle) != SHVI_OK || !epingle) return;
     m.creation = {tache, epingle, e.modele, e.numero, c.temps_ms, modele != e.modele};
@@ -833,7 +951,7 @@ inline void FinirCreation(Contexte& c) {
             c.vehicule[n] = faite;
             m.copies[n] = Copie{};
             m.copies[n].faite = true;
-            Noter("hnh_veh1156b etape=creee");
+            Noter("hnh_veh1157 etape=creee");
             m.copies[n].naissance=c.temps_ms;
             ProtegerPortieres(c,faite,*f,Ou(faite));
             if (m.creation.remplace) m.copies[n].pour = m.creation.modele;
@@ -898,12 +1016,16 @@ inline bool EnTrainDeMonter(Contexte& c,const Ref& enCours) {
     const bool valide=f && f->SiegeDe(moi)==a.siege && Meme(c.moi,a.ped) && Meme(c.vehicule[a.numero],a.voiture)
         && PeutMonter(c.moi,a.voiture) && a.siege>=0 && a.siege<Passagers(a.voiture);
     const Ref sur=valide ? SurSiege(a.voiture,a.siege) : Ref{};
-    if (valide && Meme(sur,c.moi)) { m.placeConfirmee=a.voiture; a={}; return false; }
+    if (valide && Meme(sur,c.moi)) {
+        m.assises[moi].Trace(c.temps_ms,5);
+        m.placeConfirmee=a.voiture; a={}; return false;
+    }
     if (valide && !Quelquun(sur) && c.temps_ms-a.depuis<kFinPorteMs && (!Quelquun(enCours) || Meme(enCours,a.voiture))
         && APortee(Ou(c.moi),Ou(a.voiture),7.f)) {
         Ecarter(c.moi,a.voiture);
         return true;
     }
+    m.assises[moi].Trace(c.temps_ms,7);
     if (valide && Quelquun(sur)) { ++m.conflits; ++c.conflits; }
     if (Meme(c.moi,a.ped)) AnnulerPorte(a.ped,a.voiture);
     if (f && f->SiegeDe(moi)==a.siege && Redescendre(c,a.numero,a.siege)) m.registre.Descendre(moi,c.temps_ms);
@@ -920,6 +1042,8 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
     if (moi && (!Vivant(m.demande) || t-m.demandeA>kReponseMs || Annonce(c,m.demande)!=e.a ||
         (m.siegeDemande!=w.siege && (m.siegeDemande==kVolant || w.siege==kVolant)) ||
         (m.demandeNumero!=e.numero && !APortee(Ou(m.demande),De(e.pos),kPareilM+1.f)))) return;
+    if (w.joueur<0 || w.joueur>=static_cast<int>(HNH_JOUEURS)) return;
+    m.assises[w.joueur].Trace(t,w.accorde?1:2);
     if (!w.accorde) {
         if (!moi) return;
         if (e.numero != m.demandeNumero) Lier(c, e);  // non, mais il a reconnu la voiture : elle est a nous deux
@@ -943,6 +1067,29 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
         m.changement={};
         return;
     }
+    if (m.bouge==Bouge::kPassagerDirect) {
+        // Maj+G à pied, après confirmation du siège par l'hôte. N'interrompre
+        // aucune animation et ne jamais choisir le volant comme repli.
+        const auto* partage=m.registre.De(e.numero);
+        const auto vit=Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false));
+        const int pilote=partage?partage->Conducteur():kPersonne;
+        if (w.siege>=0 && pilote>=0 && pilote<HNH_JOUEURS && pilote!=w.joueur &&
+            (c.presents&(1u<<pilote)) && c.frais[pilote] && Fini(vit) && Long(vit)<=0.5f &&
+            !Quelquun(SaVoiture(c.moi)) && APortee(Ou(c.moi),Ou(v),3.2f) &&
+            (!m.cibleEntree || !Quelquun(Jeu<Ref>("GET_VEHICLE_PED_IS_ENTERING",c.moi.lo,c.moi.hi,false))) &&
+            !Quelquun(SurSiege(v,w.siege))) {
+            Ecarter(c.moi,v);
+            if(Asseoir(c.moi,v,w.siege)){
+                m.assises[w.joueur].Trace(t,4);
+                m.entree={c.moi,v,e.numero,t,w.siege};
+                m.assisA=t;
+                return;
+            }
+        }
+        m.assises[w.joueur].Trace(t,7);
+        if(Redescendre(c,e.numero,w.siege))m.registre.Descendre(w.joueur,t);
+        return;
+    }
     if (m.bouge != Bouge::kNon) {
         const Ref enCours=SaVoiture(c.moi);
         const bool aPied=m.bouge==Bouge::kOui && !Quelquun(enCours) && APortee(Ou(c.moi),Ou(v),6.5f);
@@ -952,7 +1099,10 @@ inline void Repondu(Contexte& c, const HnhEvenement& e, const Mot& w) {
             // Le demarrage de l'animation peut deja faire pointer enCours sur v avant toute assise.
             const bool entre=m.bouge==Bouge::kOui && (aPied || MonSiege(c.moi,v,Passagers(v))==kAucunSiege);
             if (entre && w.siege>=0 && m.animationEntree) {
-                if (AnimerEntree(c.moi,v,w.siege)) m.entree={c.moi,v,e.numero,t,w.siege};
+                if (AnimerEntree(c.moi,v,w.siege)) {
+                    m.assises[w.joueur].Trace(t,3);
+                    m.entree={c.moi,v,e.numero,t,w.siege};
+                }
                 else if (Redescendre(c,e.numero,w.siege)) m.registre.Descendre(w.joueur,t);
             } else Asseoir(c.moi,v,w.siege);
         } else if (m.bouge==Bouge::kSiDedans && Meme(enCours,v) && Quelquun(la) && !Meme(la,c.moi) && !Etranger(c,la)) {
@@ -1025,7 +1175,8 @@ inline void Demander(Contexte& c, const Ref& v, std::uint32_t numero, int siege,
     HnhEvenement e{};
     e.sorte = HNH_EV_MONTER; e.de = c.ma_place; e.numero = numero; e.a = Annonce(c, v); e.b = Ecrire(w);  // vers : 0, l'hote
     Vers(e.pos, Ou(v));
-    if (c.ma_place && !Poster(c, e)) return;
+    if (c.ma_place && !Poster(c, e)) { m.assises[c.ma_place].Trace(c.temps_ms,7);return; }
+    m.assises[c.ma_place].Trace(c.temps_ms,0);
     m.demande = v;
     m.demandeNumero = numero;
     m.siegeDemande = siege;
@@ -1036,7 +1187,9 @@ inline void Demander(Contexte& c, const Ref& v, std::uint32_t numero, int siege,
 inline void Dire(Contexte& c, const Fiche& f, const Ref& v) {  // je fais foi : ou il est, vingt-cinq fois par seconde ; gare, deux fois
     Copie& k = M().copies[f.numero];
     const bool conduit = f.Conducteur() == static_cast<int>(c.ma_place);
-    if (k.auteur!=static_cast<int>(c.ma_place)){
+    if (k.auteur!=static_cast<int>(c.ma_place) || k.suspendue || k.dirigee!=conduit){
+        k.suspendue=false;k.dirigee=conduit;k.freinA=0;k.obstacle={};k.progression={};
+        k.route={};k.ecartDepuis=0;k.dernierePose=0;k.sortieProposee=false;
         k.auteur=static_cast<int>(c.ma_place); k.envoi=0; k.suivi={}; k.trajet={}; k.braque=false; k.vitesseImposee=false;
     }
     if (!f.modele || !EmettrePose(c.temps_ms,k.envoi,conduit)) return;
@@ -1044,6 +1197,11 @@ inline void Dire(Contexte& c, const Fiche& f, const Ref& v) {  // je fais foi : 
     const Quat q = Orientation(v);
     const V3 vit = Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR", v.lo, v.hi, false));
     k.tourne = dt > 0 && dt < 0.5f ? Tourne(k.q, q, dt) : V3{};
+    if (ModeStable()) {
+        // Ne pas extrapoler une vrille ou un changement de référence durant le relais.
+        const float borne=LacetRoute(Long(Plan(vit)));
+        k.tourne={0,0,conduit ? std::clamp(k.tourne.z,-borne,borne) : 0.f};
+    }
     const float avance = Scalaire(vit, Devant(q)), pousse = dt > 0 && dt < 0.5f ? (avance - Scalaire(k.vitesse, Devant(k.q))) / dt : 0.0f;
     HnhVehicule e{};
     e.temps_ms = c.temps_ms; e.numero = f.numero; e.modele = f.modele; e.fait_foi = c.ma_place;
@@ -1158,7 +1316,7 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
         if(inactif) {
             if(!k.suspendue) {
                 ++M().posesAgees;k.suspendue=true;k.freinA=c.temps_ms;
-                k.suivi={};k.progression={};k.obstacle={}; k.trajet={};k.braque=false;
+                k.suivi={};k.progression={};k.obstacle={}; k.trajet={};k.braque=false;k.route={};k.ecartDepuis=0;
             }
             if(k.faite && k.vitesseImposee && !dedans && c.temps_ms-k.freinA>=60u){
                 k.freinA=c.temps_ms;
@@ -1180,6 +1338,7 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     if (k.auteur!=static_cast<int>(e.fait_foi)) {
         k.auteur=static_cast<int>(e.fait_foi);
         k.suivi={}; k.trajet={}; k.braque=false; k.envoi=0;k.obstacle={};k.progression={};
+        k.route={};k.ecartDepuis=0;k.vitesseImposee=false;k.dirigee=false;
     }
     const float plafond=Plafond(k,v,De(e.pos),c.temps_ms);
     Vers(e.vitesse,Borner(De(e.vitesse),plafond));
@@ -1189,9 +1348,12 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     // Le tampon réseau traite déjà les trous. Ne pas prolonger une pose
     // très retardée comme pendant un virage normal.
     const auto avance=age<=145u ? age : age<290u ? 290u-age : 0u;
-    auto s=Suivre(ici,q,e,avance,dt);
+    const bool stable=ModeStable();
+    const auto reel=stable ? Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",v.lo,v.hi,false)) : V3{};
+    if(stable && (!Fini(reel) || Long(reel)>200.f || !Fini(Devant(q)))) { ++M().etatsRejetes;return; }
+    auto s=stable ? CibleRoute(e,ici,q,avance,dt,M().limites) : Suivre(ici,q,e,avance,dt);
     const auto ecart=Moins(s.pos,ici);
-    const float distance=Long(ecart), vitesse=Long(De(e.vitesse));
+    const float distance=Long(stable ? Plan(ecart) : ecart), vitesse=Long(stable ? Plan(De(e.vitesse)) : De(e.vitesse));
     const bool loin=s.geste==Geste::kReposer;
     const bool sensible=dedans || proteger || (loin && (APortee(ici,Ou(c.moi),12.f) || APortee(s.pos,Ou(c.moi),12.f)));
     const bool recaler=k.suivi.Confirme(loin,sensible,c.temps_ms,e.temps_ms,k.pose);
@@ -1221,10 +1383,14 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
             Jeu("TASK_LEAVE_ANY_VEHICLE",c.moi.lo,c.moi.hi,0,0);
         return;
     }
-    if (ModeStable() && k.faite && M().collisionParPaire)
-        Degager(c,k,v,ici,s.pos,!dedans && !enCours && !contact && !devant && f->Conducteur()>=0 && age<330u,
-            e.temps_ms);
-    if (recaler && (!ModeStable() || !Quelquun(k.obstacle))) {
+    if (stable && M().collisionParPaire) {
+        const int pilote=f->Conducteur();
+        const bool enMain=pilote>=0 && pilote<HNH_JOUEURS && pilote!=static_cast<int>(c.ma_place) &&
+            Vivant(c.pantin[pilote]) && Meme(SurSiege(v,kVolant),c.pantin[pilote]);
+        Degager(c,k,v,ici,s.pos,!dedans && !enCours && !contact && !devant && enMain && age<330u,e.temps_ms);
+    }
+    if (recaler && (!stable || (!Quelquun(k.obstacle) && std::fabs(ecart.z)<1.4f &&
+        !APortee(ici,Ou(c.moi),30.f) && !APortee(s.pos,Ou(c.moi),30.f)))) {
         // Une rotation brusque, une collision et une correction transitoire
         // ne passent jamais ici. Vérifier la destination avant toute écriture.
         bool libre=true;
@@ -1241,7 +1407,8 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
             ++M().corrections; ++c.corrections;
             Jeu("SET_ENTITY_COORDS_NO_OFFSET",v.lo,v.hi,XY(s.pos),s.pos.z,false,false,false,-1.0f);
             if (!Vivant(v) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) return;
-            Lancer(v,De(e.vitesse));
+            k.route={};
+            Lancer(v,stable ? V3{e.vitesse[0],e.vitesse[1],reel.z} : De(e.vitesse));
             k.vitesseImposee=vitesse>0.01f;
             s.geste=Geste::kRien;
         }
@@ -1250,27 +1417,41 @@ inline void FaireSuivre(Contexte& c, HnhVehicule e, const Ref& v) {
     // un véhicule garé la vitesse utilisée pour corriger son dernier écart.
     const bool stopPorte=proteger && vitesse<0.25f && distance<0.4f;
     if (k.vitesseImposee && (stopPorte || (s.geste==Geste::kRien && vitesse<0.15f))) {
-        Lancer(v,V3{});
-        k.vitesseImposee=false;
+        Lancer(v,V3{0,0,stable ? reel.z : 0.f});
+        k.vitesseImposee=false;k.route={};
     }
     if(s.geste!=Geste::kRien) {
         if (distance>3.f) ++M().rattrapages;
         if (proteger && vitesse<3.0f) {
-            s.vitesse=Plus(De(e.vitesse),Borner(Fois(ecart,3.0f),enCours || contact || distance<3.f ? 1.5f : 3.5f));
+            // Ralentir progressivement à l'approche du point d'arrêt. Le
+            // plafond bas reste prioritaire si quelqu'un entre ou touche la voiture.
+            const float approche=stable ? std::clamp(1.5f+1.5f*(distance-1.f),1.5f,3.5f) :
+                                             (distance<3.f ? 1.5f : 3.5f);
+            s.vitesse=Plus(De(e.vitesse),Borner(Fois(stable?Plan(ecart):ecart,3.0f),enCours || contact ? 1.5f : approche));
             s.orientation=Entre(q,s.orientation,0.4f);
         }
         if (!stopPorte) {
             if (contact || dedans || proteger)
-                s.vitesse=Plus(De(e.vitesse),Borner(Moins(s.vitesse,De(e.vitesse)),contact ? 3.f : 8.f));
-            Lancer(v,Borner(s.vitesse,plafond));
+                s.vitesse=Plus(De(e.vitesse),Borner(stable?Plan(Moins(s.vitesse,De(e.vitesse))):Moins(s.vitesse,De(e.vitesse)),contact ? 3.f : 8.f));
+            if (stable) {
+                k.route.Corriger(s,e,ici,q,reel,plafond,dt,avance,proteger || dedans,M().limites);
+                if(!Fini(s.vitesse) || !Vivant(v) || Meme(SurSiege(v,kVolant),c.moi))return;
+                Lancer(v,s.vitesse);
+                // Le cap provient du guidage, sans second braquage natif et
+                // sans correction artificielle du roulis ni du tangage.
+                if (EcartDeg(q,s.orientation)>0.085f && Vivant(v)) Orienter(v,s.orientation);
+            } else {
+                Lancer(v,Borner(s.vitesse,plafond));
+                if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
+            }
             k.vitesseImposee=true;
-            if (EcartDeg(q,s.orientation)>0.2f) Orienter(v,s.orientation);
         }
     }
     const float direction=std::clamp(e.volant,-1.f,1.f);
     k.direction=k.braque ? k.direction+(direction-k.direction)*(-std::expm1(-dt/0.07f)) : direction;
     k.braque=true;
-    Jeu("SET_VEHICLE_STEER_BIAS",v.lo,v.hi,k.direction);
+    if (!stable) Jeu("SET_VEHICLE_STEER_BIAS",v.lo,v.hi,k.direction);
+    if (!Vivant(v)) return;
     if (((e.drapeaux & 1) != 0) != k.lancee) { k.lancee = !k.lancee; Jeu("SET_VEHICLE_ENGINE_ON", v.lo, v.hi, k.lancee, true, false); }
     // La vie d'une copie à bord d'un joueur n'est jamais réécrite à chaque
     // passage. Sa destruction reste un événement du serveur, traité plus haut.
@@ -1391,6 +1572,7 @@ inline void MoiEtMaVoiture(Contexte& c) {
     const int passagers=(!passager && Vivant(v)) ? Passagers(v) : -1;
     const int assis=passagers>=0 ? MonSiege(c.moi,v,passagers) : kAucunSiege;
     if (assis!=kAucunSiege) {
+        if(!Meme(m.placeConfirmee,v)) m.assises[moi].Trace(t,5);
         m.placeConfirmee=v;
         m.sansSiegeDepuis=0;
         if (attend) return;
@@ -1436,6 +1618,7 @@ inline void MoiEtMaVoiture(Contexte& c) {
         if (!Redescendre(c, inscrit->numero, inscrit->SiegeDe(moi)) && ++m.ratees < 8) return;
         m.ratees = 0;
         m.registre.Descendre(moi, t);
+        m.assises[moi].Trace(t,8);
         return;
     }
     m.placeConfirmee={}; m.sansSiegeDepuis=0;
@@ -1447,9 +1630,9 @@ inline void MoiEtMaVoiture(Contexte& c) {
     if (!pres) for (std::uint32_t k = 1; k <= HNH_VEHICULES; ++k)
         if (m.registre.De(k) && Vivant(c.vehicule[k]))
             if (const float d = Long(Moins(Ou(c.vehicule[k]), ici)); d < loin) { loin = d; pres = k; }
-    if (!pres) return;
+    if (!pres) {m.assises[moi].Trace(t,6);return;}
     const Ref w = c.vehicule[pres];
-    if (!PeutMonter(c.moi,w)) return;
+    if (!PeutMonter(c.moi,w)) {m.assises[moi].Trace(t,7);return;}
     const Fiche& f = *m.registre.De(pres);
     const Quat q = Orientation(w);
     const V3 d = Moins(ici, Ou(w));
@@ -1457,11 +1640,20 @@ inline void MoiEtMaVoiture(Contexte& c) {
     const bool mission = conducteur >= 0 && (c.etat[conducteur].drapeaux & HNH_EN_MISSION);  // a cote de lui : la place de son compagnon de l'histoire
     for (const int depuis : {mission ? 1 : 0, 0}) {
         const int siege = SiegeProche(Scalaire(d, Droite(q)), Scalaire(d, Devant(q)), places, false, [&](int s) { return s >= depuis && f.Libre(s) && !Quelquun(SurSiege(w, s)); });
-        if (siege != kAucunSiege) return Demander(c, w, pres, siege, Bouge::kOui);
+        if (siege != kAucunSiege) {
+            const bool direct=ModeStable() && touche && c.enfoncee && !Quelquun(v) && conducteur>=0 && conducteur!=moi &&
+                (c.enfoncee(0x10) || c.enfoncee(0xA0) || c.enfoncee(0xA1));
+            if(direct) {
+                const auto vit=Trois(Jeu<Quatre>("GET_ENTITY_SPEED_VECTOR",w.lo,w.hi,false));
+                if (!Fini(vit) || Long(vit)>.5f || Long(d)>3.2f) {m.assises[moi].Trace(t,7);return;}
+            }
+            return Demander(c,w,pres,siege,direct?Bouge::kPassagerDirect:Bouge::kOui);
+        }
     }
+    m.assises[moi].Trace(t,7);
 }
-// Les autres, chacun sur le siege que l'hote lui a donne. Un personnage mal assis est remis une fois par seconde, cinq fois, puis on attend
-// dix secondes : jamais a chaque image. Un mort n'est ni assis ni releve.
+// Les autres, chacun sur le siège accordé. Une réservation n'est pas la preuve
+// que le moteur a effectivement assis la copie. Confirmer et borner les reprises.
 inline void AsseoirLesAutres(Contexte& c) {
     Memoire& m = M();
     const std::uint32_t t = c.temps_ms;
@@ -1471,8 +1663,11 @@ inline void AsseoirLesAutres(Contexte& c) {
         if (j == c.ma_place) { c.assis[j] = n; continue; }
         Assise& a = m.assises[j];
         const Ref ped = c.pantin[j], v = n ? c.vehicule[n] : Ref{};
-        if (!Vivant(v)) {  // a pied ; ou dans une voiture qui n'est pas encore ici : il la suit a pied, plutot que de disparaitre
+        if (!Vivant(v)) {  // copie absente ou déjà rendue au jeu
+            if (n) a.Trace(t,6);
             if (a.numero) {
+                if(!n) a.Trace(t,8);
+                a.placeVue=a.aVerifier=false;a.physique=kAucunSiege;
                 // Un etat peut etre le premier a signaler la sortie apres une coupure.
                 // N'envoyer qu'un ordre, jamais sur mon personnage ni sur un autre vehicule.
                 const Ref avant=a.derniereVoiture;
@@ -1507,14 +1702,17 @@ inline void AsseoirLesAutres(Contexte& c) {
             if (a.monte && a.numero && Meme(a.ped,ped) && !Meme(ped,c.moi)) AnnulerPorte(ped,a.derniereVoiture);
             a.derniereVoiture=v;
             a.numero=n; a.siege=s; a.ped=ped; a.essais=0; a.sort=a.monte=a.placeVue=false; a.libereA=0;a.stableDepuis=t;
+            a.physique=kAucunSiege;a.aVerifier=false;a.relireA=t;
+            a.aQuitter={};a.vueDansAutre=a.sortieDemandee=0;
         }
         if (ModeStable()) {
             // Pas de placement sur la même image que la création, la sortie
             // de mission, un changement de siège ou le retour du conducteur.
             const auto& copie=m.copies[n];
             const bool present=(c.presents&(1u<<j)) && c.frais[j] && (c.etat[j].drapeaux&HNH_VIVANT);
-            if(!present || !Vivant(ped) || Meme(ped,c.moi) || Meme(ped,v) || copie.suspendue) {
-                a.stableDepuis=t;
+            if(!present || !Vivant(ped) || Meme(ped,c.moi) || Meme(ped,v) ||
+                    (copie.suspendue && f->foi!=static_cast<int>(c.ma_place))) {
+                a.Trace(t,6);a.stableDepuis=t;
                 continue;
             }
             if(t-a.stableDepuis<110u || (copie.naissance && t-copie.naissance<180u)) continue;
@@ -1540,22 +1738,40 @@ inline void AsseoirLesAutres(Contexte& c) {
         if (a.monte) {
             if (Meme(ped,c.moi) || !PeutMonter(ped,v)) { a.monte=false; continue; }
             if (Vivant(ped) && s>=0 && s<Passagers(v) && Meme(SurSiege(v,s),ped)) {
-                a.monte=false; a.placeVue=true;
+                a.Confirmer(t,s);a.relireA=t;
                 continue;
             }
-            if (t-a.quand<kFinPorteMs && Vivant(ped) && s>=0 && s<Passagers(v) && !Quelquun(SurSiege(v,s))) {
+            // Si la porte est déjà partie avec la voiture et que le jeu ne
+            // joue plus l'entrée, ne pas laisser la copie au bord de la route
+            // jusqu'à la fin des 4,85 s. Ne jamais couper une entrée en cours.
+            const auto& pose=c.etat[j];
+            const bool abandon=t-a.quand>=650u && c.frais[j] && pose.vehicule==n && pose.siege==s &&
+                !(pose.drapeaux&(HNH_ENTRE|HNH_SORT)) && !Quelquun(SaVoiture(ped)) &&
+                !APortee(Ou(ped),Ou(v),6.5f) && m.cibleEntree &&
+                !Quelquun(Jeu<Ref>("GET_VEHICLE_PED_IS_ENTERING",ped.lo,ped.hi,false));
+            if (!abandon && t-a.quand<kFinPorteMs && Vivant(ped) && s>=0 && s<Passagers(v) && !Quelquun(SurSiege(v,s))) {
                 Ecarter(ped,v);
                 continue;
             }
             AnnulerPorte(ped,v);
-            a.monte=false;
+            a.monte=false;a.Trace(t,7);
         }
-        if (!Vivant(ped) || (a.essais && t - a.quand < (a.essais < kEssais ? kRasseoirMs : kPatienceMs))) continue;
-        if (Meme(ped,c.moi) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) continue;
-        const bool existe = s>=kVolant && s < Passagers(v);  // un siege que cette voiture n'a pas ici : une autre la remplace, ou il dit n'importe quoi
+        if(!a.Relire(t) || (a.placeVue && t-a.relireA<160u) || !Vivant(ped) ||
+           Meme(ped,c.moi) || Jeu<bool>("IS_ENTITY_DEAD",v.lo,v.hi)) continue;
+        const int capacite=Passagers(v);
+        const bool existe = s>=kVolant && s < capacite;
         const Ref ici = existe ? SurSiege(v, s) : Ref{};
-        if (Meme(ici,ped)) { a.placeVue=true; continue; }
-        if (Meme(ici,c.moi)) continue;  // le joueur local ne doit jamais etre pousse
+        if (Meme(ici,ped)) { a.Confirmer(t,s);a.relireA=t;continue; }
+        if ((!existe || Quelquun(ici)) && a.physique>=0 && a.physique!=s && a.physique<capacite &&
+            f->Libre(a.physique) && Meme(SurSiege(v,a.physique),ped)) {
+            a.Confirmer(t,a.physique);a.relireA=t;continue;
+        }
+        // Relecture avant tout nouvel ordre. Une perte ponctuelle du siège
+        // n'autorise ni une répétition immédiate ni l'expulsion d'un occupant.
+        if(a.aVerifier && t-a.relireA>=500u){a.aVerifier=false;a.Trace(t,7);}
+        if(a.placeVue){a.placeVue=false;a.stableDepuis=t;a.essais=1;a.quand=t;continue;}
+        if(!a.Reessayer(t))continue;
+        if (Meme(ici,c.moi)) {a.Trace(t,7);continue;}  // le joueur local ne doit jamais etre pousse
         int la = s;
         if (!existe || Etranger(c, ici)) {  // chez moi seulement, un personnage de l'histoire est a cette place : il la garde, l'ami s'assied a cote
             if (Meme(SaVoiture(ped), v)) continue;
@@ -1566,7 +1782,7 @@ inline void AsseoirLesAutres(Contexte& c) {
         if (!PeutMonter(ped,v)) continue;
         a.essais = a.essais < kEssais ? a.essais + 1 : 1;
         a.quand = t;
-        if (la == kAucunSiege) continue;
+        if (la == kAucunSiege) {a.Trace(t,7);continue;}
         // Un occupant qui quitte le siege doit pouvoir finir sa sortie sans etre projete.
         Ecarter(ped,v);
         if (la==s && Quelquun(ici)) {
@@ -1584,7 +1800,7 @@ inline void AsseoirLesAutres(Contexte& c) {
         }
         if (la==s && la>=0 && a.essais==1 && !a.placeVue && !Quelquun(SaVoiture(ped)) &&
             t-a.evenementA<kEvenementMs && AnimerEntree(ped,v,la)) {
-            a.monte=true;
+            a.monte=true;a.Trace(t,3);
             continue;
         }
         // Une correction de place a bord ne doit pas annuler le geste du passager.
@@ -1604,8 +1820,11 @@ inline void AsseoirLesAutres(Contexte& c) {
         if(ModeStable() && !Quelquun(actuellement)) hnh_online::pantins::FinDeMarche(c,j,ped);
 #endif
         const bool tracer=!m.traceSiege || t-m.traceSiege>=1000u;
-        if(tracer) { m.traceSiege=t; Noter("hnh_veh1156b etape=siege"); }
-        if(Asseoir(ped, v, la) && tracer) Noter("hnh_veh1156b etape=retour");
+        if(tracer) { m.traceSiege=t; Noter("hnh_veh1157 etape=siege"); }
+        if(Asseoir(ped, v, la)) {
+            if(tracer) Noter("hnh_veh1157 etape=retour");
+            a.aVerifier=true;a.relireA=t;a.physique=la;a.Trace(t,4);
+        } else a.Trace(t,7);
     }
 }
 
@@ -1647,7 +1866,7 @@ inline void tour(Contexte& c) {
     const std::uint32_t t = c.temps_ms;
     if (!m.commence) {
         m.commence = true; m.debut = m.releveA = t;
-        Noter("hnh_veh1156b etape=depart");
+        Noter("hnh_veh1157 etape=depart");
     }
     if (t-m.releveA>=10000u) {
         if (m.conflits || m.doublons || m.corrections)
@@ -1656,6 +1875,9 @@ inline void tour(Contexte& c) {
             Noter("hnh_route contacts=%u rattrapages=%u retraits=%u refus=%u poses=%u",m.contactsVehicules,m.rattrapages,m.retraitsOccupes,m.etatsRejetes,m.posesEnvoyees);
         if (m.blocages || m.degagements || m.attentes || m.posesAgees)
             Noter("hnh_conduite blocages=%u degagements=%u attentes=%u poses_agees=%u",m.blocages,m.degagements,m.attentes,m.posesAgees);
+        if(m.limites.verticale || m.limites.rotation || m.limites.frein || m.limites.recopie)
+            Noter("hnh_physique1157 verticale=%u rotation=%u frein=%u recopie=%u",m.limites.verticale,m.limites.rotation,m.limites.frein,m.limites.recopie);
+        m.limites={};
         m.blocages=m.degagements=m.attentes=m.posesAgees=0;
         m.contactsVehicules=m.rattrapages=m.retraitsOccupes=m.etatsRejetes=m.posesEnvoyees=0;
         m.conflits=m.doublons=m.corrections=0;

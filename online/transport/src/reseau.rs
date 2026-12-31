@@ -366,6 +366,9 @@ impl Partie {
     pub fn presents(&self) -> u32 {
         self.avec(|n, _| n.presents()).unwrap_or(0)
     }
+    pub fn age_etat_ms(&self, place: u32) -> u32 {
+        self.avec(|n, ms| n.age_etat_ms(place, ms)).flatten().unwrap_or(u32::MAX)
+    }
     pub fn ping_ms(&self, place: u32) -> u32 {
         self.avec(|n, _| n.ping_ms(place)).unwrap_or(0)
     }

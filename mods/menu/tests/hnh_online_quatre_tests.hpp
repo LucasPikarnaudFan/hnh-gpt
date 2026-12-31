@@ -55,6 +55,8 @@ bool UneArme(std::uint64_t a) { return a == kPoing || a == kPistolet || a == kRo
 
 // ================================================================== le jeu imite
 struct Etre {
+    bool visible = true;
+    std::uint32_t alpha = 255;
     bool voiture = false, mort = false, aNous = false, rendue = false;
     std::uint64_t modele = 0, par = 0, dans = 0;
     int siege = ve::kAucunSiege, sante = 200, plein = 200;
@@ -272,6 +274,10 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         const Fait rien = [](Monde&, const std::uint64_t*, std::uint64_t*) {};
         // tout le monde
         n("DOES_ENTITY_EXIST", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { r[0] = E(m, a) != nullptr; });
+        n("IS_ENTITY_VISIBLE", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (auto* e=E(m,a)) r[0]=e->visible; });
+        n("GET_ENTITY_ALPHA", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (auto* e=E(m,a)) r[0]=e->alpha; });
+        n("SET_ENTITY_VISIBLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (auto* e=E(m,a)) e->visible=a[2]!=0; });
+        n("RESET_ENTITY_ALPHA", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (auto* e=E(m,a)) e->alpha=255; });
         n("GET_ENTITY_COORDS", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) Rend(r, e->pos); });
         n("GET_ENTITY_HEADING", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = shvi_f2u(std::remainder(e->cap, 6.2831853f)); });
         n("GET_ENTITY_ROTATION", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) Rend(r, V3{0, 0, std::remainder(e->cap, 6.2831853f)}); });
@@ -350,6 +356,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             if (Etre* e = E(m, a)) { e->va = true; e->but = Vec(a + 2); e->allure = shvi_u2f(a[4]); }
         });
         n("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            if (hnh_online::ModeStable()) m.Faute("ordre de visee sur une copie en mode stable");
             APied(m, a, "marche en visant");
             if (Etre* e = E(m, a)) { e->va = true; e->but = Vec(a + 2); e->allure = 1; }
         });
@@ -1171,7 +1178,16 @@ void SeVoir(Soiree& s) {
 void Coups(Soiree& s) {
     const auto vie = [&s](int k) { return s.Joueur(k).sante; };
     s.Poser(0, {100, 80, 30}), s.Poser(1, {101.2f, 80, 30}), s.Poser(2, {106, 84, 30}), s.Poser(3, {101.2f, 78.8f, 30});
-    s.Passe(2500);
+    // L'hôte change d'arme puis la range. Vérification sur les trois autres
+    // mondes et sur les trois personnages locaux, sans modifier la durée du test.
+    for(const auto mainHote:{kPistolet,kPoing}) {
+        s.Joueur(0).arme=mainHote;
+        s.Passe(1250);
+        for(int k:{1,2,3}) {
+            const Etre* hote=s.P(k).monde.Lui(s.Vue(k).pantin[0]);
+            CHECK(hote && hote->arme==mainHote && s.Joueur(k).arme==kPoing);
+        }
+    }
     CHECK(s.Pareil("cote a cote"));
     s.Frapper(0, 1, 20);
     s.Passe(1500);
@@ -1696,6 +1712,16 @@ void PassagerProtege() {
     s.Appuyer(3); s.Passe(5900);
     CHECK(!d.Moi().dans && !d.Moi().approche && d.annulations==2 && d.animeMoi==2);
     CHECK(!s.Vue(0).assis[3] && !s.Vue(3).assis[3] && Dedans(s,0,ve::kVolant)==numero && s.Fautes("entree annulee"));
+    if(hnh_online::ModeStable()){
+        // Entrée demandée explicitement à côté de la portière. Le siège est
+        // vérifié chez le passager, le conducteur et les deux autres joueurs.
+        s.Poser(3,Porte(h.etres[10]));s.Passe(800);
+        d.touches.insert(0x10);s.Appuyer(3);d.touches.erase(0x10);s.Passe(3000);
+        CHECK(d.Moi().dans==10 && d.Moi().siege>=0 && d.animeMoi==2);
+        CHECK(Dedans(s,0,ve::kVolant)==numero && s.Pareil("passager direct") && s.Fautes("passager direct"));
+        d.Descendre(Monde::moi);s.Passe(2400);
+        CHECK(!s.Vue(0).assis[3] && !s.Vue(3).assis[3]);
+    }
     // Les deux passagers ne demandent pas le volant par accident en changeant de place.
     const int place=a.Moi().siege;
     a.touches.insert(0x10); s.Appuyer(1); a.touches.erase(0x10);
@@ -1759,6 +1785,11 @@ void Loin(Soiree& s) {
     s.Passe(16000);
     p.roule = 0;
     s.Passe(4000);
+    for(int k: {0,1,2}) {
+        const Etre* distant=s.P(k).monde.Lui(s.Vue(k).pantin[3]);
+        if(distant)std::printf("  retour veloce PC %d : ecart %.3f m, vitesse residuelle %.3f m/s\n",k+1,
+            ve::Long(ve::Moins(distant->pos,s.Joueur(3).pos)),ve::Long(distant->vit));
+    }
     CHECK(s.Pareil("revenu de loin") && s.Fautes("loin"));
     for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.Voitures(kVerte) == 1);
 }
@@ -2169,7 +2200,7 @@ void LectureCreationVoiture() {
     ve::FinirCreation(c);
     ve::FinirCreation(c);
     CHECK(c.vehicule[1].lo==70 && m.copies[1].faite && !monde.epingles && monde.taches.size()==1);
-    CHECK(monde.Lignes("hnh_veh1156b etape=creee")==1);
+    CHECK(monde.Lignes("hnh_veh1157 etape=creee")==1);
 
     attendre(2000);
     monde.taches.back().mots[2]=5ull<<16; // fin explicite sans voiture
@@ -2230,6 +2261,60 @@ void LectureCreationVoiture() {
     g_c=nullptr;
 }
 
+// Le rendu tourne plus vite que la lecture locale. Verifier le controle
+// complet en cadence reelle, y compris un habillage entre deux lectures.
+void VisibiliteEnContinu() {
+    if (!hnh_online::ModeStable()) return;
+    enum class Cas { Masque, Transparent, Ecart };
+    for (const unsigned fps : {24u, 40u, 60u, 120u}) for (const Cas cas : {Cas::Masque, Cas::Transparent, Cas::Ecart}) {
+        const auto banc=std::make_unique<Soiree>();
+        Soiree::Chez chez(*banc,0);
+        auto& m=banc->P(0).monde;
+        hnh_online::Api api{};
+        hnh_online::Contexte c{};
+        c.api=&api;
+        c.presents=3;
+        c.frais[1]=true;
+        c.moi=m.De(Monde::moi);
+        auto& p=pa::g.corps[1];
+        p.phase=pa::Phase::kLa;
+        p.modele=p.annonce=c.etat[1].modele=kModeles[1];
+        p.ped=c.pantin[1]=m.De(m.Naitre(70,false,p.modele,{100,90,30}));
+        m.etres[70].aNous=true;
+        m.etres[70].visible=cas!=Cas::Masque;
+        if(cas==Cas::Transparent)m.etres[70].alpha=0;
+        for (auto& e:c.etat) {
+            e.drapeaux=HNH_VIVANT;
+            e.pos[0]=100; e.pos[1]=90; e.pos[2]=30;
+        }
+        if(cas==Cas::Ecart)c.etat[1].pos[0]+=17;
+        hnh_online::CadenceEtat cadence;
+        hnh_online::visibilite::Suivi suivi;
+        constexpr unsigned debut=3000;
+        unsigned interruption=0;
+        for(unsigned i=0;i<fps*10;++i) {
+            c.temps_ms=debut+i*1000u/fps;
+            const bool lu=cadence.Echeance(c.temps_ms);
+            if(lu)c.etat[0].temps_ms=c.temps_ms;
+            const bool habillage=!interruption && fps>30 && !lu && c.temps_ms>=debut+1000;
+            if(habillage)interruption=c.temps_ms;
+            suivi.Tour(c,habillage,[](std::uint32_t){return 0u;});
+        }
+        const unsigned depuis=interruption ? interruption : debut;
+        CHECK((fps<=30 || interruption) && m.fautes.empty());
+        const auto& s=suivi.suivis[1];
+        if(cas==Cas::Ecart) {
+            CHECK(s.aRepris && s.reprise>=depuis+6000 && m.Lignes("hnh_visible etat=reprise")==1);
+            CHECK(!c.pantin[1].lo && !m.etres.count(70));
+        } else {
+            CHECK(s.aRetabli && s.retabli>=depuis+2000 && m.Lignes("hnh_visible etat=retabli")==1);
+            CHECK(m.etres.count(70) && m.etres.at(70).visible && m.etres.at(70).alpha==255);
+        }
+    }
+    g_m=nullptr;
+    g_c=nullptr;
+}
+
 void Tout() {
     const auto avant = shvi::api();
     const shvi_api jeu = Interface();
@@ -2239,6 +2324,7 @@ void Tout() {
     _putenv_s("SHVI_EXPERIMENTAL_VEHICLE", "1");
     Severite();
     LectureCreationVoiture();
+    VisibiliteEnContinu();
     PassagerProtege();
     {
         const auto soiree = std::make_unique<Soiree>();
