@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Ce qu'une valeur recue a le droit d'etre : nombres finis et bornes. Hors bornes : `None`, tout le message est refuse.
 
-use crate::{DETRUIT, HnhEtat, HnhEvenement, HnhVehicule, JOUEURS, TOUS, VISE};
+use crate::{DETRUIT, G_ANIMAL, G_PIETON, G_VEHICULE, HnhEtat, HnhEvenement, HnhMonde, HnhVehicule, JOUEURS, SANS_CIBLE, TOUS, VISE};
 
 const MONDE_M: f32 = 50_000.0;
 const VITESSE_MAX: f32 = 500.0;
@@ -57,5 +57,32 @@ pub fn evenement(e: HnhEvenement) -> Option<HnhEvenement> {
     if !borne(&e.pos, MONDE_M) || !e.force.is_finite() || !(0.0..=FORCE_MAX).contains(&e.force) {
         return None;
     }
+    Some(e)
+}
+
+/// Une entite de la foule, telle que le jeu la pose ou telle qu'elle arrive.
+pub fn monde(mut e: HnhMonde) -> Option<HnhMonde> {
+    if e.numero == 0 || !(G_PIETON..=G_ANIMAL).contains(&e.genre) || e.sante > PLEIN {
+        return None;
+    }
+    if !borne(&e.pos, MONDE_M) || !borne(&e.vitesse, VITESSE_MAX) || !borne(&[e.cap, e.tangage, e.roulis], 100_000.0) {
+        return None;
+    }
+    if e.cible != SANS_CIBLE && usize::from(e.cible) >= JOUEURS {
+        return None;
+    }
+    if e.genre == G_VEHICULE {
+        e.dans = 0;
+    } else {
+        (e.tangage, e.roulis) = (0.0, 0.0);
+    }
+    // A pied, le siege ne veut rien dire : le jeu y laisse ce qu'il veut.
+    if e.dans == 0 {
+        e.siege = 0;
+    } else if e.dans == e.numero || !(-1..=SIEGE_MAX).contains(&i32::from(e.siege)) {
+        return None;
+    }
+    e.cap = e.cap.rem_euclid(360.0);
+    e.drapeaux &= 0x1_FFFF;
     Some(e)
 }

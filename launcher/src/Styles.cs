@@ -164,7 +164,8 @@ namespace Hnh {
         }
         static void Ecrire(PaquetVodka p,byte[] neuf){
             string rate=Langue.L("Le réglage n’a pas pu être enregistré. Ferme le jeu et réessaie.","The setting could not be saved. Close the game and try again.");
-            try{Gpt.Atomic(p.Reglages,neuf);}
+            // La copie d’avant, comme pour les autres boutons de la page (C21.Save).
+            try{Gpt.Atomic(p.Reglages+".avant-c21",File.ReadAllBytes(p.Reglages));Gpt.Atomic(p.Reglages,neuf);}
             catch(Exception e){Journal.Erreur("Réglages d’image non enregistrés",e);throw new IOException(rate,e);}
             if(!File.ReadAllBytes(p.Reglages).SequenceEqual(neuf))throw new IOException(rate);
         }

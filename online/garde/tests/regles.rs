@@ -303,3 +303,75 @@ fn celui_que_rien_ne_blesse_se_voit() {
     e.rester(10_000);
     e.honnete("de faux coups n'accusent personne");
 }
+
+/// L'hote amene un ami : son jeu met du temps a le faire, puis le ramene parfois d'ou il vient. Trois fois et plus en dix minutes.
+#[test]
+fn celui_que_l_hote_amene_n_est_pas_suspect() {
+    let mut e = Essai::nouveau(AMI);
+    for k in 0..6 {
+        e.g.geste(&AMI, Geste::Amener, e.ms);
+        // Il s'arrete, descend de voiture, puis change de place ; sans sol la-bas, il revient huit secondes plus tard.
+        e.rester(12_500);
+        e.sauter(6_000.0);
+        e.rester(8_200);
+        if k % 2 == 0 {
+            e.sauter(-6_000.0);
+        }
+        e.rester(60_000);
+    }
+    e.honnete("il est vu la-bas tout de suite, a chaque fois");
+    // L'ordre a une fin, et ne vaut que pour celui qu'il nomme.
+    e.sauter(6_000.0);
+    assert_eq!(e.tenus, 1, "ce saut-la, personne ne l'a demande");
+    let mut autre = Essai::nouveau(AUTRE);
+    autre.g.geste(&AMI, Geste::Amener, autre.ms);
+    autre.rester(1_000);
+    autre.sauter(6_000.0);
+    assert_eq!(autre.tenus, 1);
+}
+
+/// L'hote rend un ami invincible, ou le soigne sans cesse : ne jamais etre blesse est alors normal. Eteint, tout compte de nouveau.
+#[test]
+fn celui_que_l_hote_protege_n_est_pas_suspect() {
+    let balle = Coup { suite: 0, de_pres: false, force: 90.0, distance: 40.0 };
+    let mut suite = 0;
+    let mut e = Essai::nouveau(AMI);
+    // Quelques balles juste avant : le compte deja commence s'arrete aussi.
+    mitrailler(&mut e, &mut suite, 3, balle, 0);
+    e.g.geste(&AMI, Geste::Proteger(true), e.ms);
+    mitrailler(&mut e, &mut suite, 60, balle, 0);
+    // Une chute l'a tue quand meme : revenu, il est encore protege.
+    e.v.drapeaux = 0;
+    e.rester(4_000);
+    e.v.drapeaux = VIVANT;
+    e.rester(6_000);
+    mitrailler(&mut e, &mut suite, 60, balle, 0);
+    // Son jeu apprend la fin quatre secondes plus tard ; ensuite, il est blesse comme tout le monde.
+    e.g.geste(&AMI, Geste::Proteger(false), e.ms);
+    mitrailler(&mut e, &mut suite, 4, balle, 0);
+    mitrailler(&mut e, &mut suite, 20, balle, 90);
+    e.honnete("invincible par l'hote");
+    for _ in 0..20 {
+        e.g.geste(&AMI, Geste::Soigner, e.ms);
+        mitrailler(&mut e, &mut suite, 4, balle, 0);
+    }
+    e.honnete("soigne sans cesse : ses blessures ne se voient jamais");
+    mitrailler(&mut e, &mut suite, 60, balle, 0);
+    assert_eq!(e.avis, [Avis { qui: AMI, genre: Genre::Vie, fois: 3 }], "l'hote ne fait plus rien, et rien ne le blesse");
+}
+
+/// Les vraies mesures de `trainer.hpp` : deux fois l'allure du sprint (14 m/s), et dix metres de haut (14 m/s au depart). La garde les laisse deja
+/// passer, meme quand son jeu ne dit pas sa vitesse.
+#[test]
+fn courir_et_sauter_plus_fort_ne_se_signale_pas() {
+    for dite in [true, false] {
+        let mut e = Essai::nouveau(AMI);
+        for _ in 0..40 {
+            for z in [14.0, 7.0, 0.0, -7.0, -14.0] {
+                let vite = [14.0, 0.0, z];
+                if dite { e.avec_vitesse(vite, 560) } else { e.aller(vite, 560) }
+            }
+        }
+        e.honnete("course rapide et super saut");
+    }
+}

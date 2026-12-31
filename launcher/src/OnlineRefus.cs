@@ -35,6 +35,9 @@ namespace Hnh {
             {"identite.fausse","This ID is not written correctly."},
             {"identite.windows","Windows could not protect this PC’s identity."},
             // La liaison
+            {"reprise.absente","There is no session left to resume."},
+            {"invitation.ami","Choose a friend who is not blocked."},
+            {"invitation.demande","This invitation request is not written correctly."},
             {"ordre.absent","No session was asked for: open it from the launcher."},
             {"ordre.accord","Playing outside this PC needs your agreement in the launcher."},
             {"ordre.faux","The launcher’s order cannot be read."},
@@ -137,6 +140,8 @@ namespace Hnh {
             {"mod.texte","A text of the mod is empty, too long, or on several lines."},
             {"mod.valeur","“{0}” does not exist among the allowed values."},
             {"mod.vide","This mod does nothing: its author has to add “local” or “defi”."},
+            {"mods.coupes","Your mods are off during this online session. In “More settings”, choose the “No mods” profile: your own profile does not change."},
+            {"mods.partie","Your game and this session do not go together. Ask your friend to create a new one."},
             {"mods.occupe","Another mod operation is running: try again in a moment."},
             {"profil.abime","The folder of this profile is damaged or was changed: activate it again."},
             {"profil.absent","The profile “{0}” does not exist."},
@@ -157,6 +162,9 @@ namespace Hnh {
         // Le refus « code », dont le texte recu est « recu », dans la langue du launcher.
         internal static string Texte(string code,string recu){
             string en;
+            // (Ce refus se dit sans parler de mods : décision du joueur. Le suivant nommait un bouton que le launcher n'a plus.)
+            if(code=="mods.partie"&&!Langue.Anglais)return "Ton jeu et cette partie ne vont pas ensemble. Demande à ton ami d’en créer une nouvelle.";
+            if(code=="mods.coupes"&&!Langue.Anglais)return "Tes mods sont coupés pendant cette partie en ligne. Dans « Plus de réglages », prends le profil « Sans mods » : ton profil à toi ne change pas.";
             if(!Langue.Anglais||code==null||!Codes.TryGetValue(code,out en))return recu;
             var noms=Cites.Matches(recu??"");
             bool manque=false;

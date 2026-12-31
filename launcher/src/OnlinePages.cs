@@ -12,11 +12,11 @@ using O = Hnh.Online;
 using Dico = System.Collections.Generic.Dictionary<string, object>;
 
 namespace Hnh {
-    // HNH Online : l'entree, « Creer », « Rejoindre », « Reprendre une campagne ». (Personnage, amis, mods : OnlineMods.cs.)
-    // Les deux actions rapides (OnlineRapide.cs) et les pages avancées partagent les mêmes contrôles de lancement.
+    // Les pages avancées du HNH Club : « Creer », « Rejoindre », « Reprendre une campagne ». (L'entrée : VueClub.cs. Personnage, amis, mods : OnlineMods.cs.)
+    // Les deux grands boutons (OnlineRapide.cs) et ces pages partagent les mêmes contrôles de lancement.
     sealed partial class VuePrincipale {
         internal const int PageOnlineNo=17, PageCreerNo=18, PageRejoindreNo=19, PageReprendreNo=20, PagePersoNo=21, PageAmisNo=22, PageProfilsNo=23;
-        static bool EnLigne(int page){return page>=PageOnlineNo&&page<=PageProfilsNo;}
+        static bool EnLigne(int page){return page>=PageOnlineNo&&page<=PageReglagesClubNo;}
 
         // ---------- Les reponses gardees, et les demandes ----------
 
@@ -103,7 +103,6 @@ namespace Hnh {
                 if(CodeSession.Hote)p.Children.Add(CarteCodeSession());
                 if(E.JeuLance)p.Children.Add(CartePartageOnline());
                 p.Children.Add(ProfilAuto());
-                p.Children.Add(AvisModsOnline());
             }
             if(!O.Outil.Present)p.Children.Add(Ui.Carte(Ui.Puce("Alerte",O.Absent),
                 Ui.Note(L("Ces pages marcheront quand il sera là. Le jeu solo ne change pas.","These pages will work once it is there. The solo game does not change."))));
@@ -183,8 +182,9 @@ namespace Hnh {
                 case PagePersoNo:return PagePersonnage();
                 case PageAmisNo:return PageAmis();
                 case PageProfilsNo:return PageProfils();
+                case PageReglagesClubNo:return PageReglagesClub();
             }
-            return AccueilRapide();
+            return PageClub();
         }
         void OptionsEnLigne(Panel p){
             p.Children.Add(Briques.Grille(280,3,
@@ -333,10 +333,10 @@ namespace Hnh {
             var comparaison=profilEntree.Length==0?null:Lu("exigences-comparer",new Dico{{"exigences",exigences},{"profil",profilEntree}});
             var lignes=comparaison!=null&&comparaison.Ok?O.Liste(comparaison.R):new List<object>();
             bool modsPrets=comparaison!=null&&comparaison.Ok&&OnlineRapide.Compatible(comparaison.R), place=presents>=1&&max>=2&&max<=4&&presents<max;
-            var mods=Ui.Carte(Ui.Section(L("Tes mods et ceux de la partie","Your mods and the session’s")),ChoixProfil("profil-entree",profilEntree,n=>{profilEntree=n;aFaire.Clear();Rafraichir();}));
+            var mods=Ui.Carte(Ui.Section(L("Ton profil et cette partie","Your profile and this session")),ChoixProfil("profil-entree",profilEntree,n=>{profilEntree=n;aFaire.Clear();Rafraichir();}));
             var pile=(Panel)mods.Child;
             if(Arrivee(pile,comparaison)){
-                if(lignes.Count==0)pile.Children.Add(Ui.Puce("Bon",L("Cette partie ne demande aucun mod.","This session needs no mods.")).Marge(0,10,0,0));
+                if(lignes.Count==0)pile.Children.Add(Ui.Puce("Bon",L("Rien à préparer pour cette partie.","Nothing to prepare for this session.")).Marge(0,10,0,0));
                 foreach(var l in lignes)pile.Children.Add(Ligne(l).Marge(0,8,0,0));
             }
             if(aFaire.Count>0){

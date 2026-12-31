@@ -273,6 +273,8 @@ static class TestAssociation {
             string data=env["LARP_DATA_DIR"],cache=env["LARP_CACHE_DIR"];
             Check(Under(folder,data) && Under(folder,cache) && !String.Equals(data,cache,StringComparison.OrdinalIgnoreCase),"Isolation des données et du cache des mods");
             Check(String.Equals(env["LARP_HNH_MENU_MODS"],menu,StringComparison.OrdinalIgnoreCase),"Chemin du menu des mods");
+            foreach(string v in new[]{"HNH_MONDE_PARTAGE","HNH_COMBAT_VISIBLE","HNH_JOUEURS_CARTE","HNH_JALON"})
+                Check(env[v]==null,"Variable Online donnée au solo : "+v);
             string copy=Path.Combine(data,Title,"saves","slot-1","temoin.bin");
             Plain(copy);
             return copy;

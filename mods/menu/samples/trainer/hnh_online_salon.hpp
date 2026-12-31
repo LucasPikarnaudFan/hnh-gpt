@@ -162,6 +162,8 @@ public:
     Droits LesDroits() const { return droits_; }
     void OublierDroits() { droits_ = Droits::Inconnus; }
     void RefuserMods() { droits_ = Droits::Coupes; }
+    // Facultatif : la bibliotheque dit que l'hote de cette partie n'a pas ce droit. Alors aucune de ses actions n'est prise (hnh_online_pouvoirs.hpp).
+    bool HoteRefuse() const { return hoteRefuse_; }
     const std::map<CleDePorte, EtatDePorte>& Portes() const { return portes_; }
     std::uint32_t Revision() const { return revision_; }  // change des qu'une porte change
 
@@ -189,6 +191,10 @@ public:
         if (l.module == "joueur") return UnJoueur(l);
         if (l.Est("droits", "moi")) {  // tout autre mot que « oui » : non
             droits_ = l.Oui("mods") ? Droits::Permis : Droits::Coupes;
+            return Quoi::Rien;
+        }
+        if (l.Est("droits", "hote")) {  // ne donne jamais rien a ce PC
+            hoteRefuse_ = !l.Oui("mods");
             return Quoi::Rien;
         }
         if (l.module == "entree") return QuiFrappe(l);
@@ -504,7 +510,7 @@ private:
     Monde monde_;
     std::array<std::uint32_t, kPlaces> recherches_{};
     std::vector<std::string> prets_, passifs_;
-    bool redite_ = false;
+    bool redite_ = false, hoteRefuse_ = false;
     Pause pause_ = Pause::Non;
     Droits droits_ = Droits::Inconnus;
     std::string phrase_, suite_, dernierDefi_;

@@ -19,7 +19,7 @@ namespace Hnh {
                 string fichier=typeof(VuePrincipale).Assembly.Location;
                 await Task.Run(()=>{
                     if(!DetectionLocale.Local(fichier)||GptUpdate.Verified(fichier,fichier+".sig")!=typeof(VuePrincipale).Assembly.GetName().Version)
-                        throw new IOException("Vérifie la mise à jour avant de partager le launcher.");
+                        throw new IOException(L("Vérifie la mise à jour avant de partager le launcher.","Check for updates before sharing the launcher."));
                 });
                 var fichiers=new StringCollection(); fichiers.Add(fichier);
                 Clipboard.SetFileDropList(fichiers);
@@ -28,12 +28,12 @@ namespace Hnh {
             finally{partageOccupe=false;}
         }
         FrameworkElement CartePartageOnline() {
-            return Ui.Carte(Ui.Section(L("Inviter un ami","Invite a friend")),
+            return Ui.Carte(Ui.Section(L("Ton ami n’a pas le launcher ?","Your friend does not have the launcher?")),
                 Ui.Note(L("Partage le launcher signé ou son lien. Chacun utilise sa propre copie du jeu.","Share the signed launcher or its link. Each player needs their own game.")),
                 Ui.Rangee(B("ami-launcher",L("Copier le launcher pour un ami","Copy launcher for a friend"),PartagerLauncher,"Principal",!partageOccupe),
                     B("ami-lien",L("Copier le lien","Copy link"),()=>{
                         try{Clipboard.SetText(Gpt.Repo+"/releases/latest/download/HNH-GPT-Launcher.exe");Dire(L("Lien copié.","Link copied."),"Bon");}
-                        catch(System.Runtime.InteropServices.ExternalException){Dire("Presse-papiers indisponible.","Alerte");}
+                        catch(System.Runtime.InteropServices.ExternalException){Dire(L("Presse-papiers indisponible.","Clipboard unavailable."),"Alerte");}
                     })));
         }
         void DossierJeuAuto() {
@@ -59,18 +59,18 @@ namespace Hnh {
             if(VerrouVersion||onlineOccupe||autoOccupe||OnlineXS.Jeu==""||!Online.Allume||GptUpdate.GameActive)return;
             faitPour=OnlineXS.Serie; pretAuto=false;
             E.Occupe=onlineOccupe=autoOccupe=true;
-            bilanAuto=L("Préparation de R8 PC…","Preparing R8 PC…");
+            bilanAuto=L("Préparation de R8 PC…","Preparing R8 PC…");etapePrepa=Club1160.Avancee("");
             try {
                 Rafraichir();
                 var bin=OnlineXS.Bin;
-                var avancement=new Progress<string>(m=>{if(autoOccupe)Dire(m);});
+                var avancement=new Progress<string>(m=>{if(autoOccupe)DirePreparation(m,Club1160.Avancee(m));});
                 Action<string> etape=((IProgress<string>)avancement).Report;
                 var result=await Task.Run(()=>{
                     KitMods.InstallerOnline();
                     OnlineFichiers.Installer();
                     OnlineXS.ControlerPaquet(false);
                     var vc=InstallUnClic.ManqueVc(bin);
-                    if(vc!=null)throw new IOException("Microsoft Visual C++ x64 requis. Installe-le puis rouvre le launcher.");
+                    if(vc!=null)throw new IOException(L("Microsoft Visual C++ x64 requis. Installe-le, puis rouvre le launcher.","Microsoft Visual C++ x64 is needed. Install it, then reopen the launcher."));
                     string m=RuntimesXS.PreparerOnline(bin,etape,toutes);
                     etape("Vérification du rendu…");
                     string manque=OnlineXS.Manque();
@@ -78,9 +78,13 @@ namespace Hnh {
                     return m;
                 });
                 bilanAuto=result;pretAuto=true;
-                Dire(bilanAuto,"Bon");
-            }catch(Exception e){bilanAuto=e.Message;Dire("Préparation interrompue. "+e.Message,"Alerte");}
+                DirePreparation(bilanAuto,Club1160.Bilan(bilanAuto),"Bon");
+            }catch(Exception e){
+                Journal.Erreur("Préparation Online",e);bilanAuto=Club1160.Cause(e);
+                DirePreparation("Préparation interrompue. "+e.Message,L("Préparation interrompue. ","Getting ready stopped. ")+Club1160.Bilan(bilanAuto),"Alerte");
+            }
             finally{E.Occupe=onlineOccupe=autoOccupe=false;Rafraichir();}
+            SuiteClub();
         }
         FrameworkElement ProfilAuto(bool montrerGeneration=true) {
             string jeu=OnlineXS.Jeu;
@@ -88,19 +92,20 @@ namespace Hnh {
             bool ici=faitPour==OnlineXS.Serie;
             bool ok=DisponibleAuto&&jeu!="";
             var bloc=Ui.Carte(Ui.Section("R8 PC    /    Series "+OnlineXS.Serie),
-                Ui.Puce(ok?"Bon":autoOccupe?"Doux":"Alerte",jeu==""?"Indique ton dossier de jeu pour démarrer la préparation.":ici?bilanAuto:"Vérification du PC…"));
+                Ui.Puce(ok?"Bon":autoOccupe?"Doux":"Alerte",jeu==""?L("Choisis ton dossier de jeu pour démarrer la préparation.","Choose your game folder to start getting ready."):ici?Club1160.Bilan(bilanAuto):L("Vérification du PC…","Checking this PC…")));
             var pile=(Panel)bloc.Child;
-            pile.Children.Insert(1,Parmi("console","Profil local",OnlineXS.Serie,ChangerXS,"S|Series S","X|Series X").Marge(0,8,0,10));
-            if(jeu=="")pile.Children.Add(Ui.Note("DirectX 12 et les composants de ta carte seront repris sur ce PC ou téléchargés auprès de leurs éditeurs."));
+            pile.Children.Insert(1,Parmi("console",L("Profil local","Local profile"),OnlineXS.Serie,ChangerXS,"S|Series S","X|Series X").Marge(0,8,0,10));
+            if(jeu=="")pile.Children.Add(Ui.Note(L("DirectX 12 et les composants de ta carte seront repris sur ce PC ou téléchargés auprès de leurs éditeurs.",
+                "DirectX 12 and your graphics card’s components are taken from this PC, or downloaded from their makers.")));
             else pile.Children.Add(Ui.Note(jeu));
-            var boutons=Ui.Rangee(B("xs-jeu",jeu==""?"Choisir mon dossier de jeu":"Changer de dossier",DossierJeuAuto,jeu==""?"Principal":null,libre));
+            var boutons=Ui.Rangee(B("xs-jeu",jeu==""?L("Choisir mon dossier de jeu","Choose my game folder"):L("Changer de dossier","Change folder"),DossierJeuAuto,jeu==""?"Principal":null,libre));
             if(jeu!=""&&ici&&!ok&&!autoOccupe)
-                boutons.Children.Add(B("xs-reessayer","Réessayer",()=>PreparationAuto(false),"Principal",libre));
+                boutons.Children.Add(B("xs-reessayer",L("Réessayer","Try again"),()=>PreparationAuto(false),"Principal",libre));
             if(ok)boutons.Children.Add(B("xs-options",L("Vérifier DLSS, DLSS-G et FSR","Check DLSS, DLSS-G and FSR"),()=>PreparationAuto(true),null,libre));
             pile.Children.Add(boutons.Marge(0,8,0,0));
             if(InstallUnClic.ManqueVc(OnlineXS.Bin)!=null){
-                pile.Children.Add(Ui.Puce("Alerte","Microsoft Visual C++ x64 est requis. Installe-le puis rouvre le launcher."));
-                pile.Children.Add(B("xs-vc","Télécharger chez Microsoft",()=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(InstallUnClic.LienVcRedist){UseShellExecute=true});}catch(Exception e){Dire(e.Message,"Alerte");}}));
+                pile.Children.Add(Ui.Puce("Alerte",L("Microsoft Visual C++ x64 est requis. Installe-le, puis rouvre le launcher.","Microsoft Visual C++ x64 is needed. Install it, then reopen the launcher.")));
+                pile.Children.Add(B("xs-vc",L("Télécharger chez Microsoft","Download from Microsoft"),OuvrirVc));
             }
             if(ok&&montrerGeneration)pile.Children.Add(ReglageGenerationOnline(libre));
             if(Directory.Exists(OnlineXS.OrigineOnline)){
@@ -108,7 +113,7 @@ namespace Hnh {
                 Action<bool> choisir=libreChoisie=>{
                     try{
                         if(!libre||onlineOccupe||VerrouVersion||libreChoisie==OnlineXS.Libre)return;
-                        OnlineXS.SelectionnerProgression(libreChoisie);choixGenerationOnline="profil";reprendreXS=false;Oublier();Rafraichir();
+                        OnlineXS.SelectionnerProgression(libreChoisie);choixGenerationOnline="profil";choixReprise=null;Oublier();Rafraichir();
                     }catch(Exception e){Dire(e.Message,"Alerte");}
                 };
                 pile.Children.Add(Ui.Section(L("Sauvegarde Online","Online save")).Marge(0,12,0,6));
@@ -119,8 +124,8 @@ namespace Hnh {
                     "Both slots are separate from solo. A fresh game may start in the prologue.")));
             }
             if(OnlineXS.PeutReprendre) {
-                var copie=new CheckBox{Content=Ui.Txt(OnlineXS.RepriseOnline?L("Reprendre ma progression Online précédente sur une copie","Copy my previous Online progress"):L("Reprendre ma progression solo Series "+OnlineXS.Serie+" sur une copie Online","Copy Series "+OnlineXS.Serie+" solo progress for Online")),IsChecked=reprendreXS,IsEnabled=libre};
-                copie.Click+=(s,e)=>reprendreXS=copie.IsChecked==true;
+                var copie=new CheckBox{Content=Ui.Txt(OnlineXS.RepriseOnline?L("Reprendre ma progression Online précédente sur une copie","Copy my previous Online progress"):L("Reprendre ma progression solo Series "+OnlineXS.Serie+" sur une copie Online","Copy Series "+OnlineXS.Serie+" solo progress for Online")),IsChecked=Reprise,IsEnabled=libre};
+                copie.Click+=(s,e)=>choixReprise=copie.IsChecked==true;
                 pile.Children.Add(copie.Marge(0,10,0,0));
             }
             ProgrammerAuto();

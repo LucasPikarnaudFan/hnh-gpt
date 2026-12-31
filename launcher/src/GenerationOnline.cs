@@ -27,6 +27,10 @@ namespace Hnh {
                 return ini.Existe&&ini.Erreur==""?ini:null;
             }catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
         }
+        internal static bool ProfilFsr() {
+            var ini=Profil();
+            return ini!=null&&(ini.Valeur("upscaler")=="fsr"||Mode(ini)=="fsr2");
+        }
         internal static string Mode(IniVodka ini) {
             if(ini==null)return "off";
             var m=(ini.Valeur("frame_generation")??"off").ToLowerInvariant();

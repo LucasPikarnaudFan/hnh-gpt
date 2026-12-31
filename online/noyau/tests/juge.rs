@@ -17,6 +17,22 @@ impl Juge for Severe {
     }
 }
 
+/// Croit tout, et note ce que l'hote fait aux autres, et qui s'en va.
+struct Temoin(Arc<Mutex<Vec<String>>>);
+
+impl Juge for Temoin {
+    fn ou_est(&mut self, _: u32, e: &HnhEtat, _: u64) -> [f32; 3] {
+        e.pos
+    }
+    fn degats(&mut self, _: &HnhEvenement, _: u64) {}
+    fn action(&mut self, e: &HnhEvenement, ms: u64) {
+        self.0.lock().unwrap().push(format!("action {} vers {} a {ms}", e.numero & 0xFFFF, e.vers));
+    }
+    fn depart(&mut self, place: u32, ms: u64) {
+        self.0.lock().unwrap().push(format!("depart {place} a {ms}"));
+    }
+}
+
 /// Un hote, son juge, et deux invites, sur une ligne parfaite.
 struct Table {
     h: Noyau,
@@ -93,4 +109,31 @@ fn sa_voiture_ne_part_pas_sans_lui() {
     assert_eq!(t.voiture(), [[41.0], [41.0]], "elle reste ou elle etait, elle ne disparait pas");
     t.jouer(2_000, 200.0, Some(200.0));
     assert_eq!(t.voiture(), [[200.0], [200.0]], "a un retard pres, elle suit");
+}
+
+/// Le juge apprend une action quand elle part, jamais avant, et seulement de l'hote. Il sait aussi qui s'en va.
+#[test]
+fn le_juge_sait_ce_que_l_hote_fait() {
+    let mut t = Table::nouvelle();
+    let notes = Arc::new(Mutex::new(Vec::new()));
+    t.h.juger_par(Box::new(Temoin(notes.clone())));
+    let action = |famille: u32, vers, n| HnhEvenement { sorte: EV_MESSAGE, vers, numero: famille << 16 | n, ..HnhEvenement::default() };
+    let hm = |vers, n| action(FAMILLE_HOTE, vers, n);
+    assert_eq!(t.h.poser_evenement(&hm(3, 1)), Err(Refus::PERSONNE));
+    assert_eq!(t.inv[0].poser_evenement(&hm(2, 5)), Err(Refus::RESERVE));
+    assert!([hm(2, 1), hm(TOUS, 5), action(0x4854, TOUS, 5)].iter().all(|e| t.h.poser_evenement(e).is_ok()));
+    t.inv[0].poser_evenement(&action(0x4854, 2, 5)).unwrap();
+    t.jouer(200, 40.0, None);
+    let ms = t.ms;
+    t.h.depart(1, ms);
+    t.h.depart(1, ms);
+    // Le premier n'est plus la : un ordre pour tous ne le concerne pas.
+    t.h.poser_evenement(&hm(TOUS, 1)).unwrap();
+    // Le second revient d'un coup, sans etre parti : son jeu repart quand meme de rien.
+    t.h.arrivee(2, ms);
+    let attendu = [
+        "action 1 vers 2 a 2995".to_owned(), "action 5 vers 1 a 2995".into(), "action 5 vers 2 a 2995".into(),
+        format!("depart 1 a {ms}"), format!("action 1 vers 2 a {ms}"), format!("depart 2 a {ms}"),
+    ];
+    assert_eq!(*notes.lock().unwrap(), attendu);
 }

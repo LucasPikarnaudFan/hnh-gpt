@@ -75,7 +75,7 @@ namespace Hnh
     sealed partial class VuePrincipale : Grid
     {
         // (Pour le journal, et pour le nombre de pages. Ce que la fenetre montre vient de NomPage.)
-        public static readonly string[] NomsPages = { "Jouer", "Mises à jour", "Mes parties", "Diagnostic", "Version du jeu", "Image", "Rapport", "Journal", "Sauvegardes", "Options avancées", "Performance Hunter", "Mods", "Commandes", "Paramètres", "Aide", "Plus de choix", "À savoir", "HNH Online", "Créer", "Rejoindre", "Reprendre", "Personnage", "Amis", "Mods et profils" };
+        public static readonly string[] NomsPages = { "Jouer", "Mises à jour", "Mes parties", "Diagnostic", "Version du jeu", "Image", "Rapport", "Journal", "Sauvegardes", "Options avancées", "Performance Hunter", "Mods", "Commandes", "Paramètres", "Aide", "Plus de choix", "À savoir", "HNH Club", "Créer", "Rejoindre", "Reprendre", "Personnage", "Amis", "Mods et profils", "Réglages du Club" };
         const int PageJournalNo = 7;                // (la page « Journal », la dernière)
 
         public readonly Etat E = new Etat();
@@ -170,7 +170,7 @@ namespace Hnh
                         case PageCommandesNo: p = PageCommandes(); break;
                         case PageParametresNo: p = PageParametres(); break;
                         case PageAideNo: p = PageAide(); break;
-                        case PageOnlineNo: case PageCreerNo: case PageRejoindreNo: case PageReprendreNo: case PagePersoNo: case PageAmisNo: case PageProfilsNo: p = PageOnline(); break;
+                        case PageOnlineNo: case PageCreerNo: case PageRejoindreNo: case PageReprendreNo: case PagePersoNo: case PageAmisNo: case PageProfilsNo: case PageReglagesClubNo: p = PageOnline(); break;
                         case PagePlusieursNo: p = PagePlusieurs(); break;
                         case PageAvisNo: p = PageAvis(); break;
                         default: p = PageJournal(); break;

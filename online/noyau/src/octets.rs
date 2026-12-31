@@ -23,6 +23,13 @@ impl<'a> Lecteur<'a> {
     pub fn u16(&mut self) -> Option<u16> {
         self.prendre().map(u16::from_le_bytes)
     }
+    pub fn u24(&mut self) -> Option<u32> {
+        self.prendre::<3>().map(|[a, b, c]| u32::from_le_bytes([a, b, c, 0]))
+    }
+    /// Signe : le bit 23 est le signe.
+    pub fn i24(&mut self) -> Option<i32> {
+        self.u24().map(|x| (x << 8).cast_signed() >> 8)
+    }
     pub fn u32(&mut self) -> Option<u32> {
         self.prendre().map(u32::from_le_bytes)
     }
@@ -50,6 +57,7 @@ impl<'a> Lecteur<'a> {
 pub trait Ecrire {
     fn u8(&mut self, x: u8);
     fn u16(&mut self, x: u16);
+    fn u24(&mut self, x: u32);
     fn u32(&mut self, x: u32);
     fn i32(&mut self, x: i32);
     fn u64(&mut self, x: u64);
@@ -62,6 +70,9 @@ impl Ecrire for Vec<u8> {
     }
     fn u16(&mut self, x: u16) {
         self.extend_from_slice(&x.to_le_bytes());
+    }
+    fn u24(&mut self, x: u32) {
+        self.extend_from_slice(&x.to_le_bytes()[..3]);
     }
     fn u32(&mut self, x: u32) {
         self.extend_from_slice(&x.to_le_bytes());

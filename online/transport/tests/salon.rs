@@ -66,7 +66,7 @@ fn heberger(places: u8, octets: usize) -> Hote {
     let (vers, recus) = channel();
     let (avis, assis) = (Arc::new(Mutex::new(Avis::Oui)), Arc::new(Mutex::new(VIDE)));
     let (a, t) = (avis.clone(), assis.clone());
-    let p = Partie::avec_seance(LOCAL, Cote::Hote { places, bloques: Vec::new() }, Route::default(), SecretKey::generate(), move |p, mut nouvelles| {
+    let p = Partie::avec_seance(LOCAL, Cote::Hote { places, bloques: Vec::new(), suite: None }, Route::default(), SecretKey::generate(), move |p, mut nouvelles| {
         while !p.finie() {
             while let Ok(n) = nouvelles.try_recv() {
                 let Nouvelle::Paquet(de, paquet) = n else { continue };
@@ -121,7 +121,7 @@ fn entree() -> Paquet {
 /// Un invite qui frappe a chaque liaison, et garde ce qu'il recoit.
 fn rejoindre(code: &str, cle: &SecretKey) -> (Arc<Partie>, Receiver<Paquet>) {
     let (vers, recus) = channel();
-    let p = Partie::avec_seance(LOCAL, Cote::Invite { code: code.into(), bloques: Vec::new() }, Route::default(), cle.clone(), move |p, mut nouvelles| {
+    let p = Partie::avec_seance(LOCAL, Cote::Invite { code: code.into(), bloques: Vec::new(), revient: false }, Route::default(), cle.clone(), move |p, mut nouvelles| {
         while !p.finie() {
             while let Ok(n) = nouvelles.try_recv() {
                 match n {
@@ -301,7 +301,7 @@ fn aucun_chemin_sans_accord() {
         (vers(EndpointAddr::new(id).with_relay_url(relais)), Chemin::Relais, "chemin.autre"),
     ];
     let essai = |code: &str, route: Route| {
-        let r = Partie::avec_seance(LOCAL, Cote::Invite { code: code.into(), bloques: Vec::new() }, route, SecretKey::generate(), |_, _| panic!("rien ne doit partir"));
+        let r = Partie::avec_seance(LOCAL, Cote::Invite { code: code.into(), bloques: Vec::new(), revient: false }, route, SecretKey::generate(), |_, _| panic!("rien ne doit partir"));
         r.err().map(|r| r.code)
     };
     for (code, chemin, refus) in &codes {

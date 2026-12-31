@@ -38,6 +38,9 @@ constexpr std::uint32_t kTous = 0xFFFFFFFFu;
 constexpr std::uint64_t kModeles[kPcs] = {0x6B13B6B43F959856ull, 0x51C0BA9A11112222ull, 0x7E0C33D455556666ull, 0x2A40C11A77778888ull};  // qui chacun joue
 constexpr std::uint64_t kHistoire = 0x4892BE1F9E76DE37ull, kRouge = 0x4A107770FE63D53Aull, kVerte = 0x1D06D681CAFE0001ull, kTaxi = 0x3C2A55E0CAFE0002ull, kPassant = 0x5C14EDFA0BAD0001ull;
 constexpr std::uint64_t kObjet = 0x0B1E70000BAD0002ull, kInconnu = 0xDEAD5E1100BAD003ull;  // un objet ; un modele que ce jeu n'a pas
+constexpr std::uint64_t kHelicoptere = 0x8E11C0CACAFE0005ull;  // rien ne le porte : lache en l'air, il tombe
+constexpr std::uint64_t kDeux = 0x2D02E5C0CAFE0003ull, kCamion = 0x6CA10000CAFE0004ull;  // une deux places, dont l'ancien compte ment ; un vehicule long
+constexpr int Places(std::uint64_t modele) { return modele == kDeux ? 1 : 3; }  // sans le volant
 constexpr float kRoule = 55.0f;  // metres par seconde : ce que le jeu connait a toutes ses voitures
 constexpr std::uint32_t kPoing = 0xA2719263u, kPistolet = 0x1B06D571u, kRoquettes = 0xB1CA77B1u;
 
@@ -47,7 +50,7 @@ Sorte Quoi(std::uint64_t m) {
     for (const std::uint64_t k : kModeles) if (m == k || m == (k ^ 0xFFFF)) return Sorte::kPersonnage;
     if (m == kPassant) return Sorte::kPersonnage;
     if (m == kObjet) return Sorte::kObjet;
-    const bool voiture = m == kHistoire || m == kRouge || m == kVerte || m == kTaxi || (m >= 0x77 && m < 0x77 + kPcs) || (m >= 0xC0DE0000ull && m <= 0xC0DE0008ull);
+    const bool voiture = m == kHistoire || m == kRouge || m == kVerte || m == kTaxi || m == kDeux || m == kCamion || m == kHelicoptere || (m >= 0x77 && m < 0x77 + kPcs) || (m >= 0xC0DE0000ull && m <= 0xC0DE0008ull);
     return voiture ? Sorte::kVoiture : Sorte::kRien;
 }
 bool UnCiel(std::uint64_t t) { return t == 0xCF3A0F21u || t == 0x54A69840u; }
@@ -70,8 +73,19 @@ struct Etre {
     std::uint64_t approche=0;
     int versSiege=ve::kAucunSiege;
     std::uint32_t entreA=0, rendueA=0;
+    bool mission = true;                        // un personnage de l'histoire garde sa place ; faux : un passant, il la laisse
+    std::uint64_t exclusif = 0;                 // une voiture : le seul conducteur que personne n'arrache
+    bool chargee = false;                       // une voiture : le jeu charge le sol autour d'elle
+    std::uint32_t assisA = 0, arracheA = 0;     // assis depuis ; il arrache le conducteur depuis
+    std::uint32_t neeA = 0;                     // une voiture que le menu a fait naitre : depuis quand
     float moteur = 1, caisse = 1;
     std::uint32_t feuA = 0;  // son moteur est mort : elle brule, et saute trois secondes plus tard
+    bool protege = false;    // 1.16 : seul le joueur de ce PC peut lui prendre de la vie
+    std::uint32_t brasA = 0; // la derniere fois qu'une main lui a ete demandee, et laquelle
+    std::uint64_t bras = 0;
+    int visees = 0;          // ordres de visee recus, le dernier point vise, et depuis quand un autre ordre l'a remplace
+    bool vise = false;
+    V3 pointe;
 };
 struct Tache {
     std::uint64_t mots[8] = {}, modele = 0;
@@ -94,7 +108,18 @@ struct Monde {
     int appels = 0, modeles = 0, epingles = 0, refuse = 0, balles = 0, assises = 0, refusees = 0, blessures = 0, maVoiture = 0;
     bool pasAssis = false;  // le jeu n'assied personne pour l'instant : celui-la tombe, ou il brule
     bool vise = false;
+    int sursauts = 0;                                 // 1.16
+    int gestes = 0, gauches = 0;                      // les coups vus : un bras tendu, image apres image, compte une fois ; ceux de la main gauche
+    bool compter = false;
+    std::unordered_map<std::uint64_t, int> parNom;    // les appels de chaque fonction, si `compter`
+    int Vus(const char* nom) const { const auto it = parNom.find(shvi::sdk::EngineHash(nom)); return it == parNom.end() ? 0 : it->second; }
+    V3 balleDe, balleVers;                            // la derniere balle montree
+    std::uint64_t balleSauf = 0;
     std::uint64_t absente = 0;  // une fonction que ce jeu-la n'a pas
+    std::set<std::uint64_t> absentes;  // et d'autres
+    int exclusifs = 0, arrachages = 0, ejections = 0, reveils = 0;  // conducteurs exclusifs donnes ; arrachages commences, et alles au bout
+    bool sourde = false;               // le jeu perd la vitesse donnee a une copie loin de moi
+    bool ecran = false;                // « est a l'ecran » repond pour de vrai ; sinon : jamais
     int contactsFiltres = 0, contactsAutos=0;
     int gardes=0, animeMoi=0, animeAutres=0, annulations=0;
     bool manette=false;
@@ -103,6 +128,8 @@ struct Monde {
     float lancee = 0;                                 // la plus grande vitesse donnee a une voiture
     std::set<std::uint32_t> reperes;                  // ceux que le menu a mis sur la carte
     std::uint32_t repere = 0;
+    std::map<std::uint32_t, std::uint64_t> amis;      // parmi eux, ceux des autres joueurs : le personnage qui le porte, 0 s'il est pose a un endroit
+    std::size_t Lieux() const { return reperes.size() - amis.size(); }  // les autres : un objectif, un point montre
     int etoiles = 0;
     bool pointe = false;                              // le point que le joueur a mis lui-meme
     V3 point;
@@ -127,6 +154,7 @@ struct Monde {
         e.modele = modele;
         e.pos = pos;
         e.cap = cap;
+        e.places = Places(modele);
         return id;
     }
     std::uint64_t Assis(std::uint64_t voiture, int siege) const {
@@ -140,8 +168,23 @@ struct Monde {
         e.approche=0; e.entreA=0;
         e.siege = siege;
         e.sortA = 0;
+        e.assisA = ms; e.arracheA = 0;
         e.va = false;
         e.pos = etres[voiture].pos;
+    }
+    // Mesure par VI:MP dans le vrai jeu : la copie du conducteur passe pour un passant. Sauf si elle est le conducteur exclusif, mon personnage,
+    // assis a cote, l'arrache 1,6 s apres s'etre assis ; puis tout le monde est ejecte.
+    void Arracher() {
+        Etre& e = Moi();
+        const std::uint64_t v = e.dans, pilote = v && !e.mort && e.siege >= 0 ? Assis(v, ve::kVolant) : 0;
+        if (!pilote || !etres.at(pilote).aNous || etres.at(v).exclusif == pilote) { e.arracheA = 0; return; }
+        if (!e.arracheA) {
+            if (ms - e.assisA >= 1600) { e.arracheA = ms ? ms : 1; ++arrachages; }
+        } else if (ms - e.arracheA >= 400) {
+            ++ejections;
+            e.arracheA = 0;
+            for (auto& [id, x] : etres) if (x.dans == v) Descendre(id);
+        }
     }
     void Descendre(std::uint64_t qui) {
         Etre& e = etres[qui];
@@ -188,6 +231,7 @@ struct Monde {
             if (!t.finie && static_cast<std::int32_t>(ms - t.pretA) >= 0) {  // au pire : meme ce que plus personne ne tient finit par naitre
                 const std::uint64_t id = Naitre(suivant++, t.voiture, t.modele, t.pos, t.cap);
                 etres[id].aNous = true;
+                etres[id].neeA = ms ? ms : 1;
                 t.mots[5] = id;
                 t.mots[6] = sorte;
                 t.mots[2] = 5ull << 16;
@@ -195,14 +239,19 @@ struct Monde {
             }
         // Une voiture liberee par le menu reste active tant que quelqu'un
         // y est assis. Le monde de test range ensuite les copies liberees vides.
-        for (auto it=etres.begin();it!=etres.end();) {
+        for (auto it=etres.begin();it!=etres.end();) {  // un personnage rendu s'en va aussi
             const auto& e=it->second;
-            if (e.voiture && e.aNous && e.rendue && ms-e.rendueA>=800u &&
+            if (!e.voiture && e.aNous && e.rendue && ms-e.rendueA>=800u) {
+                if (const auto v=etres.find(e.dans); e.dans && v!=etres.end() && v->second.aNous && !v->second.rendue) Faute("un personnage rendu au jeu reste dans une voiture partagee : il partirait avec");
+                it=etres.erase(it);
+            } else if (e.voiture && e.aNous && e.rendue && ms-e.rendueA>=800u &&
                 std::none_of(etres.begin(),etres.end(),[&](const auto& entree) { return entree.second.dans==it->first; })) it=etres.erase(it);
             else ++it;
         }
+        Arracher();
         for (auto& [id, e] : etres)
             if (e.voiture) {
+                if (sourde && !DuJeu(Assis(id, ve::kVolant)) && ve::Long(ve::Moins(e.pos, Moi().pos)) > 30) e.vit = {};
                 if (ms - e.lanceA > 300 && !DuJeu(Assis(id, ve::kVolant))) e.lacet = 0, e.vit = ve::Fois(e.vit, std::max(0.0f, 1.0f - 2.0f * s));  // personne ne la pousse : elle s'arrete
                 e.cap += e.lacet * s;
                 if (e.feuA && static_cast<std::int32_t>(ms - e.feuA) >= 0) Exploser(id);
@@ -211,7 +260,9 @@ struct Monde {
                     const float devant = ve::Scalaire(d, e.vit) / n;
                     renverses += devant > 0 && devant < n * s + 1 && ve::Long(ve::Moins(d, ve::Fois(e.vit, devant / n))) < 1.2f;
                 }
+                if (e.modele == kHelicoptere && !DuJeu(Assis(id, ve::kVolant))) e.vit.z -= 9.8f * s;
                 e.pos = ve::Plus(e.pos, ve::Fois(e.vit, s));
+                if (e.modele == kHelicoptere && e.pos.z < 30) e.pos.z = 30, e.vit.z = std::max(0.0f, e.vit.z);  // le sol
             }
         for (auto& [id, e] : etres) {
             if (e.voiture) continue;
@@ -255,17 +306,36 @@ V3 Vec(const std::uint64_t* a) { return {shvi_u2f(a[0]), shvi_u2f(a[0] >> 32), s
 void Rend(std::uint64_t* r, const V3& v) { r[0] = shvi_f2u(v.x) | shvi_f2u(v.y) << 32; r[1] = shvi_f2u(v.z); }
 void Rend(std::uint64_t* r, const Ref& v) { r[0] = v.lo; r[1] = v.hi; }
 template <class T> T& A(const std::uint64_t* a) { return *reinterpret_cast<T*>(static_cast<std::uintptr_t>(a[0])); }
+// Trop loin pour un ordre : ce que dit l'essai de la foule quand il imite lui-meme la simplification, comme le menu la lit dans la memoire du jeu ;
+// sinon la distance, avec dix metres de marge au-dela des 80 pour ce qui bouge entre deux lectures.
+bool TropLoin(Monde& m, const Etre& e, const std::uint64_t* a) {
+    const auto simple = hnh_online::tables::Essai().simplifie;
+    return simple ? simple({a[0], a[1]}) : ve::Long(ve::Moins(e.pos, m.Moi().pos)) > 90;
+}
 // Un ordre a pied, ou un deplacement, donne a quelqu'un qui est en voiture : dans le vrai jeu, il en sort.
 void APied(Monde& m, const std::uint64_t* a, const char* quoi) {
     Etre* e = E(m, a);
+    // 1.16 : au-dela de 80 m le jeu simplifie ses personnages, un ordre peut l'arreter. Dix metres de marge pour ce qui bouge entre deux lectures.
+    if (e && !e->voiture && a[0] != Monde::moi && hnh_online::ModeStable() && TropLoin(m, *e, a)) m.Faute(std::string(quoi) + " : cette copie est trop loin");
+    if (e) e->vise = false;
     if (!e || !e->dans) return;
     m.Faute(std::string(quoi) + (a[0] == Monde::moi ? " : le joueur est assis" : " : un autre joueur est assis"));
     e->dans = 0;
+}
+// 1.16 : asseoir quelqu'un, ou le prier de sortir. La meme limite.
+Etre* Siege80(Monde& m, const std::uint64_t* a) {
+    Etre* e = E(m, a);
+    if (e && !e->voiture && a[0] != Monde::moi && hnh_online::ModeStable() && TropLoin(m, *e, a)) m.Faute("un ordre de siege a quelqu'un de simplifie : le vrai jeu s'arrete");
+    return e;
 }
 void Bouge(Monde& m, const std::uint64_t* a) {  // la voiture que je conduis, ou un taxi : personne ne la deplace a ma place
     if (Etre* e = E(m, a); e && e->voiture && m.DuJeu(m.Assis(a[0], ve::kVolant))) ++m.maVoiture;
 }
 float Allant(const Etre& e) { return e.dans || e.mort ? 0.0f : ve::Long(e.vit); }
+
+// 1.16 : l'objet que quelqu'un tient en main, un peu devant lui. Son numero : celui de la personne, et ce bit.
+constexpr std::uint64_t kEnMain = 1ull << 40;
+Etre* Arme(Monde& m, const std::uint64_t* a) { return a[0] & kEnMain ? m.Lui({a[0] & ~kEnMain, a[1]}) : nullptr; }
 
 const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
     static const std::unordered_map<std::uint64_t, Fait> f = [] {
@@ -273,7 +343,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         const auto n = [&t](const char* nom, Fait q) { t[shvi::sdk::EngineHash(nom)] = q; };
         const Fait rien = [](Monde&, const std::uint64_t*, std::uint64_t*) {};
         // tout le monde
-        n("DOES_ENTITY_EXIST", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { r[0] = E(m, a) != nullptr; });
+        n("DOES_ENTITY_EXIST", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { r[0] = Arme(m, a) || E(m, a) != nullptr; });
         n("IS_ENTITY_VISIBLE", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (auto* e=E(m,a)) r[0]=e->visible; });
         n("GET_ENTITY_ALPHA", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (auto* e=E(m,a)) r[0]=e->alpha; });
         n("SET_ENTITY_VISIBLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (auto* e=E(m,a)) e->visible=a[2]!=0; });
@@ -291,6 +361,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("SET_ENTITY_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             Etre* e = E(m, a);
             if (!e) return;
+            if (a[0] != Monde::moi && hnh_online::ModeStable() && TropLoin(m, *e, a)) m.Faute("sante ecrite a une copie trop loin");
             e->sante = std::clamp(static_cast<int>(a[2]), 0, e->plein);
             if (a[3]) e->par = a[3];
             m.blessures += a[0] == Monde::moi;
@@ -298,7 +369,11 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         });
         n("SET_PED_MAX_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->plein = static_cast<int>(a[2]); });
         n("RESURRECT_PED", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) { e->mort = false; e->sante = 100; } });
-        n("HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->par && e->par == a[2]; });
+        n("HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
+            Etre* e = E(m, a);
+            if (e && hnh_online::ModeStable() && TropLoin(m, *e, a)) m.Faute("question sur une copie trop loin");
+            if (e) r[0] = e->par && e->par == a[2];
+        });
         n("CLEAR_ENTITY_LAST_DAMAGE_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->par = 0; });
         n("SET_ENTITY_COORDS_NO_OFFSET", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             APied(m, a, "deplace");
@@ -307,6 +382,8 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             Etre* e = E(m, a);
             if (!e) return;
             if (m.Moi().dans == a[0] && ve::Long(ve::Moins(Vec(a + 2), e->pos)) > 100) m.Faute("le joueur est emporte a plus de cent metres");
+            if (e->voiture && hnh_online::ModeStable() && std::any_of(m.etres.begin(), m.etres.end(), [&](const auto& x) { return x.second.dans == a[0]; }))
+                m.Faute("une voiture occupee est deplacee d'un coup en mode stable");
             e->pos = Vec(a + 2), e->va = false;
         });
         n("SET_ENTITY_HEADING", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { Bouge(m, a); if (Etre* e = E(m, a)) e->cap = shvi_u2f(a[2]); });
@@ -321,10 +398,45 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             if (ve::Long(e->vit) > kRoule * 1.3f + 9) m.Faute("une copie est lancee plus vite qu'aucune voiture ne roule");
         });
         n("SET_ENTITY_AS_MISSION_ENTITY", rien);
+        n("IS_ENTITY_A_MISSION_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->aNous || e->mission; });
+        n("IS_ENTITY_ON_SCREEN", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {  // devant lui, a moins de deux cents metres
+            const Etre* e = E(m, a);
+            if (!e || !m.ecran) return;
+            const V3 d = ve::Moins(e->pos, m.Moi().pos);
+            const float n = ve::Long(d);
+            r[0] = n < 5 || (n < 200 && (-std::sin(m.Moi().cap) * d.x + std::cos(m.Moi().cap) * d.y) > n * 0.5f);
+        });
         // les personnages
+        n("IS_PED_IN_GROUP", rien);
+        n("IS_PED_JACKING", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->arracheA != 0; });
+        n("GET_IS_TASK_ACTIVE", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = a[2] == 161 && e->arracheA; });
         n("PLAYER_PED_ID", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { Rend(r, m.De(Monde::moi)); });
         n("GET_PLAYER_INDEX", rien);
         n("IS_PLAYER_FREE_AIMING", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { r[0] = m.vise; });
+        n("IS_PLAYER_TARGETTING_ANYTHING", rien);
+
+        for (const char* q : {"SET_PED_CAN_RAGDOLL", "SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT"})
+            n(q, [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (a[0] == Monde::moi || a[2]) m.Faute("une copie peut tomber, ou le joueur ne le peut plus"); });
+        n("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            if (a[0] == Monde::moi) m.Faute("le joueur est protege");
+            if (Etre* e = E(m, a)) e->protege = a[2] != 0;
+        });
+        n("_TOGGLE_PLAYER_PED_FLINCH", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            Etre* e = E(m, a);
+            if (!e || e->mort || e->dans) return m.Faute("un sursaut pour quelqu'un d'assis, de mort ou d'absent");
+            ++m.sursauts;
+        });
+        n("SET_IK_TARGET", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {  // cases : qui 0-1, partie 2, vers qui 3-4, os 5, ou 6-7, options 8, aller 9, retour 10
+            Etre* e = E(m, a);
+            if (!e || e->mort || e->dans || e->voiture || a[0] == Monde::moi) return m.Faute("un bras tendu pour le joueur, ou quelqu'un d'assis, de mort ou d'absent");
+            if ((a[2] != 3 && a[2] != 4) || a[3] || a[4] || static_cast<std::int32_t>(a[5]) != -1 || a[8] || a[9] > 500 || a[10] > 500) m.Faute("un bras tendu autrement que prevu");
+            const Etre& j = m.etres[Monde::moi];
+            if (ve::Long(ve::Moins(e->pos, j.pos)) > 80) m.Faute("un bras tendu trop loin : le jeu a simplifie ce personnage");
+            const V3 d = ve::Moins(Vec(a + 6), e->pos);
+            if (!(std::hypot(d.x, d.y) < 0.65f) || !(std::fabs(d.z - 0.45f) < 0.01f) || !(-std::sin(e->cap) * d.x + std::cos(e->cap) * d.y > 0.25f)) m.Faute("une main hors de portee, ou dans le dos");
+            if (!e->brasA || m.ms - e->brasA > 60 || e->bras != a[2]) ++m.gestes, m.gauches += a[2] == 3;
+            e->brasA = m.ms, e->bras = a[2];
+        });
         n("IS_PED_DEAD_OR_DYING", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->mort; });
         n("IS_PED_WALKING", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = Allant(*e) > 0.2f && Allant(*e) < 2.5f; });
         n("IS_PED_RUNNING", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = Allant(*e) >= 2.5f && Allant(*e) < 5.5f; });
@@ -350,16 +462,34 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             const Etre* e = m.Lui(r);
             if (!e || e->voiture) return;
             if (!e->aNous) return m.Faute("un personnage du jeu est efface");
+            for (const auto& [n, id] : m.amis) if (id == r.lo) m.Faute("un personnage est efface avant son repere");
+            const auto simple = hnh_online::tables::Essai().simplifie;
+            if (simple && simple(r)) return m.Faute("un personnage simplifie est efface : le vrai jeu ne fait rien, et il reste la");
             m.Effacer(r.lo);
+        });
+        n("SET_PED_AS_NO_LONGER_NEEDED", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            const Ref r = A<Ref>(a);
+            Etre* e = m.Lui(r);
+            if (!e || e->voiture) return;
+            if (!e->aNous) return m.Faute("un personnage du jeu lui est rendu");
+            for (const auto& [n, id] : m.amis) if (id == r.lo) m.Faute("un personnage est rendu avant son repere");
+            e->rendue = true;
+            e->rendueA = m.ms;
         });
         n("TASK_GO_TO_COORD_ANY_MEANS", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             APied(m, a, "marche");
             if (Etre* e = E(m, a)) { e->va = true; e->but = Vec(a + 2); e->allure = shvi_u2f(a[4]); }
         });
         n("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
-            if (hnh_online::ModeStable()) m.Faute("ordre de visee sur une copie en mode stable");
+            if (hnh_online::ModeStable() && !pa::Montre(1)) m.Faute("ordre de visee sur une copie en mode stable");
             APied(m, a, "marche en visant");
-            if (Etre* e = E(m, a)) { e->va = true; e->but = Vec(a + 2); e->allure = 1; }
+            Etre* e = E(m, a);
+            if (!e) return;
+            if (e->arme != kPistolet || e->mort || a[0] == Monde::moi || a[8] || a[10] || a[11]) m.Faute("ordre de visee mal fait, a un mort, ou sans arme a feu");
+            e->vise = true, e->pointe = Vec(a + 4), ++e->visees;
+            e->allure = shvi_u2f(a[6]);  // zero : il tient la pose sur place, tourne vers le point
+            e->va = e->allure > 0, e->but = Vec(a + 2);
+            if (!e->va) e->cap = std::atan2(e->pos.x - e->pointe.x, e->pointe.y - e->pos.y);
         });
         n("TASK_STAND_STILL", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { APied(m, a, "arret"); if (Etre* e = E(m, a)) e->va = false; });
         n("TASK_TURN_PED_TO_FACE_COORD", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
@@ -370,8 +500,12 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("SET_PED_MOVE_RATE_OVERRIDE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->cadence = shvi_u2f(a[2]); });
         n("SET_PED_DESIRED_MOVE_BLEND_RATIO", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->allure = shvi_u2f(a[2]); });
         n("CLEAR_PED_TASKS_IMMEDIATELY", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
-            if (a[0] == Monde::moi) m.Faute("les gestes du joueur sont coupes");
             Etre* e = E(m, a);
+            if (e && a[0] == Monde::moi && e->arracheA) {  // le seul geste du joueur que le menu coupe : il quittait sa place pour arracher un ami
+                e->arracheA = 0, e->dans = 0, e->siege = ve::kAucunSiege;
+                return;
+            }
+            if (a[0] == Monde::moi) m.Faute("les gestes du joueur sont coupes");
             if (!e) return;
             e->va = false;
             e->sortA = 0;
@@ -381,6 +515,8 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("IS_MODEL_VALID", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = Quoi(a[0]) != Sorte::kRien; });
         n("IS_MODEL_A_PED", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = Quoi(a[0]) == Sorte::kPersonnage; });
         n("IS_MODEL_A_VEHICLE", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = Quoi(a[0]) == Sorte::kVoiture; });
+        n("_0x535078529427C5E3", [](Monde&, const std::uint64_t*, std::uint64_t* r) { r[0] = 0; });                            // un avion ?
+        n("_0x6241EB3F464A92E9", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = a[0] == kHelicoptere; });       // un helicoptere ?
         n("REQUEST_MODEL", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             if (Quoi(a[0]) == Sorte::kRien) m.Faute("un modele que le jeu n'a pas est demande");
             ++m.modeles;
@@ -400,13 +536,13 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             if (const auto* e=E(m,a)) Rend(r,m.De(e->approche));
         });
         n("CLEAR_PED_TASKS", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
-            if (auto* e=E(m,a)) {
+            if (auto* e=Siege80(m,a)) {
                 if (!e->approche || e->dans) return m.Faute("annulation hors entree");
                 ++m.annulations; e->approche=0; e->entreA=0;
             }
         });
         n("TASK_ENTER_VEHICLE", [](Monde& m,const std::uint64_t* a,std::uint64_t*) {
-            Etre *e=E(m,a), *v=E(m,a+2);
+            Etre *e=Siege80(m,a), *v=E(m,a+2);
             const int s=static_cast<int>(a[5]);
             if (!e || !v || e->mort || v->mort || !v->voiture || e->dans || e->approche ||
                 s<0 || s>=v->places || m.Assis(a[2],s) || a[4]<1000 || a[7]!=0 || shvi_u2f(a[6])!=1.0f)
@@ -421,9 +557,27 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             if (static_cast<int>(a[2]) < ve::kVolant || static_cast<int>(a[2]) >= e->places) return m.Faute("un siege que cette voiture n'a pas est lu");
             Rend(r, m.De(m.Assis(a[0], static_cast<int>(a[2]))));
         });
-        n("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = static_cast<std::uint64_t>(e->places); });
+        n("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->modele == kDeux ? 3u : static_cast<std::uint64_t>(e->places); });
+        n("GET_VEHICLE_MODEL_NUMBER_OF_SEATS", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { if (Quoi(a[0]) == Sorte::kVoiture) r[0] = static_cast<std::uint64_t>(Places(a[0]) + 1); });
+        n("GET_MODEL_DIMENSIONS", [](Monde&, const std::uint64_t* a, std::uint64_t*) {
+            if (Quoi(a[0]) != Sorte::kVoiture) return;
+            const float large = a[0] == kCamion ? 1.3f : 1.0f, longue = a[0] == kCamion ? 5.0f : 2.3f;
+            float *bas = &A<float>(a + 1), *haut = &A<float>(a + 2);
+            bas[0] = -large, bas[1] = -longue, bas[2] = -0.6f;
+            haut[0] = large, haut[1] = longue, haut[2] = 0.9f;
+        });
+        n("SET_VEHICLE_EXCLUSIVE_DRIVER", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            Etre* v = E(m, a);
+            if (!v || !v->voiture || a[4]) return m.Faute("conducteur exclusif d'autre chose qu'une voiture");
+            const Etre* qui = a[2] || a[3] ? E(m, a + 2) : nullptr;
+            if ((a[2] || a[3]) && (!qui || qui->voiture || !qui->aNous)) return m.Faute("un conducteur exclusif qui n'est pas la copie d'un joueur");
+            v->exclusif = a[2];
+            m.exclusifs += a[2] != 0;
+        });
+        n("ACTIVATE_PHYSICS", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (E(m, a)) ++m.reveils; });
+        n("SET_ENTITY_LOAD_COLLISION_FLAG", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a)) e->chargee = a[2] != 0; });
         n("SET_PED_INTO_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
-            Etre *e = E(m, a), *v = E(m, a + 2);
+            Etre *e = Siege80(m, a), *v = E(m, a + 2);
             if (!e || !v || !v->voiture) return;
             if (e->mort) return m.Faute("un mort est assis");
             if (e->va) m.Faute("assis avec sa marche en cours");
@@ -432,7 +586,7 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             ++m.assises;
             m.Monter(a[0], a[2], static_cast<int>(a[4]));
         });
-        n("TASK_LEAVE_ANY_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = E(m, a); e && e->dans && !e->mort) e->sortA = m.ms + 600; });
+        n("TASK_LEAVE_ANY_VEHICLE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = Siege80(m, a); e && e->dans) { if (e->mort) m.Faute("un mort recoit l'ordre de sortir"); else e->sortA = m.ms + 600; } });
         n("IS_ENTITY_DEAD", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = e->mort; });
         n("GET_VEHICLE_ENGINE_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = shvi_f2u(e->moteur); });
         n("GET_VEHICLE_BODY_HEALTH", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { if (Etre* e = E(m, a)) r[0] = shvi_f2u(e->caisse); });
@@ -459,16 +613,38 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
             if (!e || !e->voiture) return;
             if (!e->aNous) return m.Faute("une voiture du jeu est effacee");
             if (m.Moi().dans == r.lo) m.Faute("la voiture est effacee sous le joueur");
+            if (m.ms - e->neeA < 3000) m.Faute("une voiture est effacee trop jeune : le jeu la garde pour toujours");
             m.Effacer(r.lo);
         });
-        n("SET_VEHICLE_AS_NO_LONGER_NEEDED", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { if (Etre* e = m.Lui(A<Ref>(a))) { e->rendue=true; e->rendueA=m.ms; } });
+        n("SET_VEHICLE_AS_NO_LONGER_NEEDED", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            Etre* e = m.Lui(A<Ref>(a));
+            if (!e) return;
+            if (e->exclusif || e->chargee) m.Faute("une voiture est rendue avec son conducteur exclusif ou son sol charge");
+            if (e->aNous && m.ms - e->neeA < 3000) m.Faute("une voiture est rendue trop jeune : le jeu la garde pour toujours");
+            e->rendue=true; e->rendueA=m.ms;
+        });
         // la camera, les tirs, le ciel
         n("GET_GAMEPLAY_CAM_COORD", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { Rend(r, m.Moi().pos); });
         n("GET_GAMEPLAY_CAM_ROT", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { Rend(r, V3{0, 0, m.Moi().cap}); });
-        n("SHOOT_SINGLE_BULLET_BETWEEN_COORDS", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+        n("SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
             ++m.balles;
+            m.balleDe = Vec(a), m.balleVers = Vec(a + 2), m.balleSauf = a[12];
             if (a[4]) m.Faute("une balle montree blesse");
-            if (a[6] == kRoquettes) m.Faute("une roquette montree explose pour de vrai");
+            if (a[6] != kPistolet) m.Faute("une roquette montree explose pour de vrai");
+            // Vu en jeu par VI:MP : une balle dont le proprietaire ou l'entite ignoree est une copie est jetee ; sans degat annonce, elle blesse quand meme.
+            const Etre* sauf = (a[12] & kEnMain) ? nullptr : m.Lui({a[12], a[13]});
+            if (a[7] || a[8] || a[14] || a[15] || !a[5] || !a[9] || a[11] || (sauf && !sauf->voiture)) m.Faute("une balle montree que le jeu jette");
+            const V3 d = ve::Moins(m.balleVers, m.balleDe), lui = ve::Moins(m.Moi().pos, m.balleDe);
+            const float n2 = std::max(0.01f, d.x * d.x + d.y * d.y), u = std::max(0.0f, (lui.x * d.x + lui.y * d.y) / n2);
+            if (std::hypot(lui.x - d.x * u, lui.y - d.y * u) < 0.45f && std::fabs(lui.z - d.z * u) < 1.2f) m.Faute("une balle montree traverse le joueur");
+        });
+        n("IS_WEAPON_A_GUN", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = a[0] == kPistolet; });
+        n("GET_CURRENT_PED_WEAPON_ENTITY_INDEX", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
+            if (Etre* e = E(m, a); e && !e->dans && e->arme != kPoing) Rend(r, m.De(a[0] | kEnMain));
+        });
+        n("GET_ENTITY_BONE_INDEX_BY_NAME", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { r[0] = Arme(m, a) && a[2] == 0x614C6A44u ? 7u : ~0ull; });
+        n("GET_WORLD_POSITION_OF_ENTITY_BONE", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
+            if (Etre* e = Arme(m, a); e && a[2] == 7) Rend(r, V3{e->pos.x - std::sin(e->cap) * 0.6f, e->pos.y + std::cos(e->cap) * 0.6f, e->pos.z + 0.6f});
         });
         n("GET_WEAPONTYPE_GROUP", [](Monde&, const std::uint64_t* a, std::uint64_t* r) { r[0] = a[0] == kPistolet ? 0x18D5FA97u : a[0] == kRoquettes ? 0xA27A4F9Fu : 0xA00FC1E4u; });
         n("GET_CURR_WEATHER_STATE", [](Monde& m, const std::uint64_t* a, std::uint64_t*) { for (int k : {0, 1}) A<std::uint32_t>(a + k) = m.temps; });
@@ -483,18 +659,33 @@ const std::unordered_map<std::uint64_t, Fait>& Fonctions() {
         n("GET_CLOCK_SECONDS", [](Monde& m, const std::uint64_t*, std::uint64_t* r) { r[0] = static_cast<std::uint64_t>(m.heure) % 60; });
         // la carte et la police
         n("BLIP_ADD_FOR_COORDS", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
-            if (a[0] != 0x1857A152u) m.Faute("un repere d'un style que le jeu n'a pas");
-            if (m.reperes.size() >= 8) m.Faute("trop de reperes sur la carte");
+            if (a[0] != 0x1857A152u && a[0] != 0x811F9939u) m.Faute("un repere d'un style que le jeu n'a pas");
+            const bool ami = a[0] == 0x811F9939u;
+            if (ami ? m.amis.size() >= 3 : m.Lieux() >= 8) m.Faute("trop de reperes sur la carte");
             m.reperes.insert(++m.repere);
+            if (ami) m.amis[m.repere] = 0;
             r[0] = m.repere;
         });
-#if defined(HNH_ESSAI_CARTE)
-        n("SET_BLIP_COORDS", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
-            if (!m.reperes.count(static_cast<std::uint32_t>(a[0]))) m.Faute("repere de joueur perime");
+        n("BLIP_ADD_FOR_ENTITY", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
+            if (!m.Lui(Ref{a[1], a[2]}) || a[1] == Monde::moi) return m.Faute("un repere sur personne, ou sur moi");
+            for (const auto& [n, id] : m.amis) if (id == a[1]) m.Faute("deux reperes sur le meme personnage");
+            if (m.amis.size() >= 3) m.Faute("trop de reperes sur la carte");
+            m.reperes.insert(++m.repere);
+            m.amis[m.repere] = a[1];
+            r[0] = m.repere;
         });
-#endif
-        n("DOES_BLIP_EXIST", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) { r[0] = m.reperes.count(static_cast<std::uint32_t>(a[0])); });
+        for (const char* k : {"BLIP_ADD_MODIFIER", "_0xDDBB343E2839E45E", "GET_BLIP_FROM_ENTITY"}) n(k, rien);
+        n("SET_BLIP_COORDS", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            const auto it = m.amis.find(static_cast<std::uint32_t>(a[0]));
+            if (it == m.amis.end() || it->second) m.Faute("repere de joueur perime, ou deja porte");
+        });
+        n("DOES_BLIP_EXIST", [](Monde& m, const std::uint64_t* a, std::uint64_t* r) {
+            const auto k = static_cast<std::uint32_t>(a[0]);
+            if (const auto it = m.amis.find(k); it != m.amis.end() && it->second && !m.etres.count(it->second)) m.reperes.erase(k), m.amis.erase(it);  // parti avec lui
+            r[0] = m.reperes.count(k);
+        });
         n("REMOVE_BLIP", [](Monde& m, const std::uint64_t* a, std::uint64_t*) {
+            m.amis.erase(static_cast<std::uint32_t>(A<std::uint64_t>(a)));
             if (!m.reperes.erase(static_cast<std::uint32_t>(A<std::uint64_t>(a)))) m.Faute("un repere retire deux fois");
             A<std::uint64_t>(a) = 0;
         });
@@ -520,13 +711,14 @@ shvi_api Interface() {
     a.native_call = []() -> std::uint64_t* {
         std::memset(g_rendu, 0, sizeof(g_rendu));
         ++g_m->appels;
+        if (g_m->compter) ++g_m->parNom[g_nom];
         g_cases.resize(24);
         const auto it = Fonctions().find(g_nom);
         if (it == Fonctions().end()) g_m->Faute("une fonction que personne n'a prevue");
         else it->second(*g_m, g_cases.data(), g_rendu);
         return g_rendu;
     };
-    a.native_exists = [](std::uint64_t h) { return Fonctions().count(h) && h != g_m->absente ? 1 : 0; };
+    a.native_exists = [](std::uint64_t h) { return Fonctions().count(h) && h != g_m->absente && !g_m->absentes.count(h) ? 1 : 0; };
     a.script_wait = [](std::uint32_t) {};
     a.world_get_all = [](std::uint32_t sorte, shvi_entity_ref* la, int max) {
         int n = 0;
@@ -552,6 +744,9 @@ shvi_api Interface() {
         t.voiture = ou == 0xFFFFFF01u;
         t.modele = c[0];
         t.pos = Vec(c + (t.voiture ? 4 : 1));
+        // Mesure par VI:MP : une voiture demandee a moins de trois metres de quelqu'un ne finit jamais de naitre.
+        if (t.voiture) for (const auto& [id, e] : g_m->etres)
+            if (!e.voiture && !e.dans && ve::Long(ve::Moins(e.pos, t.pos)) < 3) { g_m->Faute("une voiture est demandee a moins de trois metres de quelqu'un"); break; }
         t.cap = shvi_u2f(c[t.voiture ? 6 : 3]);
         t.pretA = g_m->ms + g_m->creation;
         rendu[0] = reinterpret_cast<std::uintptr_t>(t.mots);
@@ -599,14 +794,15 @@ struct Poste {
 struct Cable {
     static constexpr std::uint32_t kTrajet = 40;
     std::uint32_t ms = 1000;                                                      // l'heure vraie, que personne ne lit
-    const std::array<std::uint32_t, kPcs> decalage{50000, 123456789, 0xFFFFFFFFu - 30000, 77};  // l'horloge de chaque PC ; celle du troisieme repasse par zero
+    std::array<std::uint32_t, kPcs> decalage{50000, 123456789, 0xFFFFFFFFu - 30000, 77};  // l'horloge de chaque PC ; celle du troisieme repasse par zero
     std::array<Poste, kPcs> p;
     std::multimap<std::uint32_t, std::function<void()>> route;
     std::array<HnhEvenement, 3> monde{};                                          // derniers meteo, heure et mission : redits a qui arrive
     std::map<std::int32_t, int> refus;                                            // chaque refus d'un evenement, par nombre
     std::map<std::uint32_t, int> passes;                                          // chaque evenement accepte par l'hote, par sorte
-    std::uint32_t hasard = 1;
+    std::uint32_t hasard = 1, perte = 2;                                          // sur cent messages, combien se perdent
     int mauvais = 0;                                                              // etats hors bornes
+
 
     std::uint32_t De(std::uint32_t n) { hasard = hasard * 1664525u + 1013904223u; return (hasard >> 8) % n; }
     void Dans(std::uint32_t delai, std::function<void()> f) { route.emplace(ms + delai, std::move(f)); }
@@ -640,8 +836,12 @@ struct Cable {
     }
     static std::uint32_t Autorite(const Poste& q, std::uint32_t numero) { return static_cast<std::uint32_t>(std::max(0, Conducteur(q, numero))); }
     static void Asseoir(Poste& q, const HnhEvenement& e) {
-        if (e.sorte == HNH_EV_DESCENDRE && e.vers == kTous) { q.assis[e.de] = {}; return; }
         const Mot m = Lire(e.b);
+        if (e.sorte == HNH_EV_DESCENDRE && e.vers == kTous) {  // comme noyau.rs : une sortie tardive ne libere pas la place accordee depuis
+            Siege& s = q.assis[e.de];
+            if (m.bon && m.joueur == e.de && (!e.numero || e.numero == s.vehicule) && (m.siege == -100 || (m.siege == s.siege && e.numero))) s = {};
+            return;
+        }
         if (e.sorte != HNH_EV_MONTER || e.de || !e.numero || e.numero > HNH_VEHICULES || !m.bon || !m.reponse || !m.accorde || m.siege < -1 || !La(q, m.joueur)) return;
         for (Siege& s : q.assis) if (s.vehicule == e.numero && s.siege == m.siege) s = {};
         q.assis[m.joueur] = {e.numero, m.siege};
@@ -697,6 +897,24 @@ struct Cable {
         Dans(duree, [this, k] { p[k].coupe = false; ++p[k].fois; Arrivee(k); });
     }
 
+    // « Passer la main » (salon.rs, changer_d_hote) : l'invite k devient l'hote d'une image a l'autre. Il etait a la place k, il est a la place 0, dans une
+    // table neuve ; il n'est pas sorti de la partie, et aucun evenement ne le lui dit. Les autres, l'ancien hote compris, entrent chez lui.
+    void Relever(int k) {
+        std::swap(decalage[0], decalage[static_cast<std::size_t>(k)]);
+        monde = {};
+        for (int j = 0; j < kPcs; ++j) {
+            const bool la = p[j].ouvert;
+            const std::uint32_t fois = p[j].fois + 1;
+            p[j] = Poste{};
+            p[j].fois = fois;
+            p[j].ouvert = la;
+            if (la) p[j].phase = j ? HNH_REJOINT : HNH_HOTE;
+            if (la && j) Dans(250 + 90 * static_cast<std::uint32_t>(j), [this, j, fois] { if (p[j].ouvert && p[j].fois == fois) Arrivee(j); });
+        }
+        p[0].connu = true;
+        p[0].presents = 1;
+    }
+
     // ---- ce que le jeu appelle
     std::int32_t Heberger(int k) {
         if (k) return -4;
@@ -735,7 +953,7 @@ struct Cable {
         if (!Borne(e.pos, 3, 50000) || !Borne(e.vitesse, 3, 500) || !Borne(&e.cap, 1, 100000) || !Borne(e.vise, 3, 50000) || e.sante > 1000 || e.armure > 1000 || e.siege < -1 || e.siege > 15) { ++mauvais; return; }
         if (!m.connu) return;
         if (k == 0) return Relayer(0, ms, e);
-        if (m.coupe || De(100) < 2) return;  // deux sur cent se perdent
+        if (m.coupe || De(100) < perte) return;  // deux sur cent se perdent, plus dans SeBattre
         Dans(kTrajet + De(12), [this, k, vu = ms, e, fois = m.fois] { if (p[k].fois == fois && La(p[0], static_cast<std::uint32_t>(k))) Relayer(k, vu, e); });
     }
     static bool Ranger(Poste& q, int de, std::uint32_t vu, const HnhEtat& e) {
@@ -751,7 +969,7 @@ struct Cable {
         e.siege = s.siege;
         if (de && !Ranger(p[0], de, vu, e)) return;
         for (int j = 1; j < kPcs; ++j)
-            if (j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= 2) Vers(j, [de, vu, e](Poste& q) { if (La(q, static_cast<std::uint32_t>(de))) Ranger(q, de, vu, e); }, De(12));
+            if (j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= perte) Vers(j, [de, vu, e](Poste& q) { if (La(q, static_cast<std::uint32_t>(de))) Ranger(q, de, vu, e); }, De(12));
     }
     // Comme lissage.rs : un peu en arriere, entre les deux etats qui encadrent cet instant. Apres le dernier : 250 ms de prolongation, puis
     // immobile, puis plus rien au bout d'une seconde. Une teleportation ne s'etale pas.
@@ -800,13 +1018,14 @@ struct Cable {
         m.miennes[v.numero] = {ms, v};
         if (Autorite(m, v.numero) != static_cast<std::uint32_t>(k)) return;
         if (k == 0) return Deposer(0, ms, v);
-        if (m.coupe || De(100) < 2) return;
+        if (m.coupe || De(100) < perte) return;
         Dans(kTrajet + De(12), [this, k, vu = ms, v, fois = m.fois] { if (p[k].fois == fois) Deposer(k, vu, v); });
     }
     static bool Ranger(Poste& q, std::uint32_t maintenant, std::uint32_t vu, const HnhVehicule& v) {
         if (!q.voitures.count(v.numero) && q.voitures.size() >= HNH_VEHICULES) return false;
         Voiture& f = q.voitures[v.numero];
         if (!f.dits.empty() && static_cast<std::int32_t>(vu - f.dits.back().quand) <= 0) return false;
+        if (!f.dits.empty() && ((f.dits.back().quoi.drapeaux ^ v.drapeaux) & 16u)) f.dits.clear();  // detruite : rien ne se lisse entre avant et apres
         f.dits.push_back({vu, v});
         if (f.dits.size() > 40) f.dits.pop_front();
         f.maj = maintenant;
@@ -818,9 +1037,13 @@ struct Cable {
         v.fait_foi = static_cast<std::uint32_t>(de);
         if (!Ranger(p[0], ms, vu, v)) return;
         for (int j = 1; j < kPcs; ++j)
-            if (j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= 2) Vers(j, [this, vu, v](Poste& q) { Ranger(q, ms, vu, v); }, De(12));
+            if (j != de && La(p[0], static_cast<std::uint32_t>(j)) && De(100) >= perte) Vers(j, [this, vu, v](Poste& q) { Ranger(q, ms, vu, v); }, De(12));
     }
     void Reposer() {  // l'hote : une voiture sans conducteur, et que son jeu ne decrit pas, reste la pour tout le monde
+        for (auto it = p[0].voitures.begin(); it != p[0].voitures.end();) {  // une epave ou plus personne n'est assis ne revient plus
+            const bool vide = std::none_of(p[0].assis.begin(), p[0].assis.end(), [&](const Siege& s) { return s.vehicule == it->first; });
+            it = vide && !it->second.dits.empty() && (it->second.dits.back().quoi.drapeaux & 16u) ? p[0].voitures.erase(it) : std::next(it);
+        }
         for (auto& [n, f] : p[0].voitures) {
             if (static_cast<std::int32_t>(ms - f.repos) < 0 || f.dits.empty() || Conducteur(p[0], n) >= 0) continue;
             HnhVehicule v = f.dits.back().quoi;
@@ -948,13 +1171,16 @@ struct Pc {
     pa::Tout pantins;
     ve::Memoire vehicules;
     co::Moteur<co::JeuReel> combat;
+    hnh_online::monde::Memoire foule;
+    hnh_online::tables::Garde lecture;              // ce qu'il sait de ses lectures dans la memoire du jeu
     std::uint32_t pas = 16, vu = 0, prochaine = 0;  // la duree d'une image, l'heure de la derniere, et de la suivante
     float marche = 0, tourne = 0;                   // ce que fait le joueur, a pied
-    float roule = 0, vire = 0;                      // et au volant
+    float roule = 0, vire = 0, monte = 0;           // et au volant ; `monte` : en helicoptere
     bool fenetre = false;                           // la fenetre du menu est ouverte
     bool charge = false, muet = false;              // une sauvegarde se charge : plus de personnage, ou plus un appel au menu
     std::uint32_t tu = 0;                           // le temps ou un tricheur a parle a sa place : son horloge tournait, son menu ne l'a pas lue
     std::size_t debut = 0;                          // combien d'etres avant la partie
+    hnh_online::carte::Memoire carte;               // les points de sa carte
 };
 struct Trace { std::uint32_t quand = 0; V3 pos; };
 
@@ -971,11 +1197,12 @@ struct Soiree {
     // Le temps d'un tour, la memoire des morceaux est celle de ce PC : dans la vraie vie, chacun a la sienne.
     struct Chez {
         Pc& p;
-        Chez(Soiree& s, int k) : p(*s.pc[static_cast<std::size_t>(k)]) { Echanger(); g_m = &p.monde; g_c = &s.cable; g_qui = k; }
-        ~Chez() { Echanger(); }
+        Chez(Soiree& s, int k) : p(*s.pc[static_cast<std::size_t>(k)]) { Echanger(); Carte(); g_m = &p.monde; g_c = &s.cable; g_qui = k; }
+        ~Chez() { Echanger(); Carte(); }
+        void Carte() { std::swap(hnh_online::carte::M(), p.carte); }  // les points de sa carte
         Chez(const Chez&) = delete;
         Chez& operator=(const Chez&) = delete;
-        void Echanger() { std::swap(pa::g, p.pantins); std::swap(ve::M(), p.vehicules); std::swap(co::moteur(), p.combat); }
+        void Echanger() { std::swap(pa::g, p.pantins); std::swap(ve::M(), p.vehicules); std::swap(co::moteur(), p.combat); std::swap(hnh_online::monde::M(), p.foule); std::swap(hnh_online::tables::G(), p.lecture); }
     };
 
     Soiree() {
@@ -1001,6 +1228,8 @@ struct Soiree {
     void Peupler(int k) {  // un monde tout neuf
         Monde& m = P(k).monde;
         m.etres.clear();
+        m.reperes.clear();  // et une carte vide
+        m.amis.clear();
         m.sorte += 0x100;  // les poignees d'avant ne valent plus rien
         m.Naitre(Monde::moi, false, kModeles[k], {100.0f + 3 * static_cast<float>(k), 90, 30});
         m.Naitre(10, true, kHistoire, {100, 100, 30}, 0.3f);  // garees au meme endroit dans les quatre mondes
@@ -1023,7 +1252,7 @@ struct Soiree {
         if (e.dans && e.siege == ve::kVolant && !e.mort) {
             Etre& v = m.etres[e.dans];
             v.lacet = p.vire;
-            v.vit = {-std::sin(v.cap) * p.roule, std::cos(v.cap) * p.roule, 0};
+            v.vit = {-std::sin(v.cap) * p.roule, std::cos(v.cap) * p.roule, v.modele == kHelicoptere ? p.monte : 0.0f};
         } else if (!e.dans) {
             if (!e.mort) e.cap += p.tourne * static_cast<float>(dt) / 1000.0f;
             e.vit = e.mort ? V3{} : V3{-std::sin(e.cap) * p.marche, std::cos(e.cap) * p.marche, 0};
@@ -1076,6 +1305,12 @@ struct Soiree {
     bool Heberger() { const Chez ici(*this, 0); return P(0).partie.Heberger(P(0).monde.ms); }
     bool Rejoindre(int k, const char* code = "HNH1-QUATRE") { const Chez ici(*this, k); return P(k).partie.Rejoindre(code, P(k).monde.ms); }
     void Quitter(int k) { const Chez ici(*this, k); P(k).partie.Quitter(); }
+    // Dans ce banc, le numero d'un PC est sa place : le nouvel hote et l'ancien echangent donc les leurs, chacun avec son monde et sa memoire.
+    void PasserLaMain(int k) {
+        const auto j = static_cast<std::size_t>(k);
+        std::swap(pc[0], pc[j]), std::swap(traces[0], traces[j]), std::swap(seul[0], seul[j]);
+        cable.Relever(k);
+    }
     void Blessures(bool oui) { const Chez ici(*this, 0); P(0).partie.Blessures(oui); }
     bool Permis(int k) { const Chez ici(*this, k); return P(k).partie.Blessures(); }
     void Appuyer(int k) { P(k).monde.touches.insert('G'); Passe(120); P(k).monde.touches.erase('G'); }
@@ -1091,10 +1326,24 @@ struct Soiree {
     }
 
     // Chaque PC montre-t-il la meme chose que les autres vivent ? `ou` : a quel moment de la soiree.
-    bool Pareil(const char* ou, float aPied = 0.8f, float assis = 1.5f) {
+    // Les corps des autres chez lui, sans ceux que le jeu a simplifies dans une voiture lointaine, et qu'aucun ordre ne peut en sortir : a la fin, Propre
+    // les compte tous.
+    int Corps(int k) {
+        const auto& l = P(k).vehicules.laissees;
+        return P(k).monde.ANous(false) - static_cast<int>(std::count_if(l.begin(), l.end(), [](const auto& x) { return x.ped.lo != 0; }));
+    }
+    // Les amis montres chez lui, ou au volant a plus de 72 m de lui : ceux-la n'ont pas de copie, seulement leur voiture.
+    int Montres(int k) {
+        int n = P(k).monde.ANous(false);
+        for (int j = 0; j < kPcs; ++j)
+            n += j != k && P(k).pantins.corps[static_cast<std::size_t>(j)].rouleLaBas && Joueur(j).dans && ve::Long(ve::Moins(Joueur(j).pos, Joueur(k).pos)) > 72;
+        return n;
+    }
+    bool Pareil(const char* ou, const float pres = 0.8f, float assis = 1.5f) {
         bool bon = true;
         for (int k = 0; k < kPcs; ++k)
             for (int j = 0; j < kPcs; ++j) {
+                float aPied = pres;
                 if (j == k || !P(k).partie.Dedans()) continue;
                 const hnh_online::Contexte& c = Vue(k);
                 Monde& m = P(k).monde;
@@ -1105,22 +1354,38 @@ struct Soiree {
                 const Ref v = c.vehicule[n];
                 const int siege = seul[static_cast<std::size_t>(j)] ? ve::kVolant : vrai.siege;
                 const std::uint64_t pris = n ? m.Assis(v.lo, siege) : 0;  // chez lui, un personnage de l'histoire est a cette place : l'ami est a cote
+                // 1.16 : a plus de 80 m de lui, sa copie ne recoit plus d'ordre. En voiture, elle garde sa place ou elle attend, et c'est la voiture qui doit
+                // etre a la sienne ; a pied, elle est refaite des qu'elle est a plus de dix metres, ou d'un huitieme de la distance (hnh_online_pantins.hpp, Eloigne).
+                const float loin = ve::Long(ve::Moins(vrai.pos, m.Moi().pos));
+                const bool auLoin = hnh_online::ModeStable() && loin > 72;
+                if (auLoin && !n) aPied = std::max(12.0f, loin * 0.125f + 2);
                 const bool ailleurs = pris && pris != Monde::moi && m.DuJeu(pris);
+                if (la && auLoin && n && loin > 295 && (!v.lo || !m.Lui(v))) continue;  // sa voiture ne nait qu'a moins de 300 m, et sa copie avec
                 std::string faux;
-                if (la != (e != nullptr)) faux = la ? "il manque" : "il est reste";
+                if (la && !e && auLoin && n && v.lo && m.Lui(v)) {  // il conduit la-bas : sa voiture est la, a sa place, et sa copie ne naitra qu'a son retour
+                    if (const float d = ve::Long(ve::Moins(m.Lui(v)->pos, vrai.pos)); d > assis) faux = "sa voiture sans conducteur est a " + std::to_string(d) + " m de sa place";
+                } else if (la != (e != nullptr)) faux = la ? "il manque" : "il est reste";
                 else if (!la) continue;
                 else if (e->modele != vrai.modele) faux = "ce n'est pas son personnage";
                 else if (e->mort != vrai.mort) faux = vrai.mort ? "il est mort, et on le voit vivant" : "il est vivant, et on le voit mort";
-                else if (vrai.dans && !n) faux = "sa voiture n'est pas partagee";
+                else if (vrai.dans && !n && !vrai.mort) faux = "sa voiture n'est pas partagee";  // mort dans une voiture : sa place est libre pour les autres
                 else if (n && (!v.lo || !m.Lui(v))) faux = "sa voiture n'est pas la";
-                else if (n && !vrai.mort && (e->dans != v.lo || (e->siege == siege) == ailleurs)) faux = "il n'est pas a sa place dans la voiture " + std::to_string(n) + " (siege " + std::to_string(e->siege) + " au lieu de " + std::to_string(siege) + ")";
+                else if (n && !vrai.mort && !auLoin && (e->dans != v.lo || (e->siege == siege) == ailleurs)) faux = "il n'est pas a sa place dans la voiture " + std::to_string(n) + " (siege " + std::to_string(e->siege) + " au lieu de " + std::to_string(siege) + ")";
                 else if (n && m.Lui(v)->modele != P(j).monde.etres[vrai.dans].modele) faux = "ce n'est pas sa voiture";
-                else if (!n && e->dans) faux = "il est a pied, et on le voit assis";
-                else if (const float d = ve::Long(ve::Moins(e->pos, vrai.pos)); d > (n ? assis : aPied)) faux = "il est a " + std::to_string(d) + " m de sa place";
+                else if (!n && e->dans && !vrai.mort && !auLoin) faux = "il est a pied, et on le voit assis";
+                else if (const float d = ve::Long(ve::Moins(auLoin && n ? m.Lui(v)->pos : auLoin && e->dans ? vrai.pos : e->pos, vrai.pos)); d > (n ? assis : aPied)) faux = "il est a " + std::to_string(d) + " m de sa place";
                 if (faux.empty()) continue;
                 bon = false;
                 std::printf("  a quatre, %s : chez le joueur %d, le joueur %d : %s\n", ou, k + 1, j + 1, faux.c_str());
             }
+        for (int k = 0; k < kPcs; ++k) {  // sur la carte de chacun : un repere par ami, ni plus ni moins
+            std::size_t amis = 0;
+            for (int j = 0; j < kPcs; ++j) amis += j != k && P(k).partie.Dedans() && P(j).partie.Dedans();
+            if (!hnh_online::ReperesPermis()) amis = 0;  // HNH_JOUEURS_CARTE=0 : aucun
+            if (P(k).monde.amis.size() == amis) continue;
+            bon = false;
+            std::printf("  a quatre, %s : chez le joueur %d, %d reperes pour %d amis\n", ou, k + 1, static_cast<int>(P(k).monde.amis.size()), static_cast<int>(amis));
+        }
         return bon;
     }
     bool Fautes(const char* ou) {
@@ -1222,9 +1487,11 @@ void Coups(Soiree& s) {
     s.Passe(1000);
     tireur.tire = false;
     s.Passe(500);
+    const bool montres=!hnh_online::ModeStable() || pa::Montre(2);  // 1.16 : au niveau 2, les tirs se montrent de nouveau
     for (int k : {0, 1, 2}) {
         const int effets=s.P(k).monde.balles;
-        CHECK(hnh_online::ModeStable() ? effets==0 : (effets>=6 && effets<=12));
+        // Le joueur 2 a le canon contre lui : cette balle-la le traverserait, elle ne se montre pas chez lui.
+        CHECK(!montres || k==1 ? effets==0 : (effets>=6 && effets<=12));
     }
     CHECK(s.P(3).monde.balles == 0 && vie(0) == 200 && vie(1) == 100 && vie(2) == 200);
     // des roquettes : on le voit avec son arme, mais aucune ne part une seconde fois ici
@@ -1313,6 +1580,8 @@ void Ensemble(Soiree& s) {
     CHECK(s.Joueur(1).sante == 200);
 
     // chez le quatrieme, un passager est ejecte, et le jeu refuse de l'asseoir : on essaie encore, mais pas a chaque image
+    s.Poser(3, ve::Plus(s.Joueur(1).pos, {12, 8, 0}));  // 1.16 : de pres ; a plus de 80 m, une copie ne recoit plus d'ordre de siege
+    s.Passe(1500);
     Monde& m = s.P(3).monde;
     const std::uint64_t lui = s.Vue(3).pantin[1].lo;
     m.etres[lui].dans = 0, m.etres[lui].siege = ve::kAucunSiege;
@@ -1332,6 +1601,7 @@ void Ensemble(Soiree& s) {
     s.P(1).roule = 15, s.P(1).vire = -0.2f;
     s.Passe(5000);
     s.P(1).roule = s.P(1).vire = 0;
+    s.Poser(3, ve::Plus(s.Joueur(1).pos, {12, 8, 0}));  // 1.16 : il vient voir de pres ; a plus de 80 m, une copie a pied ne se corrige plus (AuLoin)
     s.P(2).monde.Descendre(Monde::moi);
     s.Passe(2500);
     CHECK(s.Pareil("le nouveau conducteur a roule") && s.Fautes("le volant change de mains"));
@@ -1374,6 +1644,15 @@ void MortAuVolant(Soiree& s) {
     const std::uint32_t n = s.Vue(1).assis[1];
     const std::uint64_t voiture = s.Joueur(1).dans;
     CHECK(n && voiture);
+    // 1.16 : il meurt pres des autres. A plus de 80 m, plus rien n'est ecrit a sa copie : elle s'en va (AuLoin).
+    s.Poser(0, {140, 125, 30});
+    Etre& sienne = s.P(1).monde.etres[voiture];
+    s.P(1).roule = 20;
+    CHECK(s.Jusque(30000, [&] {
+        const V3 d = ve::Moins({140, 112, 30}, sienne.pos);
+        sienne.cap = std::atan2(-d.x, d.y);
+        return ve::Long(d) < 30;
+    }));
     s.P(1).roule = 12;
     s.Passe(1500);
     Etre& e = s.Joueur(1);
@@ -1416,9 +1695,10 @@ void Coupure(Soiree& s) {
     for (int k : {0, 1, 2}) CHECK(!s.Vue(k).pantin[3].lo && !s.Vue(k).assis[3]);
     s.Passe(5000);
     p.roule = p.vire = 0;
-    s.Passe(3000);
+    // En mode stable, une voiture occupee n'est jamais deplacee d'un coup : quatre-vingts metres de retard se rattrapent en roulant, a allure bornee.
+    s.Passe(hnh_online::ModeStable() ? 16000 : 3000);
     CHECK(s.Pareil("apres la coupure") && s.Fautes("la coupure") && Dedans(s, 3, ve::kVolant));
-    for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.Voitures(kRouge) == 2 && s.P(k).monde.ANous(false) == 3);
+    for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.Voitures(kRouge) == 2 && s.Montres(k) == 3);
 }
 
 // Le passager d'une voiture qui roule perd sa liaison. Chez lui, la voiture s'arrete ; revenu, il y est encore, seul, loin des autres : tous le
@@ -1501,6 +1781,10 @@ void Taxi(Soiree& s) {
 // au retour, ils ne blessent pas et ne se voient pas.
 void Recharger(Soiree& s, int k, bool muet) {
     Pc& p = s.P(k);
+    if (const int lui = (k + 1) % kPcs; !s.P(lui).monde.Lui(s.Vue(lui).pantin[k])) {  // au volant loin de cet ami, il n'y a pas de copie a frapper
+        s.Poser(lui, ve::Plus(s.Joueur(k).pos, {4, -6, 0}));
+        s.Passe(4000);
+    }
     (muet ? p.muet : p.charge) = true;
     p.roule = p.vire = p.marche = p.tourne = 0;
     const int ami = (k + 1) % kPcs, blessures = p.monde.blessures, balles = p.monde.balles;
@@ -1534,7 +1818,7 @@ void ChangerDePersonnage(Soiree& s, int k) {
     s.Joueur(k).modele ^= 0xFFFF;
     s.Passe(4000);
     CHECK(s.Pareil("un autre personnage") && s.Fautes("un autre personnage"));
-    for (int j = 0; j < kPcs; ++j) CHECK(s.P(j).monde.ANous(false) == 3 && s.P(j).monde.modeles == 0);
+    for (int j = 0; j < kPcs; ++j) CHECK(s.Montres(j) == 3 && s.P(j).monde.modeles == 0);
 }
 
 // Chez le conducteur seulement, un personnage de l'histoire est assis a cote de lui. Un ami prend ce siege : le personnage garde sa place, l'ami est
@@ -1708,11 +1992,15 @@ void PassagerProtege() {
     d.Descendre(20);
     s.Poser(3,Porte(h.etres[10]));
     s.Passe(1000);
-    // Une animation bloquee ne doit ni teleporter le joueur, ni retenir la place.
+    // Une animation bloquee : deux secondes et demie, puis il est assis directement a la place que l'hote lui a donnee, et personne n'en bouge.
     d.dureePorte=10000;
-    s.Appuyer(3); s.Passe(5900);
-    CHECK(!d.Moi().dans && !d.Moi().approche && d.annulations==2 && d.animeMoi==2);
-    CHECK(!s.Vue(0).assis[3] && !s.Vue(3).assis[3] && Dedans(s,0,ve::kVolant)==numero && s.Fautes("entree annulee"));
+    s.Appuyer(3); s.Passe(2300);
+    CHECK(!d.Moi().dans && d.Moi().approche==10 && d.annulations==1 && d.animeMoi==2);
+    s.Passe(1000);
+    CHECK(d.Moi().dans==10 && d.Moi().siege>=0 && !d.Moi().approche && d.annulations==2 && d.animeMoi==2);
+    CHECK(s.Vue(0).assis[3]==static_cast<unsigned>(numero) && Dedans(s,0,ve::kVolant)==numero && s.Pareil("entree directe") && s.Fautes("entree directe"));
+    d.Descendre(Monde::moi);s.Passe(2400);
+    CHECK(!s.Vue(0).assis[3] && !s.Vue(3).assis[3]);
     if(hnh_online::ModeStable()){
         // Entrée demandée explicitement à côté de la portière. Le siège est
         // vérifié chez le passager, le conducteur et les deux autres joueurs.
@@ -1780,7 +2068,8 @@ void Loin(Soiree& s) {
     s.Passe(16000);
     p.roule = 0;
     s.Passe(1500);
-    for (int k : {0, 1, 2}) CHECK(s.P(k).monde.Voitures(kVerte) == 0 && s.P(k).monde.ANous(false) == 3);
+    // 1.16 : trop loin pour un ordre, son corps s'en va avec la voiture ou il est assis. Il en aura un neuf en revenant.
+    for (int k : {0, 1, 2}) CHECK(s.P(k).monde.Voitures(kVerte) == 0 && s.P(k).monde.ANous(false) == (hnh_online::ModeStable() && !s.Vue(k).pantin[3].lo ? 2 : 3));
     s.P(3).monde.etres[s.Joueur(3).dans].cap += 3.14159f;
     p.roule = 60;
     s.Passe(16000);
@@ -1795,6 +2084,60 @@ void Loin(Soiree& s) {
     for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.Voitures(kVerte) == 1);
 }
 
+// Son point sur la carte de quelqu'un : porte par sa copie, ou pose a sa position.
+V3 SonPoint(Soiree& s, int k, int j) {
+    const auto& p = s.P(k).carte.points[static_cast<std::size_t>(j)];
+    if (!p.tenu.blip) return {1e6f, 0, 0};
+    if (p.etat != hnh_online::carte::Etat::kPres) return {p.tenu.ou.x, p.tenu.ou.y, p.tenu.ou.z};
+    const Etre* e = s.P(k).monde.Lui(p.porteur);
+    return e ? e->pos : V3{1e6f, 0, 0};
+}
+// A plus de 80 m des autres, il marche, monte en voiture, s'en va a pres d'un kilometre et revient : son point le suit sur leur carte tout du long, et
+// personne ne reste plante la ou il etait.
+void PartirDeLoin() {
+    if (!hnh_online::ReperesPermis() || !hnh_online::ModeStable()) return;
+    for (const float distance : {130.0f, 280.0f, 500.0f}) {
+        const auto banc = std::make_unique<Soiree>();
+        Soiree& s = *banc;
+        SeVoir(s);
+        Monde& d = s.P(3).monde;
+        Etre& sienne = d.etres[10];
+        sienne.pos = ve::Plus(s.Joueur(0).pos, {distance, 0, 0});
+        sienne.cap = -1.5707963f;  // vers les x qui montent : il s'eloigne
+        s.Poser(3, Porte(sienne, -1.6f));
+        s.Passe(20000);
+        // au pire, chez les trois autres : de son point a lui, et de sa copie a lui. En partant, sa copie a deux secondes pour s'en aller.
+        const auto suivre = [&](const char* quoi, int demi, float permis) {
+            float point = 0, copie = 0;
+            for (int n = 0; n < demi; ++n) {
+                s.Passe(500);
+                for (int k : {0, 1, 2}) {
+                    point = std::max(point, ve::Long(ve::Moins(SonPoint(s, k, 3), s.Joueur(3).pos)));
+                    if (const Etre* c = s.P(k).monde.Lui(s.Vue(k).pantin[3])) copie = std::max(copie, ve::Long(ve::Moins(c->pos, s.Joueur(3).pos)));
+                }
+            }
+            if (point > permis || copie > permis) std::printf("  a quatre, parti de %.0f m, %s : son point est a %.1f m de lui, sa copie a %.1f m\n", distance, quoi, point, copie);
+            return point <= permis && copie <= permis;
+        };
+        CHECK(suivre("immobile", 4, 2));
+        d.Monter(Monde::moi, 10, ve::kVolant);
+        s.P(3).roule = 20;
+        s.Passe(3000);
+        CHECK(suivre("il s'en va", 70, 12));
+        s.P(3).roule = 0;
+        s.Passe(1000);
+        CHECK(suivre("arrete au loin", 4, 3));
+        sienne.cap += 3.14159265f;
+        s.P(3).roule = 30;
+        CHECK(s.Jusque(60000, [&] { return sienne.pos.x < s.Joueur(0).pos.x + 45; }));
+        s.P(3).roule = 0;
+        s.Passe(6000);
+        CHECK(suivre("revenu", 4, 3) && s.Pareil("revenu pres des autres, au volant") && s.Fautes("parti de loin"));
+        const Etre* conducteur = s.P(0).monde.Lui(s.Vue(0).pantin[3]);
+        CHECK(conducteur && conducteur->dans && conducteur->dans == s.Vue(0).vehicule[s.Vue(0).assis[3]].lo && conducteur->siege == ve::kVolant);
+    }
+}
+
 // Il quitte pendant que le jeu lui fabrique un personnage, puis une voiture : ils arrivent apres son depart, et sont retires.
 void QuitterEnRoute(Soiree& s) {
     Monde& m = s.P(2).monde;
@@ -1805,7 +2148,7 @@ void QuitterEnRoute(Soiree& s) {
     CHECK(s.Rejoindre(2) && s.Jusque(5000, [&] { return m.EnCours(false) > 0; }));
     s.Quitter(2);
     CHECK(s.P(2).partie.AFinir() && m.EnCours(false) > 0);
-    s.Passe(4000);
+    s.Passe(6500);  // une voiture arrivee apres son depart reste trois secondes, puis elle est rendue : plus tot, le jeu la garderait pour toujours
     CHECK(s.Propre(2, "parti pendant la creation d'un personnage"));
     // une voiture que son monde n'a pas : le joueur 4 l'a fait apparaitre chez lui
     m.creation = 150;
@@ -1819,7 +2162,7 @@ void QuitterEnRoute(Soiree& s) {
     m.creation = 2500;
     CHECK(s.Rejoindre(2) && s.Jusque(5000, [&] { return m.EnCours(true) > 0; }));
     s.Quitter(2);
-    s.Passe(4000);
+    s.Passe(6500);
     CHECK(s.Propre(2, "parti pendant la creation d'une voiture") && s.Fautes("quitter en route"));
     m.creation = 150;
     CHECK(s.Rejoindre(2));
@@ -1887,7 +2230,7 @@ void FauxModeles(Soiree& s) {
             x.Pendant(4000);
             for (int k : {0, 1, 2}) {
                 const Etre* lui = s.P(k).monde.Lui(s.Vue(k).pantin[3]);
-                CHECK(lui && lui->modele == s.Joueur(k).modele && s.P(k).monde.ANous(false) == 3 && !s.P(k).monde.modeles);
+                CHECK(lui && lui->modele == s.Joueur(k).modele && s.Corps(k) == 3 && !s.P(k).monde.modeles);
             }
         }
         CHECK(s.Fautes("un personnage qui n'en est pas un"));
@@ -2003,11 +2346,11 @@ void Bornes(Soiree& s) {
         x.Pendant(500);
         for (int k : {0, 1, 2}) {
             const int vus = s.P(k).monde.balles - avant[static_cast<std::size_t>(k)];
-            CHECK(hnh_online::ModeStable() ? vus==0 : (vus>=15 && vus<=40));
+            CHECK(hnh_online::ModeStable() && !pa::Montre(2) ? vus==0 : (vus>=15 && vus<=40));
         }
         // il conduit, un ami est assis a cote : la voiture monte a 45 kilometres, puis sort de l'ile. Personne ne le croit
         x.Monter(15, kRouge, la, ve::kVolant, 3);
-        x.Pendant(2500);
+        x.Pendant(6000);  // la copie d'avant est a vingt metres de la : elle y vient en roulant, cinq metres par seconde
         if (const Etre* v = s.P(1).monde.Lui(s.Vue(1).vehicule[15])) s.Poser(1, Porte(*v));
         x.Pendant(1500);
         s.P(1).monde.touches.insert('G');
@@ -2039,12 +2382,12 @@ void Bornes(Soiree& s) {
     m.creation = 45000;
     s.Joueur(1).modele ^= 0xFFFF;
     s.Passe(15000);
-    CHECK(!s.Vue(0).pantin[1].lo && m.ANous(false) == 2);
+    CHECK(!s.Vue(0).pantin[1].lo && s.Corps(0) == 2);
     m.creation = 150;
     s.Passe(17000);
-    CHECK(s.Pareil("une creation abandonnee") && m.ANous(false) == 3 && m.Lignes("n'est pas arrive en vingt secondes") == 1 && m.epingles == 1);
+    CHECK(s.Pareil("une creation abandonnee") && s.Corps(0) == 3 && m.Lignes("n'est pas arrive en vingt secondes") == 1 && m.epingles == 1);
     s.Passe(16000);
-    CHECK(s.Pareil("elle arrive enfin") && m.ANous(false) == 3 && !m.epingles && !m.modeles);
+    CHECK(s.Pareil("elle arrive enfin") && s.Corps(0) == 3 && !m.epingles && !m.modeles);
     // une fonction que son jeu n'a pas : elle est nommee, et le reste marche
     s.Quitter(1);
     s.Passe(1500);
@@ -2107,13 +2450,68 @@ void Encore(Soiree& s) {
     s.Passe(2500);
     s.Frapper(0, 2, 20);
     s.Passe(1000);
-    CHECK(s.P(2).monde.blessures == blessures + 1 && s.Joueur(2).sante == 180);
+    // sa copie est encore dans la voiture, a plus de cent metres : au niveau 0, une perte de si loin ne se compte pas (hnh_online_combat.hpp, Mesurer)
+    const int compte = hnh_online::ModeStable() && !pa::Montre(1) ? 0 : 1;
+    CHECK(s.P(2).monde.blessures == blessures + compte && s.Joueur(2).sante == 200 - 20 * compte);
+    // Leurs copies, assises a plus de cent metres de l'hote, sont rendues au jeu avec leur voiture ; celle qui la remplace peut arriver apres le depart
+    // de l'hote, et reste alors trois secondes (QuitterEnRoute).
     for (int k : {3, 1, 2, 0}) {
         s.Quitter(k);
-        s.Passe(1200);
+        s.Passe(k || !hnh_online::ModeStable() ? 1200 : 4500);
         CHECK(s.Propre(k, "a la fin de la partie d'apres") && s.Pareil("chacun son tour"));
     }
     CHECK(s.Fautes("la fin de la partie d'apres") && s.cable.mauvais == 0);
+}
+
+// 1.16 : les gestes du combat, un par un. Bien fait : rien. Mal fait : une faute, a chaque fois.
+void SeveriteDuCombat() {
+    Monde m;
+    g_m = &m;
+    m.Naitre(Monde::moi, false, kModeles[0], {});
+    m.Naitre(11, false, kModeles[1], {0, 20, 0});
+    m.Naitre(12, true, kRouge, {4, 20, 0});
+    m.etres[11].arme = kPistolet;
+    const Ref moi = m.De(Monde::moi), lui = m.De(11), voiture = m.De(12), vide{};
+    const auto fautes = [&m] { return std::exchange(m.fautes, {}).size(); };
+    const auto balle = [&](const V3& vers, int degats, std::uint32_t arme, const Ref& a_qui, bool un, bool deux, const Ref& sauf) {
+        ve::Jeu("SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY", ve::XY({0, 19, 0}), 0.0f, ve::XY(vers), vers.z, degats, true, arme, a_qui.lo, a_qui.hi, un, -1.0f, deux, sauf.lo, sauf.hi, vide.lo, vide.hi);
+        return fautes();
+    };
+    const V3 ailleurs{30, 19, 0};
+    CHECK(balle(ailleurs, 0, kPistolet, vide, true, false, vide) == 0 && balle(ailleurs, 0, kPistolet, vide, true, false, voiture) == 0);
+    CHECK(balle(ailleurs, 5, kPistolet, vide, true, false, vide) == 1 && balle(ailleurs, 0, kRoquettes, vide, true, false, vide) == 1);
+    CHECK(balle(ailleurs, 0, kPistolet, lui, true, false, vide) == 1 && balle(ailleurs, 0, kPistolet, vide, true, false, lui) == 1);
+    CHECK(balle(ailleurs, 0, kPistolet, vide, false, false, vide) == 1 && balle(ailleurs, 0, kPistolet, vide, true, true, vide) == 1);
+    CHECK(balle({0, 0, 0}, 0, kPistolet, vide, true, false, vide) == 1);  // droit sur le joueur
+    const auto viser = [&] { ve::Jeu("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD", lui.lo, lui.hi, ve::XY({0, 40, 0}), 0.0f, ve::XY({0, 90, 0}), 0.0f, 0.0f, 0.5f, 0, 1, 0, vide.lo, vide.hi); return fautes(); };
+    CHECK(viser() == (hnh_online::ModeStable() && !pa::Montre(1) ? 1u : 0u));
+    m.etres[11].arme = kPoing;
+    CHECK(viser() >= 1);
+    const auto geste = [&](const char* nom, const Ref& qui, bool oui) { ve::Jeu(nom, qui.lo, qui.hi, oui); return fautes(); };
+    CHECK(geste("SET_PED_CAN_RAGDOLL", lui, false) == 0 && geste("SET_PED_CAN_RAGDOLL", lui, true) == 1 && geste("SET_PED_CAN_RAGDOLL", moi, false) == 1);
+    CHECK(geste("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER", lui, true) == 0 && geste("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER", moi, true) == 1);
+    const auto loin = [&] {
+        std::size_t n = 0;
+        ve::Jeu("TASK_STAND_STILL", lui.lo, lui.hi, -1), n += fautes();
+        ve::Jeu("SET_ENTITY_HEALTH", lui.lo, lui.hi, 150, vide.lo, vide.hi, false, false), n += fautes();
+        ve::Jeu<bool>("HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", lui.lo, lui.hi, moi.lo, moi.hi, true), n += fautes();
+        return n;
+    };
+    CHECK(loin() == 0);
+    m.etres[11].pos = {0, 95, 0};
+    CHECK(loin() == (hnh_online::ModeStable() ? 3u : 0u));
+    m.etres[11].pos = {2, 20, 0};
+    const auto sursaut = [&] { ve::Jeu("_TOGGLE_PLAYER_PED_FLINCH", lui.lo, lui.hi, ve::XY({}), 0.0f, 0.0f); return fautes(); };
+    CHECK(sursaut() == 0 && m.sursauts == 1);
+    const auto bras = [&](const Ref& qui, int partie, const V3& ou, const Ref& vers) { ve::Jeu("SET_IK_TARGET", qui.lo, qui.hi, partie, vers.lo, vers.hi, -1, ve::XY(ou), ou.z, 0, 80, 160); return fautes(); };
+    CHECK(bras(lui, 4, {2, 20.5f, 0.45f}, vide) == 0 && bras(lui, 3, {2, 20.5f, 0.45f}, vide) == 0 && m.gestes == 2 && m.gauches == 1);
+    CHECK(bras(moi, 4, {0, 0.5f, 0.45f}, vide) == 1 && bras(lui, 1, {2, 20.5f, 0.45f}, vide) == 1 && bras(lui, 4, {2, 20.5f, 0.45f}, moi) == 1);
+    CHECK(bras(lui, 4, {2, 22, 0.45f}, vide) == 1 && bras(lui, 4, {2, 19.5f, 0.45f}, vide) == 1);  // trop loin de lui, dans son dos
+    m.etres[11].pos = {0, 95, 0};
+    CHECK(bras(lui, 4, {0, 95.5f, 0.45f}, vide) == 1);
+    m.etres[11].pos = {2, 20, 0};
+    m.Monter(11, 12, 0);
+    CHECK(sursaut() == 1 && m.sursauts == 1 && bras(lui, 4, {2, 20.5f, 0.45f}, vide) == 1);
 }
 
 // Le jeu imite est-il aussi severe que le vrai, la ou la relecture l'avait trouve trop doux ? Chaque geste qui arreterait le jeu, ou qui blesserait, est
@@ -2125,13 +2523,24 @@ void Severite() {
     m.Naitre(10, true, kRouge, {5, 0, 0});
     const Ref moi = m.De(Monde::moi), voiture = m.De(10);
     const auto fautes = [&m] { return std::exchange(m.fautes, {}).size(); };
-    const auto naitre = [](std::uint32_t ou, std::uint64_t modele) {
+    const auto naitre = [](std::uint32_t ou, std::uint64_t modele, float loin = 20) {
         std::uint64_t a[13] = {modele}, tache = 0;
+        if (ou == 0xFFFFFF01u) a[4] = ve::XY({loin, 0, 0});
         return shvi::script_function_call(0x48391B87u, ou, a, 13, &tache, 1) == SHVI_OK;
     };
     for (const std::uint64_t faux : {kRouge, kObjet, kInconnu}) CHECK(!naitre(0x18247u, faux) && fautes() == 1);
     for (const std::uint64_t faux : {kPassant, kObjet, kInconnu}) CHECK(!naitre(0xFFFFFF01u, faux) && fautes() == 1);
     CHECK(naitre(0x18247u, kPassant) && naitre(0xFFFFFF01u, kRouge) && fautes() == 0);
+    CHECK(naitre(0xFFFFFF01u, kRouge, 2) && fautes() == 1);  // contre quelqu'un : elle ne finirait jamais de naitre
+    ve::Jeu("SET_VEHICLE_EXCLUSIVE_DRIVER", voiture.lo, voiture.hi, moi.lo, moi.hi, 0);
+    CHECK(fautes() == 1);  // jamais mon propre personnage
+    ve::Jeu("CLEAR_PED_TASKS_IMMEDIATELY", moi.lo, moi.hi, false, false);
+    CHECK(fautes() == 1);  // il n'arrachait personne
+    m.etres[10].aNous = true, m.etres[10].neeA = m.ms = 5000, m.etres[10].exclusif = 7;
+    Ref jeune = voiture;
+    ve::Jeu("SET_VEHICLE_AS_NO_LONGER_NEEDED", reinterpret_cast<std::uint64_t>(&jeune));
+    CHECK(fautes() == 2);  // trop jeune, et encore tenue
+    m.etres[10].aNous = m.etres[10].rendue = false, m.etres[10].exclusif = 0;
     ve::Jeu("REQUEST_MODEL", kInconnu, false);
     CHECK(fautes() == 1);
     ve::Jeu("SET_CURRENT_PED_WEAPON", moi.lo, moi.hi, 0xBADu, true, 0, false, false, 4);
@@ -2158,7 +2567,8 @@ void Severite() {
     m.etres[10].mort=true;
     m.Monter(Monde::moi, 10, 0);
     ve::Jeu("SET_ENTITY_COORDS_NO_OFFSET", voiture.lo, voiture.hi, ve::XY({2000, 0, 0}), 0.0f, false, false, false, -1.0f);
-    CHECK(fautes() == 1);
+    CHECK(fautes() == (hnh_online::ModeStable() ? 2u : 1u));  // emporte avec elle ; et, en mode stable, une voiture occupee ne se deplace jamais d'un coup
+    SeveriteDuCombat();
     g_m = nullptr;
 }
 
@@ -2316,6 +2726,295 @@ void VisibiliteEnContinu() {
     g_c=nullptr;
 }
 
+// 1.16 : se voir viser, tirer, se frapper et mourir, a quatre. Au niveau 1, sans les tirs ; au niveau 0, exactement la 1.15.9 : rien de tout cela.
+void SeBattre() {
+    if (!hnh_online::ModeStable()) return;
+    const bool vise = pa::Montre(1), tire = pa::Montre(2);
+    const auto soiree = std::make_unique<Soiree>();
+    Soiree& s = *soiree;
+    for (auto& p : s.pc) p->monde.compter = true;
+    s.P(1).monde.absentes.insert(shvi::sdk::EngineHash("SET_IK_TARGET"));  // le jeu du joueur 2 ne sait pas tendre un bras : il ne lui manque que cela
+    CHECK(s.Heberger());
+    s.Passe(500);
+    for (int k = 1; k < kPcs; ++k) { CHECK(s.Rejoindre(k)); s.Passe(700); }
+    const V3 places[kPcs] = {{100, 60, 30}, {112, 60, 30}, {106, 72, 30}, {94, 72, 30}};
+    for (int k = 0; k < kPcs; ++k) s.Poser(k, places[k]), s.Joueur(k).arme = kPistolet;
+    s.Passe(4000);
+    CHECK(s.Pareil("avant le combat") && s.Fautes("avant le combat"));
+    const auto copie = [&s](int k, int j) { return s.P(k).monde.Lui(s.Vue(k).pantin[j]); };
+    const auto ordres = [&s] { int n = 0; for (int k = 0; k < kPcs; ++k) n += static_cast<int>(s.P(k).pantins.vises); return n; };
+    const auto vie = [&s](int k) { return s.Joueur(k).sante; };
+    const auto vers = [&s](int k, int j) { const V3 d = ve::Moins(s.Joueur(j).pos, s.Joueur(k).pos); s.Joueur(k).cap = std::atan2(-d.x, d.y); };
+    const auto pointe = [&](int j) {  // chez les trois autres, sa copie tient son arme et vise la ou il vise ; au niveau 0, elle ne vise pas
+        bool bon = true;
+        for (int k = 0; k < kPcs; ++k) {
+            const Etre* e = k == j ? nullptr : copie(k, j);
+            if (k == j) continue;
+            const float ecart = e ? std::fabs(std::remainder(std::atan2(e->pos.x - e->pointe.x, e->pointe.y - e->pos.y) - s.Joueur(j).cap, 6.2831853f)) : 0;
+            const bool juste = e && e->arme == kPistolet && (vise ? e->vise && ecart < 0.12f : !e->vise);
+            if (!juste) std::printf("  a quatre : chez le joueur %d, le joueur %d %s vise (ecart %.2f)\n", k + 1, j + 1, e && e->vise ? "" : "ne", ecart);
+            bon = bon && juste;
+        }
+        return bon;
+    };
+
+    // sur place : la pose suit, avec trois ordres par seconde au plus et par copie, puis se tait
+    s.P(0).monde.vise = true;
+    s.Passe(1000);
+    CHECK(pointe(0));
+    int avant = ordres();
+    s.P(0).tourne = 1.0f;
+    s.Passe(4000);
+    s.P(0).tourne = 0;
+    CHECK(vise ? ordres() - avant >= 3 * 9 && ordres() - avant <= 3 * 14 : ordres() == 0);
+    s.Passe(500);
+    CHECK(pointe(0));
+    avant = ordres();
+    s.Passe(6000);
+    CHECK(ordres() - avant <= 3 * 2);
+    // en marchant, avec un tiers des messages perdus
+    s.cable.perte = 33;
+    s.P(0).marche = 1.5f;
+    avant = ordres();
+    s.Passe(4000);
+    CHECK(pointe(0) && ordres() - avant <= 3 * 14);
+    s.P(0).marche = 0;
+    s.Passe(2000);
+    CHECK(pointe(0) && s.Pareil("arrete, en visant") && s.Fautes("viser"));
+    s.P(0).monde.vise = false;  // la fin, nette
+    s.Passe(900);
+    for (int k : {1, 2, 3}) CHECK(copie(k, 0) && !copie(k, 0)->vise);
+    s.Poser(0, places[0]);
+    s.Passe(2500);
+
+    // une rafale sur un ami, toujours avec des messages perdus : vue par tous, comptee une fois, et la balle montree ne le traverse jamais (Fautes)
+    int balles[kPcs], sursauts[kPcs], coups[kPcs];
+    const auto noter = [&] { for (int k = 0; k < kPcs; ++k) balles[k] = s.P(k).monde.balles, sursauts[k] = s.P(k).monde.sursauts, coups[k] = s.P(k).monde.gestes; };
+    const auto bras = [&](int k) { return s.P(k).monde.gestes - coups[k]; };
+    noter();
+    vers(2, 1);
+    s.P(2).monde.vise = true;
+    s.Passe(800);
+    s.Joueur(2).tire = true;
+    for (int n = 0; n < 4; ++n) s.Passe(250), s.Frapper(2, 1, 20), s.Passe(250);
+    CHECK(pointe(2));
+    s.Joueur(2).tire = false;
+    s.Passe(600);
+    CHECK(vie(1) == 120 && s.P(1).monde.blessures == 4 && s.cable.passes[HNH_EV_DEGATS] == 4 && s.cable.passes[HNH_EV_COUP] == 0);
+    CHECK(vie(0) == 200 && vie(2) == 200 && vie(3) == 200 && s.P(2).monde.balles == balles[2] && s.P(2).monde.sursauts == sursauts[2]);
+    for (int k : {0, 1, 3}) {
+        const int vues = s.P(k).monde.balles - balles[k], gestes = s.P(k).monde.sursauts - sursauts[k];
+        CHECK(tire ? vues >= 12 && vues <= 18 : !vues);
+        CHECK(vise ? gestes >= 3 && gestes <= 4 : !gestes);
+        const Etre* e = k == 1 ? nullptr : copie(k, 1);
+        CHECK(k == 1 || (e && e->sante == 2000 && !e->mort));  // les balles montrees ne lui prennent rien ici, et sa reserve est rendue
+    }
+    CHECK(s.Pareil("apres la rafale") && s.Fautes("une rafale"));
+    s.P(2).monde.vise = false;
+    s.cable.perte = 2;
+
+    // un coup de poing : une fois, et celui qui est touche sursaute chez lui et chez les deux temoins
+    s.Poser(3, {101.2f, 60, 30});
+    s.Joueur(3).arme = s.Joueur(0).arme = kPoing;
+    s.Passe(3000);
+    noter();
+    s.Frapper(0, 3, 15);
+    s.Passe(800);
+    CHECK(vie(3) == 185 && s.P(3).monde.blessures == 1 && s.cable.passes[HNH_EV_COUP] == 1 && s.cable.passes[HNH_EV_DEGATS] == 5);
+    for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.sursauts - sursauts[k] == (vise && k ? 1 : 0) && s.P(k).monde.balles == balles[k]);
+    // son bras part, une fois, chez celui qui est touche et chez le temoin dont le jeu sait le faire ; jamais chez lui, ou le vrai coup se voit
+    for (int k = 0; k < kPcs; ++k) CHECK(bras(k) == (tire && k >= 2 ? 1 : 0) && s.P(k).monde.Vus("SET_IK_TARGET") <= 10 * s.P(k).monde.gestes);
+    // dix coups en deux secondes, avec un message sur dix perdu : chacun compte une fois, et presque tous se voient, une main puis l'autre
+    noter();
+    s.cable.perte = 10;
+    const int demandes = s.P(2).monde.Vus("SET_IK_TARGET");
+    for (int n = 0; n < 10; ++n) s.Frapper(0, 3, 5), s.Passe(200);
+    s.Passe(1000);
+    s.cable.perte = 2;
+    CHECK(vie(3) == 135 && s.P(3).monde.blessures == 11 && s.cable.passes[HNH_EV_COUP] == 11 && s.Fautes("dix coups en deux secondes"));
+    for (int k = 0; k < kPcs; ++k) CHECK(tire && k >= 2 ? bras(k) >= 7 && bras(k) <= 10 && s.P(k).monde.gauches >= 3 : !bras(k));
+    CHECK(s.P(2).monde.Vus("SET_IK_TARGET") - demandes <= 10 * 9);
+    // il frappe de la crosse, en visant : la visee reste, son bras ne bouge pas
+    s.Joueur(0).arme = kPistolet;
+    vers(0, 3);
+    s.P(0).monde.vise = true;
+    s.Passe(1200);
+    noter();
+    s.Frapper(0, 3, 5);
+    s.Passe(800);
+    for (int k = 0; k < kPcs; ++k) CHECK(!bras(k));
+    CHECK(vie(3) == 130 && (!vise || (copie(2, 0) && copie(2, 0)->vise)) && s.Fautes("la crosse, en visant"));
+    s.P(0).monde.vise = false;
+    s.Joueur(0).arme = kPoing;
+    s.Passe(900);
+
+    // il meurt en visant : tous le voient a terre, personne ne vise plus a sa place ; il revient, et vise de nouveau
+    vers(1, 0);
+    s.P(1).monde.vise = true;
+    s.Passe(1000);
+    CHECK(pointe(1));
+    for (int n = 0; n < 12 && !s.Joueur(1).mort; ++n) s.Frapper(0, 1, 25), s.Passe(200);
+    CHECK(s.Joueur(1).mort);
+    avant = ordres();
+    s.Passe(1500);
+    CHECK(s.Pareil("mort en visant") && ordres() - avant <= 3 && s.Fautes("mort en visant"));
+    s.Joueur(1).mort = false, s.Joueur(1).sante = 200;
+    s.Poser(1, {118, 64, 30});
+    s.Passe(3500);
+    CHECK(pointe(1) && s.Pareil("revenu, il vise") && s.Fautes("revenu, il vise"));
+    s.P(1).monde.vise = false;
+
+    // au volant : il vise et tire par la vitre. Aucun ordre a pied (Fautes), ses balles traversent sa voiture ; et les miennes comptent sur lui
+    s.Joueur(0).arme = kPistolet;
+    s.P(0).monde.vise = true;
+    s.Poser(0, Porte(s.P(0).monde.etres[10], -1.6f));
+    s.Passe(2500);
+    s.P(0).monde.Monter(Monde::moi, 10, ve::kVolant);
+    s.Passe(1500);
+    const auto numero = static_cast<std::uint32_t>(Dedans(s, 0, ve::kVolant));
+    CHECK(numero && s.Pareil("au volant, arme"));
+    avant = ordres();
+    noter();
+    s.P(0).roule = 6;
+    s.Joueur(0).tire = true;
+    s.Passe(1000);
+    s.Joueur(0).tire = false;
+    s.P(0).roule = 0;
+    s.Passe(500);
+    for (int k : {1, 2, 3}) {
+        const int vues = s.P(k).monde.balles - balles[k];
+        CHECK(tire ? vues >= 6 && vues <= 9 && s.P(k).monde.balleSauf == s.Vue(k).vehicule[numero].lo : !vues);
+        const Etre* e = copie(k, 0);
+        CHECK(e && e->dans && e->plein == 2000 && e->sante == 2000);
+    }
+    CHECK(ordres() == avant);
+    s.Joueur(2).tire = true;
+    s.Passe(100);
+    s.Frapper(2, 0, 30);
+    s.Passe(100);
+    s.Joueur(2).tire = false;
+    s.Passe(800);
+    CHECK(vie(0) == 170 && s.P(0).monde.blessures == 1 && copie(2, 0) && copie(2, 0)->sante == 1970);  // assis, rien ne lui est rendu
+    s.P(0).monde.Descendre(Monde::moi);
+    s.P(0).monde.vise = false;
+    s.Passe(3000);
+    CHECK(s.Pareil("descendu") && s.Fautes("au volant, arme"));
+
+    // la visee et les ordres, en tout : pas de boucle
+    const double secondes = (s.cable.ms - 1000) / 1000.0;
+    for (int k = 0; k < kPcs; ++k) {
+        const Monde& m = s.P(k).monde;
+        CHECK(m.Vus("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD") == static_cast<int>(s.P(k).pantins.vises));
+        CHECK(m.Vus("TASK_STAND_STILL") + m.Vus("TASK_TURN_PED_TO_FACE_COORD") + m.Vus("TASK_GO_TO_COORD_ANY_MEANS") + m.Vus("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD") < 3 * secondes);
+        CHECK(m.Vus("SET_PED_CAN_RAGDOLL") <= 3 * 8 && m.Vus("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER") <= 3 * 8 && m.Vus("SET_PED_RELATIONSHIP_GROUP_HASH") <= 3 * 8);
+        const int lignes = m.Lignes("hnh_combat1160 vises=");
+        CHECK(vise ? lignes >= 1 && lignes <= 1 + static_cast<int>(secondes / 10) : !lignes);
+        // au niveau 0, aucune des fonctions rouvertes par la 1.16 n'est appelee, pas une fois, sauf celle qui coupe la chute ; au niveau 1, aucune balle
+        for (const char* nom : {"TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD", "_TOGGLE_PLAYER_PED_FLINCH", "IS_PLAYER_FREE_AIMING", "IS_PLAYER_TARGETTING_ANYTHING", "IS_WEAPON_A_GUN",
+                                "SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT", "SET_ENTITY_ONLY_DAMAGED_BY_PLAYER", "GET_GAMEPLAY_CAM_ROT", "GET_GAMEPLAY_CAM_COORD", "IS_ENTITY_ON_SCREEN"})
+            CHECK(vise || !m.Vus(nom));
+        for (const char* nom : {"SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY", "GET_CURRENT_PED_WEAPON_ENTITY_INDEX", "GET_ENTITY_BONE_INDEX_BY_NAME", "GET_WORLD_POSITION_OF_ENTITY_BONE"})
+            CHECK(tire ? k == 2 || m.Vus(nom) : !m.Vus(nom));  // le joueur 3 n'a vu tirer que par la vitre d'une voiture : pas d'arme en main ou lire le canon
+        CHECK(tire && k != 1 ? m.Vus("SET_IK_TARGET") <= 9 * m.gestes : !m.Vus("SET_IK_TARGET"));  // le bras : niveau 2 seulement, et neuf images par coup au plus
+        CHECK(m.Vus("SET_ENTITY_COORDS_NO_OFFSET") == 0 || k);  // jamais un personnage pose d'un coup ; une voiture, chez les autres, peut l'etre
+    }
+
+    // un ami a deux cents metres : aucun ordre, aucune sante ecrite (Fautes) ; il est refait a sa place, de moins en moins souvent
+    const bool prudent = hnh_online::ModeStable();  // a tous les niveaux du combat visible
+    const auto refaits = [&s](int k) { return s.P(k).monde.Lignes("hnh_visible etat=reprise"); };
+    int fois[kPcs];
+    s.Joueur(3).cap = 0;
+    s.Poser(3, {100, 250, 30});
+    s.Passe(3000);
+    for (int k = 0; k < kPcs; ++k) fois[k] = refaits(k);
+    s.P(3).monde.vise = true;
+    s.P(3).marche = 1.5f;
+    for (int n = 0; n < 30; ++n) {
+        s.Passe(1000);
+        for (int k : {0, 1, 2}) {
+            const Etre* e = copie(k, 3);
+            const float d = ve::Long(ve::Moins(s.Joueur(3).pos, s.Joueur(k).pos));
+            if (e) CHECK(ve::Long(ve::Moins(e->pos, s.Joueur(3).pos)) < (prudent ? d / 8 + 5 : 1.5f));
+            else CHECK(prudent);
+        }
+    }
+    s.P(3).marche = 0;
+    for (int k : {0, 1, 2}) CHECK(prudent ? refaits(k) - fois[k] >= 1 && refaits(k) - fois[k] <= 3 : refaits(k) == fois[k]);
+    // il court, toujours aussi loin d'eux : refait toutes les huit secondes au plus tard, jamais a plus de quarante metres de sa vraie place
+    s.Passe(3000);
+    for (int k = 0; k < kPcs; ++k) fois[k] = refaits(k);
+    s.Joueur(3).cap = 1.5708f;
+    s.P(3).marche = 4.0f;
+    float pire = 0;
+    for (int n = 0; n < 60; ++n) {
+        s.Passe(500);
+        for (int k : {0, 1, 2}) if (const Etre* e = copie(k, 3)) pire = std::max(pire, ve::Long(ve::Moins(e->pos, s.Joueur(3).pos)));
+    }
+    s.P(3).marche = 0;
+    CHECK(pire < (prudent ? 40.0f : 3.0f));
+    for (int k : {0, 1, 2}) CHECK(prudent ? refaits(k) - fois[k] >= 3 && refaits(k) - fois[k] <= 6 : refaits(k) == fois[k]);
+    std::printf("  au loin, en courant : %.0f m de sa vraie place au pire, refait %d fois en 30 s\n", pire, refaits(0) - fois[0]);
+    // il y meurt : son corps s'en va ; vivant, il revient
+    s.Joueur(3).mort = true, s.Joueur(3).sante = 0;
+    s.Passe(1500);
+    for (int k : {0, 1, 2}) CHECK(prudent ? !copie(k, 3) : copie(k, 3) && copie(k, 3)->mort);
+    s.Joueur(3).mort = false, s.Joueur(3).sante = 200;
+    s.Passe(2500);
+    for (int k : {0, 1, 2}) CHECK(copie(k, 3) && !copie(k, 3)->mort);
+    s.P(3).monde.vise = false;
+    s.Poser(3, places[3]);
+    s.Passe(4000);
+    CHECK(s.Pareil("revenu pres d'eux") && s.Fautes("au loin"));
+    s.Quitter(0);
+    s.Passe(1500);
+    for (int k = 0; k < kPcs; ++k) CHECK(s.Propre(k, "apres le combat"));
+    CHECK(s.Fautes("la fin du combat") && s.cable.mauvais == 0 && s.cable.refus.empty());
+    std::printf("se battre a quatre, niveau %d : %d ordres de visee, balles montrees %d %d %d %d\n", hnh_online::NiveauCombat(), ordres(), s.P(0).monde.balles, s.P(1).monde.balles, s.P(2).monde.balles, s.P(3).monde.balles);
+}
+
+}  // namespace quatre
+#include "hnh_online_voitures_quatre_tests.hpp"  // quatre dans la meme voiture : les scenarios de la 1.16.0
+#include "hnh_online_corps_quatre_tests.hpp"  // les corps des autres quand la soiree tourne mal
+namespace quatre {
+
+// L'hote passe la main, en voiture, a celui qui est assis a cote de lui. Le nouvel hote ne sort pas de la partie, mais il change de place (de 1 a 0) : ce que
+// son PC savait de la place 0, c'etait l'autre. Il n'est donc pas pris pour le conducteur, meme si la main est passee pendant un court chargement chez lui.
+void LaMainPasse(bool charge) {
+    const auto soiree = std::make_unique<Soiree>();
+    Soiree& s = *soiree;
+    SeVoir(s);
+    s.Poser(0, Porte(s.P(0).monde.etres[10], -1.6f)), s.Poser(1, Porte(s.P(1).monde.etres[10])), s.Poser(2, {104, 90, 30}), s.Poser(3, {90, 95, 30});
+    s.Passe(2000);
+    s.P(0).monde.Monter(Monde::moi, 10, ve::kVolant);
+    s.Passe(1500);
+    s.Appuyer(1);
+    s.Passe(1500);
+    const int n = Dedans(s, 0, ve::kVolant);
+    CHECK(n && Dedans(s, 1, 0) == n && s.Pareil("avant de passer la main") && s.Fautes("avant de passer la main"));
+    s.Blessures(false);  // la regle choisie pendant la partie reste celle de la partie, quel que soit l'hote
+    s.Passe(500);
+    if (charge) s.P(1).charge = true, s.Passe(2000);
+    s.PasserLaMain(1);
+    if (charge) s.Passe(1500), s.P(0).charge = false;
+    s.Passe(8000);
+    CHECK(s.Pareil("la main est passee") && s.Fautes("la main est passee"));
+    for (int k = 0; k < kPcs; ++k) CHECK(!s.Permis(k));
+    for (int k = 0; k < kPcs; ++k) CHECK(s.P(k).monde.ANous(false) == 3 && s.P(k).monde.Voitures(kHistoire) == 1);
+    // l'ancien hote descend, le nouveau prend le volant et roule ; puis la soiree finit proprement
+    s.P(1).monde.Descendre(Monde::moi);
+    s.Passe(2000);
+    s.Appuyer(0);
+    s.Passe(1500);
+    s.P(0).roule = 12, s.P(0).vire = 0.2f;
+    s.Passe(4000);
+    s.P(0).roule = s.P(0).vire = 0;
+    s.Passe(2500);
+    CHECK(Dedans(s, 0, ve::kVolant) && s.Pareil("le nouvel hote a conduit") && s.Fautes("le nouvel hote a conduit"));
+    s.Quitter(0);
+    s.Passe(4000);
+    for (int k = 0; k < kPcs; ++k) CHECK(s.Propre(k, "la fin, apres la main passee"));
+}
+
 void Tout() {
     const auto avant = shvi::api();
     const shvi_api jeu = Interface();
@@ -2327,9 +3026,16 @@ void Tout() {
     LectureCreationVoiture();
     VisibiliteEnContinu();
     PassagerProtege();
+    VoituresAQuatre();
+    SeBattre();
+    CorpsAQuatre();
+    PartirDeLoin();
+    LaMainPasse(false);
+    LaMainPasse(true);
     {
         const auto soiree = std::make_unique<Soiree>();
         Soiree& s = *soiree;
+        for (auto& p : s.pc) p->monde.ecran = true;
         SeVoir(s);
         Coups(s);
         Ensemble(s);

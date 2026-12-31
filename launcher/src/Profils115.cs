@@ -9,6 +9,7 @@ using System.Threading;
 namespace Hnh {
     // Les historiques restent locaux. Chaque profil garde sa propre progression.
     internal static class Profils115 {
+        internal static string DonneesMods {get{return Path.Combine(KitMods.Racine,"data");}}
         internal static string CacheMods {get{return Path.Combine(KitMods.Racine,"cache");}}
         internal static IEnumerable<string> Solos(string serie) {
             if(serie!="X"&&serie!="S")throw new IOException("Profil Online inconnu.");

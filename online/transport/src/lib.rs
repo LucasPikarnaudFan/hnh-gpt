@@ -13,6 +13,7 @@ pub mod modules;
 pub mod ordre;
 mod paquets;
 mod porte;
+pub mod reprise;
 pub mod reseau;
 pub mod seance;
 pub mod statut;
@@ -184,7 +185,9 @@ pub extern "C" fn hnh_online_quitter() {
     garde((), || {
         salle(|s| {
             if let Some(p) = s.partie.take() {
-                if p.sortir_du_salon() {
+                let passe_la_main = p.sortir_du_salon();
+                p.oublier_la_reprise();
+                if passe_la_main {
                     s.sortante = Some(p);
                 }
             }
@@ -274,6 +277,41 @@ pub unsafe extern "C" fn hnh_online_lire_vehicules(liste: *mut HnhVehicule, au_p
     garde(0, || {
         let Some(p) = partie().filter(|_| !liste.is_null()) else { return 0 };
         let v = p.lire_vehicules();
+        let n = v.len().min(au_plus as usize);
+        for (i, x) in v.into_iter().take(n).enumerate() {
+            unsafe { liste.add(i).write_unaligned(x) };
+        }
+        n as i32
+    })
+}
+/// Quatre bits par place ; 15 : pas encore connu.
+#[unsafe(no_mangle)]
+pub extern "C" fn hnh_online_maitres() -> u32 {
+    let inconnus = hnh_noyau::MAITRES_INCONNUS.into();
+    garde(inconnus, || partie().map_or(inconnus, |p| p.maitres()))
+}
+/// 0 : pris ; -1 : pas en ligne ; -2 : une valeur hors bornes, rien n'est pris.
+/// # Safety
+/// `liste` : `n` `HnhMonde` lisibles, ou nul si `n` vaut zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_envoyer_monde(liste: *const HnhMonde, n: u32) -> i32 {
+    garde(Refus::HORS_BORNES.0, || {
+        let Some(p) = partie() else { return Refus::PAS_EN_LIGNE.0 };
+        // Avant de lire un seul octet : le jeu ne se trompe pas de taille.
+        if n as usize > MONDE_MAX || n > 0 && liste.is_null() {
+            return Refus::HORS_BORNES.0;
+        }
+        let lue: Vec<_> = (0..n as usize).map(|i| unsafe { liste.add(i).read_unaligned() }).collect();
+        p.poser_monde(&lue).map_or_else(|r| r.0, |()| 0)
+    })
+}
+/// # Safety
+/// `liste` : la place de `au_plus` `HnhMonde`, ou nul.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnh_online_lire_monde(liste: *mut HnhMonde, au_plus: u32) -> i32 {
+    garde(0, || {
+        let Some(p) = partie().filter(|_| !liste.is_null()) else { return 0 };
+        let v = p.lire_monde();
         let n = v.len().min(au_plus as usize);
         for (i, x) in v.into_iter().take(n).enumerate() {
             unsafe { liste.add(i).write_unaligned(x) };

@@ -221,6 +221,7 @@ struct Feature {
     bool mirror = false;             // HNH : `on` montre l'etat du jeu (un outil debloque) : « tout eteindre » n'y touche pas
     bool duLauncher = false;         // HNH : allumee par une case de l'appli, qui la redonne a chaque partie : « Retrouver mes réglages » ne la garde pas
     bool cachee = false;             // HNH : sans objet pour le personnage joue (les lignes « James Lee » quand ce n'est pas Jason)
+    bool accordee = false;           // HNH : allumee par l'hote d'une partie en ligne, pas par le joueur : elle s'eteint avec la partie (Tenir)
     // state
     bool on = false;
     int i = 0, imin = 0, imax = 0, istep = 1;
@@ -330,6 +331,8 @@ public:
     std::uint32_t Notices() const { return notices_; }  // combien de messages depuis le debut
     bool WeatherTaken() const { return weatherTaken_; }  // le menu tient le temps qu'il fait : « Tout eteindre » le rend au jeu
     bool AllureChangee() const { return look_.Lu(ctx_.ped) && (look_.EnCours() ? look_.Arrive() : look_.Touche(ctx_.ped)); }  // il porte, ou va porter, ce que le menu lui met : « Tout eteindre » le laisse
+    // Pareil, sans le gilet : le createur ne le propose pas, et l'hote d'une partie peut en donner un.
+    bool AllureAuMenu() const { return look_.Touche(ctx_.ped, {hnh::Gilet::kPartie}); }
     // Le créateur n'est actif que pour un participant authentifié. Le contrat
     // se limite à l'apparence locale et ne confère aucun droit sur les mods.
     void CreateurEnLigne(bool actif,bool enMission=false) {
@@ -368,7 +371,7 @@ public:
     bool CreateurPret() {
         return salonCreateur_ && !missionCreateur_ && !essaiCreateur_ && !retourCreateur_ &&
             Valid(ctx_.ped) && !ctx_.inVehicle && !Occupe() && !Mort() && look_.Lu(ctx_.ped) &&
-            !look_.EnCours() && !AllureChangee() && james_.CorpsDeSession(corps_.HerosLu()) && corps_.EssaiPossible();
+            !look_.EnCours() && !AllureAuMenu() && james_.CorpsDeSession(corps_.HerosLu()) && corps_.EssaiPossible();
     }
     hnh::CatalogueSession::Ligne ChoixCreateur(int champ) {
         using S=hnh::Silhouette;
@@ -401,7 +404,7 @@ public:
         static_assert(N==13 || N==hnh::CatalogueSession::kChamps);
         using S=hnh::Silhouette;
         if (!CreateurPret() || (style[0] && style[0]!=corps_.HerosLu())) return 0;
-        if (!look_.Relever(ctx_.ped) || !look_.LireTout() || look_.Touche(ctx_.ped)) return 0;
+        if (!look_.Relever(ctx_.ped) || !look_.LireTout() || AllureAuMenu()) return 0;
         int n=0, accessoires=0;
         std::vector<hnh::Look::Swap> lot;
         for (int champ=1;champ<static_cast<int>(style.size());++champ) {
@@ -556,6 +559,7 @@ public:
                 f.arretee = true;
                 if (f.kind == Kind::Toggle && !f.mirror && f.on) {  // plus rien ne la tient : elle s'eteint, et le dit
                     f.on = f.due = false;
+                    Reprendre(f);
                     if (arretees_.size() < 32) arretees_.push_back(f.id);
                 }
             }
@@ -568,8 +572,8 @@ public:
     // HNH : combien de fois les lignes ont ete refaites. Tant que ce nombre ne bouge pas, ce qui est utilisable n'a pas change non plus.
     std::uint32_t Relectures() const { return relectures_; }
     bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental); }
-    // Pendant une partie en ligne, selon ce qu'elle permet (hnh_online_page.hpp) : plus rien ne s'allume ni ne part, d'ou que vienne la demande, sauf
-    // ce qui ne donne aucun avantage. Eteindre reste toujours possible.
+    // Pendant une partie en ligne, selon ce qu'elle permet (hnh_online_page.hpp) : plus rien ne s'allume ni ne part, d'ou que vienne la demande.
+    // Eteindre reste toujours possible. Seul un ordre de l'hote passe, une ligne a la fois (Donner, Tenir).
     void Fermer(bool oui) {
         if (ferme_==oui) return;
         ferme_=oui;
@@ -585,8 +589,98 @@ public:
         }
     }
     bool Ferme() const { return ferme_; }
-    static bool SansAvantage(const std::string& id) { return id == "misc.tcstrength" || id == "misc.clearfx" || id == "misc.radionext"; }
-    bool Fermee(const Feature& f) const { return ferme_ && !SansAvantage(f.id); }
+    bool Fermee(const Feature& f) const { return ferme_ && !don_ && !f.accordee; }
+
+    // HNH : ce que l'hote d'une partie en ligne fait faire a ce jeu (hnh_online_pouvoirs.hpp). Les memes lignes que le menu solo, choisies une par une
+    // dans une liste fermee, sans rouvrir le menu. Attend : pas encore, redemander. PasMaintenant : pas dans cet etat, en voiture ou a pied.
+    enum class Don { Fait, Attend, PasMaintenant, Refuse };
+    static constexpr std::string_view kDonnes[] = {"player.heal", "care.armor", "weapon.giveall", "ammo.all", "player.clearwanted", "veh.repair"};
+    static constexpr std::string_view kTenus[] = {"player.god", "player.nodamage", "player.superjump", "player.fastrun", "player.freeze"};
+    static constexpr float kCourseDonnee = 2.0f;  // ce que le menu met quand on allume « Courir vite » sans rien regler
+    bool PretARecevoir() { return Valid(ctx_.ped) && !Occupe() && !Mort(); }
+    // Une scene et un mort ne se reconnaissent qu'apres avoir vu, une fois, la camera du jeu et un vivant (Occupe, Mort). En partie, le premier ordre de
+    // l'hote peut tomber dessus : on regarde donc avant.
+    void Veiller() {
+        if ((gameCamera_ && vivant_) || !Valid(ctx_.ped) || ctx_.nowMs - vueA_ < 500) return;
+        vueA_ = ctx_.nowMs;
+        Occupe();
+        Mort();
+    }
+    Don Donner(std::string_view id) {
+        Feature* const f = std::find(std::begin(kDonnes), std::end(kDonnes), id) == std::end(kDonnes) ? nullptr : Find(id);
+        if (!f || !Usable(*f)) return Don::Refuse;
+        if (!PretARecevoir()) return Don::Attend;
+        if (id == "veh.repair" && !ctx_.inVehicle) return Don::PasMaintenant;
+        const bool gilet = id == "care.armor";
+        if (gilet && (gilet_.EnCours() || look_.EnCours() || essaiCreateur_ || !look_.Relever(ctx_.ped) || !look_.LireTout())) return Don::Attend;  // une seule tenue change a la fois
+        const Passage p(don_);
+        const bool pris = Activate(*f) && (!gilet || gilet_.EnCours() || A::VI_GET_PED_VITAL_MAX(ctx_.ped, hnh::Gilet::kTorse) > 0.0f);  // mis, ou en train : sinon le jeu n'en a pas
+        return pris ? Don::Fait : Don::Refuse;
+    }
+    // Les etoiles, sans toucher a la valeur que le joueur avait mise sur sa ligne.
+    Don Etoiles(int n) {
+        Feature* const f = Find("player.setwanted");
+        if (n <= 0) return Donner("player.clearwanted");
+        if (!f || !Usable(*f)) return Don::Refuse;
+        if (!PretARecevoir()) return Don::Attend;
+        const int avant = std::exchange(f->i, std::min(n, f->imax));
+        const bool pris = Call(*f, f->run);
+        f->i = avant;
+        return pris ? Don::Fait : Don::Refuse;
+    }
+    // Un effet qui dure. Ce que le joueur a allume lui-meme reste a lui : ni marque, ni eteint d'ici.
+    Don Tenir(std::string_view id, bool oui) {
+        Feature* const f = std::find(std::begin(kTenus), std::end(kTenus), id) == std::end(kTenus) ? nullptr : Find(id);
+        if (!f) return Don::Refuse;
+        if (oui ? f->on : !f->accordee) return Don::Fait;
+        if (oui && !Usable(*f)) return Don::Refuse;
+        if (oui && !PretARecevoir()) return Don::Attend;
+        const Passage p(don_);
+        f->on = f->accordee = f->duLauncher = oui;  // comme une case de l'appli : « Retrouver mes réglages » ne la garde pas
+        Activate(*f);                               // eteindre sans personnage attend qu'il revienne
+        if (!f->on) Reprendre(*f);
+        return f->on == oui ? Don::Fait : Don::Refuse;
+    }
+    void ToutLacher() { for (const std::string_view id : kTenus) Tenir(id, false); }
+    Don DonnerVoiture(ModelKey modele) {
+        const Feature* const f = Find("spawn.vehicle");
+        if (!modele || !f || !Usable(*f)) return Don::Refuse;
+        if (!PretARecevoir() || SpawnPending()) return Don::Attend;  // une seule creation a la fois
+        if (ctx_.inVehicle) return Don::PasMaintenant;
+        Creer({SHVI_ENTITY_VEHICLE, modele});
+        return Don::Fait;
+    }
+    ModelKey VoitureChoisie() { return SelectedModel(); }
+    // Mon personnage, a pied, pres de quelqu'un. Jamais une voiture : d'autres joueurs peuvent y etre assis. La hauteur est la bonne, seul le decor peut
+    // manquer : il attend le sol fige (StepPres), et revient d'ou il vient s'il n'y en a pas.
+    Don AllerA(const Vec3& p) {
+        const Feature* const f = Find("tp.go");
+        if (!f || !Usable(*f) || !Fini(p) || !exists_("GET_ENTITY_COORDS") || !exists_("FREEZE_ENTITY_POSITION") || !exists_("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD")) return Don::Refuse;
+        if (!PretARecevoir() || ground_.active) return Don::Attend;
+        if (ctx_.inVehicle) return Don::PasMaintenant;
+        const Vec3 ici = A::GET_ENTITY_COORDS(ctx_.ped, true);
+        if (!Fini(ici)) return Don::Attend;
+        MoveTo(ctx_, p);
+        ground_ = Ground{true, ctx_.ped, p, -1, ctx_.nowMs + kGroundWait, ctx_.nowMs, true, false, ici};
+        A::FREEZE_ENTITY_POSITION(ctx_.ped, true);
+        return Don::Fait;
+    }
+    // Sortir de voiture, par la porte. Jamais en roulant : au volant, la voiture s'arrete d'abord (« Arreter net ») ; passager, il attend. Fait : il est a pied.
+    Don Descendre() {
+        if (!exists_("TASK_LEAVE_ANY_VEHICLE") || !exists_("GET_PED_IN_VEHICLE_SEAT") || !exists_("GET_ENTITY_SPEED_VECTOR")) return Don::Refuse;
+        if (!PretARecevoir()) return Don::Attend;
+        if (!ctx_.inVehicle) return Don::Fait;
+        if (sortieA_ && ctx_.nowMs - sortieA_ < 2500) return Don::Attend;  // deja demande : le temps d'ouvrir la porte
+        const Vec3 v = Elan(ctx_.veh);
+        if (!Fini(v) || v.x * v.x + v.y * v.y + v.z * v.z >= 0.36f) {
+            if (!Same(A::GET_PED_IN_VEHICLE_SEAT(ctx_.veh, -1), ctx_.ped)) return Don::Attend;
+            const Passage p(don_);
+            if (!Activate("veh.stop")) return Don::Attend;
+        }
+        sortieA_ = std::max(ctx_.nowMs, 1u);
+        A::TASK_LEAVE_ANY_VEHICLE(ctx_.ped, 0, 0);
+        return Don::Attend;
+    }
 
     // The label a menu shows: availability and confidence are visible, never silent.
     std::string Label(const Feature& f) const {
@@ -670,6 +764,10 @@ public:
 
     // Runs an action, or applies a toggle/value that the menu just changed.
     bool Activate(Feature& f) {
+        if (f.accordee && !don_) {
+            if (ferme_) return f.on = true, false;  // l'hote l'a allumee, lui seul l'eteint
+            Reprendre(f);                           // l'hote chez lui : elle redevient la sienne
+        }
         if (Fermee(f) && (f.kind != Kind::Toggle || f.on)) {
             if (f.kind == Kind::Toggle) f.on = false;
             return false;
@@ -905,6 +1003,15 @@ public:
     }
 
 private:
+    // Le temps d'un seul ordre de l'hote, la ligne demandee passe meme si le menu est ferme.
+    struct Passage {
+        bool& ouvert;
+        explicit Passage(bool& o) : ouvert(o) { ouvert = true; }
+        ~Passage() { ouvert = false; }
+        Passage(const Passage&) = delete;
+        Passage& operator=(const Passage&) = delete;
+    };
+    static void Reprendre(Feature& f) { if (f.accordee) f.accordee = f.duLauncher = false; }  // l'effet n'est plus tenu pour l'hote
     // HNH : Refresh passe toutes les deux secondes, et presque toujours pour rien. On demande alors chaque fonction une seule fois, au lieu
     // de refaire les 250 lignes. Vrai : une fonction est arrivee ou partie, ou un reglage dont les lignes dependent a change.
     struct Presence {
@@ -971,6 +1078,7 @@ private:
         const bool allumee = f.kind == Kind::Toggle && f.on;
         f.arretee = f.refused = true;
         f.on = f.due = false;
+        Reprendre(f);
         f.refusals = 0;
         if (allumee && f.run) {  // ce qu'elle avait deja change se remet ; la fonction en faute, elle, n'est plus appelee
             Ctx c = Vers(f);
@@ -1029,7 +1137,8 @@ private:
         int n = 0;
         for (auto& f : features_) {
             const bool bascule = f.kind == Kind::Toggle;
-            if (f.sur != quoi || f.garde || !(bascule ? f.on : f.change)) continue;
+            const bool rendue = bascule && !f.on && f.due && f.retourDu;  // eteinte quand il n'y avait personne : l'ancien ne l'a jamais su
+            if (f.sur != quoi || f.garde || !(bascule ? f.on || rendue : f.change)) continue;
             const int i = f.i;
             const float v = f.f;
             f.on = false;
@@ -1039,7 +1148,8 @@ private:
                 f.run(c, f);
                 ++n;
             }
-            f.on = bascule && f.hold != Hold::None;
+            f.on = bascule && !rendue && f.hold != Hold::None;
+            if (!f.on) Reprendre(f);
             f.lastApply = ctx_.nowMs - static_cast<std::uint32_t>(settings.reapplyMs);  // au nouveau, tout de suite
             f.change = f.perdue = false;
             if (!bascule && !Fermee(f) && quoi == Sur::Personnage && (i != f.i0 || v != f.f0)) {
@@ -1081,6 +1191,7 @@ private:
     bool vivant_ = false;
     void GiveUp(Feature& f) {
         f.on = false;
+        Reprendre(f);
         f.refusals = 0;
         if (f.run) f.run(ctx_, f);  // une seule fois, pour remettre comme avant ce qui avait pu passer
         if (givenUp_.size() < 32) givenUp_.push_back(f.id);
@@ -1096,6 +1207,9 @@ private:
         int step = -1;
         std::uint32_t next = 0;
         std::uint32_t since = 0;  // debut de la recherche
+        bool pres = false;        // pres d'un joueur : la hauteur est connue, on n'en essaie pas d'autre (StepPres)
+        bool retour = false;      // il revient d'ou il vient
+        Vec3 depart{};
     };
     static constexpr float kHeights[] = {100, 150, 50, 0, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800};
     static constexpr std::uint32_t kGroundWait = 200;
@@ -1104,8 +1218,30 @@ private:
         ground_ = Ground{true, c.Target(), at, -1, c.nowMs + kGroundWait, c.nowMs};
         A::FREEZE_ENTITY_POSITION(ground_.who, true);
     }
+    // Pres d'un autre joueur (AllerA) : fige jusqu'a ce que le jeu connaisse un sol a sa hauteur, a quatre metres pres. Huit secondes sans rien : retour au
+    // depart, plutot que de tomber sous la carte.
+    void StepPres() {
+        const bool same = Same(ground_.who, ctx_.Target());
+        alignas(16) float floor[4] = {}, normal[4] = {};
+        const Vec3 at = ground_.at;
+        const bool sol = same && A::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD(V(at.x, at.y, at.z + 1.0f), shvi_p2u(floor), shvi_p2u(normal)) &&
+                         std::isfinite(floor[0]) && std::fabs(floor[0] - at.z) < 4.0f;
+        ground_.next = ctx_.nowMs + kGroundWait;
+        if (same && !sol && ctx_.nowMs - ground_.since < 8000) return;
+        if (same && !sol && !ground_.retour) {
+            MoveTo(ctx_, ground_.depart);
+            ground_.at = ground_.depart;
+            ground_.since = ctx_.nowMs;
+            ground_.retour = true;
+            return Notify(hnh::Dit("Le sol n'a pas été trouvé là-bas : te revoilà où tu étais.", "The ground was not found over there: you are back where you were."));
+        }
+        if (sol && !ground_.retour) MoveTo(ctx_, V(at.x, at.y, floor[0] + 1.0f));
+        ground_.active = false;
+        if (!Find("tp.noclip")->on && !Find("player.freeze")->on && (same || Existe(ground_.who))) A::FREEZE_ENTITY_POSITION(ground_.who, false);
+    }
     void StepGround() {
         if (!ground_.active || ctx_.nowMs < ground_.next) return;
+        if (ground_.pres) return StepPres();
         const bool same = Same(ground_.who, ctx_.Target());
         alignas(16) float floor[4] = {}, normal[4] = {};
         const Vec3 at = ground_.at;
@@ -2499,7 +2635,7 @@ private:
             hnh::Rang::kSoins, "Soins", "Health items");
         Action(C::Money, "ammo.all", "Fill every kind of ammo", {"SET_PED_AMMO_BY_TYPE"}, [this](Ctx& c, Feature&) {
             items_.Munitions(c.ped);
-            if (const std::uint32_t autre = LAutre()) {  // notees, et donnees quand il le joue
+            if (const std::uint32_t autre = don_ ? 0 : LAutre()) {  // notees, et donnees quand il le joue ; un ordre de l'hote ne sert que mon personnage
                 arsenal_.NoterPlein(autre);
                 EtAussi(hnh::armes::PlusTard(autre));
             }
@@ -2658,7 +2794,7 @@ private:
                });
         Action(C::Player, "player.heal", "Heal", {"SET_ENTITY_HEALTH", "GET_ENTITY_MAX_HEALTH"}, [this, none](Ctx& c, Feature&) {
             A::SET_ENTITY_HEALTH(c.ped, A::GET_ENTITY_MAX_HEALTH(c.ped, false), none, false, false);
-            aussi_ |= 1;  // HNH : l'autre heros, a la fin de cette image (StepAussi)
+            if (!don_) aussi_ |= 1;  // HNH : l'autre heros, a la fin de cette image (StepAussi)
         });
         Reads(Int(C::Player, "player.health", "Health", {"SET_ENTITY_HEALTH"}, 200, 1, 200, 5,
                   [none](Ctx& c, Feature& f) { A::SET_ENTITY_HEALTH(c.ped, std::max(f.i, 1), none, false, false); }),
@@ -2768,7 +2904,7 @@ private:
                {"SET_PED_MOVE_RATE_OVERRIDE", "IS_PED_SPRINTING", "IS_PED_RUNNING", "IS_ENTITY_IN_AIR", "GET_ENTITY_FORWARD_VECTOR",
                 "GET_ENTITY_SPEED_VECTOR", "SET_ENTITY_VELOCITY"},
                Hold::Frame, [this](Ctx& c, Feature& f) {
-                   const float fois = Find("player.moverate")->f;
+                   const float fois = f.accordee ? kCourseDonnee : Find("player.moverate")->f;
                    if (!f.on) { course_ = 0; return; }
                    A::SET_PED_MOVE_RATE_OVERRIDE(c.ped, std::min(fois, 1.15f));
                    if (fois <= 1.15f || c.inVehicle || A::IS_ENTITY_IN_AIR(c.ped)) return;
@@ -2787,7 +2923,8 @@ private:
         Toggle(C::Player, "player.superjump", "Super jump",
                {"IS_PED_JUMPING", "IS_ENTITY_IN_AIR", "GET_ENTITY_COORDS", "GET_ENTITY_SPEED_VECTOR", "SET_ENTITY_VELOCITY"}, Hold::Frame,
                [this](Ctx& c, Feature& f) {
-                   const float metres = Find("player.jumpheight")->f, montee = std::sqrt(2.0f * 9.81f * metres);
+                   const Feature& hauteur = *Find("player.jumpheight");
+                   const float metres = f.accordee ? hauteur.f0 : hauteur.f, montee = std::sqrt(2.0f * 9.81f * metres);
                    const std::uint32_t t = std::max(c.nowMs, 1u);
                    if (!f.on || c.inVehicle || !A::IS_PED_JUMPING(c.ped)) {
                        if (saut_.pousse)
@@ -2806,7 +2943,7 @@ private:
                    A::SET_ENTITY_VELOCITY(c.ped, V(v.x, v.y, montee));
                }).fresh = true;
         Toggle(C::Player, "player.freeze", "Freeze position", {"FREEZE_ENTITY_POSITION"}, Hold::None,
-               [](Ctx& c, Feature& f) { A::FREEZE_ENTITY_POSITION(c.ped, f.on); });
+               [this](Ctx& c, Feature& f) { A::FREEZE_ENTITY_POSITION(c.ped, f.on || (ground_.active && Same(ground_.who, c.ped))); });  // il attend son sol : StepPres le rendra
         Toggle(C::Player, "player.nogravity", "No gravity", {"SET_PED_GRAVITY"}, Hold::Interval,
                [](Ctx& c, Feature& f) { A::SET_PED_GRAVITY(c.ped, !f.on); });
         Toggle(C::Player, "player.nocollision", "No collision", {"SET_ENTITY_COLLISION"}, Hold::Interval,
@@ -2956,6 +3093,7 @@ private:
         Action(C::Weapons, "weapon.giveall", "Give every listed weapon", kWeapon, [this](Ctx& c, Feature&) {
             if (!arsenal_.Actif()) {
                 items_.Armes(c.ped, c.nowMs, weapons_, 1);
+                if (don_) return;
                 return ArmesAussi();
             }
             if (ArmesPretes()) arsenal_.Tout();  // HNH : dans l'inventaire du jeu, et dans « Mes armes »
@@ -4045,6 +4183,8 @@ private:
     std::uint32_t askedWeather_ = 0, takenWeather_ = 0, weatherSince_ = 0, chance_ = 0;  // HNH : le temps demande, le dernier pris ; le hasard
     std::array<std::uint32_t, 2> weatherBefore_{};
     bool ferme_ = false;  // une partie en ligne tient le menu ferme
+    bool don_ = false;    // un ordre de l'hote passe (Passage)
+    std::uint32_t sortieA_ = 0;  // quand la portiere a ete demandee (Descendre)
     bool weatherTaken_ = false, heldWeather_ = false;
     hnh::Look look_;
     hnh::Gilet gilet_;

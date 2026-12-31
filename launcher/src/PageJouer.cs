@@ -160,8 +160,10 @@ namespace Hnh {
                 pile.Children.Add(Briques.Trait(t.SousTitre,t.SousTrait));
                 pile.Children.Add(joue?Ui.Txt(L("Bon jeu ! Le launcher se met en veille pendant ta partie : il ne prend presque rien à ton PC.","Have fun! The launcher sleeps while you play: it takes almost nothing from your PC."),16,"Doux"):SuiteVersionAttendue());
             }else{
-                if(avis.Count>0)pile.Children.Add(BandeAvis(avis,niveau).Marge(-8,t.SousTitre-4,-8,0));
-                pile.Children.Add(Briques.Trait(avis.Count>0?t.SousTitre-2:t.SousTitre,t.SousTrait));
+                // Rien à signaler : la place peut servir, une seule fois, à proposer « Auto » (Objectif60.cs).
+                var bande=avis.Count>0?BandeAvis(avis,niveau):Bande60(derniere,niveau,libre);
+                if(bande!=null)pile.Children.Add(bande.Marge(-8,t.SousTitre-4,-8,0));
+                pile.Children.Add(Briques.Trait(bande!=null?t.SousTitre-2:t.SousTitre,t.SousTrait));
                 pile.Children.Add(Split(Briques.Etiquette(L("Partie","Game"),t.Etiquette),LienPlus()));
                 pile.Children.Add(ChoixPartie(t,libre).Marge(0,t.SousEtiquette-2,0,t.SousChoix));
                 pile.Children.Add(LigneCarteVideo(t));
@@ -310,10 +312,10 @@ namespace Hnh {
             if(!EnEssai&&Gpt.Trial!="off")l.Add(new Avis{Id="essai",Texte=L("Essai sur une copie de ta partie : ","Trial on a copy of your save: ")+Gpt.TrialTitle(Gpt.Trial),
                 Boutons=()=>new[]{Ui.Bouton(L("Revenir à ma partie","Back to my game"),()=>{Gpt.ChooseTrial("off");Rafraichir();},null,!E.Occupe&&!E.JeuLance)}});
             if(EnEssai&&selection==MoteurTest.V1943R4){
-                var choisi=PaquetChoisi;
+                var choisi=PaquetImage;
                 int d=Styles.Distance(choisi);
                 if(d>100)l.Add(new Avis{Id="distance",Texte=L("La distance d’affichage est à ","Draw distance is set to ")+Langue.Pourcent(d)+L(" : le jeu peut se fermer tout seul.",": the game may close on its own."),Entier=()=>AlerteDistance(choisi,libre),
-                    Boutons=()=>new[]{Button24("distance",L("Remettre à 100\u00a0%","Back to 100%"),false,libre,()=>GesteR4(()=>Styles.DistanceNormale(choisi),L("Distance d’affichage à 100\u00a0% pour la prochaine partie.","Draw distance back to 100% for your next session.")))}});
+                    Boutons=()=>new[]{Button24("distance",L("Remettre à 100\u00a0%","Back to 100%"),false,libre,()=>ImageR4(choisi,Styles.DistanceNormale,L("Distance d’affichage à 100\u00a0% pour la prochaine partie.","Draw distance back to 100% for your next session.")))}});
             }
             var place=serre?null:AvisPlace(libre,etat.Cle=="disque");
             if(place!=null)l.Add(place);
@@ -347,8 +349,9 @@ namespace Hnh {
             page.Children.Add(Ui.Section(L("À plusieurs","Together")));
             var ici=Briques.Tuile("jouer-coop",Icones.Groupe,L("Même écran","Same screen"),L("2 à 4 joueurs, une manette chacun.","2 to 4 players, one controller each."),()=>{coopDetails=!coopDetails;Rafraichir();},true);
             ici.Tag=Briques.Fleche(coopDetails);
-            var loin=Briques.Tuile("online-43",Icones.Monde,L("À distance, à deux","Online, for two"),L("Chacun sur son PC. À l’essai.","Each on their own PC. Experimental."),()=>Agir(OuvrirSalon),libre);
-            page.Children.Add(Briques.Grille(330,2,ici,loin).Marge(0,0,0,16));
+            var loin=Briques.Tuile("online-43",Icones.Personne,L("À distance, à deux","Online, for two"),L("Chacun sur son PC. À l’essai.","Each on their own PC. Experimental."),()=>Agir(OuvrirSalon),libre);
+            var club=!Online.Allume?null:Briques.Tuile("plusieurs-club",Icones.Monde,NomPage(PageOnlineNo),L("Avec tes amis, chacun chez soi. Jusqu’à 4 joueurs.","With your friends, each at home. Up to 4 players."),()=>Aller(PageOnlineNo));
+            page.Children.Add(Briques.Grille(330,2,new UIElement[]{club,ici,loin}.Where(t=>t!=null).ToArray()).Marge(0,0,0,16));
             if(coopDetails)page.Children.Add(CarteCoopGpt(libre));
             page.Children.Add(Briques.Groupe(L("Et aussi","Also"),
                 Briques.Ligne("choisir-mods",Icones.Boite,L("Choisir les mods","Choose the mods"),ModsActifs?L("Allumés","On"):L("Éteints","Off"),()=>Aller(11)),

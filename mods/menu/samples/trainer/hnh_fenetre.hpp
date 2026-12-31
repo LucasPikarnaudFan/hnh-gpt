@@ -206,10 +206,12 @@ public:
         // F4 : la page commune passe avant les reglages et les fonctions solo.
         if (enLigne_.OuvrirCreateur()) s+=Ligne({"A","createur","1"});
         s+=enLigne_.Page();
+        s+=enLigne_.OngletHote();
         s+=enLigne_.OngletCreateur();
         for (const Volet& v : LesVolets()) {
+            if (t_.Ferme()) break;  // pendant une partie en ligne : la page commune et le personnage, rien d'autre
             if (aides_.EstLaPage(v)) {
-                if (!t_.Ferme()) s += aides_.Page(v);
+                s += aides_.Page(v);
                 continue;
             }
             std::string page;
@@ -219,7 +221,7 @@ public:
                 if (!rayon.empty()) page += Ligne({"S", Dit(r.fr, r.en), r.avance ? "1" : "0"}) + rayon;
             }
             if (!page.empty()) s += Ligne({"C", v.id, v.icone, Dit(v.fr, v.en), Dit(v.resume, v.summary)}) + page;
-            if (!t_.Ferme() && std::string_view(v.id) == "vehicules") s += LeGarage();
+            if (std::string_view(v.id) == "vehicules") s += LeGarage();
         }
 
         if (message_) s += Ligne({"M", std::to_string(message_), ton_ == Bien ? "ok" : ton_ == Non ? "non" : "info", texte_});
@@ -485,11 +487,8 @@ private:
     }
     void Refuse(const std::string& id) { Dire(Non, Nom(id) + Dit(" : le jeu a refusé. Réessaie dans un instant.", ": the game refused. Try again in a moment.")); }
 
-    // Fermee par une partie en ligne : elle n'est plus montree, et un clic en retard ou un raccourci ne fait rien.
-    bool Fermee(const std::string& id) const {
-        if (!t_.Ferme() || PageEnLigne<Fenetre>::ANous(id) || Trainer::SansAvantage(id)) return false;
-        return id.rfind("menu.", 0) != 0 || id == "menu.lancer" || id == "menu.remettre";
-    }
+    // Fermee par une partie en ligne : elle n'est plus montree, et un clic en retard, une page memorisee ou un raccourci ne fait rien.
+    bool Fermee(const std::string& id) const { return t_.Ferme() && !PageEnLigne<Fenetre>::ANous(id); }
     void Agir(const std::string& id) {
         if (Fermee(id)) return;
         if (aides_.Agir(id) || enLigne_.Agir(id)) return;
@@ -596,7 +595,7 @@ private:
 
     // Tout sauf ce qui montre l'etat du jeu (`mirror`) : l'eteindre reverrouillerait les outils debloques.
     // Ce que le jeu n'a pas repris, ou dont la valeur d'avant n'a pas pu etre lue, est nomme.
-    void ToutEteindre(bool dire = true) {  // faux : une partie en ligne coupe, et le dit elle-meme
+    void ToutEteindre(bool dire = true) {  // faux : une partie en ligne coupe, et le dit elle-meme ; ce que l'hote vient d'allumer reste
         const Feature* const tenue = t_.Find("look.james");
         const bool tenait = tenue && tenue->on;
         int combien = 0;
@@ -606,7 +605,7 @@ private:
             else restent += (restent.empty() ? "" : ", ") + Nom(id);
         };
         for (Feature& f : t_.Features())
-            if (f.kind == Kind::Toggle && f.on && !f.mirror) rendu(t_.Set(f.id, false) || !f.refused || !Valid(t_.Context().ped), f.id);
+            if (f.kind == Kind::Toggle && f.on && !f.mirror && (dire || !f.accordee)) rendu(t_.Set(f.id, false) || !f.refused || !Valid(t_.Context().ped), f.id);
         for (const Volet& v : LesVolets())
             for (const Rayon& r : v.rayons)
                 for (const Fiche& x : r.fiches)

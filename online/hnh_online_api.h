@@ -70,7 +70,9 @@ uint32_t hnh_online_ping_ms(uint32_t place);
 /* Facultatif 1.15.7. 0xffffffff = inconnu. Bits 0..23 âge, 24 extrapolation, 25 prédiction épuisée. */
 uint32_t hnh_online_age_etat_ms(uint32_t place);
 /* Facultatif 1.15.9. Ce qui ralentit nos envois ; 0 : rien. Bits 0..7 : deux par place, 0 rythme normal, 3 le plus lent (place 0 chez un
-   invite). Bits 8..15 : combien de fois le relais a dit qu'il freinait ce PC. */
+   invite). Bits 8..15 : combien de fois le relais a dit qu'il freinait ce PC, depuis leur derniere liaison.
+   1.16. Bits 16..19, dits quand le bit 31 l'est : les joueurs dont la version sait partager la foule (l'hote les connait tous, un invite ne
+   connait que l'hote). */
 uint32_t hnh_online_freins(void);
 void hnh_online_envoyer_etat(const HnhEtat*);
 void hnh_online_envoyer_vehicule(const HnhVehicule*);
@@ -81,6 +83,51 @@ int32_t hnh_online_lire_etat(uint32_t place, HnhEtat* lisse);       // lisse et 
 int32_t hnh_online_lire_vehicules(HnhVehicule* liste, uint32_t au_plus);
 int32_t hnh_online_evenement(HnhEvenement* suivant);                // 1 : il y en avait un
 int32_t hnh_online_statut(char* texte, uint32_t taille, int32_t anglais);
+
+// ---- Le monde partage (1.16) : les passants et la circulation. Facultatif : une ancienne bibliotheque n'a pas ces trois fonctions ----
+// Chaque joueur a un MAITRE : la plus petite place assez pres de lui, ou lui-meme. Le maitre laisse vivre la foule de son jeu et la decrit ; ceux
+// qui dependent de lui coupent la leur et montrent la sienne. Loin des autres, chacun est son propre maitre et rien ne change.
+#define HNH_MONDE_MAX 96u     // entites decrites au plus par un maitre
+#define HNH_MONDE_LIRE 64u    // entites rendues au plus a celui qui les montre
+
+enum HnhGenreMonde { HNH_G_PIETON = 1, HNH_G_VEHICULE = 2, HNH_G_ANIMAL = 3 };
+enum HnhDrapeauMonde {        // HnhMonde.drapeaux
+  HNH_W_MORT = 1 << 0, HNH_W_MARCHE = 1 << 1, HNH_W_COURT = 1 << 2, HNH_W_SPRINTE = 1 << 3, HNH_W_FUIT = 1 << 4, HNH_W_PEUR = 1 << 5,
+  HNH_W_AU_SOL = 1 << 6, HNH_W_VISE = 1 << 7, HNH_W_TIRE = 1 << 8, HNH_W_BAGARRE = 1 << 9, HNH_W_MISSION = 1 << 10, HNH_W_POLICE = 1 << 11,
+  HNH_W_MOTEUR = 1 << 12, HNH_W_PHARES = 1 << 13, HNH_W_SIRENE = 1 << 14, HNH_W_EPAVE = 1 << 15, HNH_W_GARE = 1 << 16 };
+
+typedef struct HnhMonde {     // un passant, un animal ou une voiture du maitre ; 72 octets
+  uint32_t temps_ms;          // en lisant : l'instant decrit, a l'horloge du jeu d'ici. En ecrivant : l'instant de la lecture dans le jeu
+  uint16_t numero;            // 1 a 65535, choisi par le maitre ; le meme tant que l'entite vit, pas repris avant une minute
+  uint8_t genre;              // HnhGenreMonde
+  uint8_t maitre;             // en lisant : la place de celui qui la fait vivre. En ecrivant : ignore
+  uint64_t modele;
+  float pos[3], vitesse[3];
+  float cap, tangage, roulis; // degres ; tangage et roulis : vehicule seulement
+  uint32_t drapeaux;          // HnhDrapeauMonde
+  uint32_t arme;              // en main ; 0 : rien
+  uint32_t habit;             // pieton : graine de tenue ; vehicule : couleurs (deux octets chacune), 0 : inconnu
+  uint16_t dans;              // pieton : le numero du vehicule de cette liste ou il est assis ; 0 : a pied
+  int16_t siege;              // -1 : au volant
+  uint16_t sante;             // sur 1000
+  uint16_t cible;             // qui il vise : 0 a 3, un joueur ; 0xFFFF, personne
+} HnhMonde;
+
+// Quatre bits par place : le maitre de la place 0 dans les bits 0 a 3, et ainsi de suite ; 15 : pas encore connu.
+uint32_t hnh_online_maitres(void);
+// Toute ma foule, cinq a dix fois par seconde. Une entite absente de la liste deux fois de suite n'existe plus. n = 0 : je n'ai plus rien a montrer.
+// 0 : pris (rien ne part si personne ne depend de moi) ; -1 : pas en ligne ; -2 : une valeur hors bornes, toute la liste est ignoree.
+int32_t hnh_online_envoyer_monde(const HnhMonde* liste, uint32_t n);
+// La foule de mon maitre, lissee comme les joueurs ; 0 si je suis mon propre maitre. Une voiture vient toujours avant ses occupants.
+int32_t hnh_online_lire_monde(HnhMonde* liste, uint32_t au_plus);
+
+// Familles de HNH_EV_MESSAGE : les 16 bits hauts de `numero`.
+//   0x4853 HS : tenues (existe) ; 0x4843 HC : ce que ma version sait faire (gardee par la bibliotheque, jamais rendue au jeu)
+//   0x4857 HW : un coup sur une entite du maitre. de = qui touche, vers = son maitre, numero = 0x48570000 | genre du coup (1 poing, 2 balle,
+//               3 voiture), a = numero de l'entite | arme << 32, b = suite, force = sante perdue sur 1000, pos = le lieu
+//   0x4856 HV : une voiture de la foule vient d'etre prise par un joueur, a tous. a = son numero | maitre << 32, pos = ou elle etait
+//   0x484D HM : une action de l'hote sur un joueur ou sur tous (hnh_online_pouvoirs.hpp). Seulement si de = 0
+//   0x4850 HP : ancienne sonde des passants, abandonnee en 1.16
 
 // ---- Avec une seance : le launcher ecrit l'ordre, l'hote dit oui a chacun, tout ce qui compte passe par des lignes de texte (UTF-8) ----
 // Une ligne : module<TAB>k<TAB>cle=valeur... Un texte commence par un guillemet, sans guillemet a la fin ; \\ \t \n \r y sont ecrits ainsi.

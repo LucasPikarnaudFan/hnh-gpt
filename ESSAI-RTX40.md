@@ -4,7 +4,7 @@ Choisis **PC43 R3** en DirectX 12 pour cet essai. Les modes HNH FG ×3 et ×4 re
 
 Dans **HNH Online**, utilise [Auto ×2 ou FSR ×2](README.md#génération-dimages-dans-hnh-online). Les réglages ×3 et ×4 décrits ci-dessous concernent le moteur PC43 R3 en solo et en Duo.
 
-## Installer la 1.15.9
+## Installer la 1.16.0
 
 1. Ferme le jeu et la coop. À partir de la 1.12.3, ouvre le launcher public et attends la mise à jour automatique. Sur les versions précédentes, lance **Mettre à jour** depuis la page **Mises à jour**. Le launcher installe le moteur PC43 R3 et les modules du salon R3. La génération d’images reste un choix personnel.
 2. Pour une première installation, ouvre [HNH-GPT-Launcher.exe](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) et laisse le launcher terminer la préparation. Le jeu et les sauvegardes ne sont pas inclus.

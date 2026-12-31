@@ -91,7 +91,7 @@ fn poser(de: &Path, vers: &Path) -> io::Result<()> {
 }
 
 /// Que la cle ne traine pas en memoire apres usage.
-fn effacer(o: &mut [u8]) {
+pub(crate) fn effacer(o: &mut [u8]) {
     for x in o {
         // SAFETY : une reference valable ; l'ecriture volatile n'est jamais retiree par le compilateur.
         unsafe { std::ptr::write_volatile(x, 0) };
@@ -99,6 +99,7 @@ fn effacer(o: &mut [u8]) {
 }
 
 /// `CryptProtectData` : seul ce compte Windows, sur ce PC, rouvre ce qu'il a ferme. Rien ne sort du PC.
+pub(crate) use coffre_de_windows::{fermer, ouvrir};
 mod coffre_de_windows {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::LocalFree;

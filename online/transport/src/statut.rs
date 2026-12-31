@@ -45,7 +45,10 @@ impl Statut {
                 format!("Dans la partie : tu es le joueur {}, vous êtes {joueurs} sur 4.", place + 1),
                 format!("In the game: you are player {}, {joueurs} of 4 here.", place + 1),
             ),
-            Reconnexion => ("Liaison coupée un instant : je me reconnecte...".into(), "Connection dropped for a moment: reconnecting...".into()),
+            Reconnexion => (
+                "Liaison coupée : je me reconnecte tout seul. Si le jeu de l'hôte s'est arrêté, la partie reprend dès qu'il revient.".into(),
+                "Connection dropped: reconnecting on its own. If the host's game stopped, play resumes as soon as they are back.".into(),
+            ),
             CodeMalEcrit => ("Ce code est incomplet ou mal recopié. Recopie-le en entier.".into(), "This code is incomplete or mistyped. Copy all of it again.".into()),
             CodeRefuse => ("L'hôte ne reconnaît pas ce code. Demande-lui le code du jour.".into(), "The host does not know this code. Ask for the current one.".into()),
             Pleine => ("La partie est pleine : 4 joueurs au plus.".into(), "The game is full: 4 players at most.".into()),

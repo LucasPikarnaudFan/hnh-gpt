@@ -37,6 +37,8 @@ pub(crate) mod hnh_avance;
 mod hnh_ombres_reserve;
 /// HNH: `LARP_HNH_RELEVE_TETE`, the meshes of a face, found by its skin and written for the player's own tools.
 mod hnh_releve_tete;
+/// HNH: `LARP_HNH_LIEN_GARDE`, a pipeline the driver has emptied costs its draws, not the game.
+mod hnh_lien;
 
 /// A missing copy may have a defined fallback. A refused upload must
 /// instead drop the bind so the next draw can retry it.
@@ -5782,6 +5784,9 @@ impl State {
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
         if self.host_pipeline != p.pso.as_raw() as usize {
+            if hnh_lien::vide(p) {
+                return false;
+            }
             let list_id = list.id();
             if self.kept_list != list_id {
                 self.kept_list = list_id;
@@ -5789,8 +5794,8 @@ impl State {
                 self.noted_pipelines.clear();
                 self.kept_unk.clear();
             }
-            // SAFETY: an open list and a live pipeline.
-            let set_pipeline = || unsafe { l.SetPipelineState(&p.pso) };
+            let mut posed = true;
+            let mut set_pipeline = || posed = hnh_lien::poser(l, p);
             if let Some(trace) = &p.bind_trace {
                 let (bind, elapsed_us) = if compute {
                     trace.measure(set_pipeline)
@@ -5812,6 +5817,13 @@ impl State {
                 }
             } else {
                 set_pipeline();
+            }
+            if !posed {
+                // The driver left its list half changed: cleared, and the next draw sets all of it again.
+                // SAFETY: an open direct or compute list.
+                unsafe { l.ClearState(None) };
+                self.mark_replay_needed(true);
+                return false;
             }
             crate::tablefill::add(crate::tablefill::N::Pipelines, 1);
             self.host_pipeline = p.pso.as_raw() as usize;

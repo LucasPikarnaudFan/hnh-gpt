@@ -15,7 +15,7 @@ use crate::code::{self, Invitation};
 use crate::heure::HeureDuJeu;
 use crate::porte::pareils;
 use crate::statut::Statut;
-use hnh_noyau::{Canal, Envoi, MESSAGE_MAX, Noyau, Refus};
+use hnh_noyau::{Canal, EV_MESSAGE, Envoi, FAMILLE_HOTE, MESSAGE_MAX, Noyau, Refus};
 use iroh::endpoint::{Connection, ConnectionError, Incoming, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use salon::{Route, Salon};
@@ -184,8 +184,10 @@ pub struct Partie {
     /// Messages recus et refuses.
     pub refus: AtomicU32,
     fige: AtomicBool,
-    /// Combien de fois le relais a dit qu'il freinait ce que ce PC envoie.
+    /// Combien de fois le relais a dit qu'il freinait ce que ce PC envoie, depuis que nous y sommes relies.
     relais_freine: AtomicU32,
+    /// Les actions de l'hote de maintenant (famille HM) ont le droit de passer. La seance le tient a jour ; sans seance, jamais.
+    actions: AtomicBool,
     /// Vide : la partie simple de la version 1.
     salon: Option<Salon>,
 }
@@ -201,6 +203,18 @@ fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn hasard16() -> [u8; 16] {
     let cle = SecretKey::generate().to_bytes();
     std::array::from_fn(|i| cle[i])
+}
+
+/// `HNH_MONDE_PARTAGE=0` : ce jeu garde sa foule pour lui et ne montre pas celle d'un autre. Tout le reste marche comme avant.
+fn selon_ce_jeu(mut n: Noyau) -> Noyau {
+    if std::env::var("HNH_MONDE_PARTAGE").is_ok_and(|v| v.trim() == "0") {
+        n.sans_monde();
+    }
+    n
+}
+
+fn est_une_action(e: &HnhEvenement) -> bool {
+    e.sorte == EV_MESSAGE && e.numero >> 16 == FAMILLE_HOTE
 }
 
 /// Nos fils travaillent quelques microsecondes a la fois, sous un verrou que le jeu peut attendre : un cran au-dessus des autres, pour ne
@@ -228,7 +242,7 @@ impl Partie {
             phase: AtomicU32::new(if hote { OUVRE } else { REJOINT }),
             statut: Mutex::new(if hote { Statut::Ouvre } else { Statut::Rejoint }),
             code: Mutex::default(),
-            noyau: Mutex::new(hote.then(|| arbitre.noyau(0))),
+            noyau: Mutex::new(hote.then(|| selon_ce_jeu(arbitre.noyau(0)))),
             arbitre,
             liens: Mutex::new(std::array::from_fn(|_| Lien::libre(0))),
             heure: Mutex::default(),
@@ -243,6 +257,7 @@ impl Partie {
             refus: AtomicU32::new(0),
             fige: AtomicBool::new(false),
             relais_freine: AtomicU32::new(0),
+            actions: AtomicBool::new(false),
             salon,
         })
     }
@@ -375,9 +390,10 @@ impl Partie {
     pub fn ping_ms(&self, place: u32) -> u32 {
         self.avec(|n, _| n.ping_ms(place)).unwrap_or(0)
     }
-    /// Bits 0 à 7 : le rythme de chaque liaison (`Noyau::freins`) ; 8 à 15 : les freinages annoncés par le relais.
+    /// Bits 0 à 7 : le rythme de chaque liaison (`Noyau::freins`) ; 8 à 15 : les freinages annoncés par le relais ; 16 à 19 : qui sait
+    /// partager le monde (`Noyau::savent`) ; 31 : ces quatre-là sont dits.
     pub fn freins(&self) -> u32 {
-        self.avec(|n, _| n.freins()).unwrap_or(0) | self.relais_freine.load(SeqCst).min(255) << 8
+        self.avec(|n, _| n.freins() | n.savent() << 16 | 1 << 31).unwrap_or(0) | self.relais_freine.load(SeqCst).min(255) << 8
     }
     pub fn poser_etat(&self, e: &HnhEtat) -> Result<(), Refus> {
         let vu = verrou(&self.heure).etat(e.temps_ms, self.ms_justes());
@@ -391,7 +407,27 @@ impl Partie {
         let vu = verrou(&self.heure).instant(v.temps_ms, self.ms_justes());
         self.avec(|n, _| n.poser_vehicule(v, vu.round() as u64)).unwrap_or(Err(Refus::PAS_EN_LIGNE))
     }
+    /// Toute la foule de ce jeu. Chaque entite porte l'instant ou le jeu l'a lue.
+    pub fn poser_monde(&self, liste: &[HnhMonde]) -> Result<(), Refus> {
+        let ms = self.ms_justes();
+        let datee: Vec<_> = {
+            let heure = verrou(&self.heure);
+            liste.iter().map(|e| (*e, heure.passant(e.temps_ms, ms).round() as u64)).collect()
+        };
+        self.avec(|n, _| n.poser_monde(&datee)).unwrap_or(Err(Refus::PAS_EN_LIGNE))
+    }
+    /// Quatre bits par place : de qui chacun montre la foule ; 15, pas connu.
+    pub fn maitres(&self) -> u32 {
+        self.avec(|n, _| n.maitres()).unwrap_or(hnh_noyau::MAITRES_INCONNUS).into()
+    }
+    /// La seance dit si les actions de l'hote passent. Un autre hote : `changer_d_hote` les arrete d'abord.
+    pub(crate) fn permettre_les_actions(&self, oui: bool) {
+        self.actions.store(oui, SeqCst);
+    }
     pub fn poser_evenement(&self, e: &HnhEvenement) -> Result<(), Refus> {
+        if est_une_action(e) && !self.actions.load(SeqCst) {
+            return Err(Refus::RESERVE);
+        }
         self.avec(|n, _| n.poser_evenement(e)).unwrap_or(Err(Refus::PAS_EN_LIGNE))
     }
     /// L'heure commune, dite a l'horloge du jeu d'ici.
@@ -412,8 +448,25 @@ impl Partie {
         liste.iter_mut().for_each(|v| self.dater(&mut v.temps_ms, commun, ms));
         liste
     }
+    /// La foule de mon maitre, les vehicules d'abord : ce qui depasse manque a la fin, jamais une voiture sous son conducteur.
+    pub fn lire_monde(&self) -> Vec<HnhMonde> {
+        let Some((mut liste, commun, ms)) = self.avec(|n, ms| (n.lire_monde(ms), n.commun(ms), ms)) else { return Vec::new() };
+        liste.truncate(MONDE_LIRE);
+        liste.iter_mut().for_each(|e| self.dater(&mut e.temps_ms, commun, ms));
+        liste
+    }
+    /// Une action que rien ne permet se jette ici, sans un mot : la liaison n'y est pour rien. Sous le verrou du noyau, pour que ce soit
+    /// bien l'hote de ce noyau-la qui est juge.
     pub fn evenement(&self) -> Option<HnhEvenement> {
-        self.avec(|n, _| n.evenement()).flatten()
+        self.avec(|n, _| {
+            loop {
+                let e = n.evenement()?;
+                if !est_une_action(&e) || self.actions.load(SeqCst) {
+                    return Some(e);
+                }
+            }
+        })
+        .flatten()
     }
     /// Pour les essais : coupe la liaison comme une panne de ligne (l'invite se reconnecte seul).
     pub fn couper_pour_essai(&self, place: usize) {
@@ -722,7 +775,7 @@ impl Partie {
             l.reprendre(conn.clone(), deja_recu);
         } else {
             *l = Lien::neuf(l.generation + 1, conn.clone(), donne);
-            *verrou(&self.noyau) = Some(Noyau::invite(self.ms_justes() as u64));
+            *verrou(&self.noyau) = Some(selon_ce_jeu(Noyau::invite(self.ms_justes() as u64)));
         }
         Ok((conn, envoi, lecture, l.generation))
     }

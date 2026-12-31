@@ -160,7 +160,7 @@ fn un_ordre_ne_sort_de_ce_pc_que_sur_un_accord() {
     let o = Ordre {
         v: 1, faire: Faire::Creer, nom: "Ce soir".into(), genre: Genre::Code, places: 2, regles: Regles::default(), campagne: None, code: None,
         profil: "sans mods".into(), exigences: Exigences { jeu: "1".into(), hnh: "2".into(), protocole: PROTOCOLE, api_mods: API_MODS, mods: vec![] },
-        chemin: Chemin::CePc, relais: None, accord: false, cree_a: 1000,
+        chemin: Chemin::CePc, relais: None, accord: false, cree_a: 1000, reprise: false,
     };
     let lu = |o: &Ordre, s| Ordre::lire(&serde_json::to_string(o).unwrap(), s).map_err(|r| r.code);
     assert_eq!(lu(&o, 1500).as_ref(), Ok(&o));

@@ -60,11 +60,14 @@ namespace Hnh {
                 Nomme(L("Le nom que tu lui donnes","The name you give them"),Champ("ami-nom",L("Nom de l’ami","Friend name"),amiNom,NomMax,v=>amiNom=v)),
                 Ui.Rangee(B("ami-ajouter",L("Ajouter","Add"),()=>{
                     string i=amiId.Trim(),n=amiNom.Trim();if(i.Length==0||n.Length==0){Dire(L("Il faut l’identifiant et un nom.","An ID and a name are needed."),"Alerte");return;}
-                    amiId=amiNom="";Puis("ami-ajouter",new Dico{{"id",i},{"nom",n}},L("Ami ajouté.","Friend added."));
+                    amiId=amiNom="";AjouterAmi(i,n);
                 },"Principal",!onlineOccupe),B("bloquer-id",L("Bloquer cet identifiant","Block this ID"),()=>{
                     string i=amiId.Trim();if(i.Length==0)return;
                     amiId=amiNom="";Puis("bloquer",new Dico{{"id",i}},L("Bloqué.","Blocked."));
-                },"Danger",!onlineOccupe))));
+                },"Danger",!onlineOccupe)),
+                Ui.Note(accord115?L("Il doit t’ajouter aussi : ensuite, un clic suffit pour vous inviter.","They need to add you too: after that, one click is enough to invite each other."):
+                    L("Il doit t’ajouter aussi : ensuite, un clic suffit pour vous inviter. En ajoutant un ami, j’accepte de recevoir les invitations de mes amis par le relais, qui voit mon adresse IP. Mes amis ne la voient pas.",
+                      "They need to add you too: after that, one click is enough to invite each other. By adding a friend, I agree to receive my friends’ invitations through the relay, which sees my IP address. My friends do not see it.")).Marge(0,10,0,0)));
             var r=Lu("amis");
             if(!Arrivee(p,r))return p;
             var tous=r.R is Dico?O.Liste(r.R,"amis"):O.Liste(r.R);
@@ -91,6 +94,15 @@ namespace Hnh {
                 p.Children.Add(carte);
             }
             return p;
+        }
+
+        // Ajouter un ami, c'est aussi accepter les invitations : c'est écrit sous le bouton. L'interrupteur du Club les coupe quand on veut.
+        async void AjouterAmi(string id,string nom){
+            var r=await Faire("ami-ajouter",new Dico{{"id",id},{"nom",nom}});
+            if(r==null||!r.Ok)return;
+            try{if(!accord115)AutoriserInvitations();}catch(Exception){}
+            Rafraichir();
+            Dire(L("Ami ajouté.","Friend added."),"Bon");
         }
 
         static string Repere(object joueur){var r=O.Mot(joueur,"repere");return r.Length==0?null:L("Repère : ","Tag: ")+r;}
@@ -224,7 +236,7 @@ namespace Hnh {
                 case "personnel":return L("Chez toi seulement","Only for you");
                 case "apparence":return L("Apparence : les autres la voient s’ils l’ont","Look: others see it if they have it");
                 case "commun":return L("Obligatoire : le même chez tous","Required: the same for everyone");
-                case "hote":return L("Appliqué par l’hôte","Applied by the host");
+                case "hote":return L("Appliqué à toute la partie","Applied to the whole session");
                 case "":return L("Plus dans la bibliothèque","No longer in the library");
                 default:return role;
             }

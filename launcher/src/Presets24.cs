@@ -66,6 +66,8 @@ namespace Hnh {
             Check(slot=="A"||slot=="B","Choisis A ou B.");
             return prefix+slot+".ini";
         }
+        // Le rappel à annuler, un par fichier de réglages : la partie avec mods a le sien.
+        static string Rappel(PaquetVodka p,string prefix){return prefix+(ImageAvecMods.Est(p)?"undo-mods.ini":"undo.ini");}
         static byte[] Read(string path,int limit=4096){
             Check(!Directory.Exists(path));
             if(!File.Exists(path))return null;
@@ -190,7 +192,7 @@ namespace Hnh {
                 if(inverse.Count==0)return;
                 var edited=Edit(original,values);
                 Check(Edit(edited,inverse).SequenceEqual(original),"Restauration non réversible.");
-                var undo=prefix+"undo.ini";
+                var undo=Rappel(p,prefix);
                 var previous=Read(undo);
                 Check(Settings(p).SequenceEqual(original),"Réglages modifiés en parallèle.");
                 // Commit the inverse first. If interrupted before the settings
@@ -209,7 +211,7 @@ namespace Hnh {
         }
         internal static bool CanUndo(PaquetVodka p,bool vk){
             try{
-                var path=Prefix(p,vk)+"undo.ini";
+                var path=Rappel(p,Prefix(p,vk));
                 if(!File.Exists(path))return false;
                 Revert(p,path,Settings(p));
                 return true;
@@ -217,7 +219,7 @@ namespace Hnh {
         }
         internal static void Undo(PaquetVodka p,bool vk){
             Locked(p,vk,prefix=>{
-                var undo=prefix+"undo.ini";
+                var undo=Rappel(p,prefix);
                 var current=Settings(p);
                 var original=Revert(p,undo,current);
                 Check(Settings(p).SequenceEqual(current),"Réglages modifiés en parallèle.");

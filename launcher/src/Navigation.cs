@@ -22,7 +22,7 @@ namespace Hnh {
         static readonly Dictionary<int,int> Parents=new Dictionary<int,int>{
             {4,PageParametresNo},{9,PageParametresNo},{10,PageParametresNo},
             {3,PageAideNo},{6,PageAideNo},{7,PageAideNo},{PagePlusieursNo,0},{PageAvisNo,0},
-            {PageCreerNo,PageOnlineNo},{PageRejoindreNo,PageOnlineNo},{PageReprendreNo,PageOnlineNo},{PagePersoNo,PageOnlineNo},{PageAmisNo,PageOnlineNo},{PageProfilsNo,PageOnlineNo}};
+            {PageCreerNo,PageOnlineNo},{PageRejoindreNo,PageOnlineNo},{PageReprendreNo,PageOnlineNo},{PagePersoNo,PageOnlineNo},{PageAmisNo,PageOnlineNo},{PageProfilsNo,PageOnlineNo},{PageReglagesClubNo,PageOnlineNo}};
         static int EntreeDe(int page){int p;return Parents.TryGetValue(page,out p)?p:page;}
         // Le nom de la version choisie, celui de ses boutons.
         string NomVersion {get{
@@ -50,13 +50,14 @@ namespace Hnh {
                 case PageParametresNo:return L("Paramètres","Settings");
                 case PagePlusieursNo:return L("Plus de choix","More options");
                 case PageAvisNo:return L("À savoir avant de jouer","Before you play");
-                case PageOnlineNo:return "HNH Online";
+                case PageOnlineNo:return "HNH Club";
                 case PageCreerNo:return L("Créer","Create");
                 case PageRejoindreNo:return L("Rejoindre","Join");
                 case PageReprendreNo:return L("Reprendre une campagne","Resume a campaign");
                 case PagePersoNo:return L("Mon pseudo","My nickname");
                 case PageAmisNo:return L("Amis","Friends");
                 case PageProfilsNo:return L("Mods et profils","Mods and profiles");
+                case PageReglagesClubNo:return L("Plus de réglages","More settings");
                 default:return L("Aide","Help");
             }
         }
@@ -87,6 +88,7 @@ namespace Hnh {
                 case PagePersoNo:return Icones.Groupe;
                 case PageAmisNo:return Icones.Groupe;
                 case PageProfilsNo:return Icones.Mods;
+                case PageReglagesClubNo:return Icones.Curseurs;
                 default:return Icones.Aide;
             }
         }
@@ -98,7 +100,7 @@ namespace Hnh {
                 if(i==PageParametresNo)liste.Children.Add(new Border{Height=1.4,Width=36,Background=Ui.B("Bord"),Margin=new Thickness(0,12,0,17)});
                 var o=Entree(i);
                 o.Margin=new Thickness(0,0,0,i==PageParametresNo?0:13);
-                // HNH Online : « Essai », montre seulement si le joueur l'a allume.
+                // Le HNH Club : montre seulement si le joueur ne l'a pas eteint.
                 if(i==PageOnlineNo&&!Online.Allume)o.Visibility=Visibility.Collapsed;
                 liste.Children.Add(o);
             }
@@ -109,7 +111,7 @@ namespace Hnh {
             rond=new Button{Style=Ui.S("Rond"),Content=Icones.Voir(Icones.Points,25,Ui.B("Texte")),Margin=new Thickness(0,17,0,0)};
             rond.Nomme("menu-plus",L("Plus : commandes, sauvegardes, aide, langue","More: controls, saves, help, language"));
             rond.Click+=(s,e)=>MenuPlus();
-            // Le retour au solo, en un clic, tant qu'une page HNH Online est affichee.
+            // Le retour au solo, en un clic, tant qu'une page du HNH Club est affichee.
             solo=new Button{Content="Solo",Width=68,Padding=new Thickness(0,4,0,5),Margin=new Thickness(0,12,0,0)};
             solo.Nomme("solo",L("Revenir au solo","Back to solo"));
             solo.Click+=(s,e)=>Aller(0);
@@ -192,7 +194,7 @@ namespace Hnh {
         string marque="";
         string Marque(bool tourne){
             if(!EnEssai)return (versionAttendue?"attend|"+(essaisVersion>AssezEssaye)+"|":"")+tourne;
-            var p=PaquetChoisi;
+            var p=PaquetImage;
             var s=new System.Text.StringBuilder(DateTime.Today.Ticks+"|"+tourne+"|"+selection.Key+"|"+selection.Available);
             foreach(string f in new[]{p.Reglages,p.Reglages+".style",p.Reglages+".mes-reglages",p.Touches,Path.Combine(selection.Logs,"session.ini"),Path.Combine(selection.Logs,"bilan.ini"),
                 Path.Combine(ModsGpt.Dossier,"choix.txt"),Path.Combine(ModsGpt.Dossier,"mode.txt"),Path.Combine(ModsGpt.Dossier,"apparence.txt"),Path.Combine(ModsGpt.Dossier,"vu.txt"),

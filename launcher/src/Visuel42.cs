@@ -194,6 +194,29 @@ namespace Hnh {
                 }catch{Gpt.Atomic(file,old);throw;}
             }
         }
+        // La même fenêtre en trois temps, pour la page Image, qui écrit les réglages de deux parties : demander une fois, puis changer ou annuler
+        // dans chacune. « Demander » ne rend que ce que le joueur a changé ; une valeur vide remet celle du jeu. Rien : il a renoncé.
+        static Dictionary<string,string> Lus(PaquetVodka p){
+            var ini=new IniVodka(p.Reglages);
+            if(ini.Erreur.Length>0||!ini.Existe)throw new IOException("Profil à vérifier.");
+            return Items.Where(x=>x.Values.Contains(ini.Valeur(x.Key))).ToDictionary(x=>x.Key,x=>ini.Valeur(x.Key));
+        }
+        internal static Dictionary<string,string> Demander(Window owner,PaquetVodka p){
+            var avant=Lus(p);var apres=new Dictionary<string,string>(avant);
+            if(!Edit(owner,C1927.Platform,apres,false))return null;
+            var choix=new Dictionary<string,string>();
+            foreach(var o in Items){
+                string a,b;avant.TryGetValue(o.Key,out a);apres.TryGetValue(o.Key,out b);
+                if(a!=b)choix[o.Key]=b;
+            }
+            return choix;
+        }
+        internal static void Changer(PaquetVodka p,Dictionary<string,string> choix){
+            var avant=Lus(p);var apres=new Dictionary<string,string>(avant);
+            foreach(var c in choix)if(c.Value==null)apres.Remove(c.Key);else apres[c.Key]=c.Value;
+            Appliquer(p,avant,apres,File.ReadAllBytes(p.Reglages),false);
+        }
+        internal static void Annuler(PaquetVodka p){var ici=Lus(p);Appliquer(p,ici,ici,File.ReadAllBytes(p.Reglages),true);}
         internal static void Solo(Window owner,PaquetVodka p,bool undo){
             var ini=new IniVodka(p.Reglages);
             if(ini.Erreur.Length>0||!ini.Existe)throw new IOException("Profil à vérifier.");
@@ -207,6 +230,7 @@ namespace Hnh {
         FrameworkElement Image42(PaquetVodka p,bool libre){
             Action<bool> edit=undo=>{
                 if(VerrouVersion||(selection!=MoteurTest.V1942 && !MoteurTest.Pc43(selection)))return;
+                if(selection==MoteurTest.V1943R4){EffetsR4(p,undo);return;}
                 try{Visuel42.Solo(Window.GetWindow(this),p,undo);Rafraichir();}
                 catch(Exception ex){MessageBox.Show(ex.Message,"Graphismes 1.9.42");}
             };

@@ -267,7 +267,9 @@ class TestStreamline {
                 Check(psi.EnvironmentVariables["LARP_SHADER_REPLACE"]==shaderXS,"Rendu R8 "+serie);
                 var passation=xs.GetProperty("Passation",S);
                 Check((bool)passation.GetValue(null)&&psi.EnvironmentVariables["HNH_PASSATION"]=="1","Transmission du salon "+serie);
-                Check(psi.EnvironmentVariables["HNH_ONLINE_STABILITE"]=="1"&&psi.EnvironmentVariables["HNH_JOUEURS_CARTE"]=="0","Radar sans marqueurs natifs "+serie);
+                // En 1.16, les flèches des joueurs sur la carte du jeu, même en mode stable.
+                Check(psi.EnvironmentVariables["HNH_ONLINE_STABILITE"]=="1"&&psi.EnvironmentVariables["HNH_JOUEURS_CARTE"]=="2","Joueurs sur la carte du jeu "+serie);
+                Check(psi.EnvironmentVariables["HNH_MONDE_PARTAGE"]=="2"&&psi.EnvironmentVariables["HNH_COMBAT_VISIBLE"]=="2"&&psi.EnvironmentVariables["HNH_JALON"]==null,"Prudence au maximum, aucun témoin hors partie "+serie);
                 passation.SetValue(null,false);
                 var refus=(System.Diagnostics.ProcessStartInfo)xs.GetMethod("Plan",S).Invoke(null,new object[]{Path.Combine(root,"test.json"),local});
                 Check(!(bool)passation.GetValue(null)&&refus.EnvironmentVariables["HNH_PASSATION"]=="0","Refus de reprendre le salon "+serie);

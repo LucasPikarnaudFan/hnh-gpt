@@ -16,7 +16,7 @@ namespace Hnh {
         internal bool OuverturePersoEnCours {get{return ouverturePseudo;}}
         internal Task<bool> DemandePseudo(string saisie,string aide,Action<string> edit){
             var demande=Demander(L("Choisis ton pseudo","Choose your name"),
-                "HNH Online",L("Enregistrer","Save"),L("Plus tard","Later"));
+                "HNH Club",L("Enregistrer","Save"),L("Plus tard","Later"));
             var carte=(Border)voile.Children[0];
             var corps=(Panel)carte.Child;
             var oui=questionOui;

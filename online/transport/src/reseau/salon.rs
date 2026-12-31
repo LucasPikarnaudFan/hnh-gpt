@@ -27,13 +27,13 @@ const SALUT: usize = 28;
 const MAGIE: &[u8; 4] = b"HNH2";
 /// Secondes : un visiteur muet, puis un hote qui ne repond pas.
 const PREMIER_MOT: u64 = 10;
-const PATIENCE: u64 = 180;
+const PATIENCE: u64 = 900;
 /// Entre deux essais d'appel : cela, puis le double, jusqu'a quatre secondes.
 const COURTE: Duration = Duration::from_millis(250);
 /// Celui qui n'est pas le premier a appeler laisse ce temps a l'autre.
 const APRES_LUI: Duration = Duration::from_secs(3);
-/// Deja dedans, une liaison coupee s'essaie encore une minute : l'hote peut redemarrer son jeu.
-const RETOUR: Duration = Duration::from_secs(60);
+/// Deja dedans, une liaison coupee s'essaie encore un quart d'heure : l'hote dont le jeu s'est arrete revient avec le meme code.
+const RETOUR: Duration = Duration::from_secs(PATIENCE);
 /// En attente d'envoi : tant de paquets, et tant d'octets. Au-dela, l'autre ne suit plus : sa liaison est coupee, et il rattrape en revenant.
 const FILE: usize = 1024;
 const FILE_OCTETS: usize = 24 << 20;
@@ -121,6 +121,11 @@ pub fn hote_du_code(texte: &str) -> Result<JoueurId, Refus> {
 
 /// Une prise selon la route, et rien de plus : ni annuaire, ni relais que le joueur n'a pas choisi.
 pub(super) async fn ouvrir_bout(route: &Route, cle: SecretKey, alpns: Vec<Vec<u8>>, flux: u32) -> Result<Endpoint, String> {
+    ouvrir_bout_sur(route, cle, alpns, flux, 0).await
+}
+
+/// `prise` : sur ce PC seulement, la meme qu'avant ; 0 : n'importe laquelle.
+async fn ouvrir_bout_sur(route: &Route, cle: SecretKey, alpns: Vec<Vec<u8>>, flux: u32, prise: u16) -> Result<Endpoint, String> {
     let dit = |e: &dyn std::fmt::Display| e.to_string();
     let duree = Duration::from_secs(8).try_into().map_err(|_| "duree".to_string())?;
     let reglage = QuicTransportConfig::builder()
@@ -143,7 +148,7 @@ pub(super) async fn ouvrir_bout(route: &Route, cle: SecretKey, alpns: Vec<Vec<u8
         .transport_config(reglage)
         .alpns(alpns);
     match route.chemin {
-        Chemin::CePc => b = b.bind_addr("127.0.0.1:0").map_err(|e| dit(&e))?,
+        Chemin::CePc => b = b.bind_addr(SocketAddr::from(([127, 0, 0, 1], prise))).map_err(|e| dit(&e))?,
         Chemin::Maison => {
             let ici = adresses::a_donner(Chemin::Maison, &adresses::de_ce_pc().map_err(|e| dit(&e))?);
             if ici.is_empty() {
@@ -215,8 +220,10 @@ pub enum Nouvelle {
 #[derive(Debug)]
 pub enum Cote {
     /// Places en tout, et ceux que ce joueur ne laisse jamais entrer.
-    Hote { places: u8, bloques: Vec<JoueurId> },
-    Invite { code: String, bloques: Vec<JoueurId> },
+    /// `suite` : le code de la partie d'avant, si le jeu s'est arrete d'un coup ; ses amis reviennent avec.
+    Hote { places: u8, bloques: Vec<JoueurId>, suite: Option<String> },
+    /// `revient` : il y etait deja quand son jeu s'est arrete.
+    Invite { code: String, bloques: Vec<JoueurId>, revient: bool },
 }
 
 /// Un autre PC, relie.
@@ -262,11 +269,17 @@ pub(super) struct Salon {
     lignes: Mutex<(VecDeque<String>, bool)>,
     /// La seance a dit au revoir a tous.
     rangee: AtomicBool,
+    /// Chez un hote qui reprend sa partie : le secret d'avant, pour le premier code seulement.
+    secret_d_avant: Mutex<Option<[u8; 16]>>,
+    /// Et sa prise d'avant, sur ce PC seulement : le code la nomme.
+    prise_d_avant: u16,
+    /// Ou est gardee la partie a reprendre (`reprise`). Le joueur s'en va : elle s'efface dans l'instant, meme si le jeu se ferme aussitot.
+    gardee: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Salon {
     pub(super) async fn ouvrir_ma_prise(&self, alpns: Vec<Vec<u8>>) -> Result<Endpoint, String> {
-        ouvrir_bout(&self.route, self.cle.clone(), alpns, 2).await
+        ouvrir_bout_sur(&self.route, self.cle.clone(), alpns, 2, self.prise_d_avant).await
     }
 }
 
@@ -289,15 +302,24 @@ impl Partie {
         if !reglages.local {
             (reglages.perte, reglages.retard_ms) = (0, 0);
         }
+        let moi = crate::identite::joueur(&cle);
+        let (mut secret_d_avant, mut prise_d_avant, mut deja) = (None, 0, false);
         let (hote, places, bloques, secret, vers) = match cote {
-            Cote::Hote { places, bloques } => (true, places, bloques, hasard16(), None),
-            Cote::Invite { code, bloques } => {
+            Cote::Hote { places, bloques, suite } => {
+                // Seulement un code a moi : celui d'un autre, ou d'une autre identite, ne vaudrait rien.
+                if let Some(i) = suite.and_then(|t| code::lire(&t)).filter(|i| JoueurId(*i.adresse.id.as_bytes()) == moi && route.verifier(&i.adresse).is_ok()) {
+                    prise_d_avant = if route.chemin == Chemin::CePc { i.adresse.ip_addrs().next().map_or(0, SocketAddr::port) } else { 0 };
+                    secret_d_avant = Some(i.secret);
+                }
+                (true, places, bloques, hasard16(), None)
+            }
+            Cote::Invite { code, bloques, revient } => {
+                deja = revient;
                 let i = code::lire(&code).ok_or_else(code_faux)?;
                 route.verifier(&i.adresse)?;
                 (false, JOUEURS as u8, bloques, i.secret, Some(i.adresse))
             }
         };
-        let moi = crate::identite::joueur(&cle);
         let premier = vers.as_ref().map_or(moi, |a| JoueurId(*a.id.as_bytes()));
         let (nouvelles, recues) = mpsc::channel(256);
         let salon = Salon {
@@ -308,7 +330,7 @@ impl Partie {
             premier,
             hote: watch::Sender::new(premier),
             suite: AtomicBool::new(false),
-            entre: AtomicBool::new(false),
+            entre: AtomicBool::new(deja),
             carnet: Mutex::new(vers.into_iter().map(|a| (premier, a)).collect()),
             dites: Mutex::default(),
             numero: AtomicU32::new(0),
@@ -320,6 +342,9 @@ impl Partie {
             mot: Mutex::default(),
             lignes: Mutex::default(),
             rangee: AtomicBool::new(false),
+            secret_d_avant: Mutex::new(secret_d_avant),
+            prise_d_avant,
+            gardee: Mutex::default(),
         };
         let travail = move |p: &Arc<Partie>| {
             // Meme si la seance tombe, le reseau n'attend pas pour rien.
@@ -384,6 +409,24 @@ impl Partie {
             let _ = l.envoi.as_ref().map(|e| e.try_send(o));
         }
         self.couper(vers, refus);
+    }
+    /// Garde cette partie pour plus tard, sauf si son joueur vient de la quitter.
+    pub(crate) fn garder_la_reprise(&self, racine: &std::path::Path, ordre: &hnh_contrat::Ordre) -> bool {
+        let mut ici = verrou(&self.salon().gardee);
+        if self.finie() || self.depart_voulu() {
+            return false;
+        }
+        *ici = Some(racine.to_owned());
+        crate::reprise::garder(racine, ordre)
+    }
+    /// Celle d'avant est la : elle s'efface aussi si le joueur s'en va avant qu'elle soit regardee.
+    pub(crate) fn a_une_reprise(&self, racine: &std::path::Path) {
+        *verrou(&self.salon().gardee) = Some(racine.to_owned());
+    }
+    pub fn oublier_la_reprise(&self) {
+        if let Some(r) = self.salon.as_ref().and_then(|s| verrou(&s.gardee).take()) {
+            crate::reprise::oublier(&r);
+        }
     }
     /// Une fois parti ce qui est deja ecrit.
     pub fn couper(&self, vers: &JoueurId, refus: Refus) {
@@ -469,7 +512,9 @@ impl Partie {
                 *l = Lien::libre(l.generation + 1);
             }
             self.arbitre.asseoir(&[None; JOUEURS]);
-            *verrou(&self.noyau) = ici.then(|| self.arbitre.noyau(self.ms()));
+            // Avant le noyau neuf : rien de ce qu'il apportera n'est juge selon l'hote d'avant.
+            self.permettre_les_actions(false);
+            *verrou(&self.noyau) = ici.then(|| selon_ce_jeu(self.arbitre.noyau(self.ms())));
             self.hote.store(ici, SeqCst);
             s.hote.send_replace(hote);
         }
@@ -758,7 +803,7 @@ impl Partie {
         let s = self.salon();
         let adresse = verrou(&s.adresse).clone().filter(|_| self.est_hote())
             .ok_or_else(|| Refus::nouveau("invitation.hote", "Ce salon n'est pas ouvert ici."))?;
-        let secret = hasard16();
+        let secret = verrou(&s.secret_d_avant).take().unwrap_or_else(hasard16);
         let numero = verrou(&s.porte).code_salon(secret, self.ms())?;
         let code = code::ecrire(&Invitation { adresse, secret });
         let ligne = ecrire_ligne("invitation", &json!({"k":"prete","numero":numero,"code":code,"salon":true,"places":s.places}));
@@ -783,9 +828,17 @@ impl Partie {
             }
         };
         // Un relais cesse de lire qui lui en envoie trop : tout prend du retard sans que rien se perde. Il le dit une fois.
+        // iroh compte depuis le lancement du jeu, une fois au plus par liaison au relais : une liaison neuve repart sans frein.
         let relais = async {
+            let (mut liaisons, mut avant, mut vus) = (0, 0, 0);
             loop {
-                self.relais_freine.store(bout.metrics().socket.relay_conns_ratelimited.get().min(255) as u32, SeqCst);
+                let m = &bout.metrics().socket;
+                let (faites, freinees) = (m.relay_conns_success.get(), m.relay_conns_ratelimited.get());
+                if faites != liaisons {
+                    (liaisons, avant) = (faites, vus);
+                }
+                vus = freinees;
+                self.relais_freine.store(freinees.saturating_sub(avant).min(255) as u32, SeqCst);
                 sleep(Duration::from_secs(1)).await;
             }
         };
@@ -1077,7 +1130,7 @@ mod essais {
             Ok(())
         };
         let local = Reglages { local: true, perte: 0, retard_ms: 0, silence_ms: 0 };
-        let p = Partie::avec_seance(local, Cote::Hote { places: 4, bloques: Vec::new() }, Route::default(), SecretKey::generate(), seance).unwrap();
+        let p = Partie::avec_seance(local, Cote::Hote { places: 4, bloques: Vec::new(), suite: None }, Route::default(), SecretKey::generate(), seance).unwrap();
         let (qui, ici) = (crate::identite::joueur(&SecretKey::generate()), Some("127.0.0.1:5".parse().unwrap()));
         let connus = || verrou(&p.salon().carnet).len();
         for ou in [None, Some("192.0.2.1:5"), Some("192.168.1.5:5"), Some("[2001:db8::1]:5"), Some("127.0.0.1:0")] {

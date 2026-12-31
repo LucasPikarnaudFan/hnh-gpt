@@ -168,12 +168,14 @@ namespace Hnh
             base.OnClosing(e);
             // (Un autre PC qui copie depuis celui-ci par le partage : on demande aussi.)
             bool envoi = Vue.E.Partage != null && Vue.E.Partage.EnvoieQuelqueChose;
-            if (fermetureAcceptee || (!Vue.E.Occupe && !envoi)) return;
+            if (fermetureAcceptee || (!Vue.E.Occupe && !Vue.E.JeuLance && !envoi)) return;
             e.Cancel = true;
             if (Vue.QuestionOuverte) return;
             Vue.Agir(async () =>
             {
-                string texte = Vue.E.JeuLance
+                string texte = Vue.E.JeuLance && CodeSession.Fichier.Length > 0
+                    ? Langue.L("Le jeu reste ouvert, mais tu ne verras plus les pseudos de tes amis et tu ne pourras plus les inviter.", "The game stays open, but you will no longer see your friends’ names or be able to invite them.")
+                    : Vue.E.JeuLance
                     ? Langue.L("Le jeu a été lancé par le launcher. Fermer le launcher ne ferme pas le jeu, mais le résumé de la partie ne sera pas affiché.", "The game was started by the launcher. Closing the launcher does not close the game, but you will not see the summary of your session.")
                     : Vue.E.CopieEnCours
                         ? Langue.L("Une copie est en cours. Si tu fermes, elle s’arrête proprement : les fichiers déjà copiés sont gardés, et celui en cours reprendra où il en était la prochaine fois.", "A copy is running. If you close, it stops cleanly: the files already copied are kept, and the current one picks up where it was next time.")

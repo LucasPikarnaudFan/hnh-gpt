@@ -226,6 +226,8 @@ class Studio {
             !e.vehicule && !c.assis[j] && trainer::Valid(ped) && !trainer::Same(ped,c.moi) &&
             trainer::Same(pantins::corps(j),ped) && pantins::A::DOES_ENTITY_EXIST(ped) &&
             !pantins::A::IS_PED_DEAD_OR_DYING(ped,true) && pantins::Modele(ped)==e.modele &&
+            // Poser une tenue lit des morceaux qu'un personnage simplifie au loin n'a plus : elle attend qu'il soit entier.
+            !pantins::g.corps[j].loin && tables::Entier(ped,DistanceCarree(e,c.etat[c.ma_place])<=80.f*80.f) &&
             !pantins::OccupeParUnePorte(ped) && pantins::A::DOES_ENTITY_EXIST(c.moi) &&
             !pantins::OccupeParUnePorte(c.moi);
     }

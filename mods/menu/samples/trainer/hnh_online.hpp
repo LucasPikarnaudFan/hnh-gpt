@@ -19,15 +19,16 @@
 #if __has_include("hnh_online_vehicules.hpp")
 #include "hnh_online_vehicules.hpp"
 #define HNH_ONLINE_VEHICULES 1
-#ifdef HNH_ONLINE_PANTINS
-#include "hnh_online_passants.hpp"
-#define HNH_ONLINE_PASSANTS 1
-#endif
+#include "hnh_online_monde.hpp"
+#define HNH_ONLINE_MONDE 1
 #endif
 #if __has_include("hnh_online_combat.hpp")
 #include "hnh_online_combat.hpp"
 #define HNH_ONLINE_COMBAT 1
 #endif
+#include "hnh_online_carte.hpp"
+#include "hnh_online_noms.hpp"
+#include "hnh_online_pouvoirs.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -49,7 +50,7 @@ __declspec(dllimport) unsigned long __stdcall GetFileAttributesW(const wchar_t* 
 
 namespace hnh_online {
 
-static_assert(sizeof(HnhEtat) == 72 && sizeof(HnhVehicule) == 96 && sizeof(HnhEvenement) == 48, "la frontiere avec le reseau a change de forme");
+static_assert(sizeof(HnhEtat) == 72 && sizeof(HnhVehicule) == 96 && sizeof(HnhEvenement) == 48 && sizeof(HnhMonde) == 72, "la frontiere avec le reseau a change de forme");
 
 // D'ou viennent les fonctions du reseau. Les essais en donnent une fausse.
 struct Source {
@@ -181,6 +182,8 @@ public:
     }
     // Les joueurs en mode passif, un bit par place (hnh_online_suivi.hpp) : « combat » en tient compte des cette image.
     void Passifs(std::uint32_t places) { c_.passifs = places; }
+    // Le pseudo d'un joueur, pour ce qui se dessine hors de la page. Il vient d'un autre PC : range propre, et vide des qu'on ne le connait plus.
+    void Nommer(std::uint32_t place, const std::string& pseudo) { if (place < HNH_JOUEURS) noms::Ranger(c_.nom[place], pseudo); }
 
     std::string Code() const { return Texte([this](char* b, std::uint32_t n) { return api_.code(b, n); }); }
     std::string Statut(bool anglais) const { return Texte([&](char* b, std::uint32_t n) { return api_.statut(b, n, anglais ? 1 : 0); }); }
@@ -233,6 +236,9 @@ public:
 #ifdef HNH_ONLINE_VEHICULES
         reste = vehicules::finir(t) || reste;
 #endif
+#ifdef HNH_ONLINE_MONDE
+        reste = monde::finir(t) || reste;
+#endif
         (void)t;
         aFinir_ = reste;
     }
@@ -254,19 +260,27 @@ public:
             dedans_ = false;
             return;
         }
-        dedans_ = true;
+        const std::uint32_t place = std::min<std::uint32_t>(api_.place(), HNH_JOUEURS - 1);
+        if (std::exchange(dedans_, true) && place != c_.ma_place) {  // on m'a passe la main sans que je sorte : chacun a change de numero
+            if (ped.lo || ped.hi) c_.moi = ped;
+            c_.temps_ms = t;
+            c_.presents = 0;
+            gardes_.clear();
+            Retirer();
+        }
+        c_.ma_place = place;
         if (trou || (!ped.lo && !ped.hi)) Garder();
         if (!ped.lo && !ped.hi) {
             if (!sansMoi_) sansMoi_ = t ? t : 1;
             c_.moi = {};
             return;
         }
-        if (sansMoi_ && t - sansMoi_ >= kAutreMonde) Retirer();  // ce qu'on avait pose etait dans l'autre monde
+        if (sansMoi_ && t - sansMoi_ >= kAutreMonde) Retirer(false);  // ce qu'on avait pose etait dans l'autre monde
         sansMoi_ = 0;
         c_.moi = ped;
         c_.temps_ms = t;
-        c_.ma_place = std::min<std::uint32_t>(api_.place(), HNH_JOUEURS - 1);
         c_.presents = api_.presents() & ((1u << HNH_JOUEURS) - 1);
+        c_.maitres = api_.maitres ? api_.maitres() : 0xFFFFu;
 
         if (cadence_.Echeance(t)) {
             HnhEtat e = LireMoi(ped);
@@ -302,19 +316,23 @@ public:
         // Les coups d'abord : un personnage tue ici se mesure et se releve avant que « pantins » ne le remplace par un corps neuf. Les
         // vehicules a la fin : ils asseyent les personnages de cette image.
 #ifdef HNH_ONLINE_COMBAT
-        combat::tour(c_);
+        { const Pendant ici(Morceau::kCombat, t); combat::tour(c_); }
 #endif
 #ifdef HNH_ONLINE_PANTINS
-        pantins::tour(c_);
-        studio_.Tour(c_,moi_);
-        visibilite_.Tour(c_,studio_.Habillage(),age_);
+        { const Pendant ici(Morceau::kPantins, t); pantins::tour(c_); }
+        { const Pendant ici(Morceau::kTenues, t); studio_.Tour(c_,moi_); }
+        { const Pendant ici(Morceau::kPantins, t); visibilite_.Tour(c_,studio_.Habillage(),age_); }
 #endif
 #ifdef HNH_ONLINE_VEHICULES
-        vehicules::tour(c_);
-#ifdef HNH_ONLINE_PASSANTS
-        passants::tour(c_);
+        { const Pendant ici(Morceau::kVehicules, t); vehicules::tour(c_); }
 #endif
+        // La foule apres les vehicules : une voiture qu'un joueur vient de prendre n'est plus a elle.
+#ifdef HNH_ONLINE_MONDE
+        { const Pendant ici(Morceau::kMonde, t); monde::tour(c_); }
 #endif
+        { const Pendant ici(Morceau::kPouvoirs, t); pouvoirs::tour(c_); }
+        { const Pendant ici(Morceau::kCarte, t); carte::Tenir(c_, t); }  // apres « pantins » : proche ou loin, dans la meme image
+        { const Pendant ici(Morceau::kNoms, t); noms::tour(c_); }
     }
 
 private:
@@ -357,6 +375,8 @@ private:
         mots_ = {};  // celles-la peuvent manquer : le reste marche sans elles
         SiElleLa(age_, "hnh_online_age_etat_ms");
         SiElleLa(freins_, "hnh_online_freins");
+        if (!SiElleLa(api_.maitres, "hnh_online_maitres") || !SiElleLa(api_.envoyer_monde, "hnh_online_envoyer_monde") || !SiElleLa(api_.lire_monde, "hnh_online_lire_monde"))
+            api_.maitres = nullptr, api_.envoyer_monde = nullptr, api_.lire_monde = nullptr;  // les trois, ou aucune
         SiElleLa(mots_.ouvrir, "hnh_online_ouvrir");
         SiElleLa(mots_.demander, "hnh_online_demander");
         SiElleLa(mots_.ligne, "hnh_online_ligne");
@@ -409,14 +429,18 @@ private:
         if (dire) dire(n, 0);
     }
     // Rien ne reste dans le monde : les coups d'abord, puis les vehicules, puis les personnages qui y etaient assis.
-    void Retirer() {
+    // `sorti` : je ne suis plus dans cette partie, ou plus au meme titre. Un chargement, lui, ne met pas fin a ce que l'hote a allume chez quelqu'un.
+    void Retirer(bool sorti = true) {
 #ifdef HNH_ONLINE_COMBAT
         combat::tout_retirer(c_);
 #endif
-#ifdef HNH_ONLINE_VEHICULES
-#ifdef HNH_ONLINE_PASSANTS
-        passants::tout_retirer(c_);
+        carte::Retirer();  // avant les personnages qui portent les points
+        noms::tout_retirer(c_);
+        if (sorti) pouvoirs::tout_retirer(c_);
+#ifdef HNH_ONLINE_MONDE
+        monde::tout_retirer(c_);
 #endif
+#ifdef HNH_ONLINE_VEHICULES
         vehicules::tout_retirer(c_);
 #endif
 #ifdef HNH_ONLINE_PANTINS
@@ -437,10 +461,12 @@ private:
 #endif
 #ifdef HNH_ONLINE_VEHICULES
         vehicules::evenement(c_, e);
-#ifdef HNH_ONLINE_PASSANTS
-        passants::evenement(c_, e);
 #endif
+#ifdef HNH_ONLINE_MONDE
+        monde::evenement(c_, e);
 #endif
+        pouvoirs::evenement(c_, e);
+        noms::evenement(c_, e);
 #ifdef HNH_ONLINE_COMBAT
         combat::evenement(c_, e);
 #endif

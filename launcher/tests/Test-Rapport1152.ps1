@@ -167,7 +167,7 @@ foreach($element in '0xC0000005','Écriture incomplète','2 s avant la fin','Mod
     if(!$b.Contains($element)){throw "Contexte d'incident, élément absent $element"}
 }
 if($b -match "codeSECRET|Dernier motif · mission|retour de la commande de placement|place refusée par l’hôte"){throw 'Fuite ou ligne hors période'}
-if(!$b.StartsWith("# HNH Online $($as.GetName().Version.ToString(3)) · bilan de partie`n`nÉdition du bilan 1.15.9`n`n")){throw 'Édition du bilan absente sous le titre'}
+if(!$b.StartsWith("# HNH Online $($as.GetName().Version.ToString(3)) · bilan de partie`n`nÉdition du bilan 1.16.0`n`n")){throw 'Édition du bilan absente sous le titre'}
 foreach($element in 'Ma tenue · 1 confirmation(s)', 'Tenues déjà identiques · 1. Chargements lancés · 1.', 'corps non lu 1, corps différent sans pièce à charger 1, lecture instable 1, sélection partielle 1.', 'Reports liés au corps · 2.', "Reports d’apparence signalés · 3.", '· tenue déjà identique.'){
     if(!$b.Contains($element)){throw "Diagnostic d’apparence absent ou incorrect $element"}
 }
@@ -200,7 +200,7 @@ $d=New-Item -ItemType Directory -Path "$racine\demarrage"
 $b=Importer-Bilan
 if(!$b.Contains('Module véhicules 1.15.6 B détecté')){throw 'Lecture de la version précédente'}
 if($b -match 'Liaisons ·|Passants ·|Visibilité des répliques'){throw 'Les anciens journaux ne contiennent pas ces mesures'}
-if(!$b.Contains('Édition du bilan 1.15.9') -or $b.Contains('Tenues déjà identiques')){throw 'Confusion entre édition du bilan et version du module'}
+if(!$b.Contains('Édition du bilan 1.16.0') -or $b.Contains('Tenues déjà identiques')){throw 'Confusion entre édition du bilan et version du module'}
 if(!$b.Contains('Aucun rôle actif observé')-or (Get-FileHash $incident).Hash -ne (Get-FileHash "$d\BILAN-ONLINE.md").Hash){throw 'Sortie avant connexion non archivée'}
 $drainer=$as.GetType('Hnh.OnlineXS',$true).GetMethod('DrainerJournal',[Reflection.BindingFlags]'Static,NonPublic')
 $entree=[IO.MemoryStream]::new([byte[]]::new(220000))

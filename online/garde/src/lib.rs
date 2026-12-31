@@ -23,6 +23,8 @@ const RETOUR_MS: u64 = 1_000;
 const TENIR_MS: u64 = 30_000;
 /// Un deplacement que l'hote connait (depart, reprise d'une mission) peut suivre de tant.
 const VOULU_MS: u64 = 20_000;
+/// Celui que l'hote amene : son jeu essaie douze secondes, attend le sol huit de plus, et le ramene d'ou il vient s'il n'y en a pas.
+const AMENE_MS: u64 = 25_000;
 /// Une raison que seul son jeu dit (mort, mission de l'histoire, autre heros, menu Pause) vaut tant, et tant de fois par fenetre.
 const RAISON_MS: u64 = 12_000;
 const RAISONS: usize = 20;
@@ -77,6 +79,17 @@ pub struct Coup {
     pub distance: f32,
 }
 
+/// Ce que l'hote fait lui-meme a un joueur, et qui de loin ressemble a une triche.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Geste {
+    /// Il l'amene ailleurs.
+    Amener,
+    /// Il lui rend sa vie ou son gilet : la blessure d'avant peut ne s'etre jamais vue.
+    Soigner,
+    /// Plus rien ne le blesse, ou de nouveau.
+    Proteger(bool),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Genre {
     Deplacement,
@@ -125,6 +138,10 @@ struct Suivi {
     depuis: u64,
     haute: u32,
     repit: u64,
+    /// L'hote l'amene : changer de place est voulu jusque-la.
+    amene: u64,
+    /// L'hote le rend invincible en ce moment.
+    protege: bool,
     /// Le dernier coup de chacun : un numero deja vu ne compte pas.
     suites: BTreeMap<JoueurId, u32>,
 }
@@ -202,8 +219,8 @@ impl Suivi {
             self.repit = ms + REPIT_MS;
         }
         let muet = self.dernier.is_none_or(|(_, vu)| ms.saturating_sub(vu) >= 1_000);
-        // Blesse, mort, absent, ou dans une scene qui le protege : on repart de zero.
-        if muet || ms < self.repit || v.drapeaux & (EN_MISSION | PAUSE) != 0 || total + BLESSURE <= self.haute {
+        // Blesse, mort, absent, invincible par l'hote, ou dans une scene qui le protege : on repart de zero.
+        if muet || self.protege || ms < self.repit || v.drapeaux & (EN_MISSION | PAUSE) != 0 || total + BLESSURE <= self.haute {
             (self.recu, self.haute) = (0.0, total);
             return false;
         }
@@ -251,8 +268,8 @@ impl Garde {
             return v.pos;
         }
         self.faire_place(qui);
-        let voulu = ms < self.voulu;
         let s = self.joueurs.entry(*qui).or_default();
+        let voulu = ms < self.voulu.max(s.amene);
         // Un etat en retard, ou redit, ou qui n'est nulle part : il ne juge personne. Il garde sa place s'il est sur le chemin.
         if s.dernier.is_some_and(|(d, _)| v.temps_ms <= d.temps_ms) || !v.pos.iter().all(|x| x.is_finite()) {
             return match s.ici {
@@ -290,6 +307,20 @@ impl Garde {
     /// La partie elle-meme va deplacer les joueurs : depart ou reprise d'une mission.
     pub fn deplacement_voulu(&mut self, ms: u64) {
         self.voulu = ms + VOULU_MS;
+    }
+
+    /// L'hote agit sur ce joueur-la : ce qui lui arrive ensuite ne l'accuse pas. Les autres restent juges comme avant.
+    pub fn geste(&mut self, qui: &JoueurId, g: Geste, ms: u64) {
+        self.faire_place(qui);
+        let s = self.joueurs.entry(*qui).or_default();
+        match g {
+            Geste::Amener => return s.amene = ms + AMENE_MS,
+            Geste::Proteger(oui) if oui == s.protege => return,
+            Geste::Proteger(oui) => s.protege = oui,
+            Geste::Soigner => {}
+        }
+        // Son jeu ne l'apprend qu'un instant apres : les coups de cet instant-la ne comptent pas.
+        s.repit = s.repit.max(ms + REPIT_MS);
     }
 
     /// Ce que l'hote doit savoir, une fois.

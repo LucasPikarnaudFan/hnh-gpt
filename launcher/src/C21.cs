@@ -315,7 +315,8 @@ namespace Hnh {
         }
         FrameworkElement ReglagesC21(bool libre) {
             var chosen=selection;
-            var p=new PaquetVodka{Dossier=chosen.Root,Cle=chosen.Key,NotreBuild=true};
+            // (PC43 R4 : les réglages de la prochaine partie, avec ou sans les mods, comme sur la page Image.)
+            var p=chosen==MoteurTest.V1943R4?PaquetImage:new PaquetVodka{Dossier=chosen.Root,Cle=chosen.Key,NotreBuild=true};
             var ini=new IniVodka(p.Reglages);
             if(!ini.Existe||!String.IsNullOrEmpty(ini.Erreur))return Ui.Note("Copie du profil indisponible.");
             bool vk=MoteurTest.Vulkan1918(profil191);
@@ -328,7 +329,9 @@ namespace Hnh {
             Action<string,string> set=(k,v)=>{
                 if(VerrouVersion||selection!=chosen||vk!=MoteurTest.Vulkan1918(profil191))return;
                 overwrite24=null;
-                try{C21.Save(p,k,v,vk);Dire(k=="pin24"?(v=="-1"?"Favori retiré.":"Favori mémorisé pour la prochaine ouverture."):"Préférence enregistrée pour la prochaine partie.","Bon");}
+                string bon=k=="pin24"?(v=="-1"?"Favori retiré.":"Favori mémorisé pour la prochaine ouverture."):"Préférence enregistrée pour la prochaine partie.";
+                if(chosen==MoteurTest.V1943R4){Regler(p,k,v,bon);return;}
+                try{C21.Save(p,k,v,vk);Dire(bon,"Bon");}
                 catch(Exception ex){Dire(ex.Message,"Alerte");}
                 Rafraichir();
             };

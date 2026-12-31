@@ -16,6 +16,8 @@ struct Fausse {
     HnhEtat moi{}, autres[HNH_JOUEURS]{};
     bool frais[HNH_JOUEURS]{};
     std::vector<HnhEvenement> evenements, partis;
+    std::uint32_t freins = 0;  // hnh_online_freins, facultative
+    bool aLesFreins = false;
     int appels = 0;  // tout ce qui a ete demande a la bibliotheque
     // Celle qui parle (hnh_online_lignes.hpp) : trois fonctions de plus. Sans `parle`, c'est l'ancienne.
     bool parle = false;
@@ -113,6 +115,7 @@ struct Banc : fen::Banc {
         page.Dossier(dossier.Nom());
         _putenv_s("HNH_ONLINE_ORDRE", "");
         page.LaPartie().Brancher({[] { return g_f.la; }, [] { ++g_f.charges; return g_f.ouvre; }, [](const char* nom) -> void* {
+                                      if (g_f.aLesFreins && !std::strcmp(nom, "hnh_online_freins")) return reinterpret_cast<void*>(+[]() -> std::uint32_t { return g_f.freins; });
                                       const auto& ou = g_f.parle && Parlantes().count(nom) ? Parlantes() : Fonctions();
                                       const auto it = ou.find(nom);
                                       return it == ou.end() || g_f.manque == nom ? nullptr : it->second;
@@ -334,7 +337,8 @@ void Heberger() {
     e.vers = 0xFFFFFFFFu;
     g_f.evenements = {e};
     b.Image(300);
-    CHECK(b.La("online.joueur.1") && b.Valeur("online.joueur.1") == "46\xC2\xA0ms" && b.Message().find("Joueur 2") == 0);
+    CHECK((b.Aide("online.joueur.1").find("Sur la carte : point bleu clair. ") != std::string::npos) == hnh_online::ReperesPermis() && b.Aide("online.joueur.0").find("Sur la carte") == std::string::npos);  // qui est qui : sa couleur, jamais la mienne
+    CHECK(b.La("online.joueur.1") && b.Valeur("online.joueur.1") == "très bonne" && b.Aide("online.joueur.1").find("46\xC2\xA0ms") != std::string::npos && b.Message().find("Joueur 2") == 0);
     // un evenement impossible est laisse
     e.de = 9;
     g_f.evenements = {e};
@@ -896,7 +900,7 @@ void Droits() {
         b.Parler(true, ligne);
         CHECK(b.Message() == phrase && !b.O("player.god").on);
         const std::string numero = b.Ligne("M") ? (*b.Ligne("M"))[1] : "?";
-        CHECK(!b.La("player.god") && !b.La("tp.waypoint") && !b.Ligne("C", "joueur") && !b.Ligne("C", "favoris") && !b.Ligne("C", "armes") && b.La("menu.taille") && b.La("online.quitter"));
+        CHECK(!b.La("player.god") && !b.La("tp.waypoint") && !b.Ligne("C", "joueur") && !b.Ligne("C", "favoris") && !b.Ligne("C", "armes") && !b.La("menu.taille") && b.La("online.quitter"));
         const std::string lui = b.Boutons("online.joueur.1");
         CHECK(lui.find("online.aller.") == std::string::npos && lui.rfind("online.sortir.1=", 0) == 0);  // ni teleportation, ni bouton vide
         b.Dire("agir\tplayer.god");  // un clic en retard, ou un raccourci
@@ -1461,15 +1465,13 @@ void Partager() {
     CHECK(r.Demande() == "mission\tpret\tpret=true role=\"eclaireur\"");  // ceux qui sont partis ne comptent plus
 }
 
-// En mode stable, le radar HNH remplace les reperes natifs du jeu.
+// 1.16, demande du joueur : les autres se voient sur la carte du jeu, aussi en mode stable. Seul HNH_JOUEURS_CARTE=0 coupe les reperes.
 // L'attente du test depend du lancement, independamment du code du menu.
 static bool ReperesAttendus() {
-    const char* stable = std::getenv("HNH_ONLINE_STABILITE");
-    if (stable && std::strcmp(stable, "1") == 0) return false;
     const char* carte = std::getenv("HNH_JOUEURS_CARTE");
     return !carte || std::strcmp(carte, "0") != 0;
 }
-// En mode stable, aucun appel aux reperes natifs, meme pendant les transitions.
+// Reperes coupes : aucun appel aux reperes natifs, meme pendant les transitions.
 static bool ReperesInactifs(const std::map<std::uint64_t, std::vector<std::uint64_t>>& poses) {
     return poses.empty() && Count("BLIP_ADD_FOR_COORDS") == 0 && Count("REMOVE_BLIP") == 0 &&
            Count("DOES_BLIP_EXIST") == 0 && Count("SET_BLIP_COORDS") == 0;
@@ -1877,6 +1879,47 @@ void SuiviAnonyme() {
     b.Attendre(12,1000); CHECK(compte()==fin);
 }
 
+// Un ami venu avec une version d'avant garde ses propres passants : c'est dit une fois, avec le remede, et sa ligne le rappelle tant qu'il est la.
+void AutresVersions() {
+    const bool partage = hnh_online::NiveauMonde() > 0;  // coupe ici (HNH_MONDE_PARTAGE=0) : chacun a ses passants de toute facon, rien a dire
+    constexpr std::uint32_t kDit = 1u << 31, kLuiAussi = 1u << 17, kLHote = 1u << 16;
+    const auto dits = [] { return std::count_if(g_log.begin(), g_log.end(), [](const std::string& l) { return l.find("les mêmes passants") != std::string::npos; }); };
+    const auto rappel = [](const Banc& b, const char* id) { return b.Aide(id).starts_with("Pas les mêmes passants que toi"); };
+    const auto entendu = [](Banc& b) {  // a l'ecran, fenetre fermee : plusieurs avis peuvent se suivre
+        for (int k = 0; k < 40; ++k, b.Image(500)) if (b.AEcran().find("ne voit pas les mêmes passants que toi : il lui faut la même version du launcher HNH.") != std::string::npos) return true;
+        return false;
+    };
+    {
+        Banc b;
+        g_f.aLesFreins = true;
+        b.Parler(true);
+        g_log.clear();
+        g_f.freins = kDit;
+        b.Attendre(30, 1000);
+        CHECK(!dits() && !rappel(b, "online.joueur.1"));  // il charge : rien n'est sur
+        g_f.frais[1] = true;
+        b.Attendre(19, 1000);
+        CHECK(!dits());
+        b.Attendre(90, 1000);
+        CHECK(rappel(b, "online.joueur.1") == partage && !rappel(b, "online.joueur.0"));
+        g_f.freins = kDit | kLuiAussi;  // il revient avec la bonne : plus rien a dire
+        b.Image(300);
+        CHECK(!rappel(b, "online.joueur.1"));
+    }
+    for (const auto& [hote, freins, attendu] : {std::tuple{true, kDit, true}, {true, kDit | kLuiAussi, false}, {true, 0u, false}, {false, kDit, true}, {false, kDit | kLHote, false}}) {
+        Banc b;
+        g_f.aLesFreins = true;
+        b.Parler(hote);
+        b.Dire("ferme");
+        g_f.freins = freins;
+        g_f.frais[hote ? 1 : 0] = true;
+        b.Attendre(22, 1000);
+        CHECK(entendu(b) == (attendu && partage));
+        b.Attendre(60, 1000);
+        CHECK(!entendu(b));  // une seule fois
+    }
+}
+
 void LotsCreateur() {
     trainer::hnh::LotCreateur lot;
     std::vector<std::pair<std::uint32_t,std::string>> liste;
@@ -1938,8 +1981,12 @@ void DroitsALaReleve() {
     b.Attendre(5,300); CHECK(b.La("player.god") && !b.O("player.god").on);
 }
 
+#include "hnh_online_pouvoirs_tests.hpp"
+
 void Tout() {
+    Pouvoirs();
     SuiviAnonyme();
+    AutresVersions();
     LotsCreateur();
     DroitsALaReleve();
     ParcoursCreateur();

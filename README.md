@@ -1,6 +1,6 @@
-# HNH GPT 1.15.9 pour Windows
+# HNH GPT 1.16.0 pour Windows
 
-[**Télécharger HNH GPT 1.15.9 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.15.9) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.16.0 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.16.0) · [Compilation](duo/README.md)
 
 **Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
 
@@ -17,7 +17,7 @@ Pour gagner du temps au premier démarrage, le launcher peut télécharger LarpC
 ### Génération d’images dans HNH Online
 
 1. Ferme le jeu et clique sur **Mettre à jour**. Laisse la préparation se terminer. Elle récupère ou réutilise les composants vérifiés de FSR, même quand DLSS-G est présent. Sur une GeForce RTX 4060, le launcher prépare aussi DLSS-G ×2. Les fichiers FSR représentent environ 87 Mo si aucune copie compatible n’est disponible localement.
-2. Dans **HNH Online → Génération d’images en ligne**, sélectionne **Auto ×2** avant de créer ou de rejoindre la partie. Depuis une invitation, clique sur **Régler avant de rejoindre**. Le moteur privilégie DLSS-G et peut passer à FSR si le pilote ne propose pas DLSS-G. **FSR ×2** permet de choisir directement le générateur AMD, y compris sur une GeForce compatible.
+2. Dans **HNH Club → Plus de réglages → Génération d’images en ligne**, sélectionne **Auto ×2** avant de créer ou de rejoindre la partie. Depuis une invitation, clique sur **Régler avant de rejoindre**. Le moteur privilégie DLSS-G et peut passer à FSR si le pilote ne propose pas DLSS-G. **FSR ×2** permet de choisir directement le générateur AMD, y compris sur une GeForce compatible.
 3. **Profil** garde une génération désactivée. Si un ancien profil actif demande un multiplicateur DLSS-G trop élevé ou un générateur absent, le launcher sauvegarde le profil avant la partie et choisit Auto ×2 lorsqu’un mode compatible est disponible. **Sans** désactive la génération. F10 reste accessible.
 
 Sur un portable, vérifie le nom de la carte affichée au-dessus des commandes de connexion. Si une option manque, clique sur **Préparer les autres modes**. Un pilote peut refuser la génération même avec les fichiers installés. Consulte le **Bilan de partie** après avoir joué. Les FPS simulés et les images présentées sont deux mesures différentes. La mise à jour ne modifie ni Windows ni les pilotes.
@@ -28,51 +28,22 @@ Depuis la 1.15.3, le launcher contrôle la présence et la taille non nulle de 1
 
 Pour une sortie **0x80000003** pendant les trois premières minutes, le launcher lit le point d’arrêt de cette tentative. Selon la trace, il peut réutiliser le cache après un chargement bloqué, essayer temporairement le rendu en 1080p sans génération d’images ou rechercher une autre copie locale. Il n’effectue qu’une seule relance automatique et ne réutilise jamais un ordre de lancement consommé. Si la cause reste inconnue, le diagnostic indique le code et, quand il est disponible, le décalage dans le moteur. Aucune sauvegarde n’est supprimée. Les journaux restent sur le PC.
 
-### HNH Online sur Series X et S
+### HNH Club sur Series X et S
 
-1. Ouvrez la 1.15.9 sur chaque PC. Sur l’accueil, cliquez sur **Ouvrir HNH Online**. Si vous aviez désactivé ce mode, réactivez-le dans **Paramètres**. Chaque joueur peut choisir son propre profil X ou S. Le launcher prépare le moteur R8 PC, les 211 fichiers de rendu et le menu. Windows peut demander l’installation de Visual C++ x64.
-2. Choisissez **Sans mods** pour le jeu en ligne. L’édition publique ne contient aucune autorisation personnelle de mods. Le kit solo reste disponible hors ligne.
-3. L’hôte clique sur **Créer une partie**. Une fois la partie ouverte, il clique sur **Copier** et envoie le code en privé aux autres joueurs. **Ce code donne accès à la partie.** Les invités le collent dans **Code de ton ami** et cliquent sur **Rejoindre**. Le launcher vérifie le profil avant la connexion.
-4. Ces deux boutons utilisent un relais Internet qui voit ton adresse IP. La partie accueille jusqu’à quatre joueurs, hôte compris. Pour changer le mode de connexion ou consulter le dernier diagnostic, ouvre **Plus d’options**.
+1. Installe la **1.16.0 sur chaque PC** avec **Mettre à jour**, hors partie. Laisse le launcher redémarrer et garde ton profil X ou S habituel. Le jeu doit être installé localement sur chaque PC.
+2. Sur l’accueil, clique sur **Ouvrir le HNH Club**, ou utilise le globe. Choisis ton pseudo. Si le jeu reste introuvable, clique sur **Choisir mon dossier de jeu**.
+3. Clique sur **Copier mon identifiant** et envoie-le à ton ami en privé. Échangez vos identifiants puis ajoutez-vous avec **Ajouter un ami**.
+4. Clique sur **Inviter** à côté de son nom. Ton ami clique sur **Rejoindre**. Si l’invitation n’arrive pas, clique sur **Copier l’invitation** et envoie-la en privé. Ton ami peut la coller dans **Rejoindre un ami**.
 
-Si ton ami n’a pas le launcher, tu peux lui envoyer le lien avec **Copier le lien**. Chacun doit avoir sa propre copie locale compatible du jeu.
+Laisse le launcher ouvert pendant la partie. Le salon accueille jusqu’à quatre joueurs, hôte compris. Un joueur héberge la partie. Le relais Internet utilisé pour la connexion voit ton adresse IP. Garde les invitations privées.
 
-#### Voitures et reconnexion
+Au premier départ en ligne, le launcher peut reprendre une copie de ta progression solo. Si tu as déjà une sauvegarde en ligne, elle reste distincte. Sans sauvegarde, commence par jouer au prologue en solo. Les réglages de la partie en ligne et le bilan sont dans **HNH Club → Plus de réglages**.
 
-Pour monter, approche-toi de la voiture à l’arrêt et appuie sur **G**. Si l’animation reste bloquée, **Maj + G** à pied près de la voiture demande une place passager à l’hôte. Après son accord, le jeu tente le placement direct et vérifie que le siège est bien occupé. Une fois à bord, **Maj + G** sert à changer de place.
+#### Pendant la partie
 
-Les voitures distantes rattrapent progressivement les écarts de position horizontale. Elles tournent par le chemin le plus court et freinent à l’arrêt du conducteur. La physique de chaque PC détermine la hauteur sur la route.
-
-Les voitures des autres joueurs apparaissent après plusieurs observations concordantes. Le jeu vérifie la place disponible avant de créer une voiture et vérifie le siège avant de placer un passager. Le changement de voiture attend la sortie de l’ancienne. Quand la liaison se dégrade, la prédiction du mouvement s’arrête après 250 ms. Le suivi reprend à la réception de nouvelles positions.
-
-La partie reste hébergée par un joueur. Le trafic local et la physique peuvent différer entre les PC. L’hôte contrôle les places et relaie les positions. Le conducteur transmet la position de sa voiture.
-
-Le code principal du salon est réutilisable tant que le même joueur héberge la partie et que le code reste valide. Garde-le privé. Le salon accepte quatre joueurs simultanés, hôte compris. Après une coupure, utilise **Rejoindre à nouveau** si le launcher est resté ouvert. **Oublier le code** efface le code conservé en mémoire. Après une révocation, une exclusion qui renouvelle le code ou un changement d’hôte, demande le code actuel.
-
-Si le jeu s’arrête, **HNH Online → Dernier incident** affiche le dernier bilan d’arrêt anormal de ce profil, même si une autre partie s’est terminée normalement depuis. Les étapes de chargement et de placement peuvent aider à situer l’arrêt. Lis la version du launcher en haut du bilan. **Module véhicules 1.15.7 détecté** et **Édition du bilan 1.15.9** désignent les composants intégrés à la 1.15.9. Tu peux décocher **Afficher les tenues des autres joueurs** pour isoler un souci d’apparence.
-
-#### Personnages et radar
-
-En mode stable, les joueurs à pied marchent ou courent pour rattraper leur position. Une flèche disparaît quand la dernière position reçue date de plus d’une seconde. Hors mission et hors combat, le jeu tente de rétablir les personnages proches qui restent invisibles ou bloqués. Un obstacle peut encore masquer un joueur.
-
-Pour vérifier une tenue, active **Afficher les tenues des autres joueurs** sur les deux PC, puis restez côte à côte, à pied et hors combat. Le bilan indique les confirmations reçues des autres PC pour les pièces compatibles. Vérifie aussi le résultat sur les deux écrans.
-
-Le radar signale brièvement les coups portés ou reçus. Les projectiles et l’ensemble des gestes de mêlée ne sont pas reproduits. Pour comparer le trafic à pied, active **Comparer les passants proches avec l’hôte** des deux côtés. Cette option de diagnostic, désactivée par défaut, compare jusqu’à trois positions sans modifier les passants.
-
-#### Inviter un ami depuis le jeu
-
-1. Dans **HNH Online → Mon pseudo**, choisis ton nom et retrouve ton identifiant. Ajoutez-vous tous les deux dans **Mes amis**.
-2. Ton ami peut activer **Recevoir les invitations de mes amis** et laisser son launcher ouvert hors partie. Cette option est désactivée par défaut. Le relais voit l’adresse IP des participants.
-3. Crée la partie avec le relais par défaut. Dans le jeu, ouvre **F4 → En ligne**, choisis **Inviter** à côté de ton ami et confirme. Il dispose de 90 secondes pour accepter. S’il ne reçoit rien, partage le code en privé.
-
-#### Garder le salon ouvert quand l’hôte part
-
-Sur les PC qui acceptent ce rôle, laisse **Transmettre ou reprendre le salon au départ de l’hôte** coché. Si tu héberges la partie, utilise **F4 → Quitter** et laisse le jeu ouvert quelques secondes. Attends que ton ami confirme la reprise. Le nouveau code apparaît chez lui. Les autres joueurs encore connectés restent normalement dans la partie. Il faut au moins un invité compatible qui accepte de prendre la suite. Cette procédure ne garantit pas la reprise après une coupure ou un plantage.
-
-#### Carte du groupe et réglages des invités
-
-- En mode fenêtré ou sans bordures, le radar HNH suit jusqu’à trois autres joueurs, y compris en voiture. **F4** agrandit la carte si la fenêtre le permet. Le nord est en haut. Survole une flèche pour lire le pseudo et la distance. Une flèche pâle indique une position ancienne. Les repères natifs HNH et les effets visuels des tirs distants sont désactivés.
-- Dans une invitation, clique sur **Régler avant de rejoindre** pour choisir la génération d’images. **Profil** reprend ton réglage local et **Préparer les autres modes** vérifie les composants. F10 reste accessible en jeu. Les choix varient selon le matériel et les fichiers disponibles. Le multiplicateur demandé ne garantit pas le nombre d’images affichées.
+- Les points de couleur sur la carte du jeu et les pseudos au-dessus des personnages permettent de retrouver les autres joueurs. **F4** ouvre le menu en ligne.
+- Pour monter, approche-toi d’une voiture arrêtée et appuie sur **G**. Si la montée bloque, essaie **Maj + G** à pied près de la voiture pour demander un siège. À bord, **Maj + G** sert à changer de place.
+- Le partage des passants et des véhicules se met en route progressivement. Le trafic peut différer d’un PC à l’autre. En cas d’arrêt, le launcher peut réduire certains réglages au départ suivant. Consulte le bilan et utilise **Reprendre la partie** quand le Club le propose.
 
 #### Personnage, sauvegardes et bilan
 
@@ -84,12 +55,12 @@ R8 PC nécessite un processeur x86-64-v3 avec AVX2 et une carte compatible Direc
 
 ### Où trouver les commandes
 
-| Action | Dans la 1.15.9 |
+| Action | Dans la 1.16.0 |
 | --- | --- |
 | Vérifier les fichiers ou relancer une mise à jour | **Mettre à jour** en haut de la fenêtre, à côté du numéro de version |
 | Voir le détail des téléchargements | Icône de téléchargement dans la barre latérale ou **Alt + 7** |
 | Jouer à plusieurs sur le même PC | **Plus de choix → Même écran** |
-| Créer ou rejoindre une partie par code | **Accueil → Ouvrir HNH Online** |
+| Créer ou rejoindre une partie par code | **Accueil → Ouvrir le HNH Club** |
 | Ouvrir le salon Duo | **Plus de choix → À distance, à deux** |
 | Choisir R3, R4 ou un ancien profil | **Paramètres → Version du jeu** |
 | Modifier le rendu et les touches | **Image** et **Commandes** |
@@ -136,7 +107,7 @@ La révision 43r3 ajoute un générateur DirectX 12 indépendant à la liste de 
 
 Pour les tests du moteur, utilise le dossier fusionné `duo/sortie/43r3/moteur` après compilation de la révision 43r3. Lance `cargo test -p larp-gpu --lib dlssfg::` et `cargo test -p larp-hle --lib settings::`. Sur une carte NVIDIA compatible DirectX 12, lance aussi `cargo test -p larp-gpu --lib dlssfg::hnh::tests::gpu_motion -- --ignored --nocapture`. Le test compare les pixels relus sur la carte à une translation connue. Depuis la racine, `node launcher/tests/TestHnhFG.cjs` contrôle les profils du Duo.
 
-Les mises à jour fonctionnent sans compte GitHub. La version 1.15.9 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
+Les mises à jour fonctionnent sans compte GitHub. La version 1.16.0 intègre les moteurs PC43 R3, PC43 et 1.9.42 pour le solo et le salon Duo. La 1.9.31 RC3 reste disponible. Le paquet ne contient ni jeu, ni sauvegardes, ni caches. Le launcher récupère les modules DLSS-G directement chez NVIDIA sur les PC compatibles.
 
 ## Première installation
 
@@ -150,7 +121,7 @@ Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur
 
 ## Coop et salon Online
 
-Utilisez la **1.15.9 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
+Utilisez la **1.16.0 sur les deux PC**. Dans **Plus de choix → À distance, à deux**, choisissez la même version de la coop avant de créer une invitation.
 
 | Version du salon | Quand la choisir |
 |---|---|
@@ -210,7 +181,7 @@ Pendant la partie, ouvre **F10 → Picture**. Désactive la génération avant d
 
 ### Installer les fichiers DLSS-G pour le solo et le Duo
 
-Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.15.9 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel du seul kit Streamline fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
+Clique sur **Paramètres → Mises à jour → Mettre à jour** hors partie. Au redémarrage, la 1.16.0 détecte ta carte et installe automatiquement les six fichiers nécessaires depuis [NVIDIA Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Le transfert habituel du seul kit Streamline fait environ 6,5 Mo. Ouvre **Mises à jour** pour suivre le téléchargement et voir le résultat.
 
 Sur GeForce RTX 50, tu peux choisir ×2, ×3 ou ×4 selon le pilote. Sur GeForce RTX 40, le launcher installe aussi les fichiers et propose DLSS-G ×2. HNH FG propose les modes ×3 et ×4 sur PC43 R3. Les RTX 20 et 30 peuvent utiliser la reconstruction DLSS avec FSR ×2 dans Online. L’installation ne change ni ton pilote ni ton choix de génération d’images. La coop inclut déjà FSR.
 
@@ -242,9 +213,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.15.9, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.16.0, un clic vérifie aussi les composants sans redémarrage.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.15.9 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.16.0 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

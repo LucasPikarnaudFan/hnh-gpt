@@ -65,7 +65,7 @@ namespace Hnh {
             return new List<string>();
         }
         // La progression de la partie avec mods : la copie où le jeu sauvegarde. Lue seulement, pour en dire l’heure.
-        internal static string Progression {get{return Path.Combine(Dossier,"data",Vodka.Titre,"saves");}}
+        internal static string Progression {get{return Path.Combine(Profils115.DonneesMods,Vodka.Titre,"saves");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
         internal static string Outils {get{return L("Le cloneur de clés et les autres outils sont dans « Argent et objets ».","The key cloner and the other tools are under “Money and items”.");}}
         // Groupe, identifiant du menu, nom, explication, « essai » si l’auteur du menu ne l’a pas vérifié. Les noms sont ceux du menu F4.
@@ -232,12 +232,12 @@ namespace Hnh {
                 Ui.Note(L("Ces mods sont tout neufs : si le jeu se ferme tout seul, décoche la dernière chose que tu as cochée et rejoue.","These mods are brand new: if the game closes on its own, untick the last thing you ticked and play again."))));
             return page;
         }
-        // L’image de la partie avec mods : la même que la partie normale, tant que les deux moteurs connaissent les mêmes réglages.
+        // L’image de la partie avec mods : la page « Image » écrit ses choix dans les deux parties ; restent les réglages qu’un seul moteur connaît.
+        // Les touches : recopiées de la partie normale à chaque lancement, sauf si ce dossier de mods a déjà les siennes (KitMods.PreparerPartie).
         static string ImageMods(){
-            string suit=L("L’image et les touches suivent celles de ta partie normale","Graphics and keys follow your normal game");
-            if(Rendu.Connu==Rendu.ConnuMods)return suit+".";
-            return suit+(Rendu.ConnuMods?L(". En plus, les couleurs et la météo de la page « Image » marchent déjà ici.",". On top of that, the colors and weather from the “Graphics” page already work here."):
-                L(", sauf les couleurs et la météo de la page « Image » : la partie avec mods ne les a pas encore.",", except the colors and weather from the “Graphics” page: the game with mods does not have them yet."));
+            string suit=L("Chaque choix de la page « Image » vaut aussi ici, et les touches suivent celles de ta partie normale.","Each choice on the “Graphics” page also applies here, and the keys follow your normal game.");
+            return Rendu.Connu==Rendu.ConnuMods?suit:suit+(Rendu.ConnuMods?L(" Les couleurs et la météo marchent déjà ici."," Colors and weather already work here."):
+                L(" Seules les couleurs et la météo ne marchent pas encore ici."," Only colors and weather do not work here yet."));
         }
         async Task JouerMods(){
             if(VerrouVersion || !ModsActifs){Dire(L("Les mods ne peuvent pas être lancés maintenant.","The mods cannot be started right now."),"Alerte");return;}

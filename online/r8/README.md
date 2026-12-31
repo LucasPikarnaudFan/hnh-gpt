@@ -12,6 +12,6 @@ Depuis la racine du dépôt, sous PowerShell 7 avec les outils de compilation du
 .\online\r8\Compiler-R8.ps1 -Taches 4
 ```
 
-Le script assemble les 1 360 fichiers vérifiés dans un dossier de travail. Utilise `-SourcesSeules` pour cette étape seule et `-HorsLigne` pour une compilation avec le cache Cargo déjà complet. Le profil de publication cible x86-64-v3. Le script contrôle les 211 fichiers de rendu issus de la compilation et les copie avec le moteur dans le dossier local `sortie`.
+Le script assemble les 1 361 fichiers vérifiés dans un dossier de travail. Utilise `-SourcesSeules` pour cette étape seule et `-HorsLigne` pour une compilation avec le cache Cargo déjà complet. Le profil de publication cible x86-64-v3. Le script contrôle les 211 fichiers de rendu issus de la compilation et les copie avec le moteur dans le dossier local `sortie`.
 
 Compile aussi [le service et la bibliothèque Online](../README.md) et [le kit de mods](../../mods/menu/README.md). Le launcher installe une copie vérifiée du menu dans le profil Online choisi. [reglages-xs.txt](reglages-xs.txt) donne les réglages par défaut. Le compilateur du launcher contrôle le moteur officiel par son empreinte dans [versions.json](../../versions.json). Pour les builds personnels utilise le paramètre `-DuoLocal`.

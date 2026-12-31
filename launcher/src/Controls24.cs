@@ -203,7 +203,9 @@ namespace Hnh {
                 });
                 var b=Button24("rappeler-"+id,confirm?"Annuler":"Appliquer",false,libre&&(confirm||desc!=null),()=>{
                     if(confirm){overwrite24=null;Rafraichir();return;}
-                    run(()=>Presets24.Restore(p,vk,id),"Profil "+id+" appliqué. Tu peux annuler le rappel.");
+                    if(!enabled())return;
+                    overwrite24=null;
+                    DansLesDeux(p,q=>Presets24.Restore(q,vk,id),"Profil "+id+" appliqué. Tu peux annuler le rappel.");
                 });
                 var badge=Ui.Txt(id,18,"Accent",true);badge.Width=32;
                 var summary=Ui.Txt(confirm?"Remplacer le profil "+id+" par les réglages actuels ?":error??desc??"Emplacement libre",13.5,"Doux");
@@ -221,7 +223,12 @@ namespace Hnh {
             bool undo=false;
             try{undo=adapter&&Presets24.CanUndo(p,vk);}catch(IOException){}catch(UnauthorizedAccessException){}
             var restore=Button24("annuler","Annuler le rappel",false,libre&&undo,
-                ()=>run(()=>Presets24.Undo(p,vk),"Réglages précédents restaurés."),"Disponible immédiatement après un rappel, avant de changer les réglages.");
+                ()=>{
+                    if(!enabled())return;
+                    overwrite24=null;
+                    // (L’autre partie n’a rien à annuler si le rappel n’y avait rien changé.)
+                    DansLesDeux(p,q=>{if(q==p||Presets24.CanUndo(q,vk))Presets24.Undo(q,vk);},"Réglages précédents restaurés.");
+                },"Disponible immédiatement après un rappel, avant de changer les réglages.");
             var pin=Button24("epingle",pinned?"Désépingler":pref.Pin>=0?"Remplacer le favori":"Épingler au démarrage",pinned,libre,
                 ()=>set("pin24",pinned?"-1":mode.ToString(CultureInfo.InvariantCulture)),"Retrouver ce moteur, ce mode de présentation et ce profil PC à l’ouverture du launcher.");
             var commands=Ui.Rangee(restore,pin);commands.Margin=new Thickness(0,8,0,4);

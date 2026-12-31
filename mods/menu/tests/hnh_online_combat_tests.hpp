@@ -25,6 +25,16 @@ struct Monde {
     int orientations=0, lecturesTir=0, lecturesArme=0, lecturesCamera=0, blessures=0, reservations=0, reprises=0;
     bool remplace=false;
     int heure = 12 * 3600, balles = 0, poses = 0, auPlus = 100000;
+    // 1.16 : les tirs montres et les sursauts. `protege` : ce jeu sait reserver une replique aux coups du joueur de ce PC.
+    int sursauts = 0, questions = 0;
+    int bras = 0, gestes = 0, gauches = 0;  // les demandes de bras, les gestes (une demande apres un silence), et ceux de la main gauche
+    std::uint32_t brasA = 0;
+    bool saitTendre = true, brasGauche = false;
+    std::uint64_t brasDe = 0;
+    Point brasVers;
+    bool protege = true;
+    Point balleDe, balleVers, sursautOu;
+    std::uint64_t balleSauf = 0, sursautDe = 0;
 };
 struct JeuFaux {
     Monde* m = nullptr;
@@ -34,10 +44,22 @@ struct JeuFaux {
     bool Mort(const Poignee& p) const { return De(p).sante <= 0; }
     int Sante(const Poignee& p) const { return De(p).sante; }
     int Maximum(const Poignee& p) const { return De(p).maximum; }
+    int Vraie(const Poignee& p) const { return De(p).maximum; }
+    bool Protege() const { return m->protege; }
+    bool Bouche(const Poignee&, Point*, Poignee*) const { return false; }
+    void Sursaut(const Poignee& p, const Point& ou) const { ++m->sursauts, m->sursautDe = p.lo, m->sursautOu = ou; }
+    bool Bras(const Poignee& p, const Point& cible, bool gauche) const {
+        ++m->bras;
+        if (!m->saitTendre) return false;
+        CHECK(p.lo != 1 && De(p).sante > 0);
+        if (!m->brasA || m->ms - m->brasA > 40 || gauche != m->brasGauche || p.lo != m->brasDe) ++m->gestes, m->gauches += gauche;
+        m->brasA = m->ms, m->brasDe = p.lo, m->brasVers = cible, m->brasGauche = gauche;
+        return true;
+    }
     Point Place(const Poignee& p) const { return De(p).ou; }
     bool PeutEtreBlesse(const Poignee&) const { return true; }
     void Blesser(const Poignee& p, int reste, const Poignee& par) const { ++m->blessures; De(p).sante = reste, De(p).par = par.lo; }
-    bool BlessePar(const Poignee& lui, const Poignee& moi) const { return De(lui).par == moi.lo; }
+    bool BlessePar(const Poignee& lui, const Poignee& moi) const { ++m->questions; return De(lui).par == moi.lo; }
     void Oublier(const Poignee& p) const { De(p).par = 0; }
     void Relever(const Poignee& p) const {
         ++m->reprises;
@@ -49,7 +71,10 @@ struct JeuFaux {
     bool Tire(const Poignee& p) const { ++m->lecturesTir; return De(p).tire; }
     std::uint32_t Arme(const Poignee& p) const { ++m->lecturesArme;return De(p).arme; }
     Point Vise() const { ++m->lecturesCamera;return {0, 100, 0}; }
-    void MontrerTir(const Poignee&, std::uint32_t, const Point&, const Point&) const { ++m->balles; }
+    bool MontrerTir(std::uint32_t, const Point& de, const Point& vers, const Poignee& sauf) const {
+        ++m->balles, m->balleDe = de, m->balleVers = vers, m->balleSauf = sauf.lo;
+        return true;
+    }
     std::uint32_t Temps() const { return m->temps; }
     void PoserTemps(std::uint32_t t, float) const { m->pose = t, m->temps = t; }
     void RendreTemps() const { ++m->rendu; }
@@ -87,6 +112,7 @@ struct Pc {
         c.temps_ms=monde.ms;
         auto& e=c.etat[c.ma_place];
         e.drapeaux=Moi().tire ? (e.drapeaux|HNH_TIRE) : (e.drapeaux&~static_cast<std::uint32_t>(HNH_TIRE));
+        e.arme=Moi().arme;  // comme lire_moi
         moteur.Tour(c);
     }
     void Frapper(int perte) { Lui().sante -= perte, Lui().par = 1; }
@@ -183,7 +209,7 @@ void Coups() {
     }
     CHECK(hote.Lui().sante == 2000);
     parti = Livrer(ami);
-    const int effets=hnh_online::ModeStable()?0:1;
+    const int effets=!hnh_online::ModeStable() || K::Montre(2) ? 1 : 0;  // 1.16 : les tirs se montrent de nouveau, sauf aux niveaux 0 et 1
     CHECK(Combien(parti, HNH_EV_TIR) == effets && Combien(parti, HNH_EV_DEGATS) == 1 && Combien(parti, HNH_EV_COUP) == 0);
     CHECK(ami.Moi().sante == 90 && ami.monde.balles == effets);
     ami.Lui().arme = 0x22;
@@ -332,32 +358,37 @@ void LaPaix() {
 void TirsStables() {
     // Même test dans les deux sens. Aucun appel de caméra, aucune lecture
     // d'arme, aucun projectile, et un seul changement de santé par événement.
+    // 1.16 : au niveau 2 seulement, un tir montré, et toujours un seul changement de santé.
     if (!hnh_online::ModeStable()) return;
+    const int vu=K::Montre(2)?1:0;
     for (unsigned source:{0u,1u}) {
         g_fil.clear();
         Pc a(source), b(1-source);
         a.Tour();b.Tour();g_fil.clear();
+        const int lectures=a.monde.lecturesTir;
+        CHECK(vu || !lectures);
         a.Moi().tire=true;
+        a.c.etat[source].drapeaux|=HNH_VISE;a.c.etat[source].vise[1]=100;
         a.Tour();
-        CHECK(Combien(Livrer(b),HNH_EV_TIR)==0 && b.monde.balles==0 && b.monde.blessures==0);
+        CHECK(Combien(Livrer(b),HNH_EV_TIR)==vu && b.monde.balles==vu && b.monde.blessures==0);
         a.Frapper(40);
         a.Tour(100);
         const auto emis=Livrer(b);
         CHECK(Combien(emis,HNH_EV_DEGATS)==1 && Combien(emis,HNH_EV_TIR)==0);
         CHECK(a.monde.lecturesArme==0 && a.monde.lecturesCamera==0);
-        CHECK(b.Moi().sante==160 && b.monde.blessures==1 && b.monde.balles==0);
+        CHECK(b.Moi().sante==160 && b.monde.blessures==1 && b.monde.balles==vu);
         for (auto e:emis) if (e.sorte==HNH_EV_DEGATS) {
             CHECK((e.a>>32)==static_cast<std::uint64_t>(R::Genre::kTir) && e.vers==b.c.ma_place);
             b.moteur.Evenement(b.c,e);
             CHECK(b.monde.blessures==1 && b.moteur.DernierRefus()==R::Refus::kDouble);
             e.sorte=HNH_EV_TIR;e.numero=0x11;e.vers=R::kTous;e.pos[1]=100;
             b.moteur.Evenement(b.c,e); // un pair plus ancien émet encore l'effet
-            CHECK(b.monde.lecturesArme==0 && b.monde.lecturesCamera==0 && b.monde.balles==0 && b.monde.blessures==1);
+            CHECK(b.monde.lecturesArme==vu && b.monde.lecturesCamera==0 && b.monde.balles==vu && b.monde.blessures==1);
         }
         // La réplique disparue à l'impact ne doit pas être touchée une seconde fois.
         a.monde.remplace=true;
         a.Frapper(2000);a.Tour(100);
-        CHECK(!a.monde.reprises && !a.monde.lecturesTir && a.Lui().sante==0);
+        CHECK(!a.monde.reprises && a.monde.lecturesTir==lectures && a.Lui().sante==0);
         a.monde.peds.erase(2);
         CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==1);
         CHECK(b.Moi().sante==70 && b.monde.blessures==2);
@@ -378,10 +409,13 @@ void TirsStables() {
 }
 void VoituresStables() {
     if (!hnh_online::ModeStable())return;
+    const bool vu=K::Montre(2);
     for (unsigned source:{0u,1u}) {
         const auto autre=1-source;
         g_fil.clear();
         Pc a(source), b(autre);
+        for(std::uint32_t n=1;n<=HNH_VEHICULES;++n) a.c.vehicule[n]=b.c.vehicule[n]={100+n,7};
+        a.c.etat[source].drapeaux|=HNH_VISE;a.c.etat[source].vise[1]=100;
         a.Tour();b.Tour();g_fil.clear();
         const int reserves=a.monde.reservations;
         a.c.assis[source]=a.c.assis[autre]=b.c.assis[source]=b.c.assis[autre]=4;
@@ -390,6 +424,7 @@ void VoituresStables() {
         a.Tour();
         CHECK(a.Lui().sante==0 && !a.monde.reprises && a.monde.reservations==reserves);
         CHECK(!Combien(Livrer(b),HNH_EV_DEGATS) && b.Moi().sante==200);
+        CHECK(b.monde.balles==(vu?1:0) && b.monde.balleSauf==(vu?104u:0u));  // son tir se voit, a travers notre voiture
         HnhEvenement ancien{};
         ancien.sorte=HNH_EV_DEGATS;ancien.de=source;ancien.vers=autre;
         ancien.a=R::Numero(1,R::Genre::kTir);ancien.force=200;
@@ -408,16 +443,18 @@ void VoituresStables() {
         a.c.assis[source]=b.c.assis[source]=5;
         a.c.assis[autre]=b.c.assis[autre]=6;
         a.c.etat[autre].drapeaux=HNH_VIVANT|HNH_EN_MISSION;
-        a.Tour();b.Tour();g_fil.clear();
-        a.Frapper(40);a.Tour();
+        a.Tour();b.Tour(200);g_fil.clear();
+        a.Frapper(40);a.Tour(200);
         CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==1 && b.Moi().sante==160);
-        CHECK(!a.monde.reprises && a.monde.reservations==reserves+1 && !b.monde.balles);
+        CHECK(!a.monde.reprises && a.monde.reservations==reserves+1);
+        CHECK(vu ? b.monde.balles>1 && b.monde.balleSauf==105 : !b.monde.balles);
         // Une voiture contre une cible à pied, après la transition.
         a.c.assis[autre]=b.c.assis[autre]=0;
         a.Tour(400);b.Tour(400);g_fil.clear();
         a.Frapper(30);a.Tour();
         CHECK(Combien(Livrer(b),HNH_EV_DEGATS)==1 && b.Moi().sante==130);
-        CHECK(!a.monde.lecturesCamera && !a.monde.lecturesArme && !b.monde.balles);
+        CHECK(!a.monde.lecturesCamera && !a.monde.lecturesArme && (vu || !b.monde.balles));
+        CHECK(!b.monde.orientations && !a.monde.orientations && !b.monde.lecturesArme);  // assis : ni ordre a pied, ni question sur son arme
     }
     g_fil.clear();
 }
@@ -467,6 +504,316 @@ void Melee1157() {
     }
     g_fil.clear();
 }
-const bool g_faits = [] { Regles(); Coups(); Melee1157(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
+// 1.16 : la ligne d'une balle montree ne passe jamais sur moi. Elle ne change pas quand elle passait deja a cote, garde sa longueur et sa hauteur.
+void LignesDeTir() {
+    const Point moi{0, 0, 30};
+    bool sure = true, pareille = true, utile = true;
+    int montrees = 0, tournees = 0, tues = 0;
+    for (const float marge : {R::kMargeAPied, R::kMargeMonte})
+        for (int a = 0; a < 360; a += 15)
+            for (const float r : {0.3f, 0.9f, 1.5f, 3.0f, 8.0f, 40.0f, 79.0f})
+                for (int b = 0; b < 360; b += 3)
+                    for (const float monte : {-3.0f, 0.0f, 60.0f}) {
+                        const float x = static_cast<float>(a) * 0.0174533f, y = static_cast<float>(b) * 0.0174533f;
+                        const Point de{std::cos(x) * r, std::sin(x) * r, 30.5f}, la{de.x + std::cos(y) * 100, de.y + std::sin(y) * 100, 30.5f + monte};
+                        const auto passe = [&](const Point& v, float* haut) {  // de combien sa ligne, sans fin, passe a cote de moi
+                            const float dx = v.x - de.x, dy = v.y - de.y, u = std::max(0.0f, -(de.x * dx + de.y * dy) / (dx * dx + dy * dy));
+                            *haut = std::fabs(de.z + (v.z - de.z) * u - moi.z);
+                            return std::hypot(de.x + dx * u, de.y + dy * u);
+                        };
+                        Point vers = la;
+                        float haut = 0, hautAvant = 0;
+                        const bool montree = R::Ecarter(de, vers, moi, marge);
+                        const float loin = passe(vers, &haut), avant = passe(la, &hautAvant);
+                        const bool tournee = vers.x != la.x || vers.y != la.y;
+                        montrees += montree, tues += !montree, tournees += tournee;
+                        if (montree) sure = sure && (loin >= 0.49f || haut > marge + 0.9f);
+                        pareille = pareille && vers.z == la.z && std::fabs(std::hypot(vers.x - de.x, vers.y - de.y) - 100) < 0.1f;
+                        if (tournee || !montree) utile = utile && avant < marge + 0.05f * r + 0.01f;  // seulement si elle passait vraiment trop pres
+                    }
+    CHECK(sure && pareille && utile);
+    CHECK(montrees > 0 && tournees > 0 && tues > 0);
+    Point seule{0, 0, 90};  // tout droit en l'air : pas de cote ou la tourner
+    CHECK(R::Ecarter({0, 9, 30}, seule = {0, 9, 90}, moi, 1) && !R::Ecarter({0, 0.2f, 30}, seule = {0, 0.2f, 90}, moi, 1));
+}
+
+// 1.16 : une rafale se dit et se montre huit fois par seconde, dix au plus quoi qu'on recoive, sans jamais me viser ni me blesser.
+void Rafales() {
+    if (!hnh_online::ModeStable()) return;
+    const bool vu = K::Montre(2);
+    g_fil.clear();
+    Pc a(0), b(1);
+    a.Lui().ou = b.Lui().ou = {0, 30, 0};
+    a.c.etat[0].drapeaux |= HNH_VISE, a.c.etat[0].vise[1] = -100;  // droit sur moi
+    a.Tour(), b.Tour(), g_fil.clear();
+    a.Moi().tire = true;
+    int dits = 0;
+    bool sure = true;
+    for (int k = 0; k < 125; ++k) {
+        a.Tour(16), b.Tour(16), dits += Combien(Livrer(b), HNH_EV_TIR);
+        const Point &d = b.monde.balleDe, &v = b.monde.balleVers;
+        if (b.monde.balles) sure = sure && std::fabs(d.x * (v.y - d.y) - d.y * (v.x - d.x)) / std::hypot(v.x - d.x, v.y - d.y) > 1.5f;
+    }
+    CHECK(vu ? dits >= 14 && dits <= 17 && b.monde.balles == dits && sure : !dits && !b.monde.balles);
+    CHECK(b.Moi().sante == 200 && !b.monde.blessures && !b.monde.sursauts);
+    HnhEvenement tir{};
+    tir.sorte = HNH_EV_TIR, tir.de = 0, tir.vers = R::kTous, tir.numero = 0x11, tir.pos[1] = 100;
+    b.Tour(500);
+    const int avant = b.monde.balles;
+    for (int k = 0; k < 250; ++k) b.Tour(4), b.moteur.Evenement(b.c, tir);  // deux cent cinquante messages en une seconde
+    CHECK(b.monde.balles - avant <= (vu ? 10 : 0) && (!vu || b.monde.balles - avant >= 8));
+    // mort, sans nouvelles, trop loin, ou avec une autre arme en main : rien
+    const auto muet = [&](bool attendu) { b.Tour(200); const int n = b.monde.balles; b.moteur.Evenement(b.c, tir); CHECK((b.monde.balles != n) == (vu && attendu)); };
+    muet(true);
+    b.c.etat[0].drapeaux = 0, muet(false), b.c.etat[0].drapeaux = HNH_VIVANT, muet(true);
+    b.c.frais[0] = false, muet(false), b.c.frais[0] = true;
+    b.Lui().ou = {0, 81, 0}, muet(false), b.Lui().ou = {0, 79, 0}, muet(true);
+    b.Lui().arme = 0x22, muet(false), b.Lui().arme = 0x11;
+    tir.pos[0] = std::numeric_limits<float>::quiet_NaN(), muet(false), tir.pos[0] = 0;
+    g_fil.clear();
+}
+
+// 1.16 : a plus de 80 m, une replique ne recoit plus rien : ni sante, ni question, ni sursaut. Ce qu'elle perd par moi compte quand meme, une fois.
+void AuLoin() {
+    if (!hnh_online::ModeStable()) return;
+    const int neuf = K::Montre(1) ? 1 : 0;
+    g_fil.clear();
+    Pc a(0), b(1);
+    a.Lui().ou = b.Lui().ou = {0, 120, 0};
+    a.Tour(), b.Tour(), g_fil.clear();
+    CHECK(!a.monde.reservations && a.Lui().sante == 200);
+    a.Moi().tire = true;
+    a.Frapper(40), a.Tour(50);
+    // au niveau 0, rien ne dit de si loin que la perte vient de moi : elle ne compte pas
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == neuf && b.Moi().sante == 200 - 40 * neuf && b.monde.blessures == neuf && !a.monde.questions);
+    for (int k = 0; k < 20; ++k) a.Tour(50);
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == 0 && b.Moi().sante == 200 - 40 * neuf && !b.monde.balles);
+    a.monde.protege = false;  // ce jeu ne sait pas dire que c'est moi : dans le doute, rien
+    a.Lui().sante -= 40, a.Lui().par = 99, a.Tour(50);
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == 0);
+    a.monde.protege = true;
+    a.Lui().ou = {0, 60, 0};  // il revient : sa reserve est posee, et ce n'est pas une perte
+    a.Tour(50), a.Tour(50);
+    CHECK(a.Lui().sante == 2000 && Combien(Livrer(b), HNH_EV_DEGATS) == 0);
+    a.Lui().ou = {0, 78, 0}, a.Tour(50);  // tant qu'il n'a pas passe les 80 m, il est encore pres
+    const int questions = a.monde.questions;
+    a.Frapper(20), a.Tour(50);
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == 1 && b.Moi().sante == 180 - 40 * neuf && a.monde.questions == questions + 1 && a.Lui().sante == 2000);
+    a.Lui().ou = {0, 120, 0}, a.Tour(50);
+    const int reserves = a.monde.reservations;
+    a.moteur.ToutRetirer(a.c);
+    CHECK(a.monde.reservations == reserves);
+    g_fil.clear();
+}
+
+// 1.16 : celui qui est touche sursaute, chez lui et chez les autres, du cote d'ou c'est venu. Un geste : jamais une sante, jamais une place.
+void Sursauts() {
+    if (!hnh_online::ModeStable()) return;
+    const int neuf = K::Montre(1) ? 1 : 0;
+    g_fil.clear();
+    Pc a(0), b(1), vu(0);
+    vu.c.ma_place = 2, vu.c.presents = 7;
+    vu.c.pantin[0] = {2, 7}, vu.c.pantin[1] = {3, 7};
+    vu.c.frais[0] = vu.c.frais[1] = true;
+    vu.c.etat[0].drapeaux = vu.c.etat[1].drapeaux = HNH_VIVANT;
+    vu.c.etat[1].sante = 1000;
+    vu.monde.peds[3] = Ped{};
+    vu.Moi().ou = {0, -20, 0}, vu.Lui().ou = {3, 0, 0};
+    a.Moi().ou = {3, 0, 0};
+    a.Tour(), b.Tour(), vu.Tour(), g_fil.clear();
+    a.Frapper(20), a.Tour();
+    for (const auto& e : Livrer(b)) vu.moteur.Evenement(vu.c, e);
+    const auto deLa = [](const Monde& m, std::uint64_t qui) { return m.sursautDe == qui && std::fabs(m.sursautOu.x - 6) < 0.01f && std::fabs(m.sursautOu.y) < 0.01f; };
+    CHECK(b.Moi().sante == 180 && b.monde.sursauts == neuf && (!neuf || deLa(b.monde, 1)));
+    CHECK(vu.monde.sursauts == neuf && (!neuf || deLa(vu.monde, 3)) && !vu.monde.blessures);
+    CHECK(!a.monde.sursauts);  // chez celui qui frappe, le jeu l'a deja montre
+    // sa vie baisse, dite par lui : touche par un tir que je n'ai pas recu. Une fois par baisse, pas a chaque nouvelle
+    vu.Tour(1000), vu.c.etat[1].sante = 900;
+    for (int k = 0; k < 20; ++k) vu.Tour(16);
+    CHECK(vu.monde.sursauts == 2 * neuf && (!neuf || (vu.monde.sursautOu.x == 0 && std::fabs(vu.monde.sursautOu.y - 6) < 0.01f)));  // inconnu : de face
+    vu.Tour(1000), vu.c.etat[1].sante = 890, vu.Tour(16);  // une ecorchure
+    CHECK(vu.monde.sursauts == 2 * neuf);
+    vu.c.assis[1] = 4, vu.Tour(1000), vu.c.etat[1].sante = 500, vu.Tour(16);  // assis : rien
+    CHECK(vu.monde.sursauts == 2 * neuf);
+    vu.c.assis[1] = 0, vu.monde.peds[3].ou = {0, 90, 0}, vu.Tour(1000), vu.c.etat[1].sante = 300, vu.Tour(16);  // trop loin : rien
+    CHECK(vu.monde.sursauts == 2 * neuf);
+    // moi, touche : pas quand je suis assis, ni quand j'en meurs
+    HnhEvenement balle{};
+    balle.sorte = HNH_EV_DEGATS, balle.de = 0, balle.vers = 1, balle.force = 100, balle.pos[0] = 3;
+    b.Tour(1000), b.c.assis[1] = 4, balle.a = R::Numero(50, R::Genre::kTir), b.moteur.Evenement(b.c, balle);
+    CHECK(b.Moi().sante == 160 && b.monde.sursauts == neuf);
+    b.c.assis[1] = 0, b.Moi().sante = 10, b.Tour(1000), balle.a = R::Numero(51, R::Genre::kTir), b.moteur.Evenement(b.c, balle);
+    CHECK(b.Moi().sante == 0 && b.monde.sursauts == neuf);
+    g_fil.clear();
+}
+
+// 1.16 : ou va la main. Toujours a portee du bras, devant le corps, du cote de la cible ; et jamais un nombre qui n'en est pas un.
+void OuVaLaMain() {
+    const auto pres = [](const Point& a, float x, float y, float z) { return std::fabs(a.x - x) < 0.002f && std::fabs(a.y - y) < 0.002f && std::fabs(a.z - z) < 0.002f; };
+    CHECK(pres(R::Main({10, 20, 30}, 0, {10, 22, 30}, false), 10.1f, 20.5f, 30.45f) && pres(R::Main({10, 20, 30}, 0, {10, 22, 30}, true), 9.9f, 20.5f, 30.45f));
+    CHECK(pres(R::Main({10, 20, 30}, 1.5707964f, {5, 20, 30}, false), 9.5f, 20.1f, 30.45f));  // tourne vers l'ouest, sa droite est au nord
+    bool sure = true;
+    for (float cap = -9; cap < 9; cap += 0.37f)
+        for (float ou = -3.1f; ou < 3.2f; ou += 0.21f)
+            for (const bool gauche : {false, true}) {
+                const Point m = R::Main({0, 0, 0}, cap, {-std::sin(ou) * 1.5f, std::cos(ou) * 1.5f, 0.2f}, gauche);
+                const float devant = -std::sin(cap) * m.x + std::cos(cap) * m.y;
+                sure = sure && std::hypot(m.x, m.y) < 0.62f && devant > 0.3f;
+            }
+    CHECK(sure);
+    const float non = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!R::Fini(R::Main({0, 0, 0}, non, {0, 2, 0}, false)) && !R::Fini(R::Main({0, 0, non}, 0, {0, 2, 0}, false)));
+    CHECK(R::Fini(R::Main({1, 1, 0}, 0, {1, 1, 0}, false)));  // l'un dans l'autre
+}
+
+// 1.16, niveau 2 : le coup d'un ami se voit, une fois, chez celui qui est touche et chez les autres. Un geste : ni sante, ni place, ni ordre de plus.
+void LeBras() {
+    if (!hnh_online::ModeStable()) return;
+    const int vu = K::Montre(2) ? 1 : 0;
+    g_fil.clear();
+    Pc a(0), b(1), temoin(0);
+    temoin.c.ma_place = 2, temoin.c.presents = 7;
+    temoin.c.pantin[0] = {2, 7}, temoin.c.pantin[1] = {3, 7};
+    temoin.c.frais[0] = temoin.c.frais[1] = true;
+    temoin.c.etat[0].drapeaux = temoin.c.etat[1].drapeaux = HNH_VIVANT;
+    temoin.c.etat[1].sante = 1000;
+    temoin.monde.peds[3] = Ped{};
+    temoin.Moi().ou = {0, -20, 0}, temoin.Lui().ou = {1.2f, 0, 0};
+    a.Tour(), b.Tour(), temoin.Tour(), g_fil.clear();
+    const auto tous = [&](std::uint32_t ms) { for (std::uint32_t k = 0; k < ms; k += 16) a.Tour(), b.Tour(), temoin.Tour(); };
+    const auto livrer = [&] { for (const auto& e : Livrer(b)) temoin.moteur.Evenement(temoin.c, e); };
+    // un coup : huit images de suite au plus, de la main droite, vers celui qui est touche ; puis plus rien
+    a.Frapper(5), a.Tour(), livrer(), tous(1000);
+    for (const Pc* q : {&b, &temoin}) {
+        const Monde& m = q->monde;
+        CHECK(m.gestes == vu && !m.gauches && (vu ? m.bras >= 7 && m.bras <= 8 : !m.bras));
+        CHECK(!vu || (m.brasDe == 2 && R::Distance(m.brasVers, Point{}) < 0.01f));
+    }
+    CHECK(!a.monde.bras && b.Moi().sante == 195 && b.monde.blessures == 1 && !temoin.monde.blessures);
+    // dix coups en deux secondes : dix gestes, une main puis l'autre ; la vie baisse dix fois, pas une de plus
+    const int gestes = b.monde.gestes, demandes = b.monde.bras, gauches = b.monde.gauches;
+    for (int k = 0; k < 10; ++k) a.Frapper(5), a.Tour(), livrer(), tous(184);
+    tous(500);
+    CHECK(b.monde.gestes - gestes == 10 * vu && b.monde.gauches - gauches == 5 * vu && b.monde.bras - demandes <= 10 * 8 * vu);
+    CHECK(temoin.monde.gestes == 11 * vu && b.Moi().sante == 145 && b.monde.blessures == 11);
+    // vingt a la seconde : jamais plus de six gestes par seconde
+    const int avant = b.monde.gestes;
+    for (int k = 0; k < 20; ++k) a.Frapper(1), a.Tour(), livrer(), tous(32);
+    tous(500);
+    CHECK(b.monde.gestes - avant <= 6 * vu && (!vu || b.monde.gestes - avant >= 4));
+
+    // le meme message deux fois, ou un ancien : rien de plus
+    HnhEvenement coup{};
+    coup.sorte = HNH_EV_COUP, coup.de = 0, coup.vers = R::kTous, coup.a = 1;
+    std::uint32_t suite = 1000;
+    Monde& m = temoin.monde;
+    const auto frapper = [&](int attendu) {  // un coup neuf, vu par le temoin : combien de gestes ?
+        temoin.Tour(400);
+        const int n = m.gestes;
+        coup.b = ++suite, temoin.moteur.Evenement(temoin.c, coup);
+        for (int k = 0; k < 30; ++k) temoin.Tour();
+        CHECK(m.gestes - n == attendu * vu);
+    };
+    frapper(1);
+    int n = m.bras;
+    temoin.moteur.Evenement(temoin.c, coup), --coup.b, temoin.moteur.Evenement(temoin.c, coup), temoin.Tour(), temoin.Tour();
+    CHECK(m.bras == n);
+    // en visant, en tirant, en rechargeant, en sautant, en tombant, dans l'eau, a la portiere, en pause, assis, mort, sans nouvelles : rien
+    auto& lui = temoin.c.etat[0];
+    for (const std::uint32_t d : {HNH_VISE, HNH_TIRE, HNH_RECHARGE, HNH_SAUTE, HNH_TOMBE, HNH_NAGE, HNH_ENTRE, HNH_SORT, HNH_PAUSE, HNH_EN_MISSION}) {
+        lui.drapeaux = HNH_VIVANT | d, frapper(0);
+        lui.drapeaux = HNH_VIVANT, frapper(1);
+        // et si cela arrive pendant le geste, plus une demande ; il ne reprend pas ensuite
+        temoin.Tour(400), coup.b = ++suite, temoin.moteur.Evenement(temoin.c, coup), temoin.Tour(), temoin.Tour();
+        n = m.bras;
+        lui.drapeaux = HNH_VIVANT | d, temoin.Tour(), temoin.Tour(), lui.drapeaux = HNH_VIVANT, temoin.Tour(), temoin.Tour();
+        CHECK(m.bras == n);
+    }
+    lui.drapeaux = HNH_VIVANT | HNH_MARCHE, frapper(1);  // en marchant, le corps ne se tourne pas, mais le bras part
+    lui.drapeaux = 0, frapper(0), lui.drapeaux = HNH_VIVANT;
+    temoin.c.assis[0] = 4, frapper(0), temoin.c.assis[0] = 0, lui.vehicule = 4, frapper(0), lui.vehicule = 0;
+    temoin.c.frais[0] = false, frapper(0), temoin.c.frais[0] = true;
+    n = m.bras, temoin.Lui().sante = 0, coup.b = ++suite, temoin.moteur.Evenement(temoin.c, coup), temoin.Tour(), temoin.Tour();
+    CHECK(m.bras == n);
+    temoin.monde.peds[2] = Ped{}, temoin.Lui().ou = {1.2f, 0, 0}, frapper(1);
+    // il meurt, il part, ou le jeu le simplifie pendant le geste : plus une demande
+    const auto couper = [&](auto&& avantLaSuite, auto&& apres) {
+        temoin.Tour(400), coup.b = ++suite, temoin.moteur.Evenement(temoin.c, coup), temoin.Tour();
+        n = m.bras;
+        avantLaSuite();
+        for (int k = 0; k < 5; ++k) temoin.Tour();
+        CHECK(m.bras == n);
+        apres();
+        frapper(1);
+    };
+    couper([&] { lui.drapeaux = 0; }, [&] { lui.drapeaux = HNH_VIVANT; });
+    couper([&] { temoin.c.presents = 6; }, [&] { temoin.c.presents = 7; });
+    couper([&] { hnh_online::tables::Essai().simplifie = [](const shvi_entity_ref&) { return true; }; }, [&] { hnh_online::tables::Essai().simplifie = nullptr; });
+    couper([&] { m.peds.erase(2); }, [&] { m.peds[2] = Ped{}, m.peds[2].ou = {1.2f, 0, 0}; });
+    // une arme en main : toujours la droite
+    lui.arme = 0x11;
+    const int deLaGauche = m.gauches;
+    for (int k = 0; k < 4; ++k) frapper(1);
+    CHECK(m.gauches == deLaGauche);
+    lui.arme = R::kMainsNues, frapper(1), frapper(1);
+    CHECK(m.gauches == deLaGauche + vu);
+    // ce jeu n'a pas la fonction : une seule demande par coup, et tout le reste comme avant
+    m.saitTendre = false;
+    n = m.bras;
+    const int tours = m.orientations;
+    frapper(0);
+    CHECK(m.bras == n + vu && m.orientations == tours + 1);
+    m.saitTendre = true;
+    // une image de deux secondes juste apres le coup : il se voit quand meme
+    temoin.Tour(400), n = m.gestes, coup.b = ++suite, temoin.moteur.Evenement(temoin.c, coup), temoin.Tour(300);
+    CHECK(m.gestes == n + vu);
+    g_fil.clear();
+}
+
+// 1.16 : tirer depuis une voiture, ou sur quelqu'un qui en sort. Au niveau 2 cela compte et se voit ; avant, exactement la 1.15.9.
+void Portieres() {
+    if (!hnh_online::ModeStable()) return;
+    const int vu = K::Montre(2) ? 1 : 0;
+    g_fil.clear();
+    Pc a(0), b(1);
+    for (std::uint32_t n = 1; n <= HNH_VEHICULES; ++n) a.c.vehicule[n] = b.c.vehicule[n] = {100 + n, 7};
+    a.c.etat[0].drapeaux |= HNH_VISE, a.c.etat[0].vise[1] = 100;
+    a.Tour(), b.Tour(), g_fil.clear();
+    a.Moi().tire = true;
+    const int reserves = a.monde.reservations;
+    a.c.etat[1].drapeaux = HNH_VIVANT | HNH_SORT;  // il descend : ma balle compte, une fois, et rien n'est ecrit a sa replique
+    a.Tour(50), a.Frapper(40), a.Tour(50);
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == vu && b.Moi().sante == 200 - 40 * vu && a.monde.reservations == reserves);
+    a.Tour(50);
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == 0);
+    a.monde.protege = false, a.Tour(50), a.Lui().sante -= 40, a.Tour(50), a.monde.protege = true;
+    CHECK(Combien(Livrer(b), HNH_EV_DEGATS) == 0);  // ce jeu ne sait pas de qui cela vient : rien, comme en 1.15.9
+    a.c.etat[1].drapeaux = HNH_VIVANT;
+    a.Moi().tire = false, a.Tour(500), a.Tour(500), a.Lui() = Ped{}, a.Lui().ou = {0, 2, 0}, a.Tour(500), g_fil.clear();
+    // il a tire, puis il monte : sa balle arrive pendant qu'il ouvre la portiere. Un coup de poing, non
+    b.c.etat[0].drapeaux = HNH_VIVANT | HNH_ENTRE;
+    HnhEvenement recu{};
+    recu.sorte = HNH_EV_DEGATS, recu.de = 0, recu.vers = 1, recu.force = 100;
+    const int vie = b.Moi().sante;
+    recu.a = R::Numero(900, R::Genre::kCoup), b.moteur.Evenement(b.c, recu);
+    CHECK(b.Moi().sante == vie);
+    recu.a = R::Numero(901, R::Genre::kTir), b.moteur.Evenement(b.c, recu), b.moteur.Evenement(b.c, recu);
+    CHECK(b.Moi().sante == vie - 20 * vu);
+    b.c.etat[0].drapeaux = HNH_VIVANT;
+    // assis a cote de moi, il tire devant lui : je le vois, a travers notre voiture. En travers de moi : rien
+    b.c.assis[0] = b.c.assis[1] = 9, b.Lui().ou = {0.9f, 0, 0};
+    HnhEvenement tir{};
+    tir.sorte = HNH_EV_TIR, tir.de = 0, tir.vers = R::kTous, tir.numero = 0x77, tir.pos[0] = 0.9f, tir.pos[1] = 100;  // sa replique n'a pas cette arme en main
+    b.Tour(300);
+    int balles = b.monde.balles;
+    b.moteur.Evenement(b.c, tir);
+    CHECK(b.monde.balles == balles + vu && (!vu || b.monde.balleSauf == 109));
+    b.Tour(300), balles = b.monde.balles, tir.pos[0] = -100, tir.pos[1] = 0, b.moteur.Evenement(b.c, tir);
+    CHECK(b.monde.balles == balles);
+    recu.a = R::Numero(902, R::Genre::kTir), b.moteur.Evenement(b.c, recu);  // dans la meme voiture, mon jeu compte deja le choc
+    CHECK(b.Moi().sante == vie - 20 * vu && !b.monde.orientations && b.monde.sursauts <= 1);
+    g_fil.clear();
+}
+const bool g_faits = [] { Regles(); LignesDeTir(); Rafales(); AuLoin(); Sursauts(); OuVaLaMain(); LeBras(); Portieres(); Coups(); Melee1157(); Mort(); LaCase(); LeMonde(); LaPaix(); TirsStables(); VoituresStables(); return true; }();
 
 }  // namespace combat_essais

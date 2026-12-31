@@ -57,6 +57,9 @@ pub struct Ordre {
     pub accord: bool,
     /// Secondes depuis 1970.
     pub cree_a: u64,
+    /// Le jeu s'etait arrete d'un coup : la meme partie. L'hote rouvre avec le code d'avant, l'invite attend l'hote aussi longtemps qu'il faut.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reprise: bool,
 }
 
 impl Ordre {

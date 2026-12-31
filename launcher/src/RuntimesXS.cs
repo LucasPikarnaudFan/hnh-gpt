@@ -226,8 +226,20 @@ namespace Hnh {
             env["LARP_HNH_FG_MAX"]=max.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        // Même préférence que le réglage de la première partie (C1927.InitPicture).
+        static string Choisir(Dxgi.Carte carte) {
+            if (carte == null) return null;
+            if (carte.Fabricant == 0x10de && (carte.Nom ?? "").IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "dlss";
+            return "fsr";
+        }
+
         // Les fichiers Streamline vérifiés ne garantissent pas la prise en
         // charge de DLSS-G par le pilote. Toujours préparer aussi FSR.
+        // Ici : la partie en dépend-elle déjà (RTX 20/30, autre marque, kit ou DLSS absent), ou n'est-ce que le repli ?
+        internal static bool BesoinFsr(bool toutes,bool demandeFsr,string option,int max,bool kit,bool dlss) {
+            return toutes||demandeFsr||option=="fsr"||(option=="dlss"&&(!dlss||max<2||!kit));
+        }
         static bool IncidentOption(Exception e) {
             return e is IOException||e is UnauthorizedAccessException||e is InvalidDataException
                 ||e is InvalidOperationException||e is System.Runtime.InteropServices.COMException
@@ -242,10 +254,10 @@ namespace Hnh {
         }
         internal static string PreparerOptions(string bin,Action<string> dire,bool toutes,bool verifierKit) {
             var carte=Gpt.CarteGeneration.Value;
-            bool rtx=carte!=null&&carte.Fabricant==0x10de&&(carte.Nom??"").IndexOf("RTX",StringComparison.OrdinalIgnoreCase)>=0;
+            string option=Choisir(carte);
             var etat=new List<string>();
             if(carte==null)etat.Add("Carte non détectée. Vérification du mode FSR.");
-            Action<string> preparer=type=>{
+            Func<string,bool> preparer=type=>{
                 var fichiers=SourcesOfficielles.Connus.Where(f=>f.Dossier==type).ToArray();
                 try{
                     dire("Vérification · "+fichiers[0].Paquet);
@@ -254,13 +266,17 @@ namespace Hnh {
                     Journal.Erreur("Préparation Online "+type,e);
                     dire("Préparation incomplète · "+type.ToUpperInvariant());
                 }
-                bool pret=OptionPrete(bin,type);
-                etat.Add(type.ToUpperInvariant()+(pret?" prêt.":" indisponible."));
+                return OptionPrete(bin,type);
             };
             int max=Gpt.MaxCard.Value;
-            if(toutes||rtx||max>=2)preparer("dlss");
+            bool dlss=false;
+            if(toutes||option=="dlss"||max>=2){
+                dlss=preparer("dlss");
+                etat.Add(dlss?"DLSS prêt.":"DLSS indisponible.");
+            }
             if(verifierKit&&max>=2)etat.Add(PreparerGeneration(dire));
-            preparer("fsr");
+            bool requis=BesoinFsr(toutes,Hnh.GenerationOnline.ProfilFsr(),option,max,max>=2&&KitStreamline.CheckForLaunch(),dlss);
+            etat.Add(preparer("fsr")?"FSR prêt.":requis?"FSR indisponible.":"FSR de secours indisponible.");
             return String.Join(" ",etat);
         }
     }

@@ -32,7 +32,7 @@ namespace Hnh {
         static string Fichier(Partie p){return Path.Combine(Coin,Cle(p)+".txt");}
         static string JournalDe(Partie p){
             string f=Path.Combine(p.Dossier,"play.log");
-            return File.Exists(f)&&new FileInfo(f).Length>0?f:FinMods.CheminJournal(p.Dossier);
+            return !p.Mods&&File.Exists(f)&&new FileInfo(f).Length>0?f:FinMods.CheminJournal(p.Dossier);
         }
         static bool Nombre(string t,out double n){return Double.TryParse(t,NumberStyles.Float,CultureInfo.InvariantCulture,out n);}
         static bool Entre(string l,int de,int a,out double n){n=0;return a>de&&Nombre(l.Substring(de,a-de),out n);}

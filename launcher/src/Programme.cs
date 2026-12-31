@@ -1,6 +1,7 @@
 // HNH GPT, fork local de HNH Launcher 1.7.1 sous GPL-3.0.
 using System;
 using System.IO;
+using System.Linq;
 using System.Diagnostics;
 using System.Threading;
 using System.Windows;
@@ -14,6 +15,17 @@ namespace Hnh {
                 EventWaitHandle signal;
                 if(EventWaitHandle.TryOpenExisting(SignalJeu,out signal))using(signal)signal.Set();
             } catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+        }
+        // Un seul launcher à la fois. Montrer l'autre sans un mot ferait croire que c'est celui qu'on vient d'ouvrir. Même version, ou illisible : rien à dire.
+        internal static string AutreVersion(string autre){
+            Version v;
+            if(!Version.TryParse(autre??"",out v)||v.Build<0||Appli.Comparer(v.ToString(3),Appli.VersionTexte)==0)return "";
+            return Langue.L("Un autre launcher HNH est déjà ouvert : la version "+v.ToString(3)+". Ferme-le, puis ouvre celui-ci ("+Appli.VersionTexte+") à nouveau.",
+                "Another HNH launcher is already open: version "+v.ToString(3)+". Close it, then open this one ("+Appli.VersionTexte+") again.");
+        }
+        static string VersionDe(Process p){
+            try{return FileVersionInfo.GetVersionInfo(p.MainModule.FileName).FileVersion;}
+            catch(Exception e)when(e is System.ComponentModel.Win32Exception||e is InvalidOperationException||e is IOException){return "";}
         }
         static void Afficher(Application app,Fenetre f){
             EventWaitHandle signal=null;
@@ -62,9 +74,14 @@ namespace Hnh {
                 using (var guard = new Mutex(true, "HNH-GPT-Launcher-fenetre", out first)) {
                     if (!first) {
                         if(jouer && GptUpdate.IsInstalled && !Chemins.DonneesDetournees)TransmettreJeu();
-                        foreach (var proc in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Chemins.Exe)))
+                        // (Le fichier reçu d'un ami a pu changer de nom en route : l'autre garde le nom habituel.)
+                        foreach (var proc in new[]{Chemins.Exe,Appli.NomExe}.SelectMany(n => Process.GetProcessesByName(Path.GetFileNameWithoutExtension(n))))
                             if (proc.Id != Process.GetCurrentProcess().Id && proc.MainWindowHandle != IntPtr.Zero)
-                                { Natif.SetForegroundWindow(proc.MainWindowHandle); break; }
+                            {
+                                string dit=AutreVersion(VersionDe(proc));
+                                if(dit.Length>0)MessageBox.Show(dit,Appli.Nom,MessageBoxButton.OK,MessageBoxImage.Information);
+                                Natif.Devant(proc.MainWindowHandle); break;
+                            }
                         return 0;
                     }
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
@@ -72,6 +89,8 @@ namespace Hnh {
                     if(args.Length==0||jouer){
                         f.ContentRendered+=(s,e)=>f.Vue.DemarrerSocial();
                         f.Closed+=(s,e)=>f.Vue.ArreterSocial();
+                    }
+                    if(args.Length==0||jouer){
                         if(GptUpdate.IsInstalled)GptUpdate.Raccourcis();
                         f.Vue.JouerAuDemarrage=jouer;
                         f.Vue.RestoreHome24();

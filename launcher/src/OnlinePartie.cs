@@ -15,7 +15,7 @@ namespace Hnh {
     static class OnlinePartie {
         const string Mot="HNH_ONLINE_ORDRE";
         internal const string Mode="kit-online";
-        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1159");}}
+        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1160");}}
         static string MenuEnLigne {get{return Path.Combine(DossierMenu,"shvi");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
 
@@ -38,6 +38,13 @@ namespace Hnh {
                !DetectionLocale.Local(plein)||!File.Exists(plein)||plein.IndexOf(':',2)>=0)
                 throw new IOException("Session HNH Online invalide.");
             return plein;
+        }
+        // Par où passait la partie arrêtée. Sans le relais habituel, le launcher n'envoie aucune invitation lui-même.
+        internal static bool ParRelais(string ordre){
+            try{
+                var o=O.Lire("{\"ok\":true,\"r\":"+File.ReadAllText(OrdreValide(ordre)).Trim()+"}",1<<20);
+                return O.Mot(o.R,"chemin")=="relais"&&O.Mot(o.R,"relais")==OnlineRapide.Relais;
+            }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
         }
         internal static void Preparer(){
             foreach(var ligne in PaquetPublic.Mods){
@@ -73,26 +80,33 @@ namespace Hnh {
             if(onlineOccupe||!DisponibleAuto||!O.Allume)return false;
             serieAttendue=OnlineXS.Serie;jeuAttendu=OnlineXS.Jeu;
             string non;
+            bool refaire=false;
             onlineOccupe=true;
             try{
                 Rafraichir();
                 await SuspendreInvitations();
-                non=VerrouVersion?L("Une partie ou une autre opération est déjà en cours.","A game or another task is already running."):await Task.Run(()=>OnlineXS.Manque());
+                if(VerrouVersion)non=L("Une partie ou une autre opération est déjà en cours.","A game or another task is already running.");
+                else refaire=(non=await Task.Run(()=>OnlineXS.Manque()))!=null;
             }finally{onlineOccupe=false;}
-            if(non!=null){Dire("HNH Online   ·   "+non,"Alerte");Rafraichir();}
+            // Un fichier a changé depuis la préparation : elle est à refaire. Au Club, la zone d'état le dit déjà.
+            if(refaire){pretAuto=false;bilanAuto=non;}
+            if(non!=null){
+                if(refaire&&Page==PageOnlineNo)Journal.Info("HNH Club : "+non);else DireSouci(L("Le jeu ne peut pas partir","The game cannot start"),Club1160.Bilan(non));
+                Rafraichir();
+            }
             return non==null;
         }
         // L'ordre ecrit par hnh-online : le jeu le recoit le temps de ce lancement, et rien qu'un fichier de notre dossier.
         async Task LancerEnLigne(string ordre,bool hote,bool viaRelais=true){
             if(!O.Allume||!DisponibleAuto||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu){
-                Dire(L("Profil modifié. Recommence la demande.","Profile changed. Start again."),"Alerte");return;
+                DireSouci(L("Rien n’a été lancé","Nothing was started"),L("Profil modifié. Recommence la demande.","Profile changed. Start again."));return;
             }
             if(onlineOccupe||VerrouVersion)return;
             try{
                 string plein=OnlinePartie.OrdreValide(ordre);
                 try{
                     await SuspendreInvitations();
-                    if(VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
+                    if(annuleClub||VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
                     CodeSession.Debut(hote);
                     relaisAmis115=viaRelais&&(hote||OnlineXS.Passation);
                     if(relaisAmis115) {
@@ -100,11 +114,11 @@ namespace Hnh {
                         try{await PreparerAmisF4();}
                         finally{onlineOccupe=false;}
                     }
-                    if(ferme115||VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
+                    if(ferme115||annuleClub||VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
                     await JouerXS(plein);
                 }
                 finally{FermerInvitationsF4();CodeSession.Fin();}
-            }catch(Exception e){Dire(e.Message,"Alerte");}
+            }catch(Exception e){DireSouci(L("Le jeu ne s’est pas lancé","The game did not start"),e.Message);}
             finally{Oublier();Rafraichir();}
         }
         // Une partie en ligne qui s'est mal finie. On y revient par ses pages : rien du solo ne s'allume.
@@ -112,7 +126,7 @@ namespace Hnh {
             var carte=Ui.Carte(Ui.Section(L("Que s’est-il passé ?","What happened?")),Ui.Puce("Alerte",f.Phrase),
                 Ui.Puce("Bon",L("Ta progression n’a rien : la partie en ligne a la sienne, à part.","Your progress is safe: the online game has its own, kept apart.")),
                 f.Quoi==FinMods.Sorte.Carte||f.Quoi==FinMods.Sorte.Memoire?Ui.Note(f.Conseil).Marge(0,4,0,0):null,
-                Ui.Rangee(O.Allume?B("fin-en-ligne",L("Revenir à HNH Online","Back to HNH Online"),()=>Aller(PageOnlineNo),"Principal"):null,
+                Ui.Rangee(O.Allume?B("fin-en-ligne",L("Revenir au HNH Club","Back to HNH Club"),()=>Aller(PageOnlineNo),"Principal"):null,
                     B("fin-compris",L("Compris","Got it"),()=>Compris(vue))).Marge(0,8,0,0));
             AutomationProperties.SetAutomationId(carte,"fin-mods");
             return carte;

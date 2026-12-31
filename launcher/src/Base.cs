@@ -455,6 +455,12 @@ namespace Hnh
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        static extern bool ShowWindowAsync(IntPtr hWnd, int quoi);
+        // Réduite, la fenêtre se rouvre aussi : sinon rien ne se voit.
+        public static void Devant(IntPtr hWnd) { if (IsIconic(hWnd)) ShowWindowAsync(hWnd, 9); SetForegroundWindow(hWnd); }
 
         // Remplace un fichier par un autre du même volume, d'un seul geste.
         public static void Remplacer(string source, string destination)

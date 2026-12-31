@@ -72,6 +72,7 @@ fn ordre(faire: Faire, code: Option<String>) -> Ordre {
         relais: None,
         accord: false,
         cree_a: maintenant(),
+        reprise: false,
     }
 }
 
@@ -789,4 +790,65 @@ fn salon1156_meme_code_apres_plus_de_trois_entrees_et_retour() {
         a.oublier();
     }
     a.p.quitter();
+}
+
+/// Le jeu de l'hote s'arrete d'un coup, puis repart : le code est le meme, et seulement chez lui. Une fin voulue ne laisse rien a reprendre.
+#[test]
+fn la_partie_se_garde_pour_etre_reprise() {
+    use hnh_online::{ordre::MARQUE, reprise};
+    let [a, b] = [0, 1].map(|_| tempfile::tempdir().unwrap());
+    for d in [&a, &b] {
+        std::fs::write(d.path().join(MARQUE), "").unwrap();
+    }
+    let (cle, cle_b) = (SecretKey::generate(), SecretKey::generate());
+    let ouvrir = |code| {
+        let h = Pc::chez(Some(a.path()), Ordre { genre: Genre::Code, ..ordre(Faire::Creer, code) }, "A", &cle);
+        h.recoit("invitation\tprete", "numero=1");
+        h
+    };
+    let h = ouvrir(None);
+    let code = h.p.code();
+    h.patienter(10, "la partie gardee", |_| reprise::lire(a.path()).is_some());
+    let gardee = reprise::lire(a.path()).unwrap().0;
+    assert_eq!((gardee.faire, gardee.code.as_deref()), (Faire::Creer, Some(code.as_str())));
+
+    // Chez l'invite : une fois dedans, pas avant.
+    let i = Pc::chez(Some(b.path()), ordre(Faire::Rejoindre, Some(code.clone())), "B", &cle_b);
+    i.attendre("dedans", |p| p.phase() == DEDANS);
+    i.patienter(10, "sa place gardee", |_| reprise::lire(b.path()).is_some());
+    assert_eq!(reprise::lire(b.path()).unwrap().0.code.as_deref(), Some(code.as_str()));
+
+    // L'hote ferme sa partie : plus rien a reprendre, ni chez lui ni chez l'invite.
+    h.p.quitter();
+    h.patienter(10, "oubliee", |_| reprise::lire(a.path()).is_none());
+    // L'invite peut encore continuer de son cote ; quand il part, la sienne s'oublie aussi.
+    i.p.quitter();
+    i.patienter(10, "oubliee chez l'invite", |_| reprise::lire(b.path()).is_none());
+    drop((h, i));
+
+    // Repris avec l'ordre garde : le meme code, mot pour mot, et il laisse entrer.
+    let t = Instant::now();
+    let h = loop {
+        // La prise d'avant se libere en un instant.
+        std::thread::sleep(Duration::from_millis(200));
+        let h = Pc::chez(Some(a.path()), Ordre { genre: Genre::Code, reprise: true, ..ordre(Faire::Creer, gardee.code.clone()) }, "A", &cle);
+        h.patienter(10, "ouverte ou refusee", |p| p.phase() == HOTE || p.phase() == PERDU);
+        if h.p.phase() == HOTE {
+            break h;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", h.p.statut());
+    };
+    h.recoit("invitation\tprete", "numero=1");
+    assert_eq!(h.p.code(), code);
+    let i = Pc::chez(Some(b.path()), ordre(Faire::Rejoindre, Some(code.clone())), "B", &cle_b);
+    i.attendre("de retour", |p| p.phase() == DEDANS);
+    un_jeton(1, &i, &[&h, &i]);
+    // Le code suivant, lui, est neuf.
+    h.p.quitter();
+    drop((h, i));
+
+    // Le code d'un autre joueur ne se reprend pas.
+    let autre = Pc::chez(None, Ordre { genre: Genre::Code, reprise: true, ..ordre(Faire::Creer, Some(code.clone())) }, "C", &SecretKey::generate());
+    autre.recoit("invitation\tprete", "numero=1");
+    assert_ne!(autre.p.code(), code);
 }

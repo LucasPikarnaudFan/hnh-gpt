@@ -28,7 +28,7 @@ pub fn sans_mods_a_lui(demandes: &[ExigenceMod], siens: &[ModPret]) -> Result<()
     if siens.iter().all(de_la_partie) {
         return Ok(());
     }
-    let dit = "Tes mods sont coupés pendant cette partie en ligne. Prends le profil « Sans mods », ou laisse « Préparer et rejoindre » en faire un propre : ton profil à toi ne change pas.";
+    let dit = "Tes mods sont coupés pendant cette partie en ligne.";
     Err(Refus::nouveau("mods.coupes", dit))
 }
 
@@ -37,7 +37,7 @@ pub fn mods_de_la_partie(demandes: &[ExigenceMod], choisis: bool) -> Result<(), 
     if demandes.is_empty() || choisis {
         return Ok(());
     }
-    Err(Refus::nouveau("mods.partie", "Cette partie demande des mods que ton HNH n'accepte pas. Demande à l'hôte de la rouvrir sans mods."))
+    Err(Refus::nouveau("mods.partie", "Ton jeu et cette partie ne vont pas ensemble. Demande à ton ami d'en créer une nouvelle."))
 }
 
 const fn combien(t: &str) -> usize {

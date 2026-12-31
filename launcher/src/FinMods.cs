@@ -180,8 +180,8 @@ namespace Hnh {
         internal static void Noter(string dossier){
             if(Comptee(dossier))return;
             try{
-                string f=Path.Combine(dossier,"play.log");
-                if(!File.Exists(f))f=CheminJournal(dossier);
+                // Le moteur écrit son journal dans play.log.err depuis le 30 déc. 2026 ; play.log ne garde que quelques lignes, sans aucune cadence.
+                string f=CheminJournal(dossier);
                 if(!File.Exists(f))return;
                 Compte c;
                 using(var s=new FileStream(f,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,1<<20,FileOptions.SequentialScan)){

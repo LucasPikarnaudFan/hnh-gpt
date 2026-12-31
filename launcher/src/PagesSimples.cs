@@ -106,7 +106,7 @@ namespace Hnh {
                 Briques.Groupe(L("Le launcher","The launcher"),
                     Briques.LigneReglage(L("Langue","Language"),L("Tout le launcher change de langue. Le jeu garde la sienne.","The whole launcher switches. The game keeps its own language."),langue).Marge(0,8,0,0),
                     Briques.Interrupteur("animations",L("Animations","Animations"),L("Elles s’arrêtent toutes seules pendant que tu joues.","They stop on their own while you play."),Ambiance.AnimationLocale,true,ChoisirAnimations),
-                    Briques.Interrupteur("online",L("HNH Online (essai)","HNH Online (trial)"),L("Affiche l’onglet Online. Aucune connexion avant ton accord.","Show the Online tab. No connection before consent."),Online.Allume,true,ChoisirOnline)),
+                    Briques.Interrupteur("online","HNH Club",L("Affiche le HNH Club pour jouer avec tes amis. Aucune connexion avant ton accord.","Show HNH Club to play with your friends. No connection before consent."),Online.Allume,true,ChoisirOnline)),
                 AccordsInvitations(),
                 Briques.Grille(300,2,
                     TuilePage(PageCommandesNo,L("La souris, la caméra et toutes les touches.","Mouse, camera and every key.")),

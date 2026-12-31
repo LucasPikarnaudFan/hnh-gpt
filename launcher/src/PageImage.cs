@@ -16,9 +16,10 @@ namespace Hnh {
         void Regler(PaquetVodka p,string cle,string valeur,string message){
             if(VerrouVersion||selection!=MoteurTest.For(p))return;
             overwrite24=null;
-            try{C21.Save(p,cle,valeur,MoteurTest.Vulkan1918(profil191));}
-            catch(Exception ex){Rafraichir();Dire(ex.Message,"Alerte");return;}
-            Rafraichir();Dire(message,"Bon");
+            bool vk=MoteurTest.Vulkan1918(profil191);
+            // (La caméra, les gâchettes et le favori n’ont qu’un fichier, le même pour les deux parties.)
+            bool commun=cle=="camera24"||cle=="ramp24"||cle=="pin24";
+            DansLesDeux(p,q=>{if(q==p||!commun)C21.Save(q,cle,valeur,vk);},message);
         }
         static string PourLaProchaine {get{return L("C’est réglé pour la prochaine partie.","Set for your next session.");}}
         void GesteR4(Action geste,string message){
@@ -42,7 +43,7 @@ namespace Hnh {
             return Ui.Carte(Ui.Puce("Alerte",L("La distance d’affichage est à ","Draw distance is set to ")+distance+
                     L("\u00a0%. Au-dessus de 100\u00a0%, le jeu peut se fermer tout seul au bout d’un moment.","%. Above 100%, the game may close on its own after a while.")),
                 Ui.Rangee(Button24("distance",L("Remettre à 100\u00a0%","Back to 100%"),false,libre,
-                    ()=>GesteR4(()=>Styles.DistanceNormale(p),L("Distance d’affichage à 100\u00a0% pour la prochaine partie.","Draw distance back to 100% for your next session.")))).Marge(Ui.Retrait,4,0,0));
+                    ()=>ImageR4(p,Styles.DistanceNormale,L("Distance d’affichage à 100\u00a0% pour la prochaine partie.","Draw distance back to 100% for your next session.")))).Marge(Ui.Retrait,4,0,0));
         }
         // Quatre styles. « Mes réglages » revient toujours à ce que le joueur avait choisi lui-même. Un clic sur le style déjà choisi le
         // repose si une de ses valeurs n’est plus là.
@@ -50,7 +51,7 @@ namespace Hnh {
             var ini=new IniVodka(p.Reglages);
             string actuel=Styles.Actuel(p);
             Func<string,string,string,string,string,RadioButton> un=(nom,id,titre,aide,message)=>{
-                var r=Briques.Carte("c24-"+id,"style",titre,aide,actuel==nom,libre,()=>GesteR4(()=>Styles.Choisir(p,nom),message),()=>!Styles.EnPlace(new IniVodka(p.Reglages),nom));
+                var r=Briques.Carte("c24-"+id,"style",titre,aide,actuel==nom,libre,()=>ImageR4(p,q=>{Objectif60.Choisir(q,Objectif60.Eteint);Styles.Choisir(q,nom);},message),()=>!Styles.EnPlace(new IniVodka(p.Reglages),nom));
                 // (Choisie, la carte est plus claire : sa phrase passe en blanc pour rester facile à lire.)
                 var dit=r.Content as Panel;
                 if(actuel==nom&&dit!=null)foreach(var t in dit.Children.OfType<TextBlock>())t.Foreground=Ui.B("Texte");
@@ -67,7 +68,7 @@ namespace Hnh {
             if(detail&&Styles.Ancien(p,ini))return Ui.Pile(grille.Marge(0,0,0,14),
                 Ui.Puce("Accent",L("Une version plus légère de ce style existe : plus fluide (3 à 5 ms de moins par image, estimé), mais la lumière dans les coins et les ombres des lampes sont un peu moins fines. Ta distance d’affichage ne change pas.",
                     "A lighter version of this style exists: smoother (3 to 5 ms less per frame, estimated), but light in corners and lamp shadows are a little less fine. Your draw distance does not change.")),
-                Ui.Rangee(Button24("style-neuf",L("Mettre à jour le style","Update the style"),false,libre,()=>GesteR4(()=>Styles.Choisir(p,Styles.Beaux),L("« Le plus beau » est à jour pour la prochaine partie.","“Best looking” is up to date for your next session."))),
+                Ui.Rangee(Button24("style-neuf",L("Mettre à jour le style","Update the style"),false,libre,()=>ImageR4(p,q=>{Objectif60.Choisir(q,Objectif60.Eteint);Styles.Choisir(q,Styles.Beaux);},L("« Le plus beau » est à jour pour la prochaine partie.","“Best looking” is up to date for your next session."))),
                     Button24("style-garder",L("Garder comme avant","Keep it as before"),false,libre,()=>GesteR4(()=>Styles.Garder(p),L("Le style reste comme avant.","The style stays as before.")))).Marge(Ui.Retrait,4,0,2));
             bool agrandi=ini.Valeur("upscaler")=="dlss"||ini.Valeur("upscaler")=="fsr";
             string note=!detail?null:!Styles.EnPlace(ini,actuel)?
@@ -118,8 +119,11 @@ namespace Hnh {
         }
 
         FrameworkElement PageImage(){
-            var page=Ui.Pile(Ui.Titre(L("Image","Graphics"),Ui.Pastille(L("Pour ta prochaine partie. En jeu, F10 change les mêmes réglages.","For your next session. In game, F10 changes the same settings."))));
-            var p=PaquetChoisi;
+            var p=PaquetImage;
+            // Avec les mods, la page montre leurs réglages ; un choix vaut pour les deux parties.
+            string pour=ImageAvecMods.Est(p)?L("Pour ta prochaine partie, avec les mods. Chaque choix vaut aussi sans les mods.","For your next session, with mods. Each choice also applies without mods."):
+                ImageAvecMods.De(p)!=null?L("Pour ta prochaine partie. Chaque choix vaut aussi avec les mods.","For your next session. Each choice also applies with mods."):L("Pour ta prochaine partie.","For your next session.");
+            var page=Ui.Pile(Ui.Titre(L("Image","Graphics"),Ui.Pastille(pour+L(" En jeu, F10 change les mêmes réglages."," In game, F10 changes the same settings."))));
             var ini=new IniVodka(p.Reglages);
             bool libre=E.Charge&&!VerrouVersion;
             if(!ini.Existe||ini.Erreur.Length>0){
@@ -129,6 +133,7 @@ namespace Hnh {
             if(E.JeuLance||LancementVodka.VodkaTourne())page.Children.Add(Ui.Carte(Ui.Puce("Accent",L("Tu joues : ces boutons se rallument quand tu quittes le jeu.","You are playing: these buttons come back when you quit the game."))));
             var loin=AlerteDistance(p,libre);
             if(loin!=null)page.Children.Add(loin);
+            if(MoteurTest.V1943R4==selection)page.Children.Add(CarteObjectif60(p,libre));
             page.Children.Add(Ui.Carte(Ui.Section(L("Style","Style")),ChoixStyle(p,libre,true)));
 
             bool dlss=ini.Valeur("upscaler")=="dlss", agrandit=dlss||ini.Valeur("upscaler")=="fsr";
@@ -193,7 +198,7 @@ namespace Hnh {
             string pour=PourQuiAmbiance();
             Func<string,string[],string,string,string[],string[],FrameworkElement> choix=(cle,valeurs,id,titre,noms,effets)=>{
                 int ici=Array.IndexOf(valeurs,Rendu.Valeur(ini,cle,valeurs));
-                return Choix24(id,titre,effets[Math.Max(0,ici)],valeurs.Select((v,i)=>Pos24(id+"-"+v.Replace(' ','-'),noms[i],i==ici,libre&&connu,()=>GesteR4(()=>Styles.Regler(p,cle,v),PourLaProchaine),effets[i])).ToArray());
+                return Choix24(id,titre,effets[Math.Max(0,ici)],valeurs.Select((v,i)=>Pos24(id+"-"+v.Replace(' ','-'),noms[i],i==ici,libre&&connu,()=>ImageR4(p,q=>Styles.Regler(q,cle,v),PourLaProchaine),effets[i])).ToArray());
             };
             bool cent=connu&&Rendu.EnPourCent(ModsActifs);
             // Une valeur posée par F10 ou F4 peut ne pas avoir de position ici : la phrase la dit.
@@ -201,7 +206,7 @@ namespace Hnh {
                 string ici=Rendu.PourCent(ini,cle);
                 Func<string,string> dit=v=>Langue.Pourcent(Int32.Parse(v.TrimEnd('%')));
                 return Choix24(id,titre,valeurs.Contains(ici)?effet(ici):aide+EnCeMoment(dit(ici)),
-                    valeurs.Select(v=>Pos24(id+"-"+v.TrimEnd('%'),dit(v),ici==v,libre,()=>GesteR4(()=>Styles.Regler(p,cle,v),PourLaProchaine),effet(v))).ToArray());
+                    valeurs.Select(v=>Pos24(id+"-"+v.TrimEnd('%'),dit(v),ici==v,libre,()=>ImageR4(p,q=>Styles.Regler(q,cle,v),PourLaProchaine),effet(v))).ToArray());
             };
             string sans=L(" Le jeu reste aussi fluide (estimé)."," The game stays as smooth (estimated).");
             return Ui.Carte(Ui.Section(L("Ambiance","Atmosphere")),
@@ -257,8 +262,17 @@ namespace Hnh {
 
         void EffetsR4(PaquetVodka p,bool annuler){
             if(VerrouVersion||selection!=MoteurTest.V1943R4)return;
-            try{Visuel42.Solo(Window.GetWindow(this),p,annuler);Rafraichir();}
-            catch(Exception ex){Dire(ex.Message,"Alerte");}
+            // La fenêtre s’ouvre une fois, sur les réglages montrés ; ce que le joueur y change, et rien d’autre, va dans les deux parties.
+            Dictionary<string,string> choix=null;
+            if(!annuler){
+                try{choix=Visuel42.Demander(Window.GetWindow(this),p);}
+                catch(Exception ex){Dire(ex.Message,"Alerte");return;}
+                if(choix==null||choix.Count==0)return;
+            }
+            DansLesDeux(p,q=>{
+                if(choix!=null)Visuel42.Changer(q,choix);
+                else if(q==p||File.Exists(q.Reglages+".avant-image42"))Visuel42.Annuler(q);
+            },annuler?L("Le dernier changement est annulé.","The last change is undone."):PourLaProchaine);
         }
 
         // ---------- Commandes ----------

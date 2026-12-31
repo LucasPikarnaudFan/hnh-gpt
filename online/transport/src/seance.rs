@@ -6,7 +6,8 @@ use crate::copies::Copies;
 use crate::modules::{self, Assemblage, Permis};
 use crate::reseau::salon::{Cote, Nouvelle, Route, court, hote_du_code};
 use crate::reseau::{Partie, Reglages};
-use crate::{identite, ordre, paquets};
+use crate::statut::Statut;
+use crate::{identite, ordre, paquets, reprise};
 use hnh_apimods::{Observation, Observations};
 use hnh_campagne::{Campagne, FIN, MODULE as CAMPAGNE};
 use hnh_contrat::{Combat, Entree, Fait, Faire, FicheSession, Genre, Id, JoueurId, Ordre, PROTOCOLE, Paquet, Refus, Reponse, Role, ecrire_ligne};
@@ -25,6 +26,8 @@ const PAS: Duration = Duration::from_millis(5);
 const BATTRE: u64 = 100;
 /// La liste des joueurs se redit, pour le ping ; et un jeu qui ne lit pas ses lignes ne fait pas tout redire sans fin.
 const REDIRE: u64 = 2_000;
+/// Le dernier signe de vie, pour la partie a reprendre.
+const VIVRE: u64 = 30_000;
 /// Chez un invite : un hote qui gonfle la partie fait apres fait ne remplit pas ce PC.
 const PESER: u64 = 10_000;
 const SORTIS_MAX: usize = 64;
@@ -57,7 +60,7 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
     // `local` : HNH_ONLINE_LOCAL=1, plus fort que l'accord du joueur.
     let route = Route::choisir(o.chemin, o.relais.as_deref(), reglages.local)?;
     let moi = identite::joueur(&cle);
-    let social = a.racine.map(|r| r.join("social"));
+    let social = a.racine.as_ref().map(|r| r.join("social"));
     // Le nom que le joueur a choisi. `o.profil` est celui de ses mods.
     let nom = if a.nom.is_empty() { "Joueur".to_owned() } else { a.nom };
     let mut bloques = Vec::new();
@@ -68,6 +71,7 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
         bloques.extend(b.tous().map(|(q, _)| *q));
     }
     let Permis(permis) = a.permis;
+    let garde = a.racine.clone().map(|r| Garde { racine: r, ordre: o.clone(), faite: false });
     let x = o.exigences;
     let (cote, session, premieres) = match o.faire {
         Faire::Creer => {
@@ -82,21 +86,28 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
                 campagne: a.campagne,
                 exigences: x,
             };
-            (Cote::Hote { places: o.places, bloques }, Session::heberger(moi, &nom, fiche, a.registre, 0)?, Vec::new())
+            (Cote::Hote { places: o.places, bloques, suite: o.code.filter(|_| o.reprise) }, Session::heberger(moi, &nom, fiche, a.registre, 0)?, Vec::new())
         }
         Faire::Rejoindre => {
             let code = o.code.unwrap_or_default();
             let entree = Entree { nom, protocole: PROTOCOLE, jeu: x.jeu, hnh: x.hnh, mods: a.mods };
             let (session, premieres) = Session::rejoindre(moi, entree, hote_du_code(&code)?, a.registre, 0);
-            (Cote::Invite { code, bloques }, session, premieres)
+            (Cote::Invite { code, bloques, revient: o.reprise }, session, premieres)
         }
     };
     let (avatar, copies, vues) = (a.avatar, a.copies, a.vues);
     Partie::avec_seance(reglages, cote, route, cle, move |p, nouvelles| {
+        if let Some(g) = &garde {
+            p.a_une_reprise(&g.racine);
+            if !g.ordre.reprise {
+                // Le joueur a choisi une autre partie.
+                reprise::oublier(&g.racine);
+            }
+        }
         let hote = session.hote();
         let mut s = Seance {
             permis, dernier_droit: None, p, session, hote, social, avatar, copies, vues, assis: [None; JOUEURS], carnet: Vec::new(), roles: true, montres: BTreeMap::new(), a_la_porte: BTreeMap::new(),
-            sortis: Vec::new(), passe: None, depart: Depart::default(),
+            sortis: Vec::new(), passe: None, depart: Depart::default(), garde,
         };
         if s.p.est_hote() {
             // Le jeu apprend les regles, et ou en est la campagne qu'il reprend.
@@ -122,8 +133,16 @@ struct Depart {
     offre: Option<(JoueurId, u64, Option<Role>)>,
 }
 
+/// De quoi reprendre cette partie si le jeu s'arrete d'un coup (`reprise`).
+struct Garde {
+    racine: PathBuf,
+    ordre: Ordre,
+    faite: bool,
+}
+
 struct Seance<'a> {
     depart: Depart,
+    garde: Option<Garde>,
     /// Qui garde ses mods.
     permis: fn(&JoueurId) -> bool,
     dernier_droit: Option<bool>,
@@ -178,12 +197,13 @@ fn place_rapide(place: u8, celle_de_l_hote: u8) -> usize {
 
 impl Seance<'_> {
     fn tenir(&mut self, mut nouvelles: Receiver<Nouvelle>) {
-        let (mut battu, mut redit, mut tout, mut pese) = (0, 0, 0, 0);
+        let (mut battu, mut redit, mut tout, mut pese, mut vecu) = (0, 0, 0, 0, 0);
         while !self.p.finie() {
             // Le réseau peut passer d'ouverture à HOTE sans faire suivre de nouvel état.
             if self.dernier_droit != Some(self.mods_locaux()) {
                 self.dire_mes_droits();
             }
+            self.suivre_les_actions();
             if self.p.figee() {
                 std::thread::sleep(PAS);
                 continue;
@@ -219,6 +239,11 @@ impl Seance<'_> {
                 }
                 self.montrer_les_joueurs(true);
                 self.qui_se_blesse();
+                let vieux = ms >= vecu + VIVRE;
+                if vieux {
+                    vecu = ms;
+                }
+                self.garder_la_partie(vieux);
             }
             if ms >= pese + PESER {
                 pese = ms;
@@ -233,6 +258,7 @@ impl Seance<'_> {
             std::thread::sleep(PAS);
         }
         self.dire_mes_droits();
+        self.finir_la_garde();
         // Le dernier mot de l'hote est peut-etre encore la, et le jeu doit le lire.
         for _ in 0..256 {
             let Ok(n) = nouvelles.try_recv() else { break };
@@ -241,6 +267,31 @@ impl Seance<'_> {
         self.derniere_copie(&mut nouvelles);
         let s = self.session.quitter(self.p.ms());
         self.obeir(s);
+    }
+
+    /// Gardee des qu'un ami peut venir, ou que l'hote m'a laisse entrer. L'hote a change en route : la sienne n'est plus la mienne.
+    fn garder_la_partie(&mut self, vivre: bool) {
+        let Some(g) = &mut self.garde else { return };
+        let hote = self.p.est_hote();
+        if hote != (g.ordre.faire == Faire::Creer) {
+            self.p.oublier_la_reprise();
+            self.garde = None;
+            return;
+        }
+        let code = if hote { Some(self.p.code()).filter(|c| !c.is_empty()) } else { g.ordre.code.clone().filter(|_| self.p.phase() == crate::api::DEDANS) };
+        if code.is_some() && (!g.faite || code != g.ordre.code) {
+            g.ordre.code = code;
+            g.faite = self.p.garder_la_reprise(&g.racine, &g.ordre);
+        } else if g.faite && vivre {
+            reprise::vivre(&g.racine);
+        }
+    }
+
+    /// Une fin voulue, par ce joueur ou par l'hote : rien a reprendre. Une panne, un jeu muet ou un hote disparu : si.
+    fn finir_la_garde(&mut self) {
+        if !(self.p.phase() == crate::api::PERDU && matches!(self.p.statut(), Statut::Perdu | Statut::JeuMuet | Statut::Panne(_))) {
+            self.p.oublier_la_reprise();
+        }
     }
 
     /// L'hote s'en va : le dernier point s'ecrit d'abord, puis part chez les amis encore la.
@@ -509,6 +560,13 @@ impl Seance<'_> {
     /// La liste ne suffit jamais. Les trois observations du rôle doivent être cohérentes.
     fn mods_locaux(&self) -> bool {
         !self.p.finie() && !self.p.depart_voulu() && self.p.est_hote() && self.p.phase() == HOTE && self.session.hote() == self.p.moi() && (self.permis)(&self.p.moi())
+    }
+
+    /// Les actions de l'hôte : arrêtées à l'envoi chez lui, à la lecture chez les autres. C'est l'hôte de maintenant qui compte, prouvé par sa clé.
+    fn suivre_les_actions(&self) {
+        let hote = self.session.hote();
+        let oui = if self.p.est_hote() { self.mods_locaux() } else { !self.p.finie() && hote == self.hote && (self.permis)(&hote) };
+        self.p.permettre_les_actions(oui);
     }
 
     /// Le menu de mods du jeu suit cette ligne, même lorsque la relève n'envoie aucun autre fait.

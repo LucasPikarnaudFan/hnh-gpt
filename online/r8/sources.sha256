@@ -89,7 +89,7 @@ af9e44d43900a06aa3fe90a9e9ed02cef720fc483075b852ac5a93d9a45673d6  crates/larp-gp
 6d9d5c8e11152ec15dccb4dc2d8fb7eb29a54950cdbd4ccc9bc17b8ac4fe3021  crates/larp-gpu/d3d12ma/D3D12MemAlloc.h  moteur/crates/larp-gpu/d3d12ma/D3D12MemAlloc.h
 5478a2f36b736e13dd3250b9c71a4ab521bc327fb9d112a92c647bf3e69ddb68  crates/larp-gpu/d3d12ma/LICENSE.txt  moteur/crates/larp-gpu/d3d12ma/LICENSE.txt
 7af18e6093af41d516228ffd65e782859bf2918931d8c3670c7ba8b74afa8288  crates/larp-gpu/d3d12ma/NOTICES.txt  moteur/crates/larp-gpu/d3d12ma/NOTICES.txt
-106bdbb8eda5e308b12d5a5765066d48050aea9c5114b26364a72c2ec435bef4  crates/larp-gpu/d3d12ma/seh_guard.c  moteur/crates/larp-gpu/d3d12ma/seh_guard.c
+080992aeefb63149fcfe48afb43c52bb453201e6f9e14944b42b1e79d0efef25  crates/larp-gpu/d3d12ma/seh_guard.c  online/r8/Sources/crates/larp-gpu/d3d12ma/seh_guard.c
 d3a2c21d9a89c6d9ba7439a08f71cdf9f679e4206a3a679ff1440bf4467d8a22  crates/larp-gpu/d3d12ma/shim.cpp  r4/Moteur/crates/larp-gpu/d3d12ma/shim.cpp
 0c943bd43e92a3f3d463d5ae22af48f60ba5fdf0b234ebbe099d8348d333ae24  crates/larp-gpu/src/aftermath.rs  moteur/crates/larp-gpu/src/aftermath.rs
 a505bed23c9db2eff64e68e805a3e2ad3d77be1b1f528f41e5a28a4bc476d803  crates/larp-gpu/src/allocators.rs  r4/Moteur/crates/larp-gpu/src/allocators.rs
@@ -176,12 +176,13 @@ bcf5213b723cba2fa058c8d54244e0d64d9a714670ee7c08a545bd8de897b812  crates/larp-gp
 22a67bfd08fdc49a699aee6ed10a3eca8e9c36055a2dfb0ba698cdfcfd531c63  crates/larp-gpu/src/dlssfg/c22_vk.rs  moteur/crates/larp-gpu/src/dlssfg/c22_vk.rs
 435fdec7dac0cdc2f62138838b0edb5315199e5a9fb81b00a54401b7895d55b4  crates/larp-gpu/src/dlssfg/c23.rs  r4/Moteur/crates/larp-gpu/src/dlssfg/c23.rs
 07b8102ff0c8a33f0a8bcc62499ae8c68106bd92eca6c093b1f5eca2c65c543f  crates/larp-gpu/src/dlssfg/hnh_tenues_essais.rs  online/r8/Sources/crates/larp-gpu/src/dlssfg/hnh_tenues_essais.rs
-def600169a424753fbef5d74a6d5239fe7d7f334c522cc485fe80c32b6e28f20  crates/larp-gpu/src/draw.rs  online/r8/Sources/crates/larp-gpu/src/draw.rs
+3918d835fbef99d7bf69167740244c401a2f984a9083c5aa2eac603247ef2439  crates/larp-gpu/src/draw.rs  online/r8/Sources/crates/larp-gpu/src/draw.rs
 2bdf575051bf407bde52ff74d1c5f74205f46df0a3edb3c382ff92bacbf0ea78  crates/larp-gpu/src/draw/c32_words.rs  moteur/crates/larp-gpu/src/draw/c32_words.rs
 22f5dc9c13225f4ac8e4e0c3b50282e73cb8d9e5a1ca442487c411c51cbec105  crates/larp-gpu/src/draw/hnh_avance.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_avance.rs
 3960464d7d4aa9e0984f90ea564da501bac7515ad3c5c22bc535f725f8b3737a  crates/larp-gpu/src/draw/hnh_avance/essais.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_avance/essais.rs
 e60faba78b999976c31fa34f539cd14efe0cbb08baa2a854a9da32b84f53fa87  crates/larp-gpu/src/draw/hnh_devant.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_devant.rs
 b2796fe3c7d6a22581c3d31c3d1876f13047d7c829e1dc4842338540a433216b  crates/larp-gpu/src/draw/hnh_devant/tests.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_devant/tests.rs
+e1891f46c5e61ee0a484205f67554f8cd8f009820158d4bec06d081dd839f567  crates/larp-gpu/src/draw/hnh_lien.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_lien.rs
 3df582fedcb245f45f8fd42b2a7888a82e6ccb3cab7776b66fd144b5d0b6b959  crates/larp-gpu/src/draw/hnh_ombres_reserve.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_ombres_reserve.rs
 ce46e7fe05e570e3df60d8b3b4923b45631f84c4eaee93ddc75b69a3bcc5e07e  crates/larp-gpu/src/draw/hnh_passe.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_passe.rs
 744be850d90c566c40d334145ae37e559733364fd570fe8cd49f1a5d443558ec  crates/larp-gpu/src/draw/hnh_passe/tests.rs  online/r8/Sources/crates/larp-gpu/src/draw/hnh_passe/tests.rs

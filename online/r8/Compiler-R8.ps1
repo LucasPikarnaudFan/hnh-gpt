@@ -25,7 +25,7 @@ foreach($ligne in Get-Content -LiteralPath "$PSScriptRoot\sources.sha256"){
     if([IO.File]::Exists($file) -and ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)){throw "Lien interdit $nom"}
     if(![IO.File]::Exists($file) -or (Get-FileHash -LiteralPath $file).Hash -ne $hash){[IO.File]::Copy($src,$file,$true)}
 }
-if($liste.Count -ne 1360){throw 'Inventaire R8 incomplet'}
+if($liste.Count -ne 1361){throw 'Inventaire R8 incomplet'}
 Write-Output "R8 PC, $($liste.Count) fichiers contrôlés"
 if($SourcesSeules){return}
 $env:CARGO_TARGET_DIR=Join-Path $Travail 'target'

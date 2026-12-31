@@ -199,7 +199,7 @@ struct CommandFile {
             auto [id, arg] = queue.front();
             queue.erase(queue.begin());
             if (id == "wait") { resumeAt = now + static_cast<std::uint32_t>(std::atoi(arg.c_str())); return; }
-            if (id == "call") { CallNative(t, arg); continue; }
+            if (id == "call") { if (!t.Ferme()) CallNative(t, arg); continue; }
             RunStep(t, id, arg, "cmd");
         }
     }

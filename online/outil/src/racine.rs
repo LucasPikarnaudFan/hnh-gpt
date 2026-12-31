@@ -34,6 +34,10 @@ impl Racine {
         Ok(Self(p.to_owned()))
     }
 
+    pub fn chemin(&self) -> &Path {
+        &self.0
+    }
+
     pub fn sous(&self, nom: &str) -> Result<PathBuf, Refus> {
         let d = self.0.join(nom);
         fs::create_dir_all(&d).map_err(disque)?;

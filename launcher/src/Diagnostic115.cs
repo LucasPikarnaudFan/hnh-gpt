@@ -107,15 +107,14 @@ namespace Hnh {
                 var bilan=Regex.Match(File.ReadAllText(veh),@"\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18})\z");
                 if(bilan.Success)autos="\nVoitures · "+bilan.Groups[1].Value+" conflits, "+bilan.Groups[2].Value+" doublons évités, "+bilan.Groups[3].Value+" corrections";
             }
-            return (OnlinePartie.Est(partie)?"HNH Online":"HNH Mods")+ " · rapport "+Appli.VersionTexte+" · Series "+(serie=="S"?"S":"X")+
+            return (OnlinePartie.Est(partie)?"HNH Online":"HNH Mods")+" · rapport "+Appli.VersionTexte+" · Series "+(serie=="S"?"S":"X")+
                    "\nFin de partie · "+statut+(statut=="0x80000003"?"\n"+DemarrageJeu.Message(DemarrageJeu.Lire(partie)):"")+"\nDLSS-G · "+fg+"\nCache · "+hits+" retrouvés, "+misses+" manquants"+Cadence(partie)+autos;
         }
     }
 
     sealed partial class VuePrincipale {
-        bool carteOnline115=true;
         FrameworkElement DiagnosticOnline(){
-            var info=Ui.Txt("",14,"Doux");
+            var info=Ui.Txt("",14,"Doux");info.Visibility=Visibility.Collapsed;
             var copier=B("rapport-online",L("Copier le diagnostic","Copy diagnostics"),()=>{
                 try {Clipboard.SetText(info.Text);Dire(L("Résumé copié.","Summary copied."),"Bon");}
                 catch(System.Runtime.InteropServices.ExternalException){Dire(L("Presse-papiers indisponible.","Clipboard unavailable."),"Alerte");}
@@ -125,17 +124,15 @@ namespace Hnh {
                 try{
                     string bilan=await Task.Run(()=>Diagnostic115.Rapport(foyer,serie));
                     if(serie!=OnlineXS.Serie)return;
+                    info.Visibility=Visibility.Visible;
                     copier.IsEnabled=bilan.Length!=0;
                     info.Text=copier.IsEnabled?bilan:L("Aucun journal pour ce profil.","No log for this profile.");
-                }catch(Exception){copier.IsEnabled=false;info.Text=L("Journal indisponible.","Log unavailable.");}
+                }catch(Exception){copier.IsEnabled=false;info.Visibility=Visibility.Visible;info.Text=L("Journal indisponible.","Log unavailable.");}
             });
-            return Ui.Carte(Ui.Section(L("Suivi des joueurs","Player tracking")),
-                Briques.Interrupteur("carte-online",L("Carte F4 et mini-carte HNH","F4 map and HNH radar"),
-                    L("F4 agrandit la carte du groupe si la place suffit. Nord en haut. Survole une flèche pour lire le pseudo et la distance. Les flèches pâles attendent une position récente. Utilise le mode fenêtré ou sans bordures.",
-                      "F4 expands the group map when space allows. North is up. Hover to see name and distance. Faded arrows are waiting for fresh positions. Use windowed or borderless mode."),
-                    carteOnline115,!onlineOccupe&&!VerrouVersion,v=>{carteOnline115=v;Rafraichir();}),
-                Ui.Note(L("Les marqueurs d’objectif HNH et les tirs visuels distants sont suspendus. Les dégâts restent actifs.",
-                    "HNH objective markers and remote tracer effects are paused. Damage remains active.")),
+            return Ui.Carte(Ui.Section(L("Quelque chose a coincé ?","Something went wrong?")),
+                Ui.Note(L("Le bilan raconte ta dernière partie. Rien ne quitte ce PC.","The report describes your last session. Nothing leaves this PC.")),
+                Ui.Rangee(B("bilan-online",L("Bilan de partie","Session report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null),
+                    B("incident-online",L("Dernier incident","Last incident"),RapportOnline1152.OuvrirIncident,null,RapportOnline1152.DernierIncident!=null)),
                 Ui.Rangee(lire,copier),info);
         }
     }

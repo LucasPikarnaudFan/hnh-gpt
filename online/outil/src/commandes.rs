@@ -140,6 +140,20 @@ impl Ici<'_> {
             c if c.starts_with("campagne") => self.campagne(c, &d),
             c if c.starts_with("profil") || c.starts_with("mod") || c.starts_with("exigences") => self.mods(c, &d),
             "ordre-creer" => self.ordre(Faire::Creer, d),
+            // Le jeu s'est arrete d'un coup : la partie d'avant, sans son code ni celui qui l'a donne.
+            "reprise" => Ok(match liaison::reprise::lire(self.racine.chemin()) {
+                Some((o, age)) => json!({"possible": true, "faire": o.faire, "nom": o.nom, "places": o.places, "il_y_a_s": age}),
+                None => json!({"possible": false}),
+            }),
+            "reprise-oublier" => {
+                liaison::reprise::oublier(self.racine.chemin());
+                Ok(json!({}))
+            }
+            "ordre-reprendre" => {
+                let (mut o, _) = liaison::reprise::lire(self.racine.chemin()).ok_or_else(|| Refus::nouveau("reprise.absente", "Il n'y a plus de partie à reprendre."))?;
+                o.reprise = true;
+                self.ordre(o.faire, json_de(&o)?)
+            }
             "ordre-rejoindre" => self.ordre(Faire::Rejoindre, d),
             _ => Err(Refus::nouveau("commande.inconnue", "Cette version de HNH Online ne connaît pas cette commande.")),
         }
@@ -292,7 +306,7 @@ impl Ici<'_> {
             "v": 1, "faire": faire, "nom": ou("nom", "Partie".into()), "genre": ou("genre", "invitation".into()), "places": ou("places", 4.into()),
             "regles": ou("regles", json!({"combat": "cooperation", "passif_permis": false})), "campagne": campagne, "code": ou("code", Value::Null),
             "profil": profil, "exigences": exigences, "chemin": ou("chemin", "ce_pc".into()), "relais": ou("relais", Value::Null),
-            "accord": ou("accord", false.into()), "cree_a": self.secs,
+            "accord": ou("accord", false.into()), "cree_a": self.secs, "reprise": ou("reprise", false.into()),
         });
         let o: Ordre = serde_json::from_value(brut).map_err(|_| Refus::nouveau("demande.fausse", "La partie demandée est mal écrite."))?;
         o.verifier(self.secs)?;
@@ -498,5 +512,33 @@ mod tests {
         for (c, q) in [("inconnue", json!({})), ("campagne-points", json!({"id": "zz"})), ("ami-ajouter", json!([])), ("mod-regler", json!({"profil": "a"}))] {
             assert!(f(c, q).is_err(), "{c}");
         }
+    }
+
+    /// Le jeu s'est arrete d'un coup : la partie d'avant se rouvre sans rien ressaisir, et sa reponse ne dit jamais le code.
+    #[test]
+    fn la_partie_d_avant_se_reprend() {
+        let d = tempfile::tempdir().unwrap();
+        let o = outil(&d);
+        assert_eq!(o("reprise", Value::Null).unwrap(), json!({"possible": false}));
+        assert_eq!(o("ordre-reprendre", Value::Null).unwrap_err(), "reprise.absente");
+        o("moi-nommer", json!({"nom": "Lou"})).unwrap();
+        let profil = o("profils", Value::Null).unwrap().as_array().unwrap().iter().find(|p| p["sans_mods"] == true).unwrap()["nom"].clone();
+        let fichier = o("ordre-creer", json!({"profil": profil, "nom": "Partie de Lou", "genre": "code", "places": 3})).unwrap()["ordre"].as_str().unwrap().to_owned();
+        let mut ordre: Ordre = serde_json::from_slice(&std::fs::read(&fichier).unwrap()).unwrap();
+        assert!(ordre.code.is_none() && !ordre.reprise);
+        // Ce que le jeu garde pendant la partie.
+        (ordre.code, ordre.cree_a) = (Some("HNH1SECRET".into()), 1_700_000_000);
+        let racine = d.path().join("en ligne");
+        std::fs::remove_file(&fichier).unwrap();
+        assert!(liaison::reprise::garder(&racine, &ordre));
+        let r = o("reprise", Value::Null).unwrap();
+        assert_eq!((&r["possible"], &r["faire"], &r["nom"], &r["places"]), (&json!(true), &json!("creer"), &json!("Partie de Lou"), &json!(3)));
+        assert!(r["il_y_a_s"].as_u64().unwrap() < 5 && !r.to_string().contains("HNH1"));
+        let fichier = o("ordre-reprendre", Value::Null).unwrap()["ordre"].as_str().unwrap().to_owned();
+        let repris: Ordre = serde_json::from_slice(&std::fs::read(&fichier).unwrap()).unwrap();
+        assert_eq!((repris.code.as_deref(), repris.cree_a, repris.places, repris.reprise), (Some("HNH1SECRET"), 1_800_000_000, 3, true));
+        assert!(repris.verifier(1_800_000_000).is_ok());
+        assert_eq!(o("reprise-oublier", Value::Null).unwrap(), json!({}));
+        assert_eq!(o("reprise", Value::Null).unwrap(), json!({"possible": false}));
     }
 }

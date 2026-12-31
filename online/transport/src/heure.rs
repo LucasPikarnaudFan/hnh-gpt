@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 const MESURES: usize = 64;
 /// Une date plus vieille que cela n'est pas l'instant de l'image : on prend maintenant moins cela.
 const VIEUX_MS: f64 = 250.0;
+/// Un passant n'est pas relu a chaque image. Le rajeunir le ferait reculer chez les autres : sa vraie date, jusqu'a l'oubli.
+const VIEUX_PASSANT_MS: f64 = 2500.0;
 
 #[derive(Default)]
 pub struct HeureDuJeu {
@@ -46,7 +48,16 @@ impl HeureDuJeu {
 
     /// Un vehicule est date de la meme image que l'etat : meme horloge, rien a mesurer.
     pub fn instant(&self, temps: u32, maintenant: f64) -> f64 {
-        self.depuis_la_base(temps).filter(|_| temps != 0).map_or(maintenant, |t| (t + self.retard_min).clamp(maintenant - VIEUX_MS, maintenant))
+        self.pas_plus_vieux(temps, maintenant, VIEUX_MS)
+    }
+
+    /// L'instant ou le jeu a lu ce passant ou cette voiture de sa foule.
+    pub fn passant(&self, temps: u32, maintenant: f64) -> f64 {
+        self.pas_plus_vieux(temps, maintenant, VIEUX_PASSANT_MS)
+    }
+
+    fn pas_plus_vieux(&self, temps: u32, maintenant: f64, vieux: f64) -> f64 {
+        self.depuis_la_base(temps).filter(|_| temps != 0).map_or(maintenant, |t| (t + self.retard_min).clamp(maintenant - vieux, maintenant))
     }
 
     /// Un instant a notre horloge, dit a celle du jeu : `maintenant - temps_ms` est alors l'age de ce que le jeu lit.
@@ -92,6 +103,8 @@ mod essais {
         assert_eq!((h.etat(5, 100.0), h.au_jeu(100.0)), (100.0, 5));
         // Une date restee en arriere : jamais plus de 250 ms.
         assert_eq!(h.instant(1, 1000.0), 750.0);
+        // Un passant que le jeu n'a pas relu garde sa date.
+        assert_eq!((h.passant(1, 1000.0), h.passant(1, 9000.0)), (96.0, 6500.0));
         // Une date du futur : maintenant.
         assert_eq!(h.instant(5000, 1000.0), 1000.0);
     }

@@ -9,6 +9,7 @@
 // laissees de cote, voir kPasSu.
 #pragma once
 #include "hnh_online_contexte.hpp"
+#include "hnh_online_tables.hpp"
 
 #include <shvi/natives_full.hpp>
 #include <shvi/shvi.hpp>
@@ -20,6 +21,9 @@
 #include <cstring>
 
 namespace hnh_online::pantins {
+
+// 1.16 : voir les autres viser (1), puis tirer (2). `HNH_COMBAT_VISIBLE` a zero : tout ce fichier se conduit comme en 1.15.9.
+inline bool Montre(int niveau) { return ModeStable() && NiveauCombat() >= niveau; }
 
 // ------------------------------------------------------------------ ce qui decide, sans le jeu
 enum class Allure : std::uint8_t { kArret = 0, kMarche = 1, kCourse = 2, kSprint = 3 };  // aussi le rapport d'allure donne au jeu
@@ -39,6 +43,11 @@ inline constexpr std::uint32_t kRedire = 600;     // ms : la tache est redonnee 
 inline constexpr std::uint32_t kEnLAir = 800;     // ms : pendant un saut, pas d'autre tache
 inline constexpr std::uint32_t kRemettre = 1000;   // ms entre deux remises en place
 inline constexpr std::uint32_t kReveiller = 1500; // ms entre deux retours a la vie
+inline constexpr std::uint32_t kResteMort = 3000; // mort ici, vivant et assis la-bas : au-dela, il lui faut un corps neuf
+inline constexpr float kPresVise = 0.8f;          // en visant, il ne refait pas un pas pour si peu
+inline constexpr float kRetardVise = 3.5f;        // plus loin que cela de sa place : il court d'abord, il visera une fois la
+inline constexpr float kTourneArret = 0.05f, kTourneMarche = 0.17f;  // radians : sa ligne de visee a tourne, la pose est redonnee
+inline constexpr std::uint32_t kViseMin = 300, kRedireVise = 3000;   // ms entre deux ordres de visee : jamais plus tot ; et au plus tard
 
 // Ce que le personnage d'ici fait vraiment, lu dans le jeu.
 struct Vu {
@@ -60,6 +69,9 @@ struct Memoire {
     bool transfert=false;
     std::uint32_t transfertDepuis=0;
     bool visait = false, sautait = false, aSaute = false, aReplace = false, aReveille = false, aTourne = false;
+    std::uint32_t viseA = 0;                  // quand il s'est mis a viser, ou a arrete
+    bool aVise = false, rattrape = false;     // rattrape : trop loin de sa place pour viser
+    std::uint32_t mortDepuis = 0;             // mort ici, vivant et assis la-bas
 };
 struct Ordre {
     Geste geste = Geste::kRien;
@@ -85,6 +97,17 @@ inline float EcartDeCap(float a, float b) {
 }
 inline float CapVers(const float de[3], const float vers[3]) {  // zero au nord, comme le jeu : atan2(-x, y)
     return std::atan2(-(vers[0] - de[0]), vers[1] - de[1]) * 57.29578f;
+}
+
+// L'angle entre deux points, vus d'ici, en radians.
+inline float Angle(const float ici[3], const float a[3], const float b[3]) {
+    float s = 0, u = 0, v = 0;
+    for (int k = 0; k < 3; ++k) {
+        const float x = a[k] - ici[k], y = b[k] - ici[k];
+        s += x * y, u += x * x, v += y * y;
+    }
+    const float n = std::sqrt(u) * std::sqrt(v);
+    return n > 0.01f ? std::acos(std::clamp(s / n, -1.0f, 1.0f)) : 0.0f;
 }
 
 // Le reseau verifie deja ; le jeu verifie encore. Une position impossible ne deplace personne.
@@ -125,6 +148,7 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         m.allure = o.allure;
         std::memcpy(m.but, o.but, sizeof(m.but));
         if (o.nouveau) m.quand = t;
+        if (o.nouveau && o.viser && (e.drapeaux & HNH_VISE)) std::memcpy(m.vise, e.vise, sizeof(m.vise));  // le point donne au jeu
         return o;
     };
     std::memcpy(o.but, e.pos, sizeof(o.but));
@@ -146,7 +170,11 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         m.transition=true;
         m.porte=t;
     }
-    if (m.transition && t-m.porte<kPorteMs && (e.drapeaux&HNH_VIVANT)) {
+    // Mais pas longtemps : revenu a la vie, il a pu reprendre aussitot une voiture. Sa copie restait morte dans l'ancienne tant qu'il conduisait.
+    if (!vu.mort || !(e.drapeaux&HNH_VIVANT)) m.mortDepuis=0;
+    else if (!m.mortDepuis) m.mortDepuis=t?t:1;
+    const bool resteMort=m.mortDepuis && t-m.mortDepuis>=kResteMort;
+    if (m.transition && t-m.porte<kPorteMs && (e.drapeaux&HNH_VIVANT) && !resteMort) {
         // La marche précédente ne vaut plus à la sortie. Un rattrapage
         // engagé avant le trajet ne doit pas sauter sa nouvelle confirmation.
         m.sautait=m.visait=m.loin=m.transfert=m.aSaute=false;
@@ -223,12 +251,19 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         return garder();
     }
 
-    // Il se met a viser, il arrete, ou son point vise a bouge : la tache change.
-    o.viser = (e.drapeaux & HNH_VISE) != 0;
-    const bool viseAutrement = o.viser != m.visait || (o.viser && Loin(e.vise, m.vise) > 1.0f && t - m.quand >= 250);
-    if (viseAutrement) {
+    // Viser. Chaque ordre reprend la pose depuis le debut : seulement quand elle commence, quand elle finit, quand sa ligne a tourne vue d'ici,
+    // ou au bout de trois secondes. Jamais en l'air ni dans l'eau.
+    if (plat > kRetardVise) m.rattrape = true;
+    else if (plat < 2.0f) m.rattrape = false;
+    o.viser = (e.drapeaux & HNH_VISE) != 0 && !airborne && !m.rattrape;
+    if (o.viser != m.visait && m.aVise && t - m.viseA < 150) o.viser = m.visait;  // il change d'avis a chaque nouvelle : pas un ordre a chaque fois
+    const bool bascule = o.viser != m.visait;
+    const bool viseAutrement = bascule || (o.viser && (e.drapeaux & HNH_VISE) && t - m.quand >= kViseMin &&
+        (t - m.quand >= kRedireVise || Angle(vu.pos, e.vise, m.vise) > (m.geste == Geste::kAller ? kTourneMarche : kTourneArret)));
+    if (bascule) {
         m.visait = o.viser;
-        std::memcpy(m.vise, e.vise, sizeof(m.vise));
+        m.viseA = t;
+        m.aVise = true;
     }
 
     // Le noyau a déjà interpolé la position. Filtrer uniquement l'avance
@@ -242,7 +277,8 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
     o.allure = ChoisirAllure(e.drapeaux, v, m.allure);
     if (v < 0.15f) o.allure = Allure::kArret;  // une marche contre un mur ne marche pas
     if (o.allure == Allure::kArret) {
-        const bool arrive = plat <= kPres || o.replacer || (m.geste == Geste::kRester && plat <= 2.0f * kPres);
+        const float pres = o.viser ? kPresVise : kPres;
+        const bool arrive = plat <= pres || o.replacer || (m.geste == Geste::kRester && plat <= 2.0f * pres);
         if (arrive) {
             o.geste = Geste::kRester;
             o.nouveau = m.geste != Geste::kRester || viseAutrement;
@@ -259,7 +295,7 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         o.allure = plat > 2.0f ? Allure::kCourse : Allure::kMarche;  // il finit son chemin a pied
         o.geste = Geste::kAller;
     } else {
-        const float loin = std::clamp(v * kHorizon, kDevant, 4.0f);
+        const float loin = o.viser ? 4.0f : std::clamp(v * kHorizon, kDevant, 4.0f);
         o.but[0] += m.vx / v * loin;
         o.but[1] += m.vy / v * loin;
         o.but[2] += std::clamp(e.vitesse[2]*kHorizon,-0.6f,0.6f);
@@ -271,11 +307,13 @@ inline Ordre Decider(const HnhEtat& e, const Vu& vu, Memoire& m, std::uint32_t t
         if (retard>(m.allure==Allure::kSprint?3.0f:4.5f)) o.allure=Allure::kSprint;
         else if (retard>2.0f && o.allure==Allure::kMarche) o.allure=Allure::kCourse;
     }
+    if (o.viser && o.allure == Allure::kSprint) o.allure = Allure::kCourse;  // personne ne vise en sprintant
     const float bouge = Loin(o.but, m.but);
     const bool oppose=(o.but[0]-vu.pos[0])*(m.but[0]-vu.pos[0])+(o.but[1]-vu.pos[1])*(m.but[1]-vu.pos[1])<0.0f;
-    const bool change=m.allure!=o.allure || bouge>std::max(0.75f,0.35f*v);
-    o.nouveau = o.replacer || viseAutrement || m.geste!=Geste::kAller || gel || t-m.quand>=kRedire ||
-        (change && (oppose || t-m.quand>=kOrdreMin));
+    // En visant, le but est quatre metres devant et ne change que tous les deux metres : son pas ne se reprend pas sans cesse.
+    const bool change=m.allure!=o.allure || bouge>(o.viser ? 2.0f : std::max(0.75f,0.35f*v));
+    o.nouveau = o.replacer || viseAutrement || m.geste!=Geste::kAller || gel || t-m.quand>=(o.viser ? kRedireVise : kRedire) ||
+        (change && ((oppose && (!o.viser || t-m.quand>=150u)) || t-m.quand>=(o.viser ? kViseMin : kOrdreMin)));
     if (!o.nouveau) std::memcpy(o.but, m.but, sizeof(o.but));  // le but garde est celui que le jeu suit
     return garder();
 }
@@ -314,6 +352,47 @@ inline bool Lire(std::uint64_t ou, void* dans, std::size_t n) {  // un objet de 
 #else
 inline bool Lire(std::uint64_t, void*, std::size_t) { return false; }
 #endif
+
+// Cette arme tire-t-elle ? Demande au jeu une fois par arme : on ne vise pas avec un poing, ni avec une grenade.
+struct Feu {
+    std::uint32_t arme = 0;
+    bool oui = false;
+    bool Lire(std::uint32_t a) {
+        if (a != arme) arme = a, oui = a && La("IS_WEAPON_A_GUN") && A::IS_WEAPON_A_GUN(a);
+        return oui;
+    }
+};
+// Mon arme et ma visee, d'une lecture a l'autre. Le jeu oublie l'une pendant un tir, et change d'avis sur l'autre d'une image a la suivante.
+struct Mienne {
+    Ref qui{};
+    std::uint32_t arme = 0, fin = 0;  // fin : jusqu'a quand la pose tient sans etre relue
+    bool vise = false;
+    Feu feu{};
+};
+// 1.16 : le vrai point que je vise, cent metres devant la camera. A pied, l'arme en main, jamais en l'air, dans l'eau ni a une porte.
+inline void MaVisee(Mienne& s, HnhEtat& e, const Ref& moi, bool monte, bool mainLue, std::uint32_t t) {
+    if (!Meme(s.qui, moi)) s = Mienne{moi};
+    const bool libre = (e.drapeaux & HNH_VIVANT) && !(e.drapeaux & (HNH_ENTRE|HNH_SORT));
+    if (mainLue) s.arme = e.arme;
+    else if (libre) e.arme = s.arme;  // la main ne se lit pas pendant un tir : la derniere lue vaut encore
+    if (!libre || monte || (e.drapeaux & (HNH_SAUTE|HNH_TOMBE|HNH_NAGE)) || !s.feu.Lire(e.arme)) { s.vise = false; return; }
+    const bool tire = (e.drapeaux & HNH_TIRE) != 0;
+    const auto dit = [](const char* nom, auto appel) { return La(nom) && appel(A::GET_PLAYER_INDEX()); };
+    if (tire || (La("GET_PLAYER_INDEX") &&
+        (dit("IS_PLAYER_FREE_AIMING", [](int j) { return A::IS_PLAYER_FREE_AIMING(j); }) ||
+         dit("IS_PLAYER_TARGETTING_ANYTHING", [](int j) { return A::IS_PLAYER_TARGETTING_ANYTHING(j); })))) {
+        const std::uint32_t fin = t + (tire ? 800u : 400u);
+        if (!s.vise || static_cast<std::int32_t>(fin - s.fin) > 0) s.fin = fin;
+        s.vise = true;
+    } else if (static_cast<std::int32_t>(t - s.fin) >= 0) s.vise = false;
+    if (!s.vise || !La("GET_GAMEPLAY_CAM_COORD") || !La("GET_GAMEPLAY_CAM_ROT")) return;
+    const Vec3 o = A::GET_GAMEPLAY_CAM_COORD(), r = A::GET_GAMEPLAY_CAM_ROT(2);  // des radians, comme pour les caps
+    const float vise[3] = {o.x - std::sin(r.z) * std::cos(r.x) * 100.0f, o.y + std::cos(r.z) * std::cos(r.x) * 100.0f, o.z + std::sin(r.x) * 100.0f};
+    if (!std::isfinite(vise[0]) || !std::isfinite(vise[1]) || !std::isfinite(vise[2])) return;
+    std::memcpy(e.vise, vise, sizeof(vise));
+    e.drapeaux |= HNH_VISE;
+}
+inline Mienne& LaMienne();
 
 // Mon etat, a envoyer. Sans personnage : tout a zero, que l'autre cote refuse (Sain).
 inline HnhEtat lire_moi(const Contexte& c) {
@@ -357,8 +436,10 @@ inline HnhEtat lire_moi(const Contexte& c) {
     const std::int32_t plein = A::GET_ENTITY_MAX_HEALTH(moi, false), reste = A::GET_ENTITY_HEALTH(moi);
     if (plein > 0) e.sante = static_cast<std::uint16_t>(std::clamp<std::int64_t>(std::int64_t{1000} * reste / plein, 0, 1000));
     e.siege = -1;
+    bool monte = false;
     if (La("GET_VEHICLE_PED_IS_USING")) {
         const Ref auto_ = A::GET_VEHICLE_PED_IS_USING(moi, false);
+        monte = Quelquun(auto_);
         if (Quelquun(auto_) && A::DOES_ENTITY_EXIST(auto_) && La("GET_PED_IN_VEHICLE_SEAT") && La("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS")) {
             // Le jeu peut deja renvoyer le vehicule pendant l'animation de la portiere.
             // Pas de conducteur implicite et jamais une lecture hors de la capacite reelle.
@@ -373,6 +454,7 @@ inline HnhEtat lire_moi(const Contexte& c) {
             }
         }
     }
+    if (Montre(1)) MaVisee(LaMienne(), e, moi, monte, !interrompre, c.temps_ms);
     return e;
 }
 
@@ -453,6 +535,23 @@ struct Corps {
     bool repris=false;
     bool attend = false;
     Memoire m;
+    // 1.16. loin : a plus de 80 m de moi, plus aucun ordre. perdu : depuis quand il y est trop loin de sa vraie place.
+    bool loin = false, camp = false, rival = false, meurt = false;
+    std::uint32_t perdu = 0;
+    int vraie = 0;  // sa sante pleine d'avant la reserve (Preparer), pour « combat »
+    bool raide = false;  // il ne peut plus tomber (Raidir)
+    bool separe = false;       // elle n'est pas la ou il est vraiment : son point sur la carte suit sa vraie place, pas elle
+    bool rouleLaBas = false;   // il conduit loin de moi : pas de copie avant qu'il ne revienne, ou ne descende
+    Feu feu{};
+};
+// Refaire un corps au bon endroit : tout de suite la premiere fois, puis 2, 4, 8 et 16 secondes. Trente secondes de calme effacent l'ardoise.
+struct Reprises {
+    std::uint32_t quand = 0, attente = 0;
+    bool Peut(std::uint32_t t) const { return !attente || t - quand >= attente; }
+    void Note(std::uint32_t t, std::uint32_t auPlus = 16000u) {
+        attente = !attente || t - quand >= 30000u + attente ? 2000u : std::min<std::uint32_t>(attente * 2u, auPlus);
+        quand = t;
+    }
 };
 struct Tout {
     Corps corps[HNH_JOUEURS];
@@ -461,8 +560,14 @@ struct Tout {
     bool demande=false, voiture=false;
     int su = 0;
     const char* manque = nullptr;  // la fonction que ce jeu n'a pas : personne n'apparait
+    std::uint32_t ms = 0;          // l'horloge de ce tour, pour le temoin des gestes (hnh_online_jalon.hpp)
+    Mienne mienne{};
+    Reprises reprises[HNH_JOUEURS], auLoin[HNH_JOUEURS];  // auLoin : quand sa vraie place est loin de moi ; elles ne retardent pas son retour
+    Reprises assis[HNH_JOUEURS];  // ses copies nees pendant qu'il est en voiture
+    unsigned vises = 0;            // ordres de visee donnes, pour le bilan de « combat »
 };
 inline Tout g;
+inline Mienne& LaMienne() { return g.mienne; }
 // Espacer les demandes des deux pools. Une tâche anormalement longue
 // n'immobilise pas les autres joueurs pendant toute sa durée de vie.
 inline bool EnCreation(std::uint32_t t) {
@@ -522,11 +627,29 @@ inline int Arrive(const Attente& a, Ref* fait) {
 }
 inline void Supprimer(Ref ped,std::uint64_t attendu=0) {
     if (!Quelquun(ped) || !A::DOES_ENTITY_EXIST(ped)) return;
+    if (AvantEffacer()) AvantEffacer()(ped);  // son point sur la carte part avant lui
+    bool pres = true;
     if (ModeStable()) {
         // Ne pas reprendre la propriété d'une entité en cours de retrait.
         const Ref local = A::PLAYER_PED_ID();
-        if (!Quelquun(local) || Meme(local,ped) || (attendu && Modele(ped)!=attendu)) return;
+        if (Meme(local,ped) || (attendu && Modele(ped)!=attendu)) return;
+        if (!Quelquun(local)) {  // un chargement : a quelle distance est-il ? Le jeu le range alors lui-meme, au lieu de le garder pour toujours
+            if (!La("SET_PED_AS_NO_LONGER_NEEDED")) return;
+            Jalon(Morceau::kPantins, "rendre pieton", g.ms);
+            A::SET_PED_AS_NO_LONGER_NEEDED(shvi_p2u(&ped));
+            return;
+        }
+        // Le jeu ne dit pas s'il l'a simplifie : quatre-vingts metres, comme pour les ordres. Efface de plus loin, il resterait pour toujours.
+        const Vec3 la = A::GET_ENTITY_COORDS(ped, false), ici = A::GET_ENTITY_COORDS(local, false);
+        pres = std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= 80.0f;
     } else A::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
+    Jalon(Morceau::kPantins, "retirer pieton", g.ms);
+    // Simplifie au loin, DELETE_PED ne ferait rien, sans le dire (lu dans le jeu : 0x1a233b3), et il resterait la : le jeu le range alors lui-meme.
+    if (!tables::Entier(ped, pres) && La("SET_PED_AS_NO_LONGER_NEEDED")) {
+        if (GarderAssise() && GarderAssise()(ped, attendu ? attendu : Modele(ped))) return;
+        A::SET_PED_AS_NO_LONGER_NEEDED(shvi_p2u(&ped));
+        return;
+    }
     A::DELETE_PED(shvi_p2u(&ped));
 }
 inline void RendreModele(std::uint64_t modele) { if (modele) shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), modele); }
@@ -541,9 +664,12 @@ inline void Retirer(Corps& p) {
     if ((p.phase == Phase::kLa || p.phase==Phase::kPreparation) && !DejaPris(p.ped,&p)) Supprimer(p.ped,p.modele);
     p = Corps{};
 }
+// Il conduit loin de moi, et n'a pas de copie (Eloigne) : sa voiture, elle, peut naitre et rouler sans conducteur visible.
+inline bool RouleLaBas(std::uint32_t j) { return j < HNH_JOUEURS && g.corps[j].phase == Phase::kAucun && g.corps[j].rouleLaBas; }
 // Vrai tant qu'il en reste un. A appeler aussi apres la partie, jusqu'a ce que ce soit faux.
 inline bool finir(std::uint32_t t) {
     bool reste = false;
+    g.ms = t;
     for (Attente& o : g.orphelins) {
         Ref fait{};
         if (!o.attache) continue;
@@ -583,14 +709,55 @@ inline bool Creer(Corps& p, const HnhEtat& e) {
     a[3] = shvi_f2u(e.cap * kRad);
     a[6] = a[10] = 1;
     p.attente = Attente{};
+    Jalon(Morceau::kPantins, "creer pieton", g.ms);
     if (shvi::script_function_call(0x48391B87u, 0x18247u, a, 13, &p.attente.tache, 1) != SHVI_OK || !p.attente.tache) return false;
     if (shvi::script_object_pin(p.attente.tache, &p.attente.attache) != SHVI_OK || !p.attente.attache) { p.attente = Attente{}; return false; }
     return true;
 }
-inline void Preparer(Corps& p, const Contexte& c) {
+// Loin de moi, le jeu simplifie ses personnages : il leur manque des morceaux, et un ordre ou une sante ecrite peut l'arreter (VI:MP). Au-dela de
+// 80 m : plus rien. On lit, on retire, on refait.
+inline constexpr float kOrdres = 80.0f, kOrdresRetour = 72.0f;
+inline float DeMoi(const Contexte& c, const Vec3& ici) {
+    const float la[3] = {ici.x, ici.y, ici.z};
+    return Loin(la, c.etat[c.ma_place < HNH_JOUEURS ? c.ma_place : 0].pos);
+}
+// La reserve de « combat », posee ici une fois, des qu'il est pres : arrive en voiture, il n'en recevait jamais et mourait au volant en deux balles.
+inline void Reserve(Corps& p) {
+    if (p.vraie || !La("SET_PED_MAX_HEALTH") || A::IS_PED_DEAD_OR_DYING(p.ped, true)) return;
+    p.vraie = std::clamp(A::GET_ENTITY_MAX_HEALTH(p.ped, false), 1, 100000);
+    A::SET_PED_MAX_HEALTH(p.ped, p.vraie * 10);
+    A::SET_ENTITY_HEALTH(p.ped, p.vraie * 10, Ref{}, false, false);
+}
+// Courir dans une copie qui peut tomber a arrete le jeu huit fois sur onze chez VI:MP : la notre ne tombe jamais. Dit des qu'il est pres : ne au loin
+// (tous ceux qui arrivent de plus de 80 m), il ne l'entendait pas, et personne ne le lui redisait quand je le rejoignais.
+inline void Raidir(Corps& p) {
+    if (p.raide || !La("SET_PED_CAN_RAGDOLL")) return;
+    p.raide = true;
+    A::SET_PED_CAN_RAGDOLL(p.ped, false);
+}
+// Tant qu'il est de mon camp, le jeu me laisse mal le viser. Quand la partie permet de se blesser et qu'aucun de nous deux n'est passif, il passe
+// avec les gens de la rue ; sinon il reste avec moi, comme en 1.15.9.
+inline constexpr std::uint32_t kGensDeLaRue = 0xE884F9B9u;  // « CIV »
+inline void Camp(Corps& p, const Contexte& c, std::uint32_t j) {
+    const bool rival = c.blessures && !((c.passifs >> c.ma_place | c.passifs >> j) & 1u);
+    if ((p.camp && p.rival == rival) || !Quelquun(c.moi)) return;
+    p.camp = true;
+    p.rival = rival;
+    A::SET_PED_RELATIONSHIP_GROUP_HASH(p.ped, rival ? kGensDeLaRue : A::GET_PED_RELATIONSHIP_GROUP_HASH(c.moi));
+}
+inline void Preparer(Corps& p, const Contexte& c, std::uint32_t j) {
     if (!ModeStable()) A::SET_ENTITY_AS_MISSION_ENTITY(p.ped, true, true);               // le jeu ne le range pas avec les passants
     A::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.ped, true);             // ni peur, ni fuite, ni bagarre de son propre chef
     A::SET_PED_KEEP_TASK(p.ped, true);
+    const bool pres = tables::Entier(p.ped, DeMoi(c, A::GET_ENTITY_COORDS(p.ped, false)) <= kOrdres);
+    if (pres) Raidir(p);  // a tous les niveaux : celui qu'on choisit apres un arret du jeu ne doit pas en garder une cause connue
+    if (Montre(1)) {
+        if (La("SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT")) A::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(p.ped, false);
+        // Une balle montree « sans degat » blesse quand meme : ici, seul le joueur de ce PC peut lui prendre de la vie, et « combat » la mesure.
+        if (La("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER")) A::SET_ENTITY_ONLY_DAMAGED_BY_PLAYER(p.ped, true);
+        if (pres) Reserve(p);
+        return Camp(p, c, j);
+    }
     const Ref moi = Quelquun(c.moi) ? c.moi : A::PLAYER_PED_ID();
     if (Quelquun(moi)) A::SET_PED_RELATIONSHIP_GROUP_HASH(p.ped, A::GET_PED_RELATIONSHIP_GROUP_HASH(moi));  // police et passants le voient comme moi
 }
@@ -608,21 +775,35 @@ inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
         A::SET_ENTITY_COORDS_NO_OFFSET(ped, V(e.pos), false, false, false, -1.0f);
         A::SET_ENTITY_HEADING(ped, e.cap * kRad);
     }
-    // Le motif de tir de la tâche de visée n'a pas de sémantique vérifiée.
-    // En mode stable l'arme reste visuelle, sans ordre de viser ou de tirer.
-    const bool viser = !ModeStable() && o.viser && La("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD");
-    // Deux nombres a virgule, trois entiers a zero, personne : l'ordre des cases est lu dans le programme (0x44C5F80), leur sens non.
-    const auto marcherEnVisant = [&] { p.ordreMarche=true;A::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD(ped, V(o.but), V(e.vise), 1.0f, 0.5f, 0, 0, 0, Ref{}); };
+    // Le but, le point vise, l'allure (0 sur place, 1 marche, 2 course), le rayon ou il s'arrete ; puis zero, la pose tout de suite ou non, zero et
+    // personne. Vu en jeu par ReVIved-MP et VI:MP. Le motif de tir reste a zero : il vise, il ne tire pas.
+    const bool viser = o.viser && La("TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD");
+    const auto viserVers = [&](const Vec3& but, float allure, int aussitot) {
+        p.ordreMarche=true;
+        ++g.vises;
+        Jalon(Morceau::kPantins, "viser", g.ms);
+        A::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD(ped, but, V(p.m.vise), allure, 0.5f, 0, aussitot, 0, Ref{});
+    };
     switch (o.geste) {
         case Geste::kMourir:
-            if (o.nouveau) A::SET_ENTITY_HEALTH(ped, 0, Ref{}, false, false);
+            if (!o.nouveau) break;
+            Jalon(Morceau::kPantins, "mort pieton", g.ms);
+            if (Montre(1)) {
+                // Par le code des degats du jeu, comme le « /kill » de VI:MP : il tombe vraiment. S'il est encore debout au rappel : comme en 1.15.9.
+                if (La("SET_ENTITY_ONLY_DAMAGED_BY_PLAYER")) A::SET_ENTITY_ONLY_DAMAGED_BY_PLAYER(ped, false);
+                p.meurt = !p.meurt;
+                A::SET_ENTITY_HEALTH(ped, 0, Ref{}, p.meurt, p.meurt);
+            } else A::SET_ENTITY_HEALTH(ped, 0, Ref{}, false, false);
             break;
         case Geste::kSauter:
             if (o.nouveau) A::TASK_JUMP(ped, true);
             break;
         case Geste::kRester:
             if (viser) {
-                if (o.nouveau) marcherEnVisant();
+                // Sur place : un but loin devant lui et aucune allure. Avec sa propre place pour but, la tache finissait aussitot et l'arme retombait.
+                const float d = Plat(p.m.vise, e.pos), a = o.cap * kRad;
+                if (o.nouveau) viserVers(d > 0.5f ? Vec3{e.pos[0] + (p.m.vise[0] - e.pos[0]) * 20.0f / d, e.pos[1] + (p.m.vise[1] - e.pos[1]) * 20.0f / d, e.pos[2], 0.0f} :
+                                                    Vec3{e.pos[0] - std::sin(a) * 20.0f, e.pos[1] + std::cos(a) * 20.0f, e.pos[2], 0.0f}, 0.0f, 1);
             } else if (o.tourner) {
                 const float a = o.cap * kRad;
                 A::TASK_TURN_PED_TO_FACE_COORD(ped, Vec3{e.pos[0] - std::sin(a) * 5.0f, e.pos[1] + std::cos(a) * 5.0f, e.pos[2], 0.0f}, 700);
@@ -630,9 +811,9 @@ inline void Faire(Corps& p, const HnhEtat& e, const Ordre& o) {
             break;
         case Geste::kAller: {
             const float allure = static_cast<float>(o.allure);
-            if (o.nouveau) {p.ordreMarche=true;viser ? marcherEnVisant() : A::TASK_GO_TO_COORD_ANY_MEANS(ped, V(o.but), allure, Ref{}, false, 0, -1.0f);}
-            if (!viser) A::SET_PED_DESIRED_MOVE_BLEND_RATIO(ped, allure);
-            A::SET_PED_MOVE_RATE_OVERRIDE(ped, o.cadence);
+            if (o.nouveau) {p.ordreMarche=true;viser ? viserVers(V(o.but), allure, 0) : A::TASK_GO_TO_COORD_ANY_MEANS(ped, V(o.but), allure, Ref{}, false, 0, -1.0f);}
+            if (!viser || ModeStable()) A::SET_PED_DESIRED_MOVE_BLEND_RATIO(ped, allure);
+            if (!viser || !ModeStable()) A::SET_PED_MOVE_RATE_OVERRIDE(ped, o.cadence);
             break;
         }
         case Geste::kRien: case Geste::kRevenir: case Geste::kAssis: break;
@@ -657,7 +838,9 @@ inline bool RepliqueAPied(const Contexte& c,std::uint32_t j,const Corps& p,const
         !(c.etat[c.ma_place].drapeaux&(HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) &&
         !p.m.transition && !e.vehicule && !c.assis[j];
 }
-inline void Armer(const Contexte& c,std::uint32_t j,Corps& p,const HnhEtat& e) {
+inline void Armer(const Contexte& c,std::uint32_t j,Corps& p,const HnhEtat& recu) {
+    HnhEtat e=recu;
+    if(Montre(1) && e.arme) e.drapeaux&=~static_cast<std::uint32_t>(HNH_TIRE);  // il tire deja : c'est le moment de lui voir son arme
     if(!RepliqueAPied(c,j,p,e))return;
     const auto t=c.temps_ms;
     const std::uint32_t cle=e.arme;
@@ -687,6 +870,7 @@ inline void Armer(const Contexte& c,std::uint32_t j,Corps& p,const HnhEtat& e) {
         if(!suivi.PeutEquiper(t))return;
         if(suivi.prises<4u) ++suivi.prises;
         suivi.prisA=t;
+        Jalon(Morceau::kPantins,"prendre arme",t);
         A::SET_CURRENT_PED_WEAPON(p.ped,cle,true,0,false,false,4);
         suivi.Signaler(suivi.prises==4u?"non_confirmee":"equipement",t);
         return;
@@ -704,6 +888,7 @@ inline void Armer(const Contexte& c,std::uint32_t j,Corps& p,const HnhEtat& e) {
         suivi.delai=1000u;suivi.Signaler("inventaire",t);return;
     }
     ++suivi.dons;suivi.donne=true;suivi.donneA=t;
+    Jalon(Morceau::kPantins,"donner arme",t);
     const auto code=shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("HNH_GIVE_ITEM"),p.ped.lo,p.ped.hi,cle,0u,1);
     suivi.Signaler(code==1?"demande":"refuse",t);
 }
@@ -714,12 +899,72 @@ inline void FinDeMarche(const Contexte& c,std::uint32_t j,const Ref& ped) {
     if(j>=HNH_JOUEURS || j==c.ma_place || !Quelquun(ped) || Meme(ped,c.moi) ||
        !Meme(c.pantin[j],ped) || !Meme(corps(j),ped))return;
     Corps& p=g.corps[j];
-    if(!p.ordreMarche || !A::DOES_ENTITY_EXIST(ped)) return;
+    if(p.loin || !p.ordreMarche || !A::DOES_ENTITY_EXIST(ped)) return;  // trop loin pour un ordre : il lui sera donne au retour
     // Si le jeu anime déjà la portière, notre marche a été remplacée.
     // Ne jamais répéter la vérification à chaque image pendant tout le trajet.
     p.ordreMarche=false;
     if(OccupeParUnePorte(ped) || Modele(ped)!=p.modele || A::IS_PED_DEAD_OR_DYING(ped,true))return;
     A::TASK_STAND_STILL(ped,120);
+}
+inline bool AssezPres(Corps& p, const Contexte& c, const Vec3& ici) {
+    // Le jeu dit lui-meme s'il l'a simplifie : entier, il marche a toute distance ; simplifie, plus rien. S'il ne dit rien : quatre-vingts metres.
+    // A tous les niveaux du combat visible : le plus prudent des trois est choisi apres un arret du jeu, il ne doit pas en ramener la cause.
+    p.loin = ModeStable() && !tables::Entier(p.ped, DeMoi(c, ici) <= (p.loin ? kOrdresRetour : kOrdres));
+    return !p.loin;
+}
+// Un corps neuf au bon endroit, par le chargement normal du modele : jamais un personnage existant pose d'un coup ailleurs.
+inline void Refaire(Corps& p, Reprises& r, const HnhEtat& e, std::uint32_t t, std::uint32_t auPlus = 16000u) {
+    r.Note(t, auPlus);
+    Retirer(p);
+    p.repris=true;p.derniereRupture=t;
+    p.arrivant={e.modele,t,t,e.temps_ms,true};
+    Noter("hnh_visible etat=reprise");
+}
+// Sa copie n'est pas la ou il est. Un seuil pour le dire, la moitie pour s'en dedire : a chaque changement, son point est retire et refait.
+// Pres de moi aussi : sa voiture d'ici peut rester coincee a ma porte pendant qu'il s'en va. Dans ma voiture, il est la ou je le vois.
+inline bool Separe(const Contexte& c, std::uint32_t place, const Corps& p, float ecart) {
+    if (!p.loin && c.assis[place] && c.assis[place] == c.assis[c.ma_place]) return false;
+    const float seuil = p.loin ? 10.0f : 25.0f;
+    return ecart > (p.separe ? seuil * 0.5f : seuil);
+}
+// Trop loin pour un ordre, il attend la ou il est. S'il n'y est plus a peu pres a sa vraie place (un huitieme de la distance, dix metres au moins),
+// il est refait au bon endroit, de moins en moins souvent ; si cette place est hors de portee, il s'en va jusqu'a ce qu'elle y revienne.
+inline void Eloigne(const Contexte& c, std::uint32_t place, Corps& p, const HnhEtat& e, const Vu& vu, float distance, bool depart) {
+    const std::uint32_t t = c.temps_ms;
+    if (depart) {
+        // Le dernier ordre, au passage de la limite. Si c'est moi qui viens de sauter a l'autre bout de la carte : aucun.
+        // Pas donne : sa marche peut durer encore, et l'arret lui est du avant de l'asseoir (FinDeMarche).
+        if (p.ordreMarche && !vu.mort && tables::Entier(p.ped, distance <= kOrdres + 5.0f) && !OccupeParUnePorte(p.ped)) {
+            A::TASK_STAND_STILL(p.ped, -1);
+            p.ordreMarche = false;
+        }
+        p.m = Memoire{};
+        p.perdu = 0;
+    }
+    // Mort la-bas : le tuer ici serait lui ecrire. Son corps s'en va ; il en aura un neuf en revenant a la vie.
+    if (!(e.drapeaux & HNH_VIVANT)) { if (!DejaPris(p.ped, &p)) Retirer(p); return; }
+    const float ecart = Loin(e.pos, vu.pos);
+    if (!e.vehicule) p.separe = true;
+    // Il est monte en voiture la-bas, et sa copie, restee a pied, ne peut pas l'y suivre : elle ne reste pas plantee. Il en aura une neuve, a sa
+    // portiere, des qu'il reviendra pres de moi.
+    if (e.vehicule && (vu.mort || ecart > std::max(10.0f, distance * 0.125f))) {
+        if (!p.perdu) p.perdu = t ? t : 1;
+        if (t - p.perdu < 1000u || (!vu.mort && OccupeParUnePorte(p.ped)) || DejaPris(p.ped, &p) || Modele(p.ped) != p.modele) return;
+        Retirer(p);
+        p.rouleLaBas = true;
+        return;
+    }
+    if (!(vu.mort || ecart > std::max(10.0f, distance * 0.125f)) || !RepliqueAPied(c, place, p, e) || (e.drapeaux & HNH_SAUTE)) { p.perdu = 0; return; }
+    if (!p.perdu) p.perdu = t ? t : 1;
+    const std::uint32_t depuis = t - p.perdu;
+    const bool revenu = Loin(e.pos, c.etat[c.ma_place].pos) <= kOrdres;  // il est pres de moi, seule sa replique est restee la-bas : sans attendre
+    Reprises& r = revenu ? g.reprises[place] : g.auLoin[place];
+    if (depuis < (ecart >= kRupture ? kRuptureMs : 1000u) || !r.Peut(t)) return;
+    // Sous les yeux du joueur, quatre secondes de patience, pour qu'elle sorte de l'ecran.
+    if (!revenu && depuis < 4000u && La("IS_ENTITY_ON_SCREEN") && A::IS_ENTITY_ON_SCREEN(p.ped)) return;
+    // Au loin, huit secondes d'attente au plus : seize laisseraient un ami qui court a soixante metres de sa vraie place.
+    // Morte assise la-bas, elle n'en sortira pas : elle est rendue avec sa voiture (GarderAssise). Il restait mort a l'ecran pour toujours.
+    if ((vu.mort || !OccupeParUnePorte(p.ped)) && !DejaPris(p.ped, &p) && Modele(p.ped) == p.modele) Refaire(p, r, e, t, revenu ? 16000u : 8000u);
 }
 inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     const std::uint32_t t = c.temps_ms;
@@ -731,6 +976,14 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     switch (p.phase) {
         case Phase::kAucun:
             if (!bon || !(e.drapeaux & HNH_VIVANT) || (e.drapeaux&HNH_PAUSE)) { p.arrivant={};return; }
+            // Dans une foule, le jeu peut simplifier a moins de soixante-douze metres : la copie neuve ne s'assied pas, est retiree, refaite, sans fin.
+            // De moins en moins souvent alors, et sa voiture roule sans conducteur visible. Tout pres de moi, le jeu ne simplifie personne : sans attendre.
+            if (ModeStable() && e.vehicule && !g.assis[place].Peut(t) && Loin(e.pos, c.etat[c.ma_place].pos) > tables::kToutPresM) { p.rouleLaBas = true; return; }
+            if (p.rouleLaBas) {
+                if (e.vehicule && Loin(e.pos, c.etat[c.ma_place].pos) > kOrdresRetour) return;
+                p = Corps{};
+                p.arrivant = {e.modele,t,t,e.temps_ms,true};  // deja connu : rien a attendre, il roule vers moi
+            }
             if (ModeStable() && !p.arrivant.Observer(e,t)) return;
             if(ModeStable() && (!A::DOES_ENTITY_EXIST(c.moi) || !APortee(A::GET_ENTITY_COORDS(c.moi,false),e))) {
                 p.arrivant={};
@@ -767,6 +1020,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
                 p.refus = refus;
                 return Plus_tard(p, t, refus < 30 ? 100 : 5000);  // le jeu refuse selon le fil de script du moment : redemander
             }
+            if (e.vehicule) g.assis[place].Note(t);  // un corps de plus. Un refus du jeu n'en est pas un : il se redemande aussitot
             p.phase = Phase::kCreation;
             p.depuis = t;
             Noter("hnh_arrivee creation=1");
@@ -812,7 +1066,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
             if(!A::DOES_ENTITY_EXIST(c.moi))return;
             if(ModeStable() && !APortee(A::GET_ENTITY_COORDS(c.moi,false),e)){Retirer(p);return;}
             if(!p.prepare) {
-                Preparer(p,c);
+                Preparer(p,c,place);
                 p.prepare=true;
                 return;
             }
@@ -829,7 +1083,12 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         if(Modele(p.ped)!=p.modele){Noter("hnh_arrivee refuse=1");return Plus_tard(p,t,500);}
     }
     if (!bon) {
-        if (p.m.geste == Geste::kAller && !e.vehicule && !(e.drapeaux & (HNH_ENTRE|HNH_SORT)) && t - p.frais > 700 && !OccupeParUnePorte(p.ped)) { A::TASK_STAND_STILL(p.ped, -1); p.ordreMarche=false; p.m.geste = Geste::kRien; }  // plus de nouvelles : il s'arrete
+        // Plus de nouvelles : il s'arrete, et il baisse son arme.
+        if ((p.m.geste == Geste::kAller || (Montre(1) && p.m.geste == Geste::kRester && p.m.visait)) && !e.vehicule && !(e.drapeaux & (HNH_ENTRE|HNH_SORT)) &&
+            t - p.frais > 700 && !OccupeParUnePorte(p.ped)) {
+            if ((!ModeStable() || AssezPres(p, c, A::GET_ENTITY_COORDS(p.ped, false))) && !A::IS_PED_DEAD_OR_DYING(p.ped, true)) A::TASK_STAND_STILL(p.ped, -1);
+            p.ordreMarche=false; p.m.geste = Geste::kRien; p.m.visait = false;
+        }
         return;
     }
     p.frais = t;
@@ -839,7 +1098,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         if(ModeStable()) {
             if((e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_TIRE|HNH_FRAPPE|HNH_PAUSE)) ||
                (La("IS_PED_GETTING_INTO_A_VEHICLE") && A::IS_PED_GETTING_INTO_A_VEHICLE(p.ped)) ||
-               (EncoreAssis(p.ped) && !e.vehicule)) {
+               (EncoreAssis(p.ped) && !e.vehicule && !A::IS_PED_DEAD_OR_DYING(p.ped,true))) {  // mort au volant, il n'en sortira jamais seul
                 p.changement={};
                 return;
             }
@@ -856,19 +1115,30 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     vu.cap = A::GET_ENTITY_HEADING(p.ped) * kDeg;
     if (!std::isfinite(ici.x) || !std::isfinite(ici.y) || !std::isfinite(ici.z) || !std::isfinite(vu.cap)) return;
     vu.mort = A::IS_PED_DEAD_OR_DYING(p.ped, true);
-    if(ModeStable()) e.drapeaux&=~static_cast<std::uint32_t>(HNH_VISE);
+    if (ModeStable()) {
+        const bool etaitLoin = p.loin;
+        const bool assezPres = AssezPres(p, c, ici);
+        p.separe = Separe(c, place, p, Loin(e.pos, vu.pos));
+        if (!assezPres) return Eloigne(c, place, p, e, vu, DeMoi(c, ici), !etaitLoin);
+        if (etaitLoin) { p.m = Memoire{}; p.perdu = 0; p.raide = false; }  // de retour pres de moi : tout est a redire
+    } else if (!tables::Entier(p.ped, true)) return;  // ni ordre, ni arme, a un personnage que le jeu a simplifie
+    if (!vu.mort) Raidir(p);
+    if (Montre(1)) {
+        if (!p.vraie && !vu.mort) Reserve(p);
+        Camp(p, c, place);
+    }
+    // Il ne vise qu'avec la bonne arme, vue dans sa main (Armer), et si elle tire. Sinon : rien, comme en 1.15.9.
+    if(ModeStable() && !(Montre(1) && e.arme && p.suiviArme.confirmee && p.suiviArme.cible==e.arme && p.feu.Lire(e.arme)))
+        e.drapeaux&=~static_cast<std::uint32_t>(HNH_VISE);
     const Ordre o = Decider(e, vu, p.m, t, ModeStable());
     // Véritable changement de zone confirmé. Le nouveau corps passe par
     // le chargement normal du modèle, sans téléporter une entité existante.
     if(ModeStable() && p.m.transfert && t-p.m.transfertDepuis>=kRuptureMs &&
-       (!p.repris || t-p.derniereRupture>=2000u) && o.geste==Geste::kAller &&
+       g.reprises[place].Peut(t) && o.geste==Geste::kAller &&
        RepliqueAPied(c,place,p,e) && !(e.drapeaux&HNH_SAUTE) &&
        !OccupeParUnePorte(p.ped) && !DejaPris(p.ped,&p) && Modele(p.ped)==p.modele &&
        A::DOES_ENTITY_EXIST(c.moi) && APortee(A::GET_ENTITY_COORDS(c.moi,false),e)) {
-        Retirer(p);
-        p.repris=true;p.derniereRupture=t;
-        p.arrivant={e.modele,t,t,e.temps_ms,true};
-        Noter("hnh_visible etat=reprise");
+        Refaire(p, g.reprises[place], e, t);
         return;
     }
     if (o.geste==Geste::kAssis) {
@@ -885,7 +1155,13 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         p.m.porte=t;
         return;
     }
-    if (o.geste == Geste::kRevenir) { Retirer(p); return; }  // vivant de nouveau : un corps neuf, la ou il est
+    if (o.geste == Geste::kRevenir) {  // vivant de nouveau : un corps neuf, la ou il est. Qui meurt ici sans cesse n'est pas refait sans cesse
+        Reprises& r = g.reprises[place];
+        if (!r.Peut(t) && t - r.quand < 4000u) return;
+        r.Note(t, 4000u);
+        Retirer(p);
+        return;
+    }
     // Sa sante n'est jamais recopiee : « combat » y tient une reserve et y mesure les coups. Seule sa mort se montre (Geste::kMourir).
     if (o.geste != Geste::kAssis && o.geste != Geste::kMourir) Armer(c,place,p,e);
     if (A::DOES_ENTITY_EXIST(p.ped)) Faire(p, e, o);
@@ -893,14 +1169,18 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
 
 // ------------------------------------------------------------------ ce que la page appelle
 inline void tout_retirer(Contexte& c) {
+    g.ms = c.temps_ms;
     for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
+        g.reprises[k] = g.auLoin[k] = g.assis[k] = Reprises{};
         Retirer(g.corps[k]);
         c.pantin[k] = Ref{};
     }
     g.demande=g.voiture=false;
+    g.mienne=Mienne{};
     g.su = 0;  // la prochaine partie redemande ce que le jeu sait faire
 }
 inline void tour(Contexte& c) {
+    g.ms = c.temps_ms;
     for (const Attente& o : g.orphelins) if (o.attache) { finir(c.temps_ms); break; }
     if (!c.api || !Quelquun(c.moi) || c.ma_place>=HNH_JOUEURS || !PeutCreer()) return;
     for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
@@ -913,6 +1193,7 @@ inline void tour(Contexte& c) {
         }
         Avancer(c, k, p);
         c.pantin[k] = corps(k);
+        c.separes = (c.separes & ~(1u << k)) | (p.separe ? 1u << k : 0u);
     }
 }
 inline void evenement(Contexte& c, const HnhEvenement& ev) {

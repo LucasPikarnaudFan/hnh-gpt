@@ -10,8 +10,15 @@ const FILE_MS: f64 = 150.0;
 const REAPPRENDRE_MS: u64 = 60_000;
 /// Les mesures perdues depuis ce temps disent si la ligne perd des paquets.
 const PERTES_MS: u64 = 15_000;
+/// Plus long que cela au-dessus de la meilleure route connue, l'aller-retour cache une file, et on ne sait pas dans quel sens.
+const ROUTE_MS: f64 = 15.0;
+/// Alors l'heure apprise reste ; à chaque mesure, elle ne suit que la dérive de deux horloges ordinaires.
+const DERIVE_MS: f64 = 0.02;
+/// Sans aucune nouvelle de l'autre, ce temps lui est laissé avant de croire que c'est notre ligne qui bloque.
+const SILENCE_MS: f64 = 1_500.0;
 /// Un doute de tant : mesurer plus souvent, pour savoir plus vite.
 const DOUTE_MS: f64 = 60.0;
+const DOUTE_PAS_MS: u64 = 15;
 /// Délai d'affichage du dernier RTT valide. Ne concerne pas la datation des états.
 pub(crate) const PING_VALIDE_MS: u64 = 5_000;
 
@@ -24,7 +31,7 @@ pub struct Horloge {
     mesures: VecDeque<(f64, f64)>,
     en_vol: VecDeque<(u32, u64)>,
     suivant: u32,
-    prochain: u64,
+    lancee: Option<u64>,
     aller_retour: f64,
     dernier_pong: Option<u64>,
     /// Les deux derniers aller-retour, files d'attente comprises.
@@ -33,6 +40,10 @@ pub struct Horloge {
     repondu: u64,
     /// La dernière mesure qui a servi à l'heure.
     saine: u64,
+    /// Le plus court aller-retour jamais vu, chaque sens pris à part.
+    meilleur: Option<f64>,
+    /// La date la plus récente que l'autre a écrite, à son horloge : tout ce qu'il avait reçu avant, il y a déjà répondu.
+    entendu: f64,
 }
 
 impl Horloge {
@@ -50,10 +61,15 @@ impl Horloge {
         self.dernier_pong.is_some_and(|vu| maintenant.saturating_sub(vu) < PING_VALIDE_MS)
     }
     pub fn ping_ms(&self, maintenant: u64) -> u32 {
-        if self.ping_frais(maintenant) { self.aller_retour as u32 } else { 0 }
+        // Zéro veut dire « pas encore mesuré » : sur le réseau de la maison, moins d'une milliseconde se dit une.
+        if self.ping_frais(maintenant) { (self.aller_retour as u32).max(1) } else { 0 }
     }
     fn plus_court(&self) -> f64 {
         self.mesures.iter().map(|m| m.0 + m.1).fold(f64::MAX, f64::min)
+    }
+    /// L'autre vient de dater un de ses états de cet instant, à son horloge.
+    pub fn entendre(&mut self, temps: u32) {
+        self.entendu = self.entendu.max(f64::from(temps));
     }
     /// Ce que nos envois attendent avant d'arriver, en plus de leur trajet le plus court : confirmé par deux mesures de suite, puis
     /// d'après la dernière seule. Ni le retard de ce que l'autre nous envoie, ni une heure encore mal apprise ne comptent.
@@ -67,7 +83,12 @@ impl Horloge {
         let en_retour = (derniere.1 - retour).max(0.0);
         let assez = if self.mesures.len() > 8 { 2 } else { 0 };
         let muettes = self.en_vol.iter().filter(|v| v.1 > self.repondu).skip(self.perdues(maintenant)).take(assez);
-        let muettes = muettes.map(|v| (maintenant.saturating_sub(v.1) as f64 - court - en_retour).max(0.0));
+        // Rien ne revient : notre ligne, ou la sienne ? S'il a daté un état d'après l'arrivée prévue de la mesure sans y répondre, c'est
+        // la nôtre. Sinon son propre envoi est en retard, et ralentir le nôtre n'y changerait rien.
+        let muettes = muettes.map(|v| {
+            let attend = maintenant.saturating_sub(v.1) as f64 - court - en_retour;
+            attend.min(self.entendu - v.1 as f64 - aller).max(attend - SILENCE_MS).max(0.0)
+        });
         let suite: Vec<f64> = revenues.chain(muettes).collect();
         let confirmee = suite.windows(2).map(|p| p[0].min(p[1])).fold(0.0, f64::max);
         (confirmee, suite.iter().skip(1).take(2).copied().fold(0.0, f64::max))
@@ -82,11 +103,16 @@ impl Horloge {
     }
     /// Le numero du prochain aller-retour, s'il est l'heure d'en lancer un.
     pub fn lancer(&mut self, maintenant: u64) -> Option<u32> {
-        if maintenant < self.prochain && (maintenant + 150 < self.prochain || self.attentes(maintenant).1 <= DOUTE_MS) {
+        // Dans le doute, une par groupe d'envois : une perte se distingue vite d'une file. Pas plus vite : un invité en lançait une à chaque
+        // tour, chassait ainsi de `en_vol` celles encore en route, et ne reconnaissait plus aucune réponse passé un tiers de seconde.
+        let depuis = self.lancee.map_or(u64::MAX, |t| maintenant.saturating_sub(t));
+        // Les premières d'affilée : l'heure et les pertes de cette ligne se savent en une demi-seconde.
+        let debut = self.mesures.len() < 32 && self.suivant < 100;
+        let calme = if debut { DOUTE_PAS_MS } else if self.mesures.len() < 8 { 100 } else { 250 };
+        if depuis < DOUTE_PAS_MS || depuis < calme && self.attentes(maintenant).1 <= DOUTE_MS {
             return None;
         }
-        let presse = self.mesures.len() < 8 || self.attentes(maintenant).1 > DOUTE_MS;
-        self.prochain = maintenant + if presse { 100 } else { 250 };
+        self.lancee = Some(maintenant);
         self.suivant = self.suivant.wrapping_add(1);
         self.en_vol.push_back((self.suivant, maintenant));
         if self.en_vol.len() > MESURES {
@@ -99,6 +125,7 @@ impl Horloge {
         let Some(i) = self.en_vol.iter().position(|v| v.0 == id) else { return };
         let Some((_, parti)) = self.en_vol.remove(i) else { return };
         self.repondu = self.repondu.max(parti);
+        self.entendre(rendu);
         let tenue = rendu.wrapping_sub(recu);
         let duree = maintenant.saturating_sub(parti) as f64;
         if tenue > 1000 || duree > 5000.0 {
@@ -132,7 +159,17 @@ impl Horloge {
         // Le trajet le plus court de chaque sens, pris a part : le retard au hasard s'y annule presque.
         let limite = self.plus_court() + FILE_MS;
         let (aller, retour) = self.mesures.iter().filter(|m| m.0 + m.1 <= limite).fold((f64::MAX, f64::MAX), |m, x| (m.0.min(x.0), m.1.min(x.1)));
-        self.cible = (aller - retour) / 2.0;
+        let (route, milieu) = (aller + retour, (aller - retour) / 2.0);
+        let meilleur = self.meilleur.map_or(route, |m| m.min(route));
+        self.meilleur = Some(meilleur);
+        self.cible = if !self.connue || route <= meilleur + ROUTE_MS {
+            milieu
+        } else {
+            // Une file durable ne retient qu'un sens : le milieu serait faux de la moitié. L'heure d'avant est la bonne tant que les
+            // deux sens ne la contredisent pas : elle est toujours entre le retour et l'aller.
+            let garde = self.decalage.min(aller).max(-retour);
+            garde + (milieu - garde).clamp(-DERIVE_MS, DERIVE_MS)
+        };
         if !self.connue || self.mesures.len() <= 8 {
             self.decalage = self.cible;
             self.connue = true;
@@ -174,6 +211,15 @@ mod tests_ping {
         h.reponse(neuf, 9035, 9035, 9070);
         assert_eq!(h.ping_ms(9070), 70); // pas de résidu du pic à 4000 ms
         assert_eq!(h.mesures.len(), 2);
+    }
+
+    #[test]
+    fn moins_d_une_milliseconde_est_une_mesure() {
+        let mut h = Horloge::default();
+        assert_eq!(h.ping_ms(500), 0); // rien de mesuré
+        let id = h.lancer(500).unwrap();
+        h.reponse(id, 700, 700, 500);
+        assert_eq!(h.ping_ms(500), 1);
     }
 }
 

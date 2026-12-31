@@ -6,6 +6,7 @@
 mod horloge;
 mod lissage;
 mod message;
+mod monde;
 mod noyau;
 mod octets;
 mod regles;
@@ -22,8 +23,14 @@ pub const TOUS: u32 = u32::MAX;
 /// Taille la plus grande d'un message, sur les deux canaux.
 pub const MESSAGE_MAX: usize = 1100;
 
+/// Monde partage : ce qu'un maitre decrit au plus, et ce qu'un joueur en lit au plus.
+pub const MONDE_MAX: usize = 96;
+pub const MONDE_LIRE: usize = 64;
+
 pub const VIVANT: u32 = 1;
 pub const VISE: u32 = 1 << 8;
+/// `HnhEtat.drapeaux` : une mission reste a celui qui la joue ; il ne montre sa foule a personne et n'en recoit pas.
+pub const EN_MISSION: u32 = 1 << 14;
 pub const DETRUIT: u32 = 16;
 /// `HnhEvenement.a >> 32` d'un DEGATS : 1, un coup de pres ; 2, une balle.
 pub const GENRE_COUP: u64 = 1;
@@ -42,6 +49,27 @@ pub const EV_MESSAGE: u32 = 10;
 pub const EV_ARRIVEE: u32 = 11;
 pub const EV_DEPART: u32 = 12;
 pub const EV_RECHERCHE: u32 = 13;
+
+/// Les familles d'`EV_MESSAGE` que le noyau connait : les 16 bits hauts de `numero`.
+/// HC, ce qu'une version sait faire : le noyau la garde pour lui. HW, un coup sur la foule d'un maitre. HM, une action de l'hote.
+pub const FAMILLE_CAPACITE: u32 = 0x4843;
+pub const FAMILLE_COUP: u32 = 0x4857;
+pub const FAMILLE_HOTE: u32 = 0x484D;
+
+/// `HnhMonde.genre`.
+pub const G_PIETON: u8 = 1;
+pub const G_VEHICULE: u8 = 2;
+pub const G_ANIMAL: u8 = 3;
+/// `HnhMonde.drapeaux`, ceux que le noyau regarde.
+pub const W_MORT: u32 = 1;
+pub const W_VISE: u32 = 1 << 7;
+pub const W_TIRE: u32 = 1 << 8;
+pub const W_BAGARRE: u32 = 1 << 9;
+pub const W_MISSION: u32 = 1 << 10;
+/// `HnhMonde.cible` : personne.
+pub const SANS_CIBLE: u16 = 0xFFFF;
+/// `Noyau::maitres` : quatre bits par place, tous inconnus.
+pub const MAITRES_INCONNUS: u16 = 0xFFFF;
 
 /// Un joueur. Memes champs, memes noms et meme disposition que `HnhEtat` de l'en-tete C.
 #[repr(C)]
@@ -95,6 +123,29 @@ pub struct HnhEvenement {
     pub b: u64,
 }
 
+/// Un passant, un animal ou une voiture de la foule d'un maitre. Memes champs que `HnhMonde` de l'en-tete C.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HnhMonde {
+    pub temps_ms: u32,
+    pub numero: u16,
+    pub genre: u8,
+    pub maitre: u8,
+    pub modele: u64,
+    pub pos: [f32; 3],
+    pub vitesse: [f32; 3],
+    pub cap: f32,
+    pub tangage: f32,
+    pub roulis: f32,
+    pub drapeaux: u32,
+    pub arme: u32,
+    pub habit: u32,
+    pub dans: u16,
+    pub siege: i16,
+    pub sante: u16,
+    pub cible: u16,
+}
+
 /// `Rapide` : peut se perdre ou arriver dans le desordre. `Sur` : arrive toujours, dans l'ordre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Canal {
@@ -116,6 +167,10 @@ pub trait Juge: Send {
     fn ou_est(&mut self, place: u32, e: &HnhEtat, maintenant_ms: u64) -> [f32; 3];
     /// Un degat qui part chez l'invite `e.vers`.
     fn degats(&mut self, e: &HnhEvenement, maintenant_ms: u64);
+    /// Une action de l'hote (famille HM) part chez l'invite `e.vers`. Pour tous : une fois pour chacun de ceux qui sont la.
+    fn action(&mut self, _e: &HnhEvenement, _maintenant_ms: u64) {}
+    /// Cet invite n'est plus la. S'il revient, son jeu repart de rien : ce que l'hote y avait allume est eteint.
+    fn depart(&mut self, _place: u32, _maintenant_ms: u64) {}
 }
 
 /// Non : le nombre que le jeu recoit, toujours negatif, et la raison.

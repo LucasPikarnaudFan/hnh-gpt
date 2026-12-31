@@ -56,6 +56,13 @@ namespace Hnh {
             while(attente115.Count>=64)attente115.Dequeue();
             attente115.Enqueue(inv);
         }
+        // Restée sans réponse, une invitation s'en va ; celui qui revient devant son écran doit savoir qu'on l'a invité. (Sans le nom : le bandeau s'écrit dans le journal.)
+        void DireExpirees(DateTime maintenant){
+            bool expiree=false;
+            while(attente115.Count!=0&&attente115.Peek().Limite<=maintenant){attente115.Dequeue();expiree=true;}
+            if(proposee115!=null&&proposee115.Limite<=maintenant){FermerBulle();expiree=true;}
+            if(expiree)Dire(L("Un ami t’a invité, mais l’invitation a expiré. Demande-lui de t’inviter à nouveau.","A friend invited you, but the invitation has expired. Ask them to invite you again."),"Accent");
+        }
         void AfficherInvitationSuivante(DateTime maintenant){
             if(verifie115||proposee115!=null||acceptee115!=null||onlineOccupe||E.Occupe||
                 OuverturePersoEnCours||question!=null||VerrouVersion||!O.Allume)return;
@@ -90,6 +97,13 @@ namespace Hnh {
             if(File.Exists(FichierChoixAmis)&&DetectionLocale.Local(FichierChoixAmis))
                 Gpt.Atomic(FichierChoixAmis,new byte[0]);
         }
+        // Dire oui aux invitations de ses amis : l'interrupteur, ou l'ajout d'un ami (la phrase est sous son bouton).
+        void AutoriserInvitations(){
+            if(!O.Allume)return;
+            if(File.Exists(FichierChoixAmis))Gpt.Plain(FichierChoixAmis);
+            Gpt.Atomic(FichierChoixAmis,System.Text.Encoding.ASCII.GetBytes("relais-v1"));
+            accord115=true;reprendre115=DateTime.MinValue;
+        }
         FrameworkElement AccordsInvitations(){
             etat115=Ui.Txt("",13,"Doux");ActualiserEtatAmis();
             return Ui.Carte(Briques.Interrupteur("invitations-autoriser",
@@ -99,11 +113,7 @@ namespace Hnh {
                 accord115,O.Allume&&!E.JeuLance&&!onlineOccupe,v=>{
                     try{
                         if(!v)CouperInvitations();
-                        else if(O.Allume) {
-                            if(File.Exists(FichierChoixAmis))Gpt.Plain(FichierChoixAmis);
-                            Gpt.Atomic(FichierChoixAmis,System.Text.Encoding.ASCII.GetBytes("relais-v1"));
-                            accord115=true;reprendre115=DateTime.MinValue;
-                        }
+                        else AutoriserInvitations();
                     }catch(Exception){Dire(L("Impossible de mémoriser le choix.","Unable to save this setting."),"Alerte");}
                     Rafraichir();
                 }),etat115.Marge(0,4,0,0));
@@ -127,7 +137,7 @@ namespace Hnh {
             if(ferme115||!actif115)return;
             try{
                 var maintenant=DateTime.UtcNow;
-                if(proposee115!=null&&(maintenant>proposee115.Limite||E.JeuLance))FermerBulle();
+                if(!E.JeuLance)DireExpirees(maintenant);else if(proposee115!=null)FermerBulle();
                 if(E.JeuLance&&CodeSession.PrendreSuite()){
                     OublierSalon1156();
                     if(Page==PageOnlineNo&&!OuverturePersoEnCours)Rafraichir();
@@ -136,6 +146,8 @@ namespace Hnh {
                     var demande=Invitation1151.DemandeF4(CodeSession.Fichier);
                     if(demande=="ami"){MontrerLauncher();Aller(PageOnlineNo);}
                     else if(demande!="")InviterF4(demande);
+                    // L'ami choisi avant l'ouverture de la partie : une seule fois, dès que l'invitation existe.
+                    else if(inviterApres!=""&&CodeSession.Lire()!=""){var ami=inviterApres;inviterApres="";InviterF4(ami);}
                 }
                 if(!accord115||!O.Allume||E.JeuLance||CodeSession.Hote) {
                     attente115.Clear();acceptee115=null;
@@ -146,7 +158,7 @@ namespace Hnh {
                 AfficherInvitationSuivante(maintenant);
                 if(acceptee115!=null&&enRoute.Count!=0)return;
                 if(acceptee115!=null){
-                    if(Page!=PageOnlineNo){acceptee115=null;return;}
+                    if(Page!=PageOnlineNo&&!(reglerInvitation115&&Page==PageReglagesClubNo)){acceptee115=null;return;}
                     if(!reglerInvitation115&&DisponibleAuto&&!VerrouVersion&&O.Outil.Present&&OnlineXS.Jeu!=""){
                         var inv=acceptee115;acceptee115=null;
                         dernierSalon1156=inv.Code;amiSalon1156=inv.Id;
@@ -181,22 +193,43 @@ namespace Hnh {
             var w=bulle115;bulle115=null;proposee115=null;
             if(w!=null)w.Close();
         }
+        // La bulle ouverte, ou une de celles qui attendent : le HNH Club les montre toutes.
+        void RetirerInvitation(Invitation1151 inv){
+            if(inv==proposee115){FermerBulle();return;}
+            var reste=attente115.Where(i=>i!=inv).ToList();
+            attente115.Clear();
+            foreach(var i in reste)attente115.Enqueue(i);
+        }
         async void AccepterAmi(Invitation1151 invit,bool regler=false){
-            if(invit!=proposee115)return;
-            FermerBulle();
-            if(!accord115||!O.Allume||E.JeuLance||VerrouVersion||ferme115||invit.Limite<=DateTime.UtcNow)return;
+            // (Acceptée à temps pendant la préparation : elle vaut encore juste après, même si la préparation a duré.)
+            bool gardee=invit!=null&&invit==voulue115;
+            voulue115=null;
+            if(invit==null||!gardee&&invit!=proposee115&&!attente115.Contains(invit))return;
+            RetirerInvitation(invit);
+            if(!accord115||!O.Allume||E.JeuLance||ferme115||!gardee&&invit.Limite<=DateTime.UtcNow)return;
+            if(autoOccupe){
+                MontrerLauncher();
+                if(regler){AttendreInvitation(invit);Aller(PageReglagesClubNo);return;}
+                if(Page!=PageOnlineNo)Aller(PageOnlineNo);
+                // (Le dernier clic compte : il remplace celui qui attendait.)
+                envieClub=inviterApres=entreeRapide="";
+                Vouloir("rejoindre",invit);
+                return;
+            }
+            if(VerrouVersion)return;
             verifie115=true;
             try{
                 await SuspendreInvitations();
                 if(ferme115||!accord115||!O.Allume||E.JeuLance||VerrouVersion)return;
                 var amis=await Task.Run(()=>Invitation1151.Amis());
                 if(ferme115||!accord115||!O.Allume||E.JeuLance||VerrouVersion)return;
-                if(!amis.ContainsKey(invit.Id)||invit.Limite<=DateTime.UtcNow){
+                if(!amis.ContainsKey(invit.Id)||!gardee&&invit.Limite<=DateTime.UtcNow){
                     Dire(L("Invitation expirée ou ami indisponible.","Invitation expired or friend unavailable."),"Alerte");return;
                 }
                 MontrerLauncher();
+                OublierSouci();
                 reglerInvitation115=regler;acceptee115=invit;entreeRapide="";
-                Aller(PageOnlineNo);
+                Aller(regler?PageReglagesClubNo:PageOnlineNo);
             }catch(Exception){Dire(L("Impossible de vérifier l’amitié.","Unable to verify this friend."),"Alerte");}
             finally{verifie115=false;}
         }
@@ -207,7 +240,7 @@ namespace Hnh {
             bulle115.Show();
         }
         Window ConstruireInvitation(Invitation1151 inv){
-            var w=new Window{Width=386,SizeToContent=SizeToContent.Height,Title="HNH Online",
+            var w=new Window{Width=386,SizeToContent=SizeToContent.Height,Title="HNH Club",
                 WindowStartupLocation=WindowStartupLocation.Manual,ShowActivated=false,ShowInTaskbar=false,
                 WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Topmost=true,Background=Ui.B("CarteDense")};
             var refuser=B("invitation-non",L("Refuser","Decline"),FermerBulle);
@@ -218,7 +251,7 @@ namespace Hnh {
             var texte=Ui.Txt(inv.Nom+L(" t’invite à jouer"," invited you to play"),22,"Texte",true);
             texte.MaxHeight=76;texte.TextWrapping=TextWrapping.Wrap;
             w.Content=new Border{Background=Ui.B("CarteDense"),BorderBrush=Ui.B("BordCarte"),BorderThickness=new Thickness(1),Padding=new Thickness(21,17,21,17),
-                Child=Ui.Pile(Ui.Txt("HNH ONLINE    /    SERIES "+OnlineXS.Serie,12,"Bon",true),texte.Marge(0,6,0,8),
+                Child=Ui.Pile(Ui.Txt("HNH CLUB    /    SERIES "+OnlineXS.Serie,12,"Bon",true),texte.Marge(0,6,0,8),
                 Ui.Note(L("Le relais voit ton adresse IP. Tes amis ne la voient pas. Rejoindre utilise tes réglages Online.",
                     "The relay sees your IP. Friends cannot see it. Join using your Online settings.")),
                 Ui.Rangee(accepter,refuser).Marge(0,13,0,0),
@@ -257,29 +290,11 @@ namespace Hnh {
                 });
                 if(ferme115||session!=CodeSession.Fichier)return;
                 dernierEnvoi115=ok?L("Invitation remise au launcher de ton ami.","Invitation delivered to your friend's launcher."):
-                    L("Ami indisponible. Vérifiez vos listes et les invitations, ou utilisez le code privé.",
-                      "Friend unavailable. Check your lists and invitations or use the private code.");
+                    L("Ton ami n’a pas reçu l’invitation. Clique sur « Copier l’invitation » et envoie-la-lui en privé.",
+                      "Your friend did not get the invitation. Click “Copy the invitation” and send it to them privately.");
                 Dire(dernierEnvoi115,ok?"Bon":"Alerte");
             }catch(Exception){dernierEnvoi115=L("Invitation indisponible.","Invite unavailable.");}
             finally{occupe115=false;if(!ferme115&&Page==PageOnlineNo)Rafraichir();}
-        }
-        FrameworkElement AmisAInviter(){
-            var p=Ui.Pile(Ui.Section(L("Inviter un ami","Invite a friend")));
-            if(!relaisAmis115){
-                p.Children.Add(Ui.Note(L("Partage le code privé pour cette liaison. Les notifications fonctionnent avec le relais par défaut.",
-                    "Share your private code for this connection. Notifications use the default relay.")));
-                return Ui.Carte(p);
-            }
-            p.Children.Add(Ui.Note(amis115.Count==0?L("Ajoutez-vous mutuellement dans Mes amis avant de créer la partie.","Add each other in Friends before hosting."):
-                L("Le relais voit ton adresse IP et transmet le code privé à l’ami choisi.","The relay sees your IP and delivers the private code to your friend.")));
-            foreach(var ami in amis115){
-                string id=ami.Key;
-                bool memeNom=amis115.Values.Count(n=>String.Equals(n,ami.Value,StringComparison.OrdinalIgnoreCase))>1;
-                string libelle=memeNom?ami.Value+" · "+id.Substring(0,8):ami.Value;
-                p.Children.Add(Ui.Rangee(B("envoyer-invitation",L("Inviter ","Invite ")+libelle,()=>InviterF4(id),null,!occupe115)).Marge(0,4,0,0));
-            }
-            if(dernierEnvoi115!="")p.Children.Add(Ui.Note(dernierEnvoi115));
-            return Ui.Carte(p);
         }
     }
 }

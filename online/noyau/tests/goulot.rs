@@ -50,6 +50,8 @@ struct Salle {
     noyaux: [Noyau; PC],
     vols: Vec<Vol>,
     ligne: Ligne,
+    /// La place dont la ligne est `ligne` ; les autres sont libres.
+    de_qui: usize,
     /// Sur cent paquets rapides, tant se perdent.
     perte: u64,
     /// La box de l'hôte finit d'envoyer ce qu'elle a déjà à cet instant.
@@ -71,6 +73,7 @@ impl Salle {
             noyaux: std::array::from_fn(|i| if i == 0 { Noyau::hote(decalages[0]) } else { Noyau::invite(decalages[i]) }),
             vols: Vec::new(),
             ligne: Ligne::Libre,
+            de_qui: 0,
             perte: 0,
             libre: 0.0,
             dernier: [[0.0; PC]; PC],
@@ -137,6 +140,8 @@ impl Salle {
         if de == 0 {
             self.octets += poids as u64;
             self.messages += 1;
+        }
+        if de == self.de_qui {
             // La file de la box se vide à son rythme, même quand plus rien n'y entre.
             depart = match self.ligne {
                 Ligne::Libre => self.libre.max(t),
@@ -365,4 +370,62 @@ fn coupure_puis_retour_au_present() {
     let p = s.pire();
     assert!(p.absences == 0 && p.gel <= 64.0 && p.retard < 200.0, "{p:?}");
     assert!((1..PC).all(|i| s.erreur(i).abs() < 40.0), "l'heure commune tient");
+}
+
+/// Une seule ligne se bouche : celui qui la remplit ralentit, celui d'en face continue à plein rythme. En 1.15.9 les deux ralentissaient,
+/// et l'hôte voyait saccader des invités dont la ligne allait très bien.
+#[test]
+fn seul_ralentit_celui_dont_la_ligne_est_bouchee() {
+    type Episode = (&'static str, fn(f64) -> Ligne);
+    let episodes: [Episode; 5] = [
+        ("montee lente", |t| Ligne::Retard(courbe(t))),
+        ("bloquee 900 ms", |t| Ligne::Retard(if t < 20_000.0 { 900.0 } else { 0.0 })),
+        ("bloquee 400 ms", |t| Ligne::Retard(if t < 20_000.0 { 400.0 } else { 0.0 })),
+        ("a-coups", |t| Ligne::Retard(if (t / 3000.0) as u64 % 2 == 0 { 600.0 } else { 0.0 })),
+        ("35 %", |t| if t < 20_000.0 { Ligne::Debit(9.0) } else { Ligne::Libre }),
+    ];
+    for (nom, ligne) in episodes {
+        for (graine, bouche) in (0..8).flat_map(|g| [(g, 0), (g, 1)]) {
+            let mut s = Salle::nouvelle(100 + graine);
+            s.de_qui = bouche;
+            let debut = s.t;
+            // Le plus fort frein de l'hôte vers l'invité 1, puis de l'invité 1 vers l'hôte.
+            let mut freins = [0; 2];
+            s.avancer_avec(40_000, |s| {
+                // Un invité n'envoie qu'à l'hôte : la même gêne, pour le tiers du trafic.
+                s.ligne = match ligne((s.t - debut) as f64) {
+                    Ligne::Debit(d) if bouche == 1 => Ligne::Debit(d / 5.0),
+                    l => l,
+                };
+                freins = [freins[0].max(s.noyaux[0].freins() >> 2 & 3), freins[1].max(s.noyaux[1].freins())];
+            });
+            if graine == 0 {
+                println!("{nom}, ligne de {bouche} : frein au pire, hote vers invite {}, invite vers hote {}", freins[0], freins[1]);
+            }
+            assert!(freins[bouche] >= 2 && freins[1 - bouche] == 0, "{nom}, ligne de {bouche}, graine {graine} : {freins:?}");
+            assert!((1..PC).all(|i| s.erreur(i).abs() < 40.0), "l'heure commune tient");
+        }
+    }
+}
+
+/// Une file qui dure des minutes ne retient qu'un sens. En 1.15.9, soixante secondes après son début, chacun réapprenait l'heure avec elle
+/// et sautait de la moitié de ce retard ; une file légère la faussait déjà au bout de seize secondes.
+#[test]
+fn une_file_durable_ne_deplace_pas_l_heure() {
+    for (bouche, retard) in [0, 1].into_iter().flat_map(|b| [100.0, 400.0, 900.0].map(|r| (b, r))) {
+        for graine in 0..4 {
+            let mut s = Salle::nouvelle(200 + graine);
+            s.de_qui = bouche;
+            s.ligne = Ligne::Retard(retard);
+            let mut pire = [0.0_f64; PC];
+            s.avancer_avec(180_000, |s| (1..PC).for_each(|i| pire[i] = pire[i].max(s.erreur(i).abs())));
+            // Elle se vide : personne n'a rien à rattraper.
+            s.ligne = Ligne::Libre;
+            s.avancer_avec(20_000, |s| (1..PC).for_each(|i| pire[i] = pire[i].max(s.erreur(i).abs())));
+            if graine == 0 {
+                println!("file de {retard} ms sur la ligne de {bouche} pendant trois minutes : heure fausse de {:.0} et {:.0} ms au pire", pire[1], pire[2]);
+            }
+            assert!(pire.iter().all(|e| *e < 30.0), "file de {retard} ms sur la ligne de {bouche}, graine {graine} : {pire:?}");
+        }
+    }
 }

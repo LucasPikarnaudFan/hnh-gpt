@@ -24,7 +24,7 @@ namespace Hnh {
         // Ne jamais déployer le kit du paquet dans le dossier du joueur.
         internal static string Racine {get{return Path.Combine(Gpt.Root,"Mods");}}
         // Contenu Online versionné. L'ancien kit solo et son retour restent intacts.
-        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1159");}}
+        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1160");}}
         internal static void InstallerOnline(){
             for(int i=0;i<PaquetPublic.Mods.Length;i++){
                 string l=PaquetPublic.Mods[i],chemin=l.Substring(66);
@@ -107,7 +107,7 @@ namespace Hnh {
             var cmd=moteur.Command(p,0);
             CommunR4.ConfigurerSolo(cmd,p,0,false);
             string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=enLigne?OnlinePartie.DossierMenu:Path.Combine(ModsGpt.Dossier,"menu"), shvi=Path.Combine(menu,"shvi");
-            string data=enLigne?OnlineXS.Donnees:Path.Combine(Racine,"data");
+            string data=enLigne?OnlineXS.Donnees:Profils115.DonneesMods;
             string cache=enLigne?Path.Combine(Racine,"cache-en-ligne"):Profils115.CacheMods;
             Gpt.MakeFolder(cache);
             VerifierArbre(shvi);
@@ -139,13 +139,13 @@ namespace Hnh {
             env.Remove("LARP_HNH_EN_LIGNE");
             if(enLigne){
                 env["HNH_ONLINE_ORDRE"]=ordre;
-                env["LARP_HNH_EN_LIGNE"]="1";
-                Profils115.Code(env);
                 env["HNH_ONLINE_STABILITE"]="1";
                 env["HNH_PASSATION"]=OnlineXS.Passation?"1":"0";
-                env["HNH_STYLE_REPLIQUES"]=OnlineXS.TenuesDistantes?"1":"0";
                 env["HNH_PASSANTS_PROCHES"]=OnlineXS.PassantsProches?"1":"0";
-                env["HNH_JOUEURS_CARTE"]="0";
+                env["HNH_STYLE_REPLIQUES"]=OnlineXS.TenuesDistantes?"1":"0";
+                Prudence1160.Poser(env,null);
+                env["LARP_HNH_EN_LIGNE"]="1";
+                Profils115.Code(env);
             }else{
                 var options=ModsGpt.Debut.Where(o=>d[o[1]]).ToList();
                 if(options.Any(o=>o[4]=="essai"))lignes.AppendLine("4 settings.experimental on");
@@ -156,6 +156,7 @@ namespace Hnh {
             Ecrire(Path.Combine(shvi,"hnh_langue.txt"),Encoding.ASCII.GetBytes(Langue.Anglais?"en":"fr"));
             Ecrire(Path.Combine(shvi,"trainer_autorun.txt"),Encoding.ASCII.GetBytes(lignes.ToString()));
             Progression(p,data,!enLigne&&d["recopier"]);
+            if(!enLigne)Objectif60.AvantPartie(Path.Combine(data,Vodka.Titre,"settings.ini"),true,null,d["recopier"]);
             if(enLigne)RuntimesXS.GenerationOnline(env);
             return cmd;
         }
@@ -180,9 +181,12 @@ namespace Hnh {
             if(Directory.Exists(partie))return 41;
             Gpt.MakeFolder(partie);
             CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));
+            if(!enLigne)Objectif60.Mesurer(cmd.EnvironmentVariables,partie);
             if(LancementVodka.VodkaTourne())return 41;
+            if(enLigne)Prudence1160.Poser(cmd.EnvironmentVariables,partie);
             if(enLigne)Ecrire(Path.Combine(partie,"env-depart.txt"),Encoding.UTF8.GetBytes("LARP_DATA_DIR="+cmd.EnvironmentVariables["LARP_DATA_DIR"]));
             string log=Path.Combine(partie,"play.log");
+            var debut=DateTime.UtcNow;
             using(var o=new FileStream(log,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var e=new FileStream(log+".err",FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using(var proc=Process.Start(cmd)){
@@ -190,6 +194,7 @@ namespace Hnh {
                 proc.WaitForExit();Task.WaitAll(a,b);
                 try{Ecrire(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(proc.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)));}
                 catch(IOException){}catch(UnauthorizedAccessException){}
+                if(enLigne)Prudence1160.Fin(partie,Path.Combine(OnlinePartie.DossierMenu,"shvi","shvi.log"),debut,DateTime.UtcNow,proc.ExitCode);
                 if(proc.ExitCode==DemarrageJeu.Point)arret(partie,proc.Id);
                 return proc.ExitCode;
             }

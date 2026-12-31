@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Entre deux etats recus : un melange. Apres le dernier : 250 ms de prolongation, puis immobile, puis rien apres 1 s.
+//! La foule partagee arrive moins souvent que les joueurs, chacun a son rythme : elle se montre plus tard, avec ses propres temps.
 
 use std::collections::VecDeque;
 
-use crate::{DETRUIT, HnhEtat, HnhVehicule, VISE};
+use crate::{DETRUIT, G_VEHICULE, HnhEtat, HnhMonde, HnhVehicule, VISE, W_BAGARRE, W_TIRE, W_VISE};
 
 const GARDES: usize = 32;
 const PROLONGE_MS: f64 = 250.0;
@@ -21,6 +22,19 @@ const SUITE_MS: f64 = 150.0;
 const REPRISE_MS: f64 = 500.0;
 
 pub trait Echantillon: Copy {
+    /// Le retard d'affichage : au depart, au moins, au plus.
+    const RETARD: [f64; 3] = [100.0, RETARD_MIN, RETARD_MAX];
+    /// Sans nouvelle depuis ce temps, on ne montre plus rien.
+    const FRAIS_MS: f64 = FRAIS_MS;
+    const CORRECTION_MS: f64 = CORRECTION_MS;
+    /// Combien de temps prolonger le dernier etat, quand on montre avec ce retard.
+    fn prolongation(_retard: f64) -> f64 {
+        PROLONGE_MS
+    }
+    /// Le retard qu'il fallait pour que cette nouvelle arrive a temps.
+    fn besoin(&self, _avant: Option<&Self>, commun: f64) -> f64 {
+        commun - f64::from(self.temps())
+    }
     fn temps(&self) -> u32;
     fn dater(&mut self, temps: u32);
     fn pos(&self) -> [f32; 3];
@@ -132,6 +146,66 @@ impl Echantillon for HnhVehicule {
     }
 }
 
+/// Sans nouvelle depuis ce temps, une entite de la foule ne se prolonge plus : elle se fige.
+const FOULE_MUETTE_MS: f64 = 1000.0;
+
+impl Echantillon for HnhMonde {
+    // Deux a dix etats par seconde : il faut attendre le suivant pour savoir ou elle va.
+    const RETARD: [f64; 3] = [300.0, 150.0, 1000.0];
+    const FRAIS_MS: f64 = 2500.0;
+    const CORRECTION_MS: f64 = 300.0;
+    fn prolongation(retard: f64) -> f64 {
+        (FOULE_MUETTE_MS - retard).max(0.0)
+    }
+    /// Son age, plus le temps depuis la nouvelle d'avant. Immobile, elle n'est redite qu'une fois par seconde : cela ne compte pas.
+    fn besoin(&self, avant: Option<&Self>, commun: f64) -> f64 {
+        let age = commun - f64::from(self.temps_ms);
+        let ecart = avant.filter(|a| a.vitesse != [0.0; 3]).map_or(100.0, |a| f64::from(self.temps_ms) - f64::from(a.temps_ms));
+        age + ecart.min(900.0)
+    }
+    fn temps(&self) -> u32 {
+        self.temps_ms
+    }
+    fn dater(&mut self, temps: u32) {
+        self.temps_ms = temps;
+    }
+    fn pos(&self) -> [f32; 3] {
+        self.pos
+    }
+    fn placer(&mut self, pos: [f32; 3]) {
+        self.pos = pos;
+    }
+    fn melange(a: &Self, b: &Self, part: f32) -> Self {
+        // Entre un siege et le trottoir il n'y a pas de chemin ; assis, la place est celle du vehicule.
+        if a.dans != 0 || b.dans != 0 {
+            return *a;
+        }
+        let tour = |x: f32, y: f32| x + ((y - x + 540.0).rem_euclid(360.0) - 180.0) * part;
+        Self {
+            pos: entre(a.pos, b.pos, part),
+            vitesse: entre(a.vitesse, b.vitesse, part),
+            cap: tour(a.cap, b.cap).rem_euclid(360.0),
+            tangage: tour(a.tangage, b.tangage),
+            roulis: tour(a.roulis, b.roulis),
+            ..*a
+        }
+    }
+    fn prolonge(&self, secondes: f32, fige: bool) -> Self {
+        // Marcher, courir, viser, tirer, se battre : rien de cela ne dure sans nouvelle.
+        const IMPULSIONS: u32 = (1 << 1) | (1 << 2) | (1 << 3) | W_VISE | W_TIRE | W_BAGARRE;
+        let [x, y, z] = self.vitesse;
+        // Qui tombe d'un trottoir ne traverse pas la rue.
+        let chute = if self.genre == G_VEHICULE { secondes } else { secondes.min(0.25) };
+        let [px, py, pz] = self.pos;
+        Self {
+            pos: [px + x * secondes, py + y * secondes, pz + z * chute],
+            vitesse: if fige { [0.0; 3] } else { self.vitesse },
+            drapeaux: if fige { self.drapeaux & !IMPULSIONS } else { self.drapeaux },
+            ..*self
+        }
+    }
+}
+
 /// Les derniers etats d'une meme chose, ranges par numero d'ordre.
 pub struct Tampon<T> {
     file: VecDeque<(u32, T)>,
@@ -145,7 +219,12 @@ pub struct Tampon<T> {
 
 impl<T: Echantillon> Tampon<T> {
     pub fn new() -> Self {
-        Self { file: VecDeque::new(), vu: 0.0, retard: 100.0, correction: [0.0; 3], corrige_a: 0.0, ages: VecDeque::new() }
+        Self { file: VecDeque::new(), vu: 0.0, retard: T::RETARD[0], correction: [0.0; 3], corrige_a: 0.0, ages: VecDeque::new() }
+    }
+
+    /// Le plus neuf, tel qu'il est arrivé.
+    pub fn dernier(&self) -> Option<T> {
+        self.file.back().map(|x| x.1)
     }
 
     /// Le juge de l'hôte ne doit pas revenir à la position d'une redite :
@@ -184,7 +263,7 @@ impl<T: Echantillon> Tampon<T> {
             if self.ages.len() > SUITE {
                 self.ages.pop_front();
             }
-            self.vu = self.vu.max((commun - f64::from(e.temps())).min(RETARD_MAX));
+            self.vu = self.vu.max(e.besoin(dernier.as_ref(), commun).min(T::RETARD[2]));
         }
         self.file.insert(i, (ordre, e));
         if self.file.len() > GARDES {
@@ -210,7 +289,7 @@ impl<T: Echantillon> Tampon<T> {
     /// Correction uniquement sur la représentation distante, jamais sur les tests de combat.
     pub fn afficher(&self, commun: f64) -> Option<T> {
         let mut e = self.lire(commun)?;
-        let part = (1.0 - (commun - self.corrige_a) / CORRECTION_MS).clamp(0.0, 1.0) as f32;
+        let part = (1.0 - (commun - self.corrige_a) / T::CORRECTION_MS).clamp(0.0, 1.0) as f32;
         if part > 0.0 {
             let p = e.pos();
             e.placer(std::array::from_fn(|k| p[k] + self.correction[k] * part * part));
@@ -222,23 +301,23 @@ impl<T: Echantillon> Tampon<T> {
     fn file_ms(&self) -> Option<f64> {
         let (court, long) = self.ages.iter().fold((f64::MAX, 0.0_f64), |m, a| (m.0.min(a.1), m.1.max(a.1)));
         let duree = self.ages.back()?.0 - self.ages.front()?.0;
-        (self.ages.len() == SUITE && duree >= SUITE_MS && court > RETARD_MAX - 40.0).then_some(long)
+        (self.ages.len() == SUITE && duree >= SUITE_MS && court > T::RETARD[2] - 40.0).then_some(long)
     }
 
     /// Le retard d'affichage suit la liaison : 72 ms si elle est bonne, jusqu'a 300 ms sinon, sans a-coup. Une file d'attente
     /// l'allonge autant qu'il faut, puis il revient.
     pub fn glisser(&mut self, ecoule: f64) {
         self.vu = (self.vu - ecoule * 0.045).max(0.0);
-        let cible = self.file_ms().map_or((self.vu + 40.0).clamp(RETARD_MIN, RETARD_MAX), |long| long + 40.0);
+        let cible = self.file_ms().map_or((self.vu + 40.0).clamp(T::RETARD[1], T::RETARD[2]), |long| long + 40.0);
         let ecart = cible - self.retard;
-        let pas = if cible.max(self.retard) > RETARD_MAX { 0.3 } else { 0.1 };
+        let pas = if cible.max(self.retard) > T::RETARD[2] { 0.3 } else { 0.1 };
         self.retard += if ecart.abs() > REPRISE_MS { ecart } else { ecart.clamp(-pas * ecoule, pas * ecoule) };
     }
 
     /// Ce que la file ajoute au retard ordinaire. Les dates données au jeu n'en tiennent pas compte : une voiture montrée en retard
     /// roule encore, elle n'est pas une pose périmée. `age_source` dit le vrai retard.
     fn file_montree(&self) -> f64 {
-        (self.retard - RETARD_MAX).max(0.0)
+        (self.retard - T::RETARD[2]).max(0.0)
     }
 
     /// Age du dernier état source en horloge commune, avant redatation de l'affichage.
@@ -255,10 +334,11 @@ impl<T: Echantillon> Tampon<T> {
         let dernier = self.file.back()?.1;
         let depuis = t - f64::from(dernier.temps());
         let mut vu = if depuis >= 0.0 {
-            if depuis > FRAIS_MS {
+            if depuis > T::FRAIS_MS {
                 return None;
             }
-            dernier.prolonge((depuis.min(PROLONGE_MS) / 1000.0) as f32, depuis > PROLONGE_MS)
+            let prolonge = T::prolongation(self.retard);
+            dernier.prolonge((depuis.min(prolonge) / 1000.0) as f32, depuis > prolonge)
         } else {
             let Some(i) = self.file.iter().rposition(|x| f64::from(x.1.temps()) <= t) else {
                 // Il vient d'arriver, ou il date ses etats du futur : on montre le plus ancien, personne ne se rend invisible.
@@ -268,7 +348,7 @@ impl<T: Echantillon> Tampon<T> {
             };
             let (a, b) = (self.file[i].1, self.file.get(i + 1)?.1);
             let duree = f64::from(b.temps()) - f64::from(a.temps());
-            if duree > FRAIS_MS {
+            if duree > T::FRAIS_MS {
                 return None;
             }
             if saute(&a, &b, duree) { a } else { T::melange(&a, &b, ((t - f64::from(a.temps())) / duree) as f32) }

@@ -184,4 +184,72 @@ namespace Hnh {
             if(tenues>0)b.AppendLine("- Tenues montrées en partie · "+tenues+", dont "+autresCorps+" avec un corps différent."+(refuses==0?"":" Pièces que ce PC ne peut pas montrer · "+Manques(refuses)+"."));
         }
     }
+
+    // Les lignes du menu 1.16, « hnh_monde cle=valeur… ». Leurs mesures peuvent encore changer de nom : chacune est montrée
+    // telle quelle, pourvu qu'elle ait la forme d'un compte. Le reste de la ligne est écarté, sans être recopié.
+    internal sealed class Mesures1160 {
+        const RegexOptions Sans=RegexOptions.CultureInvariant;
+        const int Maximum=200;
+        static readonly string[] Sujets={"monde","combat1160","sieges1160","pouvoirs","carte1160","noms1160"};
+        static readonly Regex Ligne=new Regex(@"^\[[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\] .{0,80}?hnh_("+String.Join("|",Sujets)+") (.+)$",Sans);
+        static readonly Regex Jeton=new Regex(@"\A([a-z0-9_]{1,32})=([0-9,./-]{1,40})\z",Sans);
+        // Un compte ou une durée ; des petits comptes par place, « 3,0,1 » ; une part, « 40/64 ». Une suite signée, décimale
+        // ou grande a la forme d'une position, quatre nombres à points celle d'une adresse : rien de cela ne passe.
+        static readonly Regex Nombre=new Regex(@"\A-?[0-9]{1,9}(?:\.[0-9]{1,6})?\z",Sans);
+        static readonly Regex Petits=new Regex(@"\A[0-9]{1,3}(?:[,/][0-9]{1,3}){1,15}\z",Sans);
+        static readonly Regex Part=new Regex(@"\A([0-9]{1,9})/([0-9]{1,9})\z",Sans);
+        // Un seul nombre peut encore dire où est un joueur, ou qui il est : ces noms-là ne passent jamais.
+        static readonly HashSet<string> Interdits=new HashSet<string>(StringComparer.Ordinal){"x","y","z","px","py","pz","pos","position","positions",
+            "coord","coords","coordonnees","lieu","lat","lon","code","codes","pin","cle","jeton","id","ids","identite","ip","adresse","port","joueur","modele","pid"};
+        static bool Permise(string cle,string valeur){
+            if(cle.Split('_').Any(Interdits.Contains))return false;
+            if(Nombre.IsMatch(valeur)||Petits.IsMatch(valeur))return true;
+            var p=Part.Match(valeur);
+            return p.Success&&int.Parse(p.Groups[1].Value,CultureInfo.InvariantCulture)<=int.Parse(p.Groups[2].Value,CultureInfo.InvariantCulture);
+        }
+        sealed class Mesure {internal string Derniere;internal double? Haut;internal int Releves;}
+        readonly SortedDictionary<int,Dictionary<string,Mesure>> tout=new SortedDictionary<int,Dictionary<string,Mesure>>();
+        int nombre,ecartes;
+        internal static bool Reconnait(string l){return l.Contains("hnh_")&&Sujets.Any(s=>l.Contains("hnh_"+s+" "));}
+        // Faux si la ligne ne donne aucune mesure alors qu'elle devrait.
+        internal bool Lire(string l){
+            var m=Ligne.Match(l);
+            if(!m.Success)return false;
+            // Une phrase du menu, « voitures suspendues deux minutes » : ni une mesure, ni une incohérence.
+            if(m.Groups[2].Value.IndexOf('=')<0)return true;
+            int sujet=Array.IndexOf(Sujets,m.Groups[1].Value);
+            bool garde=false;
+            foreach(string mot in m.Groups[2].Value.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries)){
+                var j=Jeton.Match(mot);
+                string cle=j.Groups[1].Value,valeur=j.Groups[2].Value;
+                if(!j.Success||!Permise(cle,valeur)){ecartes++;continue;}
+                Dictionary<string,Mesure> mesures;
+                Mesure v;
+                if(!tout.TryGetValue(sujet,out mesures))tout[sujet]=mesures=new Dictionary<string,Mesure>(StringComparer.Ordinal);
+                if(!mesures.TryGetValue(cle,out v)){
+                    if(nombre>=Maximum){ecartes++;continue;}
+                    nombre++;
+                    mesures[cle]=v=new Mesure();
+                }
+                v.Derniere=valeur;v.Releves++;
+                garde=true;
+                if(!Nombre.IsMatch(valeur))continue;
+                double n=double.Parse(valeur,CultureInfo.InvariantCulture);
+                v.Haut=v.Haut.HasValue?Math.Max(v.Haut.Value,n):n;
+            }
+            return garde;
+        }
+        internal void Ecrire(StringBuilder b){
+            if(nombre+ecartes==0)return;
+            b.AppendLine("\n## Mesures 1.16\n");
+            if(nombre>0){
+                b.AppendLine("| Sujet | Mesure | Dernière valeur | Plus haute | Relevés |\n|---|---|---:|---:|---:|");
+                foreach(var s in tout)foreach(var v in s.Value)
+                    b.AppendLine("| "+Sujets[s.Key].Replace("1160","")+" | "+v.Key+" | "+v.Value.Derniere+" | "
+                        +(v.Value.Haut.HasValue?v.Value.Haut.Value.ToString("0.######",CultureInfo.InvariantCulture):"—")+" | "+v.Value.Releves+" |");
+                b.AppendLine("\nValeurs notées par le menu sur ce PC, sans interprétation.");
+            }
+            if(ecartes>0)b.AppendLine("- Mots écartés parce qu’ils ne sont pas de simples comptes · "+ecartes+".");
+        }
+    }
 }

@@ -2056,12 +2056,15 @@ int Lister() {
 #include "hnh_buckme_tests.hpp"
 #include "hnh_online_lignes_tests.hpp"
 #include "hnh_online_page_tests.hpp"
+#include "hnh_online_carte_tests.hpp"
 #include "hnh_online_quatre_tests.hpp"
+#include "hnh_online_monde_tests.hpp"
 
 int main(int n, char** mots) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // si un essai plante, ce qu'il a dit avant n'est pas perdu
     if (n == 2 && std::string(mots[1]) == "--liste") return Lister();
     if (n >= 3 && std::string(mots[1]) == "--textes") return fen::Ecrire(mots[2], n > 3 ? mots[3] : nullptr);
+    if (n == 2 && std::string(mots[1]) == "--foule") return foule::Tout(), std::printf("la foule: %d checks, %d failed\n", g_checks, g_fail), g_fail ? 1 : 0;
     TestMetaTable();
     propre::Tout();
     TestEveryNeedIsANamedNative();
@@ -2119,7 +2122,9 @@ int main(int n, char** mots) {
     buc::Tout();
     lig::Tout();
     enl::Tout();
+    cartes::Tout();
     quatre::Tout();
+    foule::Tout();
     std::printf("trainer tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

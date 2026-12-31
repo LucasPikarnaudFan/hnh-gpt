@@ -353,6 +353,7 @@ namespace Hnh {
                     var written=new IniVodka(p.Reglages);
                     Check(written.Existe && !PreparePicture(written,mode),"Résolution de sortie non vérifiée.");
                 }
+                if(this==V1943R4)Objectif60.AvantPartie(p.Reglages,false,Logs,false);
                 Guard();
             }
             if(this==V1943R4){CommunR4.ControlerSolo(cmd);CommunR4.PreparerMesures(cmd);}else if(Pc43(this))Commun43.ControlerSolo(cmd);else if(this==V1942)Commun42.ControlerSolo(cmd);

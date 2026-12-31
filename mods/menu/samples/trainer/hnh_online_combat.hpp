@@ -7,6 +7,7 @@
 #pragma once
 #include "hnh_meteo.hpp"
 #include "hnh_online_contexte.hpp"
+#include "hnh_online_tables.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,9 @@
 #include "shvi/shvi.h"
 
 namespace hnh_online::combat {
+
+// 1.16 : montrer les combats des autres, sous `HNH_COMBAT_VISIBLE`. 0 : rien de plus qu'en 1.15.9 ; 1 : viser et frapper ; 2 : aussi les tirs.
+inline bool Montre(int niveau) { return ModeStable() && NiveauCombat() >= niveau; }
 
 using Poignee = shvi_entity_ref;  // un personnage du jeu : 16 octets
 struct Point { float x = 0, y = 0, z = 0; };
@@ -34,6 +38,14 @@ constexpr float kPlafondFenetre = 1200.0f;                 //   et tant de sante
 constexpr std::uint32_t kRepitMs = 3000;                   // apres un retour a la vie, personne ne me blesse
 constexpr std::uint32_t kTirMs = 90;                       // au plus un tir montre tous les tant
 constexpr std::uint32_t kMontreMs = 60;                    // et ici, d'un meme joueur, pas plus souvent, quoi qu'il envoie
+constexpr std::uint32_t kRafaleMs = 120, kTirVuMs = 100;   // 1.16 : huit tirs dits par seconde, dix montres au plus, quelle que soit l'arme
+constexpr float kPresDeMoi = 80.0f, kRetour = 72.0f;       // metres : au-dela, le jeu simplifie ses personnages ; plus rien ne leur est ecrit
+constexpr float kMargeAPied = 0.7f, kMargeMonte = 3.5f;    // metres au moins entre moi, ou ma voiture autour de moi, et la ligne d'une balle montree
+constexpr std::uint32_t kBrasMs = 120, kEntreBrasMs = 180;  // 1.16 : la main d'une replique qui frappe est demandee tant ; plus serres, deux coups n'en font qu'un
+constexpr int kBrasAllerMs = 80, kBrasRetourMs = 160;      // le jeu mene la main, puis la ramene seul
+constexpr float kBras = 0.5f, kEpaule = 0.45f, kCote = 0.1f, kTourDuBras = 0.9f;  // metres depuis le bassin ; radians au plus, de part et d'autre du corps
+constexpr std::uint32_t kMainsNues = 0xA2719263u;          // « weapon_unarmed »
+constexpr int kTouche = 20;                                // sur 1000 : ce qu'un joueur perd d'un coup quand il est touche
 constexpr std::uint32_t kRappelMs = 10000;                 // l'hote redit l'heure et le temps
 constexpr int kJour = 86400;
 
@@ -46,6 +58,31 @@ inline float Distance(const Point& a, const Point& b) {
 }
 inline bool Fini(const Point& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
 inline float Plafond(Genre g) { return g == Genre::kCoup ? kPlafondCoup : kPlafondTir; }
+
+// Une balle montree « sans degat » fait quand meme ceux de l'arme (mesure par VI:MP), et les vrais me sont deja venus par le reseau. Sa ligne,
+// prolongee, passe donc toujours a cote de moi : au besoin elle est tournee, du cote ou elle allait deja. Faux : a bout portant, rien a montrer.
+inline bool Ecarter(const Point& de, Point& vers, const Point& moi, float marge) {
+    const float mx = moi.x - de.x, my = moi.y - de.y, r = std::sqrt(mx * mx + my * my);
+    const float dx = vers.x - de.x, dy = vers.y - de.y, n = std::sqrt(dx * dx + dy * dy);
+    marge += 0.05f * r;  // la gerbe d'un fusil a pompe s'ouvre avec la distance
+    if (n < 0.1f) return r >= marge;
+    const float devant = (mx * dx + my * dy) / n, cote = (dx * my - dy * mx) / n;  // cote positif : je suis a gauche de sa ligne
+    if (devant <= 0.0f ? r >= 0.5f : std::fabs(cote) >= marge) return true;
+    if (devant > 0.0f && std::fabs(de.z + (vers.z - de.z) * devant / n - moi.z) >= marge + 1.0f) return true;  // bien au-dessus, ou bien au-dessous
+    if (devant <= 0.0f || r <= marge * 1.02f) return false;
+    const float a = std::atan2(my, mx) + (cote > 0.0f ? -1.0f : 1.0f) * std::asin(marge / r);
+    vers.x = de.x + std::cos(a) * n;
+    vers.y = de.y + std::sin(a) * n;
+    return true;
+}
+
+// Ou va la main d'une replique qui frappe : devant l'epaule, a une longueur de bras, du cote de la cible, jamais dans son dos. `cap` : ou regarde
+// le corps, en radians, comme le jeu.
+inline Point Main(const Point& corps, float cap, const Point& cible, bool gauche) {
+    const float vers = std::atan2(corps.x - cible.x, cible.y - corps.y), cote = gauche ? -kCote : kCote;
+    const float a = cap + std::clamp(std::remainder(vers - cap, 6.2831853f), -kTourDuBras, kTourDuBras);
+    return {corps.x - std::sin(a) * kBras + std::cos(cap) * cote, corps.y + std::cos(a) * kBras + std::sin(cap) * cote, corps.z + kEpaule};
+}
 
 // Ce que le pantin a perdu, sur 1000 de sa vraie sante, plafonne. Zero : rien a dire a personne.
 inline float Perte(int avant, int apres, int vraie, Genre g) {
@@ -161,8 +198,10 @@ public:
             if (p != c.ma_place && !(c.presents >> p & 1u)) {
                 envoyeurs_[p] = {};
                 gestes_[p] = {};
+                bras_[p] = {};
                 suivis_[p] = {};
                 dus_[p] = {};  // la prochaine personne à cette place n'a reçu aucun coup
+                vies_[p] = {};
             }
         if (Valable(moi) && jeu.Existe(moi)) {
             MaVie(c, moi, t);
@@ -170,6 +209,8 @@ public:
             for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
                 if (p != c.ma_place && (c.presents >> p & 1u)) {
                     Mesurer(c, moi, p, t);
+                    if (Montre(1)) Reagir(c, p, t);
+                    if (bras_[p].actif) Tendre(c, p, t);
                     if (dus_[p].force>0.0f) DireLesCoups(c, jeu.Place(moi), p, t);
                 }
         }
@@ -182,14 +223,16 @@ public:
         if (e.vers != regles::kTous && e.vers != c.ma_place) return;
         switch (e.sorte) {
             case HNH_EV_DEGATS: return Recevoir(c, e);
-            case HNH_EV_COUP: return Temoin(c, e);
+            case HNH_EV_COUP: ++bilan_.recus; return Temoin(c, e);
             case HNH_EV_TIR:
                 // Un ancien client peut encore envoyer cet effet. Les dégâts
                 // restent des événements distincts contrôlés par Recevoir.
-                if (ModeStable()) {
+                // 1.16 : a partir du niveau 2, il se voit de nouveau (Montrer).
+                if (ModeStable() && !Montre(2)) {
                     if (Signaler(effets_,jeu.Maintenant())) Noter("hnh_combat effets_ignores=%u",effets_.compte);
                     return;
                 }
+                ++bilan_.recus;
                 return Montrer(c, e);
             case HNH_EV_METEO:
                 if (e.de != 0 || c.ma_place == 0 || !e.numero) return;
@@ -198,7 +241,7 @@ public:
                 return;
             case HNH_EV_HEURE:
                 if (e.de != 0 || c.ma_place == 0) return;
-                permis_ = !(e.b & 1u) || (e.b & 2u);  // bit 0 : la case est dite ; bit 1 : elle est cochee
+                blessures = permis_ = !(e.b & 1u) || (e.b & 2u);  // bit 0 : la case est dite ; bit 1 : elle est cochee. Si l'hote me passe la main, sa regle reste
                 if (e.numero < static_cast<std::uint32_t>(regles::kJour)) {
                     cible_ = static_cast<int>(e.numero);
                     cibleNeuve_ = cibleConnue_ = true;
@@ -209,16 +252,30 @@ public:
                 envoyeurs_[e.de] = {};
                 dus_[e.de] = {};
                 gestes_[e.de] = {};
+                bras_[e.de] = {};
                 suivis_[e.de] = {};
+                vies_[e.de] = {};
                 return;
             default: return;  // HNH_EV_MORT : leur drapeau « vivant » suffit
         }
+    }
+
+    // Une ligne au plus toutes les dix secondes, et seulement si quelque chose a bouge. Des totaux depuis le debut de la partie, sans rien d'autre.
+    void DireLeBilan(unsigned vises, std::uint32_t t) {
+        if (!Montre(1) || (bilanA_ && t - bilanA_ < 10000u)) return;
+        bilan_.vises = vises;
+        const unsigned somme = bilan_.vises + bilan_.tirs + bilan_.montres + bilan_.coups + bilan_.recus + bilan_.refuses;
+        if (somme == bilanDit_) return;
+        bilanDit_ = somme;
+        bilanA_ = t ? t : 1;
+        Noter("hnh_combat1160 vises=%u tirs=%u montres=%u coups=%u recus=%u refuses=%u", bilan_.vises, bilan_.tirs, bilan_.montres, bilan_.coups, bilan_.recus, bilan_.refuses);
     }
 
     void ToutRetirer(Contexte& c) {
         for (std::uint32_t p=0;p<HNH_JOUEURS;++p) {
             const auto& s=suivis_[p];
             if (p==c.ma_place || Meme(c.moi,s.qui) || (ModeStable() && (s.enVoiture || VehiculeOuPorte(c,p)))) continue;
+            if (ModeStable() && Valable(s.qui) && jeu.Existe(s.qui) && (!Valable(c.moi) || !jeu.Existe(c.moi) || Loin(c.moi,s.qui,false))) continue;
             if (Valable(s.qui) && jeu.Existe(s.qui) && !jeu.Mort(s.qui)) jeu.Preparer(s.qui, s.vraie);
         }
         if (tempsPose_) jeu.RendreTemps();
@@ -239,12 +296,17 @@ private:
         int vraie = 0, plein = 0;  // sa sante pleine d'origine, et la reserve posee pour qu'une balle ne le tue pas ici
         int lue = 0;               // ce que le jeu dit apres l'avoir posee : c'est de la que se compte une perte, il a pu la refuser
         bool pret = false;
-        bool enVoiture = false;
+        bool enVoiture = false, loin = false;
         std::uint32_t assisA = 0;
     };
+    // 1.16. Il est trop loin de moi pour que je lui ecrive quoi que ce soit ; `deja` : il l'etait au tour d'avant.
+    bool Loin(const Poignee& moi, const Poignee& lui, bool deja) const {
+        return !tables::Entier(lui, regles::Distance(jeu.Place(moi), jeu.Place(lui)) <= (deja ? regles::kRetour : regles::kPresDeMoi));  // le jeu le dit ; sinon, la distance
+    }
     static bool Porte(const Contexte& c,std::uint32_t p) {
         return c.frais[p] && (c.etat[p].drapeaux & (HNH_ENTRE|HNH_SORT));
     }
+    static bool AvecBalle(regles::Genre g) { return Montre(2) && g == regles::Genre::kTir; }
     static bool VehiculeOuPorte(const Contexte& c,std::uint32_t p) {
         return c.assis[p] || (c.frais[p] && c.etat[p].vehicule) || Porte(c,p);
     }
@@ -269,14 +331,76 @@ private:
         auto& g=gestes_[p];
         if(!suite || (g.suite && static_cast<std::int32_t>(suite-g.suite)<=0))return;
         g.suite=suite;
+        const bool bras=Frapper(c,p,cible,t);
+        if(bras)++bilan_.coups;
         if((g.montre && t-g.quand<250u) || !A_Pied(c,p) || !regles::Fini(cible) ||
             (c.etat[p].drapeaux&(HNH_VISE|HNH_TIRE|HNH_RECHARGE|HNH_MARCHE|HNH_COURT|HNH_SPRINTE|HNH_SAUTE))) return;
         const auto ped=c.pantin[p];
         if(!Valable(ped) || Meme(ped,c.moi) || !jeu.Existe(ped) || jeu.Mort(ped))return;
         const float d=regles::Distance(jeu.Place(ped),cible);
         if(!(d>.2f && d<=regles::kPorteeCoup))return;
+        if(ModeStable() && Loin(c.moi,ped,false))return;
         g.montre=true;g.quand=t;
+        if(!bras)++bilan_.coups;
+        Jalon(Morceau::kCombat,"coup montre",t);
         jeu.Face(ped,cible);
+    }
+    // 1.16, niveau 2. Le coup d'un joueur se voit, une fois : la main de sa replique va vers la cible, puis revient. Le jeu plie le bras lui-meme,
+    // image par image (SET_IK_TARGET) : ni animation, ni ordre, ni combat, donc aucun degat. Sans nouvelle demande, le bras revient seul.
+    struct Bras { std::uint32_t quand=0,debut=0; bool connu=false,actif=false,parti=false,gauche=false; Point cible{}; };
+    std::array<Bras,HNH_JOUEURS> bras_{};
+    bool PeutFrapper(const Contexte& c,std::uint32_t p,const Point& cible) const {
+        const auto ped=c.pantin[p];
+        return Montre(2) && A_Pied(c,p) && !(c.etat[p].drapeaux&(HNH_VISE|HNH_TIRE|HNH_RECHARGE|HNH_SAUTE)) && regles::Fini(cible) &&
+               Valable(c.moi) && Valable(ped) && !Meme(ped,c.moi) && jeu.Existe(ped) && !jeu.Mort(ped) &&
+               regles::Distance(jeu.Place(ped),cible)<=regles::kPorteeCoup && !Loin(c.moi,ped,false);
+    }
+    bool Frapper(Contexte& c,std::uint32_t p,const Point& cible,std::uint32_t t) {
+        auto& b=bras_[p];
+        if((b.connu && t-b.quand<regles::kEntreBrasMs) || !PeutFrapper(c,p,cible))return false;
+        // Une main puis l'autre : deux coups serres se voient tous les deux. Une arme reste dans la droite.
+        const auto arme=c.etat[p].arme;
+        const bool gauche=b.connu && !b.gauche && (!arme || arme==regles::kMainsNues);
+        b={t,t,true,true,false,gauche,cible};
+        return true;
+    }
+    void Tendre(Contexte& c,std::uint32_t p,std::uint32_t t) {
+        auto& b=bras_[p];
+        if(!b.parti)b.debut=t;
+        if(t-b.debut>=regles::kBrasMs || !PeutFrapper(c,p,b.cible)){b.actif=false;return;}
+        if(!b.parti)Jalon(Morceau::kCombat,"bras tendu",t);
+        b.parti=true;
+        if(!jeu.Bras(c.pantin[p],b.cible,b.gauche))b.actif=false;
+    }
+    // 1.16. Un joueur touche : sa replique sursaute, du cote d'ou c'est venu (`dOu` ; inconnu : de face). Si c'est moi qui l'ai touchee, mon jeu
+    // l'a deja fait. Rien d'autre qu'un geste : sa sante et sa place ne changent pas.
+    struct Vie { int vie=0; std::uint32_t parMoiA=0,sursautA=0; bool connue=false,parMoi=false,sursaut=false; };
+    std::array<Vie,HNH_JOUEURS> vies_{};
+    Point tirDe_{};              // d'ou est parti le dernier tir montre ici
+    std::uint32_t tirVuA_=0;
+    void Sursauter(Contexte& c,std::uint32_t p,const Point* dOu,std::uint32_t t) {
+        const bool moi=p==c.ma_place;
+        auto& v=vies_[p];
+        const auto ped=moi ? c.moi : c.pantin[p];
+        if(!Montre(1) || !A_Pied(c,p) || (c.etat[p].drapeaux&HNH_SAUTE) || (v.parMoi && t-v.parMoiA<800u) || (v.sursaut && t-v.sursautA<300u) ||
+           !Valable(ped) || (!moi && Meme(ped,c.moi)) || !jeu.Existe(ped) || jeu.Mort(ped) || (!moi && Loin(c.moi,ped,false)))return;
+        const Point la=jeu.Place(ped);
+        float x=dOu?dOu->x-la.x:0.f,y=dOu?dOu->y-la.y:0.f;
+        const float n=std::sqrt(x*x+y*y);
+        if(n>.05f){x/=n;y/=n;}
+        else {const float cap=c.etat[p].cap*0.017453292f;x=-std::sin(cap);y=std::cos(cap);}
+        if(!regles::Fini(la) || !std::isfinite(x) || !std::isfinite(y))return;
+        v.sursaut=true;v.sursautA=t;
+        Jalon(Morceau::kCombat,"sursaut",t);
+        jeu.Sursaut(ped,{la.x+x*6.f,la.y+y*6.f,la.z});  // un lieu, six metres du cote du coup : la distance essayee par VI:MP
+    }
+    // Sa vie, dite par lui, vient de baisser d'un coup : quelqu'un l'a touche.
+    void Reagir(Contexte& c,std::uint32_t p,std::uint32_t t) {
+        auto& v=vies_[p];
+        if(!c.frais[p] || !(c.etat[p].drapeaux&HNH_VIVANT)){v.connue=false;return;}
+        const int vie=c.etat[p].sante,perdu=v.connue ? v.vie-vie : 0;
+        v.vie=vie;v.connue=true;
+        if(perdu>=regles::kTouche) Sursauter(c,p,tirVuA_ && t-tirVuA_<800u ? &tirDe_ : nullptr,t);
     }
     // L'événement visuel ne retire aucune santé. La victime utilise uniquement
     // le DEGATS validé, même si ce second message arrive en premier.
@@ -291,7 +415,12 @@ private:
            !jeu.Existe(autre) || jeu.Mort(autre))return;
         const auto la=jeu.Place(autre);
         if(!(regles::Distance(la,{e.pos[0],e.pos[1],e.pos[2]})<=regles::kPorteeCoup))return;
-        Orienter(c,e.de,static_cast<std::uint32_t>(e.b),la,jeu.Maintenant());
+        const auto t=jeu.Maintenant();
+        Orienter(c,e.de,static_cast<std::uint32_t>(e.b),la,t);
+        if(const auto lui=c.pantin[e.de];Montre(1) && Valable(lui) && jeu.Existe(lui)) {
+            const Point de=jeu.Place(lui);
+            Sursauter(c,cible,&de,t);
+        }
     }
     struct Du {  // ce que j'ai pris a un joueur, et que le reseau n'a pas encore accepte
         float force = 0.0f;
@@ -344,9 +473,11 @@ private:
     void MesTirs(Contexte& c, const Poignee& moi, std::uint32_t t) {
         // En mode stable l'état lu par pantins contient déjà le tir local.
         // Aucun second appel à IS_PED_SHOOTING, ni caméra, marqueur ou arme.
-        if (ModeStable() ? !(c.etat[c.ma_place].drapeaux&HNH_TIRE) : !jeu.Tire(moi)) return;
+        // 1.16 : quand les tirs se montrent, il est lu a chaque image, l'etat (trente fois par seconde) en manquerait.
+        const bool dire = Montre(2);
+        if (ModeStable() ? !(c.etat[c.ma_place].drapeaux&HNH_TIRE) && !(dire && jeu.Tire(moi)) : !jeu.Tire(moi)) return;
         tireA_ = t ? t : 1;
-        if (tirDitA_ && t - tirDitA_ < regles::kTirMs) return;
+        if (tirDitA_ && t - tirDitA_ < (dire ? regles::kRafaleMs : regles::kTirMs)) return;
         tirDitA_ = tireA_;
         if (ModeStable()) {
             // Le jeu garde le tir local. Ne pas créer un deuxième projectile
@@ -356,6 +487,11 @@ private:
                 dernierSignal_=t?t:1;
                 Noter("hnh_combat tirs_locaux=%u",static_cast<unsigned>(tirs_));
             }
+            if (!dire) return;
+            // L'arme et le point vise de mon etat (lire_moi) ; en voiture, il ne dit pas ce point : la camera.
+            const HnhEtat& e = c.etat[c.ma_place];
+            const Point ou = (e.drapeaux & HNH_VISE) ? Point{e.vise[0], e.vise[1], e.vise[2]} : jeu.Vise();
+            if (e.arme && regles::Fini(ou) && Envoyer(c, HNH_EV_TIR, regles::kTous, e.arme, ou, 0.0f, tirs_, 0)) ++bilan_.tirs;
             return;
         }
         const Point la = jeu.Vise();
@@ -371,7 +507,8 @@ private:
             s.assisA=t;
             // Une secousse du véhicule partagé n'est jamais un tir, même
             // si le conducteur a appuyé sur la gâchette au même instant.
-            if (Partage(c,p) || Porte(c,p)) {
+            // 1.16 : a la portiere, si : la replique ne perd de la vie que par ce joueur-ci (Protege), et rien ne lui est ecrit.
+            if (Partage(c,p) || (Porte(c,p) && !(Montre(2) && jeu.Protege()))) {
                 s.pret=false;
                 dus_[p]={};
                 return;
@@ -391,16 +528,20 @@ private:
             s.qui = lui;
             s.enVoiture=assis;
             s.assisA=t;
-            s.vraie = std::clamp(jeu.Maximum(lui), 1, 100000);
+            s.vraie = std::clamp(jeu.Vraie(lui), 1, 100000);
             s.plein = s.vraie * 10;
         }
+        // A plus de 80 m : lire sa sante, rien de plus. Lui en ecrire une, ou demander qui l'a blesse, peut arreter le jeu (VI:MP).
+        const bool loin=ModeStable() && Loin(moi,lui,s.loin);
+        if (s.loin && !loin) s.pret=false;  // de retour : sa reserve est refaite
+        s.loin=loin;
         if (c.frais[p] && !(c.etat[p].drapeaux & HNH_VIVANT)) {  // mort chez lui : son corps ne se mesure plus, et rien ne le releve ici
             s.pret = false;
             return;
         }
         if (!s.pret) {
             if (jeu.Mort(lui)) return;  // il revient a la vie : « pantins » lui fait un corps neuf, la ou il est
-            if (assis) s.lue=jeu.Sante(lui);
+            if (assis || loin) s.lue=jeu.Sante(lui);
             else Rendre(s);
             s.pret = true;
             return;
@@ -410,14 +551,17 @@ private:
             s.lue = h;
             return;
         }
-        const bool deMoi = jeu.BlessePar(lui, moi);
+        // De loin, pas de question : seul le joueur de ce PC peut blesser une replique (pantins::Preparer), sa perte vient donc de moi.
+        // (Au niveau 0 rien ne l'en protege : de loin, sa perte peut venir d'un passant, elle ne se compte pas.)
+        const bool deMoi = loin ? Montre(1) && jeu.Protege() : jeu.BlessePar(lui, moi);
+        if (deMoi) {vies_[p].parMoi=true;vies_[p].parMoiA=t;}
         const bool trace=ModeStable() && deMoi && Signaler(impacts_,t);
         if (trace) Noter("hnh_combat impacts=%u",impacts_.compte);
         // Garder le lieu de l'impact avant de relever la réplique. Si le jeu
         // la remplace en cours de route, ne plus toucher à l'ancien personnage
         // mais transmettre quand même les dégâts déjà constatés.
         const Point la = deMoi ? jeu.Place(lui) : Point{};
-        if (assis) {
+        if (assis || loin) {
             // Pour une cible dans un autre véhicule, constater la perte
             // suffit. Ne pas relever, réarmer ni soigner un corps embarqué.
             s.lue=h;
@@ -459,7 +603,7 @@ private:
         Du& d = dus_[p];
         if (!(d.force > 0.0f)) return;
         if (d.genre==regles::Genre::kCoup && (!A_Pied(c,p) || !A_Pied(c,c.ma_place) || !vivant_)) { d={}; return; }
-        if (t - d.depuis > 2000 || (ModeStable() && (Partage(c,p) || Porte(c,p))) || !Permis(c.ma_place) || EnPaix(c,p) || !regles::Fini(ici)) { d = {}; return; }
+        if (t - d.depuis > 2000 || (ModeStable() && (Partage(c,p) || (Porte(c,p) && !AvecBalle(d.genre)))) || !Permis(c.ma_place) || EnPaix(c,p) || !regles::Fini(ici)) { d = {}; return; }
         const float f = std::min(d.force, regles::Plafond(d.genre));
         const std::uint32_t prochain=suite_==0xffffffffu ? 1u : suite_+1u;
         if (!Envoyer(c, HNH_EV_DEGATS, p, d.arme, ici, f, regles::Numero(prochain, d.genre), c.temps_ms)) return;
@@ -476,7 +620,8 @@ private:
     void Recevoir(Contexte& c, const HnhEvenement& e) {
         const Poignee moi = c.moi;
         if (e.vers != c.ma_place || !(c.presents >> e.de & 1u) || !Valable(moi) || !jeu.Existe(moi)) return;
-        if (ModeStable() && (Partage(c,e.de) || Porte(c,e.de))) return;
+        // Dans la meme voiture, un choc se compte deja ici. A la portiere : sa balle est partie avant qu'il ne monte, ou en sortant ; elle compte.
+        if (ModeStable() && (Partage(c,e.de) || (Porte(c,e.de) && !AvecBalle(static_cast<regles::Genre>(e.a >> 32))))) return;
         const std::uint32_t t = jeu.Maintenant();
         const Poignee lui = c.pantin[e.de];
         const bool la = c.frais[e.de] && Valable(lui) && !Meme(moi,lui) && jeu.Existe(lui);
@@ -498,22 +643,41 @@ private:
             recu_=true;recuA_=t;
             if(reste>0) Orienter(c,e.de,r.suite,m.ici,t);
         }
+        if(reste>0) Sursauter(c,c.ma_place,&r.de,t);  // jusqu'ici ma vie baissait sans que rien ne le montre
         if (trace) Noter("hnh_combat retours=%u",demandes_.compte);
     }
     // Le tir d'un autre : une balle sans degat, de son personnage vers le point qu'il visait, seulement s'il porte ici cette arme-la.
     void Montrer(Contexte& c, const HnhEvenement& e) {
         const std::uint32_t t = jeu.Maintenant();
-        if (montreA_[e.de] && t - montreA_[e.de] < regles::kMontreMs) return;
+        const bool neuf = Montre(2);
+        if (montreA_[e.de] && t - montreA_[e.de] < (neuf ? regles::kTirVuMs : regles::kMontreMs)) return;
+        if (!Tirer(c, e, neuf, t)) ++bilan_.refuses;
+    }
+    bool Tirer(Contexte& c, const HnhEvenement& e, bool neuf, std::uint32_t t) {
         const Poignee lui = c.pantin[e.de];
-        const Point la{e.pos[0], e.pos[1], e.pos[2]};
-        if (!Valable(lui) || !jeu.Existe(lui) || !regles::Fini(la) || !e.numero || jeu.Arme(lui) != e.numero) return;
-        Point de = jeu.Place(lui);
+        Point la{e.pos[0], e.pos[1], e.pos[2]};
+        if (!Valable(lui) || !jeu.Existe(lui) || !regles::Fini(la) || !e.numero) return false;
+        if (neuf && (!Valable(c.moi) || !jeu.Existe(c.moi) || !c.frais[e.de] || !(c.etat[e.de].drapeaux & HNH_VIVANT) || jeu.Mort(lui) || Loin(c.moi, lui, false))) return false;
+        const std::uint32_t voiture = c.assis[e.de];
+        // A pied, l'arme en main ici dit que le jeu l'a chargee. Assis, sa replique n'en a pas : personne ne lui donne d'ordre, seule la balle part.
+        if (!(neuf && voiture) && jeu.Arme(lui) != e.numero) return false;
+        Point de = jeu.Place(lui), bouche;
         de.z += 0.55f;  // la position d'un personnage est au bassin
         const float d = regles::Distance(de, la);
-        if (!(d > 1.0f) || d > 1000.0f) return;
-        de = {de.x + (la.x - de.x) * 0.7f / d, de.y + (la.y - de.y) * 0.7f / d, de.z + (la.z - de.z) * 0.7f / d};  // devant lui, pas dans lui
+        if (!(d > 1.0f) || d > 1000.0f) return false;
+        // Ce que la balle traverse au depart : la voiture d'ou il tire, ou l'arme qu'il tient. Jamais lui : le jeu jette une balle qui ignore une copie.
+        Poignee sauf = voiture && voiture <= HNH_VEHICULES ? c.vehicule[voiture] : Poignee{};
+        if (!voiture && jeu.Bouche(lui, &bouche, &sauf) && regles::Distance(bouche, de) <= 3.0f) de = bouche;
+        else de = {de.x + (la.x - de.x) * 0.7f / d, de.y + (la.y - de.y) * 0.7f / d, de.z + (la.z - de.z) * 0.7f / d};  // devant lui, pas dans lui
+        const bool maVoiture = VehiculeOuPorte(c, c.ma_place) && !Partage(c, e.de);  // la notre a tous les deux est deja traversee
+        if (!regles::Ecarter(de, la, jeu.Place(c.moi), maVoiture ? regles::kMargeMonte : regles::kMargeAPied)) return false;
         montreA_[e.de] = t ? t : 1;
-        jeu.MontrerTir(lui, e.numero, de, la);
+        Jalon(Morceau::kCombat, "tir montre", t);
+        if (!jeu.MontrerTir(e.numero, de, la, sauf)) return false;
+        ++bilan_.montres;
+        tirDe_ = de;
+        tirVuA_ = t ? t : 1;
+        return true;
     }
 
     // L'hote : le temps qu'il fait quand il change, l'heure quand elle saute, la case quand il y touche, et le tout toutes les dix secondes.
@@ -559,6 +723,9 @@ private:
     std::array<Du, HNH_JOUEURS> dus_{};
     std::array<regles::Envoyeur, HNH_JOUEURS> envoyeurs_{};
     std::array<std::uint32_t, HNH_JOUEURS> montreA_{};  // le dernier tir montre de chacun
+    struct Bilan { unsigned vises=0,tirs=0,montres=0,coups=0,recus=0,refuses=0; } bilan_{};
+    unsigned bilanDit_ = 0;
+    std::uint32_t bilanA_ = 0;
     std::uint32_t tempsRefuse_ = 0;
     bool vivant_ = true, permis_ = true, caseDite_ = true;
     std::uint32_t dernierSignal_ = 0;
@@ -584,14 +751,14 @@ namespace hnh_online::combat {
 // Le vrai jeu. Chaque fonction vient de la table des fonctions trouvees, « verified » ou « corroborated » ; jamais essayees en ligne en jeu.
 // Un groupe dont une fonction manque est coupe en entier, et le reste continue.
 //
-// Coupe faute de fonction sure : montrer le geste d'un coup de poing (TASK_PUT_PED_DIRECTLY_INTO_MELEE n'a pas de personnage dans sa
-// signature), faire tirer le personnage lui-meme (_SHOOT_TRIGGER_AT_COORDS : « guide »), et lire un temps que l'invite avait impose avant la
-// partie (_GET_FORCED_WEATHER : « guide ») : en partant il retrouve le temps du jeu.
+// Coupe faute de fonction sure : faire tirer le personnage lui-meme (TASK_SHOOT_WITH_WEAPON : ordre des cases en doute ; _SHOOT_TRIGGER_AT_COORDS :
+// « guide », jamais vue en jeu), et lire un temps que l'invite avait impose avant la partie (_GET_FORCED_WEATHER : « guide ») : en partant il
+// retrouve le temps du jeu.
 namespace N = shvi::nativedb::all;
 struct JeuReel {
     using P = Poignee;
     std::uint32_t ms = 0;                      // l'horloge du tour, donnee par la page : une seule pour les quatre morceaux
-    mutable std::array<signed char, 9> su{};   // ce que le jeu sait faire : 1 oui, -1 non, 0 pas encore demande ; redemande a chaque partie
+    mutable std::array<signed char, 13> su{};   // ce que le jeu sait faire : 1 oui, -1 non, 0 pas encore demande ; redemande a chaque partie
     template <std::size_t N>
     bool Sait(std::size_t groupe, const char* const (&noms)[N]) const {
         signed char& s = su[groupe];
@@ -621,8 +788,8 @@ struct JeuReel {
     // Cette arme tire-t-elle des balles ? Une roquette ou une grenade montree ici serait une vraie : son explosion blesserait, meme quand l'hote
     // l'interdit. Ce qui n'est pas de ces familles, lues dans le programme du jeu, ne se montre donc pas ; les degats, eux, passent toujours.
     bool Balle(std::uint32_t arme) const {
-        static constexpr const char* n[] = {"SHOOT_SINGLE_BULLET_BETWEEN_COORDS", "GET_WEAPONTYPE_GROUP"};
-        if (!Sait(3, n)) return false;
+        static constexpr const char* n[] = {"SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY", "GET_WEAPONTYPE_GROUP", "IS_WEAPON_A_GUN"};
+        if (!Sait(3, n) || !N::IS_WEAPON_A_GUN(arme)) return false;
         switch (N::GET_WEAPONTYPE_GROUP(arme)) {
         case 0x18D5FA97u:  // GROUP_PISTOL
         case 0xBE5B8969u:  // GROUP_REVOLVER
@@ -650,6 +817,12 @@ struct JeuReel {
     bool Mort(const P& p) const { return N::IS_PED_DEAD_OR_DYING(p, true); }
     int Sante(const P& p) const { return N::GET_ENTITY_HEALTH(p); }
     int Maximum(const P& p) const { return N::GET_ENTITY_MAX_HEALTH(p, false); }
+    int Vraie(const P& p) const {  // sa sante pleine d'avant la reserve : « pantins » l'a posee des sa creation (1.16)
+#ifdef HNH_ONLINE_PANTINS
+        for (const auto& k : pantins::g.corps) if (k.vraie > 0 && Meme(k.ped, p)) return k.vraie;
+#endif
+        return Maximum(p);
+    }
     Point Place(const P& p) const { const auto v = N::GET_ENTITY_COORDS(p, true); return {v.x, v.y, v.z}; }
     bool PeutEtreBlesse(const P& p) const {  // « Ne peut pas etre blesse », dans le menu de mods, vaut aussi en ligne
         static constexpr const char* n[] = {"GET_ENTITY_CAN_BE_DAMAGED"};
@@ -658,6 +831,11 @@ struct JeuReel {
     void Blesser(const P& p, int reste, const P& par) const {
         // La réplique distante peut être retirée par le jeu. Le crédit de la
         // touche est déjà conservé par le protocole, sans lier les deux corps.
+        if (Montre(1) && reste <= 0) {
+            // 1.16 : le dernier coup passe par le code des dégâts du jeu, comme le « /kill » de VI:MP. S'il n'en veut pas, comme avant.
+            N::SET_ENTITY_HEALTH(p, 0, P{}, true, true);
+            if (Mort(p) || Sante(p) <= 0) return;
+        }
         N::SET_ENTITY_HEALTH(p, reste, ModeStable()?P{}:par, false, false);
     }
     void Face(const P& p,const Point& cible) const {
@@ -693,8 +871,44 @@ struct JeuReel {
         const auto r = N::GET_GAMEPLAY_CAM_ROT(2);
         return {o.x - std::sin(r.z) * std::cos(r.x) * 100.0f, o.y + std::cos(r.z) * std::cos(r.x) * 100.0f, o.z + std::sin(r.x) * 100.0f};
     }
-    void MontrerTir(const P& lui, std::uint32_t arme, const Point& de, const Point& vers) const {
-        if (Balle(arme)) N::SHOOT_SINGLE_BULLET_BETWEEN_COORDS({de.x, de.y, de.z, 0.0f}, {vers.x, vers.y, vers.z, 0.0f}, 0, true, arme, lui, false, -1.0f, true);
+    // Sans proprietaire : le jeu jette une balle dont le proprietaire est une copie. Ces valeurs-la donnent l'eclair, le son, le trait et les
+    // impacts (vu en jeu par VI:MP) ; les noms des deux booleens, dans la table, sont faux.
+    bool MontrerTir(std::uint32_t arme, const Point& de, const Point& vers, const P& sauf) const {
+        if (!Balle(arme) || (Valable(sauf) && !N::DOES_ENTITY_EXIST(sauf))) return false;
+        N::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY({de.x, de.y, de.z, 0.0f}, {vers.x, vers.y, vers.z, 0.0f}, 0, true, arme, P{}, true, -1.0f, false, sauf, P{});
+        return true;
+    }
+    // La bouche du canon, sur l'objet qu'il tient en main. Faux : pas trouvee ; `objet` est quand meme l'arme, s'il y en a une.
+    bool Bouche(const P& lui, Point* ou, P* objet) const {
+        static constexpr const char* n[] = {"GET_CURRENT_PED_WEAPON_ENTITY_INDEX", "GET_ENTITY_BONE_INDEX_BY_NAME", "GET_WORLD_POSITION_OF_ENTITY_BONE"};
+        if (!Sait(9, n)) return false;
+        const P o = N::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(lui, 0);
+        if (!Valable(o) || !N::DOES_ENTITY_EXIST(o)) return false;
+        *objet = o;
+        const int os = N::GET_ENTITY_BONE_INDEX_BY_NAME(o, 0x614C6A44);  // « gun_muzzle »
+        if (os < 0) return false;
+        const auto v = N::GET_WORLD_POSITION_OF_ENTITY_BONE(o, os);
+        *ou = {v.x, v.y, v.z};
+        return regles::Fini(*ou);
+    }
+    bool Protege() const {
+        static constexpr const char* n[] = {"SET_ENTITY_ONLY_DAMAGED_BY_PLAYER"};
+        return Sait(10, n);
+    }
+    void Sursaut(const P& p, const Point& dOu) const {
+        static constexpr const char* n[] = {"_TOGGLE_PLAYER_PED_FLINCH", "GET_VEHICLE_PED_IS_USING"};
+        // Assis, rien. Relie apres une coupure, le registre des voitures ne sait pas encore qu'il l'est : on le demande au jeu.
+        if (Sait(11, n) && !Valable(N::GET_VEHICLE_PED_IS_USING(p, false))) N::_TOGGLE_PLAYER_PED_FLINCH(p, {dOu.x, dOu.y, dOu.z, 0.0f}, 0.0f);
+    }
+    // Pour cette image, la main droite (4) ou gauche (3) va vers ce point du monde. Lu dans le programme du jeu : la demande est recopiee, aucune
+    // adresse n'en est gardee, et sans une autre a l'image d'apres le bras revient seul ; un corps qui ne peut pas la suivre l'ignore.
+    bool Bras(const P& p, const Point& cible, bool gauche) const {
+        static constexpr const char* n[] = {"SET_IK_TARGET", "GET_ENTITY_HEADING"};
+        if (!Sait(12, n)) return false;
+        const Point ou = regles::Main(Place(p), N::GET_ENTITY_HEADING(p), cible, gauche);
+        if (!regles::Fini(ou)) return false;
+        N::SET_IK_TARGET(p, gauche ? 3 : 4, P{}, -1, {ou.x, ou.y, ou.z, 0.0f}, 0, regles::kBrasAllerMs, regles::kBrasRetourMs);
+        return true;
     }
 
     // Le temps vers lequel va le ciel de l'hote ; 0 : illisible. Le jeu range une valeur par case de 16 octets.
@@ -725,6 +939,9 @@ inline void tour(Contexte& c) {
     moteur().jeu.ms = c.temps_ms;
     moteur().Tour(c);
     c.blessures = moteur().Permis(c.ma_place);
+#ifdef HNH_ONLINE_PANTINS
+    moteur().DireLeBilan(pantins::g.vises, c.temps_ms);
+#endif
 }
 inline void evenement(Contexte& c, const HnhEvenement& e) {
     moteur().jeu.ms = c.temps_ms;

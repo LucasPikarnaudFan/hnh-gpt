@@ -196,6 +196,82 @@ void VoitureEtVisee() {
     o = P::Decider(Etat(0, 100), Ici(0, 100), n, 800);
     CHECK(!o.viser && o.nouveau);  // il baisse son arme
 }
+// 1.16 : viser. Un ordre quand il commence, quand il finit, quand sa ligne a vraiment tourne, et jamais plus de trois par seconde.
+void Visee1160() {
+    struct Compte { int ordres = 0; std::uint32_t dernier = 0, serre = 0xFFFFFFFFu; };
+    const auto noter = [](Compte& c, const P::Ordre& o, std::uint32_t t) {
+        if (!o.nouveau || !o.viser) return;
+        if (c.ordres++) c.serre = std::min(c.serre, t - c.dernier);
+        c.dernier = t;
+    };
+    const auto viser = [](HnhEtat& e, float angle) { e.vise[0] = e.pos[0] - 100 * std::sin(angle), e.vise[1] = e.pos[1] + 100 * std::cos(angle), e.vise[2] = 10; };
+    const float voulu[] = {0.0f, 0.04f, 1.5f};  // immobile ; la main qui tremble, sous trois degres ; un quart de tour par seconde
+    for (int cas = 0; cas < 3; ++cas) {
+        P::Memoire m;
+        Compte c;
+        for (std::uint32_t t = 0; t < 6000; t += 16) {
+            HnhEtat e = Etat(0, 100, 0, 0, HNH_VISE);
+            viser(e, cas == 1 ? (t / 16 % 2 ? voulu[1] : 0) : voulu[cas] * static_cast<float>(t) / 1000);
+            const auto o = P::Decider(e, Ici(0.2f, 100, cas == 2 ? 0.0f : 90.0f), m, t, true);
+            CHECK(o.geste == Geste::kRester && o.viser && !o.tourner && !o.replacer);
+            noter(c, o, t);
+            if (cas == 2 && t > 400) CHECK(P::Angle(e.pos, e.vise, m.vise) < 0.55f);  // l'ordre garde est le dernier donne
+        }
+        CHECK(cas == 2 ? c.ordres >= 15 && c.ordres <= 20 && c.serre >= P::kViseMin : c.ordres == 2);  // immobile : le premier, puis un rappel a trois secondes
+    }
+    for (const std::uint32_t allure : {HNH_MARCHE, HNH_COURT, HNH_SPRINTE}) {  // en marchant : le but est loin devant, son pas ne se reprend pas sans cesse
+        P::Memoire m;
+        Compte c;
+        const float v = allure == HNH_MARCHE ? 1.5f : 4.0f;
+        for (std::uint32_t t = 0; t < 6000; t += 16) {
+            const float y = 100 + v * static_cast<float>(t) / 1000;
+            HnhEtat e = Etat(0, y, 0, v, HNH_VISE | allure);
+            e.vise[0] = 40, e.vise[1] = 110, e.vise[2] = 10;  // toujours le meme point, qu'il contourne
+            const auto o = P::Decider(e, Ici(0, y - 0.3f), m, t, true);
+            CHECK(o.geste == Geste::kAller && o.viser && o.allure == (allure == HNH_MARCHE ? Allure::kMarche : Allure::kCourse));
+            CHECK(!o.nouveau || Pres(o.but[1], y + 4, 0.05f));
+            noter(c, o, t);
+        }
+        CHECK(c.ordres >= 3 && c.ordres <= 14 && c.serre >= P::kViseMin);
+    }
+    {  // en retard : il court d'abord, il vise une fois la. En l'air, dans l'eau : jamais
+        P::Memoire m;
+        HnhEtat e = Etat(0, 100, 0, 0, HNH_VISE);
+        viser(e, 0);
+        CHECK(!P::Decider(e, Ici(0, 95), m, 0, true).viser && !P::Decider(e, Ici(0, 97.5f), m, 200, true).viser);
+        const auto o = P::Decider(e, Ici(0, 98.5f), m, 400, true);
+        CHECK(o.viser && o.nouveau);
+        std::uint32_t t = 600;
+        for (const std::uint32_t enLAir : {HNH_TOMBE, HNH_NAGE, HNH_SAUTE}) {
+            e.drapeaux |= enLAir;
+            CHECK(!P::Decider(e, Ici(0, 100), m, t += 200, true).viser);
+            e.drapeaux &= ~static_cast<std::uint32_t>(enLAir);
+            CHECK(P::Decider(e, Ici(0, 100), m, t += 1200, true).viser);
+        }
+    }
+    {  // il change d'avis a chaque nouvelle : pas un ordre a chaque fois. Puis la fin, nette
+        P::Memoire m;
+        int bascules = 0;
+        bool avant = false;
+        std::uint32_t t = 0;
+        for (; t < 1000; t += 33) {
+            HnhEtat e = Etat(0, 100, 0, 0, t / 33 % 2 ? 0u : std::uint32_t{HNH_VISE});
+            viser(e, 0);
+            const auto o = P::Decider(e, Ici(0, 100), m, t, true);
+            bascules += o.viser != avant, avant = o.viser;
+        }
+        CHECK(bascules >= 1 && bascules <= 7);
+        P::Decider(Etat(0, 100), Ici(0, 100), m, t += 200, true);
+        const auto fin = P::Decider(Etat(0, 100), Ici(0, 100), m, t += 16, true);
+        CHECK(!fin.viser && !fin.nouveau && fin.geste == Geste::kRester);
+    }
+    P::Reprises n;  // refaire un corps : la premiere fois tout de suite, puis de moins en moins souvent, et l'ardoise s'efface au calme
+    std::uint32_t t = 5, refaits = 0;
+    for (; t < 60005; t += 100) if (n.Peut(t)) n.Note(t), ++refaits;
+    CHECK(refaits == 6 && n.attente == 16000 && !n.Peut(n.quand + 15999) && n.Peut(n.quand + 16000));
+    n.Note(n.quand + 47000);
+    CHECK(n.attente == 2000);
+}
 void Impossible() {
     P::Memoire m;
     P::Decider(Etat(0, 100, 0, 4, HNH_COURT), Ici(0, 100), m, 0);
@@ -321,6 +397,7 @@ const bool passes = [] {
     Sauts();
     MortEtRetour();
     VoitureEtVisee();
+    Visee1160();
     Impossible();
     PremierContact();
     MainReplique();

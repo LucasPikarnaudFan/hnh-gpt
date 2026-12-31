@@ -2,7 +2,7 @@
 // HNH en ligne : l'objectif, le prochain point d'un defi et les points montres, poses sur la carte du jeu. Un repere n'est qu'un dessin de la carte : il ne
 // change rien au monde, et il est retire des que son lieu ne compte plus, au plus tard en quittant la partie. JAMAIS VU EN JEU.
 // Son style est « blip_style_objective », celui que 142 scripts du jeu donnent a leurs propres objectifs. REMOVE_BLIP prend, comme DELETE_VEHICLE,
-// l'adresse ou le numero est range (lu dans ces memes scripts).
+// l'adresse ou le numero est range (lu dans ces memes scripts) : une case de 16 octets, comme pour une poignee.
 #pragma once
 #include "hnh_online_contexte.hpp"
 
@@ -21,7 +21,8 @@ struct Lieu { float x = 0, y = 0, z = 0; };
 inline bool Meme(const Lieu& a, const Lieu& b) { return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f && std::fabs(a.z - b.z) < 0.5f; }
 
 struct Tenu {
-    std::uint64_t blip = 0;  // une case entiere : le jeu y remet zero
+    alignas(16) std::uint64_t blip = 0;  // le jeu y remet zero
+    std::uint64_t reste = 0;             // la fin de la case
     Lieu ou;
 };
 struct Memoire {
@@ -50,6 +51,14 @@ inline void Oter(Tenu& t) {
     t = {};
 }
 
+inline Lieu De(const float (&p)[3]) { return {p[0], p[1], p[2]}; }
+// Jamais une position folle : elle vient d'un autre PC.
+inline bool Bonne(const float (&p)[3]) {
+    for (const float v : p)
+        if (!std::isfinite(v) || std::fabs(v) >= 100000.0f) return false;
+    return true;
+}
+
 // Les lieux qui comptent en ce moment, `n` au plus kMax. A chaque image : ne parle au jeu que si quelque chose a change, ou toutes les deux secondes.
 inline void Tenir(const Lieu* voulus, std::size_t n, std::uint32_t t) {
     Memoire& m = M();
@@ -75,6 +84,8 @@ inline void Tenir(const Lieu* voulus, std::size_t n, std::uint32_t t) {
         }
         if (deja || !libre || (!verifie && Meme(libre->ou, voulus[k]))) continue;  // refuse par le jeu : on retente dans deux secondes
         libre->ou = voulus[k];
+        const Pendant ici(Morceau::kCarte, t);
+        Jalon(Morceau::kCarte, "point d'un lieu", t);
         libre->blip = static_cast<std::uint32_t>(shvi::nativedb::all::BLIP_ADD_FOR_COORDS(kStyle, {voulus[k].x, voulus[k].y, voulus[k].z}));
     }
 }

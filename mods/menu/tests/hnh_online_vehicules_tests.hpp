@@ -261,6 +261,41 @@ void Stabilite54() {
     e.volant=0; e.orientation[0]=INFINITY; CHECK(!v::Plausible(e));
     e.orientation[0]=0; e.rotation[2]=1e6f; CHECK(!v::Plausible(e));
 }
-[[maybe_unused]] const bool g_fait = (Stabilite54(), Sieges(), Volant(), Numeros(), Juger(), Mots(), Orientation(), Suivi(), Chemin(), true);
+// Une copie contre un mur : sa force baisse par moities, sans jamais remonter tant qu'elle n'avance pas ; le mur parti, elle revient entiere.
+void Blocage() {
+    v::Butee b;
+    v::V3 ici{};
+    std::uint32_t t = 0xFFFFF800u;  // l'horloge du PC repasse par zero pendant l'essai
+    float force = 1;
+    const auto tour = [&](float gagne) { t += 16; force = b.Voir(t, ici, {5 * force, 0, 0}); ici.x += gagne * 5 * 0.016f; };  // la commande est deja reduite
+    for (int k = 0; k < 120; ++k) { tour(1); CHECK(force == 1.0f); }
+    float avant = 1;
+    for (int k = 0; k < 120; ++k) { tour(0); CHECK(force <= avant); avant = force; }
+    CHECK(force == 0.15f);
+    for (int k = 0; k < 40; ++k) tour(force);
+    CHECK(force == 1.0f);
+    // rien ne lui est demande : une voiture arretee n'est pas une voiture bloquee
+    for (int k = 0; k < 120; ++k) { t += 16; force = b.Voir(t, ici, {}); }
+    CHECK(force == 1.0f);
+    // le cap : au-dela de deux degres, jusqu'a moins d'un demi ; jamais un va-et-vient autour du seuil
+    v::Barre c;
+    CHECK(!c.Voir(1.9f) && c.Voir(2.1f) && c.Voir(1.0f) && c.Voir(0.5f) && !c.Voir(0.3f) && !c.Voir(1.9f));
+}
+// Une epave : personne ne la prend pour la voiture neuve garee au meme endroit, et un nouvel accord efface la marque.
+void Epave() {
+    v::Registre r;
+    r.Accorder(1, 1, kA, {10, 10, 0}, v::kVolant, 1000);
+    CHECK(r.DejaPartagee(kA, {10, 10.5f, 0}) == 1);
+    r.De(1)->detruite = true;
+    r.Descendre(1, 2000);
+    CHECK(!r.DejaPartagee(kA, {10, 10.5f, 0}) && r.De(1)->detruite && r.De(1)->Vide());
+    CHECK(r.Juger(2, 2, kA, {10, 10.5f, 0}, v::kVolant, 3).numero == 2);  // la neuve prend son propre numero
+    CHECK(!r.Connaitre(1, kA, {10, 10, 0}) && r.De(1)->detruite);
+    CHECK(r.Connaitre(1, kB, {10, 10, 0}) && !r.De(1)->detruite);          // le numero designe une autre voiture
+    r.De(1)->detruite = true;
+    r.Accorder(1, 1, kB, {10, 10, 0}, v::kVolant, 3000);
+    CHECK(!r.De(1)->detruite);
+}
+[[maybe_unused]] const bool g_fait = (Stabilite54(), Sieges(), Volant(), Numeros(), Juger(), Mots(), Orientation(), Suivi(), Chemin(), Blocage(), Epave(), true);
 
 }  // namespace onlineveh

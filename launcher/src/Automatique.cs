@@ -78,7 +78,7 @@ namespace Hnh {
                 if(!E.Occupe)await TourDHorizon();
                 IconeDeLaFenetre();
                 bool jouable=AssociationLocale.Pret(Gpt.ProfileRoot)&&E.InstallationPresente&&ModeVodka&&PaquetActif!=null&&PaquetActif.Pret;
-                if(ouverture||Page==1||Page==4)Aller(jouable?0:4);
+                PageDuDepart(ouverture,jouable);
                 if(!jouable || !verifie)ReprendrePlusTard();
                 else tentatives=0;
                 if(jouable&&JouerAuDemarrage&&!VerrouVersion&&!GptUpdate.GameActive){
@@ -94,6 +94,11 @@ namespace Hnh {
                 Dire(L("Préparation interrompue. Nouvelle tentative automatique.","Setup paused. Retrying automatically."),"Alerte");
                 ReprendrePlusTard();
             }finally{departAuto=false;}
+        }
+
+        // Tout est vérifié : l'accueil, ou l'association. Le joueur déjà parti ailleurs (au HNH Club, par exemple) y reste.
+        void PageDuDepart(bool ouverture,bool jouable){
+            if(Page==1||Page==4||ouverture&&Page==0)Aller(jouable?0:4);
         }
 
         async Task<bool> ProfilsLocaux(){

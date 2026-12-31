@@ -83,7 +83,7 @@ namespace Hnh {
             }
         }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1159");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1160");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
@@ -163,11 +163,12 @@ namespace Hnh {
                 return null;
             } catch(Exception e){return e.Message;}
         }
-        // Toute copie interrompue garde son nom temporaire. Pas de remplacement ni de mélange X/S.
+        // Toute copie se fait sous un nom temporaire. Pas de remplacement ni de mélange X/S.
         static void CopierArbre(string de,string vers,int profondeur,ref long reste) {
             Exiger(profondeur<12,"Dossier de sauvegarde trop profond.");
             Simple(de);Dossier(vers);
             foreach(string f in Directory.EnumerateFileSystemEntries(de)) {
+                if(profondeur==1&&Path.GetFileName(f)=="minidumps")continue;     // les vidages du moteur ne sont pas la progression
                 Simple(f);var dest=Path.Combine(vers,Path.GetFileName(f));
                 if(Directory.Exists(f)){CopierArbre(f,dest,profondeur+1,ref reste);continue;}
                 reste-=new FileInfo(f).Length;
@@ -178,6 +179,12 @@ namespace Hnh {
             }
         }
         internal static bool PeutReprendre {get{return !Directory.Exists(Donnees)&&Directory.Exists(Path.Combine(SourceSolo,"saves"));}}
+        // La toute première fois en ligne : sans copie, la partie commence au prologue, loin des autres. Une « nouvelle partie séparée », elle, est voulue neuve.
+        internal static bool RepriseDOffice {get{return PeutReprendre&&!Directory.Exists(OrigineOnline);}}
+        // Disque plein, fichier tenu : une copie coupée s'enlève, sinon chaque nouvel essai remplit encore le disque.
+        static void Enlever(string coupee){
+            try{if(Directory.Exists(coupee))Directory.Delete(coupee,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
         internal static void PreparerProfil(bool reprendre) {
             Dossier(Foyer);Dossier(Cache);Simple(Donnees);
             if(Directory.Exists(Donnees)) {
@@ -187,24 +194,26 @@ namespace Hnh {
                 return;
             }
             string nouveau=Donnees+"-copie-"+Guid.NewGuid().ToString("N");
-            var titre=Path.Combine(nouveau,Vodka.Titre);
-            Dossier(titre);
-            if(reprendre) {
-                Exiger(PeutReprendre,"La progression solo choisie n’est plus disponible.");
-                long quota=1024L*1024*1024;
-                string original=SourceSolo;
-                foreach(string nom in new[]{"saves","storage"}){
-                    var src=Path.Combine(original,nom);
-                    if(Directory.Exists(src))CopierArbre(src,Path.Combine(titre,nom),0,ref quota);
+            try{
+                var titre=Path.Combine(nouveau,Vodka.Titre);
+                Dossier(titre);
+                if(reprendre) {
+                    Exiger(PeutReprendre,"La progression solo choisie n’est plus disponible.");
+                    long quota=1024L*1024*1024;
+                    string original=SourceSolo;
+                    foreach(string nom in new[]{"saves","storage"}){
+                        var src=Path.Combine(original,nom);
+                        if(Directory.Exists(src))CopierArbre(src,Path.Combine(titre,nom),0,ref quota);
+                    }
                 }
-            }
-            var configuration=Path.Combine(titre,"settings.ini");
-            var avant=Path.Combine(OrigineOnline,Vodka.Titre,"settings.ini");
-            if(Libre&&DetectionLocale.Local(avant)&&File.Exists(avant)&&new FileInfo(avant).Length<=1048576)
-                File.Copy(avant,configuration,false);
-            else C1927.InitPicture(configuration,Bin,(Serie=="S"));
-            Exiger(File.Exists(Path.Combine(titre,"settings.ini")),"Impossible de créer les réglages.");
-            Directory.Move(nouveau,Donnees);
+                var configuration=Path.Combine(titre,"settings.ini");
+                var avant=Path.Combine(OrigineOnline,Vodka.Titre,"settings.ini");
+                if(Libre&&DetectionLocale.Local(avant)&&File.Exists(avant)&&new FileInfo(avant).Length<=1048576)
+                    File.Copy(avant,configuration,false);
+                else C1927.InitPicture(configuration,Bin,(Serie=="S"));
+                Exiger(File.Exists(Path.Combine(titre,"settings.ini")),"Impossible de créer les réglages.");
+                Directory.Move(nouveau,Donnees);
+            }catch{Enlever(nouveau);throw;}
         }
 
         internal static string Rendu {get{return Path.Combine(Bin,"shader-replace");}}
@@ -240,12 +249,12 @@ namespace Hnh {
             env["LARP_HNH_MENU_MODS"]=Menu;
             env["SHVI_EXPERIMENTAL_VEHICLE"]="1";
             env["HNH_ONLINE_ORDRE"]=ordre;
-            Profils115.Code(env);
             env["HNH_ONLINE_STABILITE"]="1";
             env["HNH_PASSATION"]=Passation?"1":"0";
-            env["HNH_STYLE_REPLIQUES"]=TenuesDistantes?"1":"0";
             env["HNH_PASSANTS_PROCHES"]=PassantsProches?"1":"0";
-            env["HNH_JOUEURS_CARTE"]="0";
+            env["HNH_STYLE_REPLIQUES"]=TenuesDistantes?"1":"0";
+            Prudence1160.Poser(env,null);
+            Profils115.Code(env);
             Designer1151.Configurer(env);
             env["LARP_HNH_EN_LIGNE"]="1";
             env["LARP_MNK_BINDINGS"]=Path.Combine(Foyer,"bindings.ini");
@@ -257,6 +266,8 @@ namespace Hnh {
             int n=Math.Max(2,Math.Min(8,Environment.ProcessorCount/2));
             env["LARP_SUBRENDER_WORKERS"]=env["LARP_THIN_THREADS"]=n.ToString();
             env["LARP_IN_WORLD_PIPELINE_WORKERS"]=Math.Min(4,n).ToString();
+            // Un arrêt brutal laisse son vidage (environ 5 Mo, cinq gardés) à côté des données en ligne. Il ne quitte jamais ce PC et n’entre dans aucun bilan.
+            env["LARP_MINIDUMP"]="1";
             Profils115.Historiques(env,Serie,Cache);
             return psi;
         }
@@ -270,10 +281,12 @@ namespace Hnh {
             if(Directory.Exists(dossier))dossier=Path.Combine(racine,id+"-"+Guid.NewGuid().ToString("N")+"-mods");
             string provisoire=Path.Combine(racine,"copie-"+Guid.NewGuid().ToString("N"));
             long quota=1024L*1024*1024;
-            CopierArbre(source,Path.Combine(provisoire,"avant"),0,ref quota);
-            Exiger(serie==Serie&&source==Donnees,"La progression Online a changé.");
-            Poser(Path.Combine(provisoire,"env-depart.txt"),Encoding.UTF8.GetBytes("LARP_DATA_DIR="+source+"\r\nHNH_GPT_SERIE="+serie+"\r\n"));
-            Directory.Move(provisoire,dossier);
+            try{
+                CopierArbre(source,Path.Combine(provisoire,"avant"),0,ref quota);
+                Exiger(serie==Serie&&source==Donnees,"La progression Online a changé.");
+                Poser(Path.Combine(provisoire,"env-depart.txt"),Encoding.UTF8.GetBytes("LARP_DATA_DIR="+source+"\r\nHNH_GPT_SERIE="+serie+"\r\n"));
+                Directory.Move(provisoire,dossier);
+            }catch{Enlever(provisoire);throw;}
             return dossier;
         }
         static void Essai(ProcessStartInfo psi,string cmd,string attendu) {
@@ -290,6 +303,13 @@ namespace Hnh {
         internal static void Essais(ProcessStartInfo psi) {
             Essai(psi,"--hnh-pc43-check","HNH PC43 policy 0");
             Essai(psi,"--hnh-solo-check","HNH 1.9.42 SOLO "+Serie+" ready");
+        }
+        // Ce que chaque départ écrit dans son propre dossier, relance comprise.
+        static void Destiner(ProcessStartInfo psi,string partie) {
+            var env=psi.EnvironmentVariables;
+            env["LARP_HNH_LATENCE"]="1";
+            env["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
+            Prudence1160.Poser(env,partie);
         }
         internal static string DernierArret="";
         internal static int Jouer(string ordre,bool reprendre,string serie,string jeu,string generation="profil",bool reperes=true) {
@@ -313,7 +333,6 @@ namespace Hnh {
                         PreparerProfil(reprendre);
                         InstallerRendu();
                         var psi=Plan(ordre,complet);
-                        psi.EnvironmentVariables["HNH_JOUEURS_CARTE"]="0";
                         using(var garde=OnlineFichiers.Tenir(Exe,EmpreinteXS.Moteur)){
                             Exiger(garde!=null,"Le moteur a changé.");
                             Essais(psi);
@@ -321,8 +340,7 @@ namespace Hnh {
                             string partie=SauverAvantPartie(serie);
                             Designer1151.Preparer(psi.EnvironmentVariables);
                             GenerationOnline.Appliquer(generation,serie,psi.EnvironmentVariables);
-                            psi.EnvironmentVariables["LARP_HNH_LATENCE"]="1";
-                            psi.EnvironmentVariables["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
+                            Destiner(psi,partie);
                             var suivi=Path.Combine(Menu,"shvi","shvi.log");
                             var foyer=Foyer;
                             Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus démarrer.");
@@ -337,7 +355,7 @@ namespace Hnh {
                                     Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus redémarrer.");
                                     Exiger(DemarrageJeu.MemeOrdre(ordre,empreinte),"Invitation consommée. Demande une nouvelle invitation.");
                                     partie=SauverAvantPartie(serie);
-                                    psi.EnvironmentVariables["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
+                                    Destiner(psi,partie);
                                     Exiger(serie==Serie&&jeu==Jeu&&!LancementVodka.VodkaTourne(),"La partie ne peut plus redémarrer.");
                                     Exiger(DemarrageJeu.MemeOrdre(ordre,empreinte),"Invitation consommée. Demande une nouvelle invitation.");
                                 }
@@ -379,7 +397,7 @@ namespace Hnh {
             try{
                 using(var log=new FileStream(Path.Combine(partie,"play.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
                 using(var err=new FileStream(Path.Combine(partie,"play.log.err"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-                using(var radar=Radar1153.Preparer(psi,reperes))
+                using(var radar=Etiquettes1160.Preparer(psi)) // les pseudos au-dessus des têtes ; « reperes » ne valait que pour l'ancienne carte du menu F4
                 using(var p=Process.Start(psi)){
                     numero=p.Id;
                     if(radar!=null)radar.Attacher(numero);
@@ -397,6 +415,8 @@ namespace Hnh {
             try{
                 Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(code.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             }catch(Exception e)when(e is IOException||e is UnauthorizedAccessException){incomplet=true;}
+            // Avant le bilan : il dit aussi ce qui a été baissé pour la prochaine partie.
+            Prudence1160.Fin(partie,suivi,depart,fin,code);
             RapportOnline1152.TerminerAvecSortie(partie,foyer,serie,suivi,depart,Incident1153.Relever(depart,numero,code),code,fin,incomplet);
             Diagnostic115.CompterVoitures(suivi,partie,depart);
             return code;
