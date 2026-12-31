@@ -22,6 +22,30 @@ namespace Hnh {
         bool relaisAmis115,actif115,accord115,pret115,occupe115,ferme115;
         DateTime reprendre115=DateTime.MinValue;
         Invitation1151 proposee115,acceptee115;
+        // Réutilisation volontaire, en mémoire seulement. Le serveur valide
+        // encore la fiche, le code, la capacité et les exclusions à chaque ouverture.
+        string dernierSalon1156="",amiSalon1156="";
+        void OublierSalon1156(){dernierSalon1156="";amiSalon1156="";}
+        async void RevenirSalon1156(){
+            if(onlineOccupe||E.JeuLance||VerrouVersion||!DisponibleAuto||dernierSalon1156==""||verifie115)return;
+            string code=dernierSalon1156,ami=amiSalon1156;
+            verifie115=true;
+            try{
+                if(ami!=""){
+                    var amis=await Task.Run(()=>Invitation1151.Amis());
+                    if(!accord115||!amis.ContainsKey(ami)){
+                        OublierSalon1156();Rafraichir();
+                        Dire(L("Cette invitation n’est plus disponible.","This invitation is no longer available."),"Alerte");
+                        return;
+                    }
+                }
+                if(ferme115||Page!=PageOnlineNo||E.JeuLance||onlineOccupe||VerrouVersion||!DisponibleAuto||
+                   code!=dernierSalon1156||ami!=amiSalon1156||acceptee115!=null)return;
+                entreeRapide=code;
+                PartirRapide(false);
+            }catch(Exception){Dire(L("Impossible de vérifier le salon.","Unable to check the session."),"Alerte");}
+            finally{verifie115=false;}
+        }
         bool reglerInvitation115;
         readonly Queue<Invitation1151> attente115=new Queue<Invitation1151>();
         bool verifie115;
@@ -61,7 +85,7 @@ namespace Hnh {
             _=SuspendreInvitations();
         }
         void CouperInvitations(){
-            accord115=false;acceptee115=null;attente115.Clear();FermerBulle();
+            OublierSalon1156();accord115=false;acceptee115=null;attente115.Clear();FermerBulle();
             _=SuspendreInvitations();
             if(File.Exists(FichierChoixAmis)&&DetectionLocale.Local(FichierChoixAmis))
                 Gpt.Atomic(FichierChoixAmis,new byte[0]);
@@ -104,8 +128,8 @@ namespace Hnh {
             try{
                 var maintenant=DateTime.UtcNow;
                 if(proposee115!=null&&(maintenant>proposee115.Limite||E.JeuLance))FermerBulle();
-                if(acceptee115!=null&&maintenant>acceptee115.Limite){
-                    acceptee115=null;entreeRapide="";
+                if(E.JeuLance&&CodeSession.PrendreSuite()){
+                    OublierSalon1156();
                     if(Page==PageOnlineNo&&!OuverturePersoEnCours)Rafraichir();
                 }
                 if(CodeSession.Hote&&E.JeuLance&&!occupe115&&maintenant>=prochainEnvoi115){
@@ -125,6 +149,7 @@ namespace Hnh {
                     if(Page!=PageOnlineNo){acceptee115=null;return;}
                     if(!reglerInvitation115&&DisponibleAuto&&!VerrouVersion&&O.Outil.Present&&OnlineXS.Jeu!=""){
                         var inv=acceptee115;acceptee115=null;
+                        dernierSalon1156=inv.Code;amiSalon1156=inv.Id;
                         entreeRapide=inv.Code;
                         PartirRapide(false);
                     }
@@ -207,7 +232,7 @@ namespace Hnh {
         async Task PreparerAmisF4(){
             try{amis115=await Task.Run(()=>Invitation1151.Amis());}
             catch(Exception){amis115.Clear();}
-            if(!CodeSession.Hote||ferme115)return;
+            if(CodeSession.Fichier.Length==0||ferme115)return;
             try{Invitation1151.PoserAmis(CodeSession.Fichier,amis115);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
         void FermerInvitationsF4(){

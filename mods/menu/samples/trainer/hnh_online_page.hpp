@@ -521,9 +521,9 @@ private:
     }
     std::string PageCreateur() {
         if (!AutoriseCreateur()) return {};
-        std::string s=F::Ligne({"C","createur","joueur",Dit("Mon personnage","My character"),Dit("Les autres joueurs voient ta tenue compatible.","Other players see your compatible outfit.")});
+        std::string s=F::Ligne({"C","createur","joueur",Dit("Mon personnage","My character"),Dit("Partage de tenue après stabilisation.","Outfits sync once players are ready.")});
         if (!editeur_) return s+F::Ligne({"S",connu_?Dit("Ton profil","Your profile"):Dit("Premiers pas","Get started"),"0"})+Rangee("online.perso.ouvrir","b",connu_?Dit("Modifier","Edit"):Dit("Créer","Create"),
-            Dit("Mon personnage","My character"),Dit("Les pièces compatibles sont partagées dans le salon, aperçu compris. Certaines attendent la fin de la mission ou la sortie du véhicule.","Compatible items are shared in this session, including previews. Some wait until you leave the vehicle or finish the mission."),"");
+            Dit("Mon personnage","My character"),Dit("Les pièces compatibles sont partagées, aperçu compris. Affichage à pied, après stabilisation et hors mission, si ton ami a activé les tenues.","Compatible items are shared, including previews. They appear once stable, on foot and outside missions, if your friend enabled outfits."),"");
         const auto fermer=Rangee("online.perso.fermer","b",Dit("Retour","Back"),connu_?Dit("Revenir à la session","Back to session"):Dit("Plus tard","Later"),
             Dit("Revenir à la session sans enregistrer ces changements.","Return to the session without saving these changes."),"");
         if (essayage_) s+=F::Ligne({"S",Dit("Aperçu","Preview"),"0"})+Rangee("online.perso.retablir","b",Dit("Rétablir","Restore"),Dit("Reprendre l’apparence de départ","Restore original look"),

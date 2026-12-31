@@ -12,10 +12,16 @@ using System.Text.RegularExpressions;
 namespace Hnh {
     internal static class CodeSession {
         internal static string Fichier { get; private set; } = "";
-        internal static bool Hote { get {return Fichier.Length!=0;} }
+        static bool ouvertIci;
+        internal static bool Hote { get { return Fichier.Length!=0 && ouvertIci; } }
+        internal static bool PrendreSuite(){
+            if(Hote||Fichier.Length==0||Lire().Length==0)return false;
+            ouvertIci=true;
+            return true;
+        }
         internal static void Debut(bool hote){
             Fin();
-            if(!hote)return;
+            ouvertIci=hote; // Un invité peut devenir hôte sans redémarrage.
             try{
                 var racine=Chemins.DonneesDetournees?Gpt.Root:Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 string dossier=Path.Combine(racine,"HNH Online codes");
@@ -40,7 +46,7 @@ namespace Hnh {
             }catch(IOException){return "";}catch(UnauthorizedAccessException){return "";}
         }
         internal static void Fin(){
-            string p=Fichier;Fichier="";
+            string p=Fichier;Fichier="";ouvertIci=false;
             if(p.Length==0)return;
             try{
                 if((File.GetAttributes(Path.GetDirectoryName(p))&FileAttributes.ReparsePoint)==0)
@@ -69,7 +75,7 @@ namespace Hnh {
                 string code=CodeSession.Lire();
                 if(champ.Text!=code)champ.Text=code;
                 copier.IsEnabled=code!="";
-                label.Text=code!=""?L("Ce code donne accès à ta partie. Garde-le privé.","This code grants access. Keep it private."):
+                label.Text=code!=""?L("Code privé réutilisable tant que tu héberges. Une exclusion le renouvelle.","Private code reusable while you host. Removing a player renews it."):
                     L("En attente de l’ouverture du salon dans le jeu…","Waiting for the in-game session…");
                 if(!CodeSession.Hote)timer.Stop();
             };

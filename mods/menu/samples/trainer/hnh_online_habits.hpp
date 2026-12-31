@@ -6,6 +6,7 @@
 #include "hnh_online_pantins.hpp"
 #include "trainer.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 namespace hnh_online::style {
 using namespace trainer::hnh;
@@ -118,6 +119,33 @@ inline bool Disponible() {
         if(!shvi::native_exists(n)) return false;
     return true;
 }
+inline bool Afficher() {
+    const char* v=std::getenv("HNH_STYLE_REPLIQUES");
+    return !v || (v[0]=='1' && !v[1]);
+}
+inline bool AUnePorte(const Contexte& c,U place,const HnhEtat& e) {
+    return e.vehicule || c.assis[place] || (e.drapeaux&(HNH_ENTRE|HNH_SORT));
+}
+inline float DistanceCarree(const HnhEtat& a,const HnhEtat& b) {
+    float distance=0;
+    for(unsigned i=0;i<3;++i){const float d=a.pos[i]-b.pos[i];distance+=d*d;}
+    return distance;
+}
+// Les états partagés suffisent : ne jamais interroger un véhicule du monde
+// pour décider si une tenue peut être chargée.
+inline const char* Transition(const Contexte& c,U j,const HnhEtat& moi) {
+    const auto& e=c.etat[j];
+    if(!c.frais[j] || !(c.presents&(1u<<j)) || !(e.drapeaux&HNH_VIVANT) ||
+       (e.drapeaux&(HNH_PAUSE|HNH_SAUTE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_FRAPPE)) ||
+       !(DistanceCarree(e,moi)<120.f*120.f)) return "etat";
+    if(e.drapeaux&HNH_EN_MISSION) return "mission";
+    if(AUnePorte(c,j,e) || pantins::g.corps[j].m.transition || pantins::g.corps[j].m.transfert) return "vehicule";
+    for(U k=0;k<HNH_JOUEURS;++k) {
+        if(j==k || k==c.ma_place || !c.frais[k] || !(c.presents&(1u<<k))) continue;
+        if(AUnePorte(c,k,c.etat[k]) && DistanceCarree(e,c.etat[k])<=64.f) return "vehicule";
+    }
+    return nullptr;
+}
 struct Vue {
     Ped copie{};
     Tenue cible{};
@@ -131,8 +159,17 @@ class Studio {
     Look atelier_;
     std::array<Vue,HNH_JOUEURS> vues_{};
     U charge_=kTous, prochain_=0, tentative_=0, catalogue_=0;
-    bool verifie_=false, possible_=false, actif_=false;
+    bool verifie_=false, possible_=false, actif_=false,lecture_=false;
+    std::array<Stabilite,HNH_JOUEURS> stables_{};
+    U retenue_=0,recu_=0;
+    bool retenu_=false,reception_=false;
+    void Retenir(U t,const char* raison) {
+        if(retenu_ && t-retenue_<3000u) return;
+        retenue_=t;retenu_=true;
+        Noter("hnh_style retenue=%s",raison);
+    }
     void Arreter() {
+        if(charge_!=kTous) Noter("hnh_style annule=1");
         atelier_.AbandonnerReplique();
         charge_=kTous;
     }
@@ -154,7 +191,7 @@ public:
     }
     void Oublier() {
         Arreter();
-        salon_={};vues_={};actif_=false;verifie_=false;
+        salon_={};vues_={};stables_={};actif_=verifie_=retenu_=reception_=false;
     }
     void Recevoir(const Contexte& c,const HnhEvenement& e) {
         if(e.sorte!=HNH_EV_MESSAGE && e.sorte!=HNH_EV_DEPART && e.sorte!=HNH_EV_ARRIVEE) return;
@@ -162,28 +199,61 @@ public:
         if(salon_.place!=kTous && salon_.place!=c.ma_place) Oublier();
         if(e.sorte!=HNH_EV_MESSAGE){
             if(charge_==e.de) Arreter();
-            vues_[e.de]={};
+            vues_[e.de]={};stables_[e.de]={};
         }
+        const auto& r=salon_.amis[e.de];
+        const bool recu=r.complete;
+        const auto avant=r.acceptee;
         salon_.Recevoir(c.ma_place,c.presents,c.temps_ms,e);
+        if(r.complete && (!recu || r.acceptee!=avant) && (!reception_ || c.temps_ms-recu_>=500u)) {
+            reception_=true;recu_=c.temps_ms;
+            Noter("hnh_style recu=1");
+        }
     }
     void Tour(const Contexte& c,const HnhEtat& moi) {
         if(!c.api || !c.api->envoyer_evenement || c.ma_place>=HNH_JOUEURS) return;
         if(salon_.place!=kTous && salon_.place!=c.ma_place) Oublier();
         const auto t=c.temps_ms;
-        if(!verifie_){possible_=Disponible();verifie_=true;}
-        if(!possible_) return;
-        if(salon_.Relire(c.ma_place,c.presents,t) && moi.modele && (moi.drapeaux&HNH_VIVANT) &&
-                !(moi.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_EN_MISSION|HNH_PAUSE)) &&
-                trainer::Valid(c.moi) && pantins::A::DOES_ENTITY_EXIST(c.moi) && pantins::Modele(c.moi)==moi.modele) {
+        if(!verifie_){
+            lecture_=shvi::native_exists("HNH_LOOK_WORN") && shvi::native_exists("GET_ENTITY_MODEL") &&
+                     shvi::native_exists("DOES_ENTITY_EXIST") && shvi::native_exists("IS_PED_DEAD_OR_DYING");
+            possible_=lecture_ && Afficher() && Disponible();
+            verifie_=true;
+            Noter("hnh_style activation=%u lecture=%u",possible_?1u:0u,lecture_?1u:0u);
+        }
+        const bool lire=salon_.Relire(c.ma_place,c.presents,t);
+        if(!lecture_) return;
+        const bool local=trainer::Valid(c.moi) && moi.modele && (moi.drapeaux&HNH_VIVANT) &&
+            !(moi.drapeaux&(HNH_SAUTE|HNH_TOMBE|HNH_NAGE|HNH_TIRE|HNH_FRAPPE|HNH_EN_MISSION|HNH_PAUSE)) &&
+            !AUnePorte(c,c.ma_place,moi);
+        if(!local) stables_[c.ma_place]={};
+        const bool stable=local && stables_[c.ma_place].Suivre(c.moi.lo,c.moi.hi,moi,t,2000u);
+        if(lire && stable && pantins::A::DOES_ENTITY_EXIST(c.moi) &&
+                !pantins::A::IS_PED_DEAD_OR_DYING(c.moi,true) && pantins::Modele(c.moi)==moi.modele) {
             const auto tenue=Relever(moi.modele,Look::Porter(c.moi));
             if(salon_.Montrer(tenue,t,[&](const auto& e){return c.api->envoyer_evenement(&e);}))
                 Noter("hnh_style envoi=1");
         }
-        const bool pause=(moi.drapeaux&(HNH_EN_MISSION|HNH_PAUSE))!=0 || !(moi.drapeaux&HNH_VIVANT);
+        // Interrupteur local : aucune consultation ni modification native
+        // d'une copie. Les tenues reçues et l'envoi local restent opérationnels.
+        if(!possible_) return;
+        std::array<bool,HNH_JOUEURS> pret{};
+        for(U j=0;j<HNH_JOUEURS;++j) {
+            if(j==c.ma_place) continue;
+            const auto ped=c.pantin[j];
+            const auto& r=salon_.amis[j];
+            const char* raison=Transition(c,j,moi);
+            if(!local) raison="local";
+            else if(!trainer::Valid(ped) || trainer::Same(ped,c.moi) || !trainer::Same(ped,pantins::corps(j)) ||
+                    (r.complete && r.lue.modele!=c.etat[j].modele)) raison="modele";
+            if(raison) stables_[j]={};
+            else pret[j]=stables_[j].Suivre(ped.lo,ped.hi,c.etat[j],t,4000u) && stable;
+            if(r.complete && !pret[j] && !vues_[j].faite) Retenir(t,raison?raison:"stabilisation");
+        }
         if(charge_!=kTous) {
             const auto j=charge_;
             auto& v=vues_[j];
-            if(pause || !trainer::Same(c.pantin[j],v.copie) || v.cible!=salon_.amis[j].lue || !Possible(c,j)) {
+            if(!pret[j] || !trainer::Same(c.pantin[j],v.copie) || v.cible!=salon_.amis[j].lue || !Possible(c,j)) {
                 Arreter();v={};
             } else {
                 atelier_.Suite(v.copie,t);
@@ -191,26 +261,29 @@ public:
             }
             return;
         }
-        if(pause || (actif_ && t-tentative_<350u)) return;
+        if(!stable || (actif_ && t-tentative_<750u)) return;
         for(U i=0;i<HNH_JOUEURS;++i) {
             const auto j=(prochain_+i)%HNH_JOUEURS;
             auto& v=vues_[j];
             const auto& r=salon_.amis[j];
-            if(!r.complete || !c.frais[j] || !trainer::Valid(c.pantin[j])) continue;
+            if(!r.complete || !pret[j]) continue;
             const bool meme=trainer::Same(v.copie,c.pantin[j]) && r.lue==v.cible;
             if(meme && t-v.essai<(v.faite?10000u:5000u)) continue;
-            if(!Possible(c,j)) continue;
+            if(!Possible(c,j)){stables_[j]={};Retenir(t,"etat");continue;}
             actif_=true;tentative_=t;prochain_=(j+1)%HNH_JOUEURS;
             v={c.pantin[j],r.lue,t,false};
+            Noter("hnh_style preparation=1");
             const auto deja=Relever(r.lue.modele,Look::Porter(v.copie));
             if(deja==r.lue){v.faite=true;return;}
-            if(!deja.corps || deja.corps!=r.lue.corps) return;
+            if(!deja.corps || deja.corps!=r.lue.corps){Retenir(t,"corps");return;}
             const bool relire=atelier_.Tout().empty() || (meme && t-catalogue_>=15000u);
-            if(!atelier_.LireReplique(v.copie,relire)) return;
+            if(!atelier_.LireReplique(v.copie,relire)){Retenir(t,"catalogue");return;}
+            if(Relever(r.lue.modele,atelier_.LesPieces())!=deja){Retenir(t,"corps");return;}
             if(relire) catalogue_=t;
             bool manque=false;
             auto lot=Preparer(atelier_,v.cible,Relever(r.lue.modele,atelier_.LesPieces()),manque);
-            if(lot.empty()){v.faite=!manque;return;}
+            if(lot.empty()){v.faite=!manque;if(manque)Retenir(t,"catalogue");return;}
+            if(!Possible(c,j)){Retenir(t,"etat");return;}
             charge_=j;
             atelier_.Ensemble(v.copie,t,std::move(lot),[this,j,manque](bool stop,const auto& refus){
                 vues_[j].faite=!stop && refus.empty() && !manque;

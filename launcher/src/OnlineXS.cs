@@ -24,6 +24,18 @@ namespace Hnh {
         internal static string Exe {get{return Path.Combine(Bin,"vodka.exe");}}
         internal static string OrigineOnline {get{return Path.Combine(Foyer,"data-en-ligne");}}
         internal static string NouvelleOnline {get{return Path.Combine(Foyer,"data-en-ligne-libre");}}
+        static string ChoixTenues {get{return Path.Combine(Local,"tenues-distantes.txt");}}
+        internal static bool TenuesDistantes {
+            get {
+                var f=ChoixTenues;
+                try {
+                    if(!File.Exists(f))return true;
+                    Simple(f);
+                    return new FileInfo(f).Length==1&&File.ReadAllText(f)=="1";
+                }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+            }
+            set {Dossier(Local);Poser(ChoixTenues,Encoding.ASCII.GetBytes(value?"1":"0"));}
+        }
         static string ChoixPassation {get{return Path.Combine(Local,"passation-online.txt");}}
         internal static bool Passation {
             get {
@@ -59,7 +71,7 @@ namespace Hnh {
             }
         }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1155");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1157");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
@@ -219,6 +231,7 @@ namespace Hnh {
             Profils115.Code(env);
             env["HNH_ONLINE_STABILITE"]="1";
             env["HNH_PASSATION"]=Passation?"1":"0";
+            env["HNH_STYLE_REPLIQUES"]=TenuesDistantes?"1":"0";
             env["HNH_JOUEURS_CARTE"]="0";
             Designer1151.Configurer(env);
             env["LARP_HNH_EN_LIGNE"]="1";
@@ -329,28 +342,49 @@ namespace Hnh {
         internal static int Observer(ProcessStartInfo psi,string partie,string foyer,string serie,string suivi){
             return ObserverAvecRadar(psi,partie,foyer,serie,suivi,false);
         }
+        // Même si le fichier de sortie cesse d'être inscriptible, vider le tube
+        // du processus. Sinon le moteur peut rester bloqué avant sa sortie et le
+        // bilan ne serait jamais produit. Deux tampons fixes, aucun journal en RAM.
+        internal static async Task<bool> DrainerJournal(Stream entree,Stream destination){
+            var tampon=new byte[81920];
+            bool complet=true;
+            try{
+                for(;;){
+                    int n=await entree.ReadAsync(tampon,0,tampon.Length).ConfigureAwait(false);
+                    if(n==0)return complet;
+                    if(!complet)continue;
+                    try{await destination.WriteAsync(tampon,0,n).ConfigureAwait(false);}
+                    catch(Exception e)when(e is IOException||e is UnauthorizedAccessException||e is ObjectDisposedException){complet=false;}
+                }
+            }catch(Exception e)when(e is IOException||e is UnauthorizedAccessException||e is ObjectDisposedException){return false;}
+        }
         static int ObserverAvecRadar(ProcessStartInfo psi,string partie,string foyer,string serie,string suivi,bool reperes){
             var depart=DateTime.UtcNow;
-            int code,numero;
-            using(var log=new FileStream(Path.Combine(partie,"play.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-            using(var err=new FileStream(Path.Combine(partie,"play.log.err"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
-            using(var radar=Radar1153.Preparer(psi,reperes))
-            using(var p=Process.Start(psi)){
-                numero=p.Id;
-                if(radar!=null)radar.Attacher(numero);
-                var a=p.StandardOutput.BaseStream.CopyToAsync(log);
-                var b=p.StandardError.BaseStream.CopyToAsync(err);
-                p.WaitForExit();
-                Task.WaitAll(a,b);
-                code=p.ExitCode;
-                SiteArret=code==DemarrageJeu.Point?DemarrageJeu.Dernier(partie,psi.EnvironmentVariables["LARP_DATA_DIR"],p.Id,depart):"";
-                DernierArret=code==DemarrageJeu.Point?DemarrageJeu.Message(SiteArret):"";
-            }
+            int code=0,numero=0;
+            DateTime fin=default(DateTime);
+            bool incomplet=false;
+            try{
+                using(var log=new FileStream(Path.Combine(partie,"play.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+                using(var err=new FileStream(Path.Combine(partie,"play.log.err"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+                using(var radar=Radar1153.Preparer(psi,reperes))
+                using(var p=Process.Start(psi)){
+                    numero=p.Id;
+                    if(radar!=null)radar.Attacher(numero);
+                    var a=DrainerJournal(p.StandardOutput.BaseStream,log);
+                    var b=DrainerJournal(p.StandardError.BaseStream,err);
+                    p.WaitForExit();
+                    code=p.ExitCode;
+                    fin=DateTime.UtcNow;
+                    Task.WaitAll(a,b);
+                    incomplet=!a.Result||!b.Result;
+                }
+            }catch(IOException)when(fin!=default(DateTime)){incomplet=true;}
+            SiteArret=code==DemarrageJeu.Point?DemarrageJeu.Dernier(partie,psi.EnvironmentVariables["LARP_DATA_DIR"],numero,depart):"";
+            DernierArret=code==DemarrageJeu.Point?DemarrageJeu.Message(SiteArret):"";
             try{
                 Poser(Path.Combine(partie,"sortie.txt"),Encoding.ASCII.GetBytes(code.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            }finally{
-                RapportOnline1152.TerminerSession(partie,foyer,serie,suivi,depart,Incident1153.Relever(depart,numero,code));
-            }
+            }catch(Exception e)when(e is IOException||e is UnauthorizedAccessException){incomplet=true;}
+            RapportOnline1152.TerminerAvecSortie(partie,foyer,serie,suivi,depart,Incident1153.Relever(depart,numero,code),code,fin,incomplet);
             Diagnostic115.CompterVoitures(suivi,partie,depart);
             return code;
         }

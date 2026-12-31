@@ -3,10 +3,10 @@
 
 use std::collections::VecDeque;
 
-use crate::{HnhEtat, HnhVehicule, VISE};
+use crate::{DETRUIT, HnhEtat, HnhVehicule, VISE};
 
 const GARDES: usize = 32;
-const PROLONGE_MS: f64 = 250.0;
+pub(crate) const PROLONGE_MS: f64 = 250.0;
 const FRAIS_MS: f64 = 1000.0;
 // Deux intervalles de mouvement sur une liaison rapide. Le budget augmente en cas de gigue.
 const RETARD_MIN: f64 = 72.0;
@@ -87,8 +87,37 @@ impl Echantillon for HnhVehicule {
         }
     }
     fn prolonge(&self, secondes: f32, fige: bool) -> Self {
-        let pos = avance(self.pos, self.vitesse, secondes);
-        if fige { Self { pos, vitesse: [0.0; 3], rotation: [0.0; 3], ..*self } } else { Self { pos, ..*self } }
+        // La copie applique encore un décalage d'affichage (jusqu'à 145 ms).
+        // À la perte de données, amortir la vitesse sur 150 ms au lieu de
+        // lui retirer d'un coup tout ce décalage. Ne jamais lancer une épave.
+        let detruit = self.drapeaux & DETRUIT != 0;
+        let dt = if detruit { 0.0 } else { secondes };
+        let gain = if detruit || fige { 0.0 } else { ((0.25 - dt) / 0.15).clamp(0.0, 1.0) };
+        let [x, y, z] = self.vitesse;
+        let [rx, ry, rz] = self.rotation;
+        let norme = (rx * rx + ry * ry + rz * rz).sqrt();
+        // La vitesse angulaire est en coordonnées monde (Tourne côté HNH).
+        // Ne pas projeter une rotation de choc en une série de tonneaux.
+        let k = if norme > 4.0 { 4.0 / norme } else { 1.0 };
+        let orientation = if norme * dt > 1e-5 {
+            let (s, w) = (norme * k * dt * 0.5).sin_cos();
+            let [a, b, c] = self.rotation.map(|v| v * s / norme);
+            let [i, j, l, r] = self.orientation;
+            [w*i+a*r+b*l-c*j, w*j-a*l+b*r+c*i, w*l+a*j-b*i+c*r, w*r-a*i-b*j-c*l]
+        } else { self.orientation };
+        let angle = rz.clamp(-1.5, 1.5) * dt;
+        let tourner = |a: f32| {
+            let (s, c) = a.sin_cos();
+            [x*c-y*s, x*s+y*c, z]
+        };
+        Self {
+            pos: avance(self.pos, tourner(angle * 0.5), dt),
+            orientation,
+            vitesse: tourner(angle).map(|v| v * gain),
+            rotation: self.rotation.map(|v| v * k * gain),
+            volant: self.volant * gain, gaz: self.gaz * gain, frein: self.frein * gain,
+            ..*self
+        }
     }
 }
 
@@ -104,6 +133,12 @@ pub struct Tampon<T> {
 impl<T: Echantillon> Tampon<T> {
     pub fn new() -> Self {
         Self { file: VecDeque::new(), vu: 0.0, retard: 100.0, correction: [0.0; 3], corrige_a: 0.0 }
+    }
+
+    /// Le juge de l'hôte ne doit pas revenir à la position d'une redite :
+    /// le dernier point validé sert aussi à vérifier la voiture et les coups.
+    pub fn suivant(&self, ordre: u32, temps: u32) -> bool {
+        self.file.back().is_none_or(|(n, e)| ordre.wrapping_sub(*n).cast_signed() > 0 && temps > e.temps())
     }
 
     /// Range un etat. Faux : deja la, trop vieux, ou son heure contredit ses voisins. Le plus neuf n'est jamais remplace par un vieux.

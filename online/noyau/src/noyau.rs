@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::horloge::{Horloge, Seau};
-use crate::lissage::Tampon;
+use crate::lissage::{PROLONGE_MS, Tampon};
 use crate::message::{self, Element};
 use crate::sieges::{Mot, Table};
 use crate::{
@@ -97,6 +97,8 @@ struct Fiche {
     dernier: HnhVehicule,
     auteur: u32,
     ordre_auteur: u32,
+    /// Une autorité quittée ne fournit plus de poses, même pendant le passage de volant.
+    releve: bool,
     maj: u64,
     prochain_repos: u64,
 }
@@ -255,13 +257,24 @@ impl Noyau {
             self.place = None;
             self.presents = 0;
             self.vehicules.clear();
+            self.miens.clear();
+            self.mon_etat = None;
+            self.table = Table::default();
         }
     }
 
     fn oublier(&mut self, place: u32) {
         self.presents &= !(1 << place);
         self.joueurs[place as usize] = Tampon::new();
+        let avant = self.table;
         self.table.lever(place);
+        self.changement_de_volant(avant);
+        self.crus[place as usize] = None;
+        // La même place réseau peut être réutilisée par un autre joueur, dont
+        // le compteur d'émission repart de zéro sur sa nouvelle liaison.
+        for f in self.vehicules.values_mut().filter(|f| f.auteur == place) {
+            (f.auteur, f.ordre_auteur) = (TOUS, 0);
+        }
         self.pings[place as usize] = 0;
         self.annoncer(mouvement(EV_DEPART, place));
     }
@@ -325,6 +338,7 @@ impl Noyau {
             Element::MonEtat { ordre, mut etat } if self.a_l_heure(etat.temps_ms) => {
                 (etat.vehicule, etat.siege) = self.table.de(de);
                 if let Some(j) = &mut self.juge {
+                    if !self.joueurs[i].suivant(ordre, etat.temps_ms) { return; }
                     let ici = j.ou_est(de, &etat, self.maintenant);
                     self.crus[i] = Some(ici);
                     if ici != etat.pos {
@@ -426,6 +440,27 @@ impl Noyau {
 
     // ---- vehicules
 
+    /// Une place conducteur acquise ou perdue invalide aussi les poses locales
+    /// en attente et les redites rapides. Ne jamais les signer du nouveau conducteur.
+    fn changement_de_volant(&mut self, avant: Table) {
+        if avant == self.table { return; }
+        for (numero, siege) in avant.toutes().into_iter().chain(self.table.toutes()) {
+            if numero == 0 || siege != -1 { continue; }
+            let (de, vers) = (avant.conducteur(numero), self.table.conducteur(numero));
+            if de == vers { continue; }
+            self.miens.remove(&numero);
+            if de.unwrap_or(0) == vers.unwrap_or(0) { continue; }
+            if let Some(f) = self.vehicules.get_mut(&numero) {
+                f.releve = true;
+            }
+            for l in &mut self.liaisons {
+                let garder = |e: &Element| !matches!(e, Element::Vehicule { vehicule, .. } if vehicule.numero == numero);
+                l.rapide.retain(garder);
+                l.redites.retain(garder);
+            }
+        }
+    }
+
     /// Hote : un etat de vehicule, d'un invite ou de son propre jeu. Seul celui qui fait foi est ecoute.
     fn deposer(&mut self, auteur: u32, ordre: u32, mut v: HnhVehicule) {
         if self.autorite(v.numero) != auteur {
@@ -450,6 +485,11 @@ impl Noyau {
 
     /// Range un etat de vehicule ; table pleine, le plus ancien que personne n'occupe laisse sa place.
     fn ranger(&mut self, ordre: u32, v: HnhVehicule) -> bool {
+        // Les datagrammes rapides peuvent doubler la décision de siège fiable.
+        // Seule la réservation déjà confirmée autorise la réception d'une pose.
+        if v.fait_foi != self.autorite(v.numero) {
+            return false;
+        }
         let commun = self.horloge().commun(self.maintenant);
         if !self.vehicules.contains_key(&v.numero) && self.vehicules.len() >= VEHICULES {
             let libre = self.vehicules.iter().filter(|(n, _)| !self.table.occupe(**n)).min_by_key(|(_, f)| f.maj);
@@ -462,9 +502,17 @@ impl Noyau {
             dernier: v,
             auteur: TOUS,
             ordre_auteur: 0,
+            releve: false,
             maj: maintenant,
             prochain_repos: maintenant + REPOS_MS,
         });
+        if f.releve || f.dernier.modele != v.modele || (f.dernier.drapeaux ^ v.drapeaux) & DETRUIT != 0 {
+            if v.temps_ms <= f.dernier.temps_ms { return false; }
+            // Ne pas interpoler la fin de vie d'une copie avec une nouvelle
+            // voiture ni laisser une correction antérieure tirer une épave.
+            f.tampon = Tampon::new();
+            f.releve = false;
+        }
         if !f.tampon.ajouter(ordre, v, commun) {
             return false;
         }
@@ -503,7 +551,15 @@ impl Noyau {
     /// La table suit ce que l'hote accorde, et ceux qui descendent, comme le `Registre` de chaque jeu. Un mot que le menu n'ecrit pas
     /// n'assoit personne.
     fn asseoir(&mut self, e: &HnhEvenement) {
+        let avant = self.table;
         if e.sorte == EV_DESCENDRE && e.vers == TOUS {
+            // Le menu ignore déjà une fin d'animation tardive de l'ancien siège.
+            // Le noyau doit conserver la même table. Le format historique sans
+            // numéro utilise le siège AUCUN_SIEGE pour une sortie générique.
+            let (numero, siege) = self.table.de(e.de);
+            let Some(m) = Mot::lire(e.b) else { return };
+            if m.joueur != e.de || (e.numero != 0 && e.numero != numero)
+                || (m.siege != Mot::AUCUN_SIEGE && (m.siege != siege || e.numero == 0)) { return; }
             self.table.lever(e.de);
         } else if e.sorte == EV_MONTER
             && e.de == 0
@@ -512,6 +568,7 @@ impl Noyau {
         {
             self.table.asseoir(m.joueur, e.numero, m.siege);
         }
+        self.changement_de_volant(avant);
     }
 
     /// Ce qu'un joueur n'a jamais le droit de dire. Verifie chez lui, puis chez l'hote, qui ne croit personne.
@@ -671,6 +728,7 @@ impl Noyau {
     /// `vu_ms` : l'instant que cet etat decrit, a l'horloge de `maintenant_ms`. `temps_ms` est ignore : le noyau y met l'heure commune.
     pub fn poser_etat(&mut self, e: &HnhEtat, vu_ms: u64) -> Result<(), Refus> {
         let valeur = regles::etat(*e).ok_or(Refus::HORS_BORNES)?;
+        if self.mon_etat.as_ref().is_some_and(|m| m.vu > vu_ms) { return Ok(()); }
         let prochain = self.mon_etat.as_ref().map_or(0, |m| m.prochain);
         self.mon_etat = Some(Mien { valeur, vu: vu_ms, neuf: true, prochain });
         Ok(())
@@ -679,6 +737,8 @@ impl Noyau {
     /// Meme heure que `poser_etat`. Envoye seulement si c'est a moi de dire ou il est.
     pub fn poser_vehicule(&mut self, v: &HnhVehicule, vu_ms: u64) -> Result<(), Refus> {
         let valeur = regles::vehicule(*v).ok_or(Refus::HORS_BORNES)?;
+        if self.place != Some(self.autorite(v.numero)) { return Ok(()); }
+        if self.miens.get(&v.numero).is_some_and(|m| m.vu > vu_ms) { return Ok(()); }
         if self.miens.len() >= VEHICULES && !self.miens.contains_key(&v.numero) {
             return Err(Refus::TROP_SOUVENT);
         }
@@ -707,7 +767,10 @@ impl Noyau {
         if Some(place) == self.place || !self.present(place) || !self.horloge().connue() {
             return None;
         }
-        self.joueurs[place as usize].afficher(self.horloge().commun(maintenant_ms))
+        let mut vu = self.joueurs[place as usize].afficher(self.horloge().commun(maintenant_ms))?;
+        // La pose est interpolée, le droit d'occuper un siège ne l'est pas.
+        (vu.vehicule, vu.siege) = self.table.de(place);
+        Some(vu)
     }
 
     /// Ou est ce joueur, moi compris : pour juger, pas pour montrer.
@@ -728,7 +791,16 @@ impl Noyau {
             let mien = self.miens.get(numero).filter(|m| fait_foi == moi && m.vu + 1000 > maintenant_ms);
             let v = match mien {
                 Some(m) => HnhVehicule { temps_ms: self.commun(m.vu), ..m.valeur },
-                None => f.tampon.afficher(commun).or_else(|| f.tampon.arret(commun).filter(|_| self.table.occupe(*numero)))?,
+                None if f.releve || f.dernier.fait_foi != fait_foi => return None,
+                None => {
+                    let mut pose = f.tampon.afficher(commun)
+                        .or_else(|| f.tampon.arret(commun).filter(|_| self.table.occupe(*numero)))?;
+                    // Après la prédiction, une voiture immobile garde sa date. Sinon
+                    // le menu prend chaque lecture pour une nouvelle position du pilote.
+                    let fin = f.dernier.temps_ms.saturating_add(PROLONGE_MS as u32);
+                    pose.temps_ms = pose.temps_ms.min(fin);
+                    pose
+                }
             };
             Some(HnhVehicule { fait_foi, ..v })
         };
@@ -759,4 +831,116 @@ impl Noyau {
 
 fn mouvement(sorte: u32, place: u32) -> HnhEvenement {
     HnhEvenement { sorte, de: place, vers: TOUS, numero: place, ..HnhEvenement::default() }
+}
+
+#[cfg(test)]
+mod tests_releve {
+    use super::*;
+    fn siege(joueur: u32, numero: u32, siege: i32, monte: bool) -> HnhEvenement {
+        let b = Mot { siege, joueur, passagers: 3, reponse: monte, accorde: monte }.ecrire();
+        HnhEvenement {
+            sorte: if monte { EV_MONTER } else { EV_DESCENDRE },
+            de: if monte { 0 } else { joueur }, vers: TOUS, numero, a: 10, b, ..Default::default()
+        }
+    }
+    fn auto(t: u32, x: f32, auteur: u32) -> HnhVehicule {
+        HnhVehicule { numero: 1, modele: 10, temps_ms: t, pos: [x, 0., 0.], orientation: [0., 0., 0., 1.], fait_foi: auteur, ..Default::default() }
+    }
+    #[test]
+    fn sortie_precedente_ne_libere_pas_le_nouveau_siege() {
+        let mut h = Noyau::hote(0);
+        h.arrivee(1, 0);
+        h.asseoir(&siege(1, 1, -1, true));
+        h.asseoir(&siege(1, 2, -1, true));
+        h.asseoir(&siege(1, 1, -1, false));
+        h.asseoir(&siege(1, 2, 0, false));
+        assert_eq!(h.table.de(1), (2, -1));
+        h.asseoir(&siege(1, 2, -1, false));
+        assert_eq!(h.table.de(1), (0, 0));
+    }
+    #[test]
+    fn passage_de_volant_sans_rejouer_la_pose_precedente() {
+        let mut h = Noyau::hote(0);
+        h.arrivee(1, 0);
+        h.arrivee(2, 0);
+        h.poser_vehicule(&auto(1000, 0., 0), 0).unwrap();
+        h.a_envoyer(0);
+        h.asseoir(&siege(1, 1, -1, true));
+        assert!(h.lire_vehicules(10).is_empty());
+        h.deposer(1, 727, auto(1020, 4., 1));
+        h.asseoir(&siege(2, 1, -1, true));
+        h.deposer(1, 728, auto(1030, 300., 1));
+        assert!(!h.ranger(999, auto(1040, 300., 1)));
+        assert!(h.lire_vehicules(60).is_empty());
+        h.deposer(2, 1, auto(1055, 6., 2));
+        let v = h.lire_vehicules(65);
+        assert_eq!((v[0].fait_foi, v[0].pos[0]), (2, 6.));
+        h.asseoir(&siege(2, 1, -1, false));
+        assert!(h.lire_vehicules(78).is_empty());
+        h.poser_vehicule(&auto(1100, 7., 0), 100).unwrap();
+        h.poser_vehicule(&auto(1080, 100., 0), 80).unwrap();
+        assert_eq!(h.lire_vehicules(100)[0].pos[0], 7.);
+    }
+    #[test]
+    fn une_pose_isolee_ne_rajeunit_pas_et_repart_sans_ancien_paquet() {
+        let mut h = Noyau::hote(0);
+        h.arrivee(1, 0);
+        h.asseoir(&siege(1, 1, -1, true));
+        h.deposer(1, 11, HnhVehicule { vitesse: [20., 0., 0.], ..auto(1010, 0., 1) });
+        let en_route = h.lire_vehicules(220)[0];
+        assert!((1010..1260).contains(&en_route.temps_ms) && en_route.pos[0] > 0.);
+        for t in [450, 900, 2000, 5000] {
+            let figee = h.lire_vehicules(t)[0];
+            assert_eq!(figee.temps_ms, 1260);
+            assert_eq!(figee.vitesse, [0.; 3]);
+            assert_eq!(figee.pos, [5., 0., 0.]);
+        }
+        h.deposer(1, 10, auto(5990, 999., 1));
+        assert_eq!(h.lire_vehicules(5100)[0].temps_ms, 1260);
+        h.deposer(1, 12, auto(6100, 7., 1));
+        let retour = h.lire_vehicules(5300)[0];
+        assert!(retour.temps_ms >= 6100);
+        assert_eq!(retour.pos[0], 7.);
+    }
+    #[test]
+    fn meme_place_reconnectee_nouveau_compteur() {
+        let mut h = Noyau::hote(0);
+        h.arrivee(1, 0);
+        h.asseoir(&siege(1, 1, -1, true));
+        h.deposer(1, 8282, auto(1010, 1., 1));
+        h.depart(1, 20);
+        h.arrivee(1, 30);
+        h.asseoir(&siege(1, 1, -1, true));
+        h.deposer(1, 1, auto(1040, 5., 1));
+        assert_eq!(h.lire_vehicules(60)[0].pos[0], 5.);
+    }
+    #[test]
+    fn epave_sans_vitesse_et_sans_interpolation_avec_le_vehicule_suivant() {
+        let mut h = Noyau::hote(0);
+        h.deposer(0, 1, auto(1000, 1., 0));
+        let epave = HnhVehicule { drapeaux: DETRUIT, vitesse: [55., 0., 0.], rotation: [0., 0., 8.], gaz: 1., ..auto(1040, 3., 0) };
+        h.deposer(0, 2, epave);
+        let v = h.lire_vehicules(300)[0];
+        assert_eq!((v.pos[0], v.vitesse, v.rotation, v.gaz), (3., [0.;3], [0.;3], 0.));
+        h.deposer(0, 3, HnhVehicule { modele: 11, ..auto(1300, 15., 0) });
+        let v = h.lire_vehicules(305)[0];
+        assert_eq!((v.modele, v.pos[0], v.drapeaux), (11, 15., 0));
+    }
+    #[test]
+    fn perte_de_pose_en_virage_sans_recul_a_la_fin_de_prediction() {
+        let mut t = Tampon::new();
+        let v = HnhVehicule { vitesse: [30., 0., 0.], rotation: [0., 0., 0.5], gaz: 1., ..auto(1000, 0., 0) };
+        assert!(t.ajouter(1, v, 1100.));
+        let mut dernier = 0.;
+        for instant in 1100..=1390 {
+            let e = t.afficher(f64::from(instant)).unwrap();
+            let x = e.pos[0] + e.vitesse[0] * 0.1;
+            assert!(x >= dernier - 0.001);
+            dernier = x;
+            assert!((e.orientation.iter().map(|q| q*q).sum::<f32>() - 1.).abs() < 1e-5);
+        }
+        let v = t.afficher(1400.).unwrap();
+        assert!(v.orientation[2] > 0.05 && v.pos[1] > 0.);
+        assert_eq!((v.vitesse, v.rotation, v.gaz), ([0.;3], [0.;3], 0.));
+    }
 }

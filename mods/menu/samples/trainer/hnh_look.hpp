@@ -342,8 +342,20 @@ public:
         if (EnCours() || (!replique_ && Valid(ped_))) return false;
         replique_=true;
         avant_.clear();
+        corpsReplique_=0;
         if ((actualiser || tout_.empty()) && !LireTout()) return false;
-        return Lire(ped);
+        if (!Lire(ped) || !RepliqueComplete()) return false;
+        corpsReplique_=Porte(kCorps)->item;
+        return true;
+    }
+    bool RepliqueComplete() const {
+        // Un chargement peut momentanément ne fournir qu'une partie des
+        // composants. Une telle lecture ne doit pas servir de tenue de départ.
+        if (!replique_ || porte_.size()<2 || porte_.size()>=kPieces) return false;
+        const auto* pieceCorps=Porte(kCorps);
+        return pieceCorps && (!corpsReplique_ || pieceCorps->item==corpsReplique_) &&
+               std::count_if(porte_.begin(),porte_.end(),[](const Piece& p){return p.part==kCorps;})==1 &&
+               std::none_of(porte_.begin(),porte_.end(),[](const Piece& p){return !p.item || !p.part;});
     }
     void AbandonnerReplique() {
         if (!replique_) return;
@@ -908,7 +920,7 @@ private:
     }
     void Changer(const Ref& ped, std::uint32_t now, std::vector<Swap> l, bool retour, bool doux = false) {
         if (etape_ || (!doux && !attente_.empty())) { dire(Dit("Apparence : attends la fin du changement d'avant.", "Looks: wait for the last change to finish.")); return; }
-        if (!Relever(ped) && replique_) {
+        if ((!Relever(ped) || (replique_ && !RepliqueComplete())) && replique_) {
             for (const Swap& s : l) Refuser(s.groupe, "ce qu'il porte n'est pas donne");
             return;
         }
@@ -980,6 +992,7 @@ private:
     std::unordered_map<std::uint32_t, std::vector<std::size_t>> parPartie_;
     std::uint64_t revision_ = 0;
     bool replique_ = false;
+    std::uint32_t corpsReplique_ = 0;
     mutable std::unordered_map<std::uint32_t, std::vector<garde::Etiquette>> dites_;  // par partie
     std::vector<std::uint32_t> toutes_, lesParties_, lesEtats_;
     std::uint32_t partie_ = 0, sexe_ = 0, faits_ = 0;

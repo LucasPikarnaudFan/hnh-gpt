@@ -272,6 +272,13 @@ class TestStreamline {
                 var refus=(System.Diagnostics.ProcessStartInfo)xs.GetMethod("Plan",S).Invoke(null,new object[]{Path.Combine(root,"test.json"),local});
                 Check(!(bool)passation.GetValue(null)&&refus.EnvironmentVariables["HNH_PASSATION"]=="0","Refus de reprendre le salon "+serie);
                 passation.SetValue(null,true);
+                var tenues=xs.GetProperty("TenuesDistantes",S);
+                Check((bool)tenues.GetValue(null)&&psi.EnvironmentVariables["HNH_STYLE_REPLIQUES"]=="1","Tenues visibles "+serie);
+                tenues.SetValue(null,false);
+                var simple=(System.Diagnostics.ProcessStartInfo)xs.GetMethod("Plan",S).Invoke(null,new object[]{Path.Combine(root,"test.json"),local});
+                Check(!(bool)tenues.GetValue(null)&&simple.EnvironmentVariables["HNH_STYLE_REPLIQUES"]=="0"&&
+                    simple.EnvironmentVariables["HNH_PASSATION"]=="1","Tenues désactivées sans modifier la relève "+serie);
+                tenues.SetValue(null,true);
                 xs.GetMethod("Essais",S).Invoke(null,new object[]{psi});
             }
             foreach(var serie in new[]{"S","X"}){

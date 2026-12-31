@@ -53,8 +53,8 @@ const RESERVE: usize = 64;
 const DITES_MAX: usize = 64;
 const DITES_PAR_JOUEUR: usize = 16;
 const LIGNES_MAX: usize = 8192;
-/// Le code montre au joueur : six heures.
-const CODE_DUREE: u64 = 6 * 3600;
+// Le code principal ne dure que le temps de ce salon, sous cette autorité.
+
 
 // ---- par ou passer ----
 
@@ -756,9 +756,12 @@ impl Partie {
     /// Le code de la partie, pour les places libres. `ouvre` : elle s'ouvre avec lui.
     fn donner_un_code(&self, ouvre: bool) -> Result<(), Refus> {
         let s = self.salon();
-        let usages = u32::from(s.places.saturating_sub(1));
-        let (numero, code) = self.inviter(CODE_DUREE, usages)?;
-        let ligne = ecrire_ligne("invitation", &json!({"k": "prete", "numero": numero, "code": code, "minutes": CODE_DUREE / 60, "usages": usages}));
+        let adresse = verrou(&s.adresse).clone().filter(|_| self.est_hote())
+            .ok_or_else(|| Refus::nouveau("invitation.hote", "Ce salon n'est pas ouvert ici."))?;
+        let secret = hasard16();
+        let numero = verrou(&s.porte).code_salon(secret, self.ms())?;
+        let code = code::ecrire(&Invitation { adresse, secret });
+        let ligne = ecrire_ligne("invitation", &json!({"k":"prete","numero":numero,"code":code,"salon":true,"places":s.places}));
         s.numero.store(numero, SeqCst);
         *verrou(&self.code) = code;
         if ouvre {

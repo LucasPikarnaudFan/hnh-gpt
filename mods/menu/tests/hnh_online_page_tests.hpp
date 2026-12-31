@@ -1469,6 +1469,11 @@ static bool ReperesAttendus() {
     const char* carte = std::getenv("HNH_JOUEURS_CARTE");
     return !carte || std::strcmp(carte, "0") != 0;
 }
+// En mode stable, aucun appel aux reperes natifs, meme pendant les transitions.
+static bool ReperesInactifs(const std::map<std::uint64_t, std::vector<std::uint64_t>>& poses) {
+    return poses.empty() && Count("BLIP_ADD_FOR_COORDS") == 0 && Count("REMOVE_BLIP") == 0 &&
+           Count("DOES_BLIP_EXIST") == 0 && Count("SET_BLIP_COORDS") == 0;
+}
 static void SansAppelAuxReperes() {
     for (const char* nom : {"BLIP_ADD_FOR_COORDS", "SET_BLIP_COORDS", "DOES_BLIP_EXIST", "REMOVE_BLIP"})
         CHECK(Count(nom) == 0);
@@ -1493,16 +1498,16 @@ void Reperer() {
     b.Attendre(10, 300);
     CHECK(Count("BLIP_ADD_FOR_COORDS") == 0 && Count("DOES_BLIP_EXIST") == 0);
     b.Entendre({"social\tmarqueur\tm=1 qui=\"id-ami\" x=5 y=6 z=7", "social\tmarqueur\tm=2 qui=\"id-hote\" x=50 y=60 z=70", "mission\tproposee\tmission=\"m\" partie=\"p\"", "mission\tdepart\tpartie=\"p\"", "mission\tetape\tetape=0 genre=\"trajet\" texte=\"a\" x=100 y=200 z=10 rayon=3"});
-    CHECK(afficher ? poses.size() == 2 && poses.begin()->second == (std::vector<std::uint64_t>{0x1857A152u, PackXY(100, 200), F(10)}) && poses.rbegin()->second[1] == PackXY(50, 60) : poses.empty());  // pas le mien
+    CHECK(afficher ? poses.size() == 2 && poses.begin()->second == (std::vector<std::uint64_t>{0x1857A152u, PackXY(100, 200), F(10)}) && poses.rbegin()->second[1] == PackXY(50, 60) : ReperesInactifs(poses));  // pas le mien
     b.Attendre(30, 300);
-    CHECK(dernier == (afficher ? 102u : 100u));
+    CHECK(afficher ? dernier == 102 : ReperesInactifs(poses) && dernier == 100);
     poses.clear();  // un chargement a vide la carte : ils reviennent
     b.Attendre(8, 300);
-    CHECK(afficher ? poses.size() == 2 && dernier == 104 : poses.empty());
+    CHECK(afficher ? poses.size() == 2 && dernier == 104 : ReperesInactifs(poses));
     b.Entendre({"social\tmarqueur_retire\tm=2", "mission\tetape\tetape=1 genre=\"trajet\" texte=\"b\" x=900 y=200 z=10 rayon=3"});
-    CHECK(afficher ? poses.size() == 1 && poses.begin()->second[1] == PackXY(900, 200) : poses.empty());
+    CHECK(afficher ? poses.size() == 1 && poses.begin()->second[1] == PackXY(900, 200) : ReperesInactifs(poses));
     for (int k = 0; k < 20; ++k) b.Entendre({"social\tmarqueur\tm=" + std::to_string(30 + k) + " qui=\"id-hote\" x=" + std::to_string(1000 + 10 * k) + " y=0 z=0"});
-    CHECK(afficher ? poses.size() == hnh_online::reperes::kMax : poses.empty());
+    CHECK(afficher ? poses.size() == hnh_online::reperes::kMax : ReperesInactifs(poses));
     b.Dire("agir\tonline.quitter");
     CHECK(poses.empty());
     const int fini = Count("DOES_BLIP_EXIST");
@@ -1535,22 +1540,22 @@ void JoueursSurLaCarte() {
     std::uint32_t t = 1000;
     const auto tour = [&](int n) { while (n--) hnh_online::carte::Tenir(c, t += 50); };
     tour(1);
-    CHECK(afficher ? poses.size() == 2 && poses.begin()->second[1] == PackXY(100, 20) && poses.rbegin()->second[1] == PackXY(200, 20) : poses.empty());
+    CHECK(afficher ? poses.size() == 2 && poses.begin()->second[1] == PackXY(100, 20) && poses.rbegin()->second[1] == PackXY(200, 20) : ReperesInactifs(poses));
     c.etat[1].pos[0] = 140;
     tour(10);
-    CHECK(afficher ? poses.size() == 2 && dernier == 202 && poses.begin()->second[1] == PackXY(140, 20) : poses.empty());
+    CHECK(afficher ? poses.size() == 2 && dernier == 202 && poses.begin()->second[1] == PackXY(140, 20) : ReperesInactifs(poses));
     poses.clear();  // un chargement a vide la carte : ils reviennent
     tour(60);
-    CHECK(afficher ? poses.size() == 2 && dernier == 204 : poses.empty());
+    CHECK(afficher ? poses.size() == 2 && dernier == 204 : ReperesInactifs(poses));
     c.presents = 3;
     tour(10);
-    CHECK(afficher ? poses.size() == 1 : poses.empty());
+    CHECK(afficher ? poses.size() == 1 : ReperesInactifs(poses));
     c.frais[1] = false;
     tour(150);
     CHECK(poses.empty());
     c.frais[1] = true;
     tour(60);
-    CHECK(afficher ? poses.size() == 1 : poses.empty());
+    CHECK(afficher ? poses.size() == 1 : ReperesInactifs(poses));
     poses.clear();
     c.etat[1].pos[0]+=10;
     tour(6);
@@ -1560,7 +1565,7 @@ void JoueursSurLaCarte() {
     CHECK(poses.empty());
     c.etat[1].pos[0]=150;
     tour(10);
-    CHECK(afficher ? poses.size()==1 : poses.empty());
+    CHECK(afficher ? poses.size()==1 : ReperesInactifs(poses));
     hnh_online::carte::Retirer();
     CHECK(poses.empty());
     hnh_online::carte::M().sait = -1;  // les autres essais comptent leurs propres reperes

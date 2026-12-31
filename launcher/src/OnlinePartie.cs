@@ -15,7 +15,7 @@ namespace Hnh {
     static class OnlinePartie {
         const string Mot="HNH_ONLINE_ORDRE";
         internal const string Mode="kit-online";
-        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1155");}}
+        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1157");}}
         static string MenuEnLigne {get{return Path.Combine(DossierMenu,"shvi");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
 
@@ -94,7 +94,7 @@ namespace Hnh {
                     await SuspendreInvitations();
                     if(VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
                     CodeSession.Debut(hote);
-                    relaisAmis115=hote&&viaRelais;
+                    relaisAmis115=viaRelais&&(hote||OnlineXS.Passation);
                     if(relaisAmis115) {
                         onlineOccupe=true;
                         try{await PreparerAmisF4();}

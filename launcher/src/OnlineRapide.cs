@@ -115,7 +115,7 @@ namespace Hnh {
                              "Only the authorized host can use personal mods. All players can customize their appearance in game."));
         }
         FrameworkElement AccueilRapide(){
-            var p=PageEnLigne("HNH Online","R8 PC    /    Series "+OnlineXS.Serie);
+            var p=PageEnLigne("HNH Online","R8 PC    /    Series "+OnlineXS.Serie+"    /    "+Appli.VersionTexte);
             if(CodeSession.Hote)p.Children.Add(CarteCodeSession());
             if(E.JeuLance){
                 if(CodeSession.Hote)p.Children.Add(AmisAInviter());
@@ -157,20 +157,33 @@ namespace Hnh {
                     MessageBox.Show(L("Impossible d’enregistrer ce choix.","Could not save this choice."));}
             };
             p.Children.Add(passation.Marge(0,5,0,3));
+            var tenues=new CheckBox{IsChecked=OnlineXS.TenuesDistantes,IsEnabled=!onlineOccupe,
+                Content=Ui.Txt(L("Afficher les tenues des autres joueurs","Show other players’ outfits"))};
+            AutomationProperties.SetAutomationId(tenues,"online-tenues");
+            tenues.Click+=(sender,args)=>{
+                try{OnlineXS.TenuesDistantes=tenues.IsChecked==true;}
+                catch(Exception){tenues.IsChecked=OnlineXS.TenuesDistantes;
+                    MessageBox.Show(L("Impossible d’enregistrer ce choix.","Could not save this choice."));}
+            };
+            p.Children.Add(tenues.Marge(0,1,0,5));
             p.Children.Add(Ui.Note(L("Hôte, choisis F4 → Quitter et laisse le jeu ouvert quelques secondes. Le nouveau code apparaît chez ton ami.",
                                    "Host, choose F4 → Leave and keep the game open for a few seconds. Your friend receives the new code.")));
             p.Children.Add(AvisModsOnline());
             p.Children.Add(Briques.Grille(318,2,
                 Ui.Carte(Ui.Section(L("Chez toi   ·   4 places","Host   ·   4 players")),
-                    Ui.Note(L("Le code suffit pour entrer. Partage-le uniquement avec tes amis.",
-                              "The code grants access. Only share it with friends.")).Marge(0,0,0,10),
+                    Ui.Note(L("Le code donne accès à ton salon tant que tu héberges. Garde-le privé.",
+                              "Reuse your code while you host. Share privately.")).Marge(0,0,0,10),
                     ActionRapide(true,libre)),
                 Ui.Carte(Ui.Section(label),Ui.Saisie(champ),entrer)));
+            if(dernierSalon1156!=""&&acceptee115==null)
+                p.Children.Add(Ui.Rangee(B("online-revenir",L("Rejoindre à nouveau","Rejoin session"),RevenirSalon1156,"Principal",libre),
+                    B("online-oublier",L("Oublier le code","Forget code"),()=>{OublierSalon1156();entreeRapide="";Rafraichir();},null,!onlineOccupe)).Marge(0,0,0,7));
             if(etapeRapide.Length>0)p.Children.Add(Ui.Puce("Doux",etapeRapide).Marge(0,0,0,10));
             p.Children.Add(Ui.Note(ProgressionEnLigne));
             p.Children.Add(Ui.Rangee(B("perso-direct",L("Mon pseudo","My nickname"),()=>Aller(PagePersoNo),null,!onlineOccupe),
                 B("amis-direct",L("Mes amis","My friends"),()=>Aller(PageAmisNo),null,!onlineOccupe),
-                B("bilan-online",L("Bilan de partie","Session report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null)).Marge(0,6,0,4));
+                B("bilan-online",L("Bilan de partie","Session report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null),
+                B("incident-online",L("Dernier incident","Last incident"),RapportOnline1152.OuvrirIncident,null,RapportOnline1152.DernierIncident!=null)).Marge(0,6,0,4));
             p.Children.Add(Ui.Note(L("F ou G pour monter. À l’arrêt, G reprend le volant libre et Maj + G change de place. F4 libère la souris pour les pseudos. À très courte distance, les voitures des joueurs peuvent se traverser.","F or G to enter. At rest, G takes a free wheel, Shift + G switches passenger seats. Use F4 to hover player arrows. Nearby player vehicles may pass through each other.")));
             p.Children.Add(AccordsInvitations());
             p.Children.Add(Ui.Rangee(B("online-options",optionsRapides?L("Masquer les options","Hide options"):L("Plus d’options","More options"),
@@ -219,7 +232,10 @@ namespace Hnh {
                     etapeRapide="";
                     Oublier();
                 }
-                if(!hote)entreeRapide="";
+                if(!hote){
+                    if(dernierSalon1156!=demande){dernierSalon1156=demande;amiSalon1156="";}
+                    entreeRapide="";
+                }else OublierSalon1156();
                 await LancerEnLigne(ordre,hote);
             }catch(OperationCanceledException){Dire(L("Demande annulée. Reviens sur HNH Online pour recommencer.","Request cancelled. Return to HNH Online to start again."),"Alerte");}
             catch(Exception e){Dire("HNH Online   ·   "+e.Message,"Alerte");}

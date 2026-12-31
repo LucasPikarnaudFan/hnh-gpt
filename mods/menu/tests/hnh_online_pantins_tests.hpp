@@ -196,6 +196,42 @@ void Impossible() {
     CHECK(!P::Sain(e));
 }
 // Sans partie en ligne : aucun appel au jeu, qui n'est meme pas la (shvi::api() nul).
+void PremierContact() {
+    P::Arrivant a;
+    auto e=Etat(5,6);
+    e.temps_ms=1;
+    CHECK(!a.Observer(e,100) && !a.Observer(e,310));
+    e.temps_ms=2;
+    CHECK(a.Observer(e,340));
+    ++e.modele;
+    CHECK(!a.Observer(e,380));
+    e.temps_ms=3;
+    CHECK(!a.Observer(e,1100));
+    P::Attente r{};
+    CHECK(!P::Confirme(r,{1,2},30));
+    CHECK(!P::Confirme(r,{2,3},130));
+    CHECK(!P::Confirme(r,{2,3},160));
+    CHECK(P::Confirme(r,{2,3},181));
+    CHECK(!P::Confirme(r,{},200));
+    CHECK(!P::Confirme(r,{2,3},210));
+    CHECK(P::ALaPortiere(e).pos[0]==e.pos[0]);
+    e.vehicule=1;e.siege=-1;e.cap=0;
+    CHECK(P::ALaPortiere(e).pos[0]<e.pos[0]-3.f);
+    e.siege=0;
+    CHECK(P::ALaPortiere(e).pos[0]>e.pos[0]+3.f);
+    e.vitesse[0]=10.f;
+    CHECK(P::ALaPortiere(e).pos[1]<e.pos[1]-3.f);
+    CHECK(P::APortee(P::V(e.pos),e));
+    CHECK(!P::APortee(P::Vec3{},e));
+    auto loin=e;loin.pos[1]+=450.f;
+    CHECK(!P::APortee(P::V(loin.pos),e));
+    hnh_online::Contexte c{};
+    c.pantin[1]={3,5};c.assis[1]=7;c.frais[1]=true;
+    P::g.corps[1].arrivant=a;
+    HnhEvenement ev{};ev.sorte=HNH_EV_ARRIVEE;ev.de=1;
+    P::evenement(c,ev);
+    CHECK(!c.pantin[1].lo && !c.assis[1] && !c.frais[1] && !P::g.corps[1].arrivant.modele);
+}
 void Eteint() {
     hnh_online::Contexte c;
     P::tour(c);
@@ -221,6 +257,7 @@ const bool passes = [] {
     MortEtRetour();
     VoitureEtVisee();
     Impossible();
+    PremierContact();
     Eteint();
     std::printf("pantins en ligne : %d verifications\n", g_checks - avant);
     return true;

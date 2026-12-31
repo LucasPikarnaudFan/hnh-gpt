@@ -216,7 +216,22 @@ void Stabilite54() {
     v::Poursuite p;
     CHECK(!p.Confirme(true,false,1000,910,0));
     CHECK(!p.Confirme(true,false,1221,910,0)); // une seule pose
-    CHECK(p.Confirme(true,false,1240,1150,0));
+    CHECK(p.Confirme(true,false,1240,1150,0) == !hnh_online::ModeStable());
+    if (hnh_online::ModeStable()) {
+        CHECK(!p.Confirme(true,false,1250,1160,0)); // limite de la seule prediction
+        CHECK(p.Confirme(true,false,1251,1161,0));
+        CHECK(!p.Confirme(true,false,3000,2990,0));
+        CHECK(!p.Confirme(true,false,3240,2989,0)); // paquet anterieur
+        CHECK(p.Confirme(true,false,3252,3241,0));
+        constexpr std::uint32_t avant=0xffffff80u;
+        CHECK(!p.Confirme(true,false,avant,avant,0));
+        CHECK(!p.Confirme(true,false,avant+250u,avant+250u,0));
+        CHECK(p.Confirme(true,false,avant+251u,avant+251u,0));
+    }
+    CHECK(v::PoseRecente(550,0) && !v::PoseRecente(551,0));
+    CHECK(v::PoseRecente(0,120) && !v::PoseRecente(0,121));
+    CHECK(v::PoseRecente(100,0xffffff00u) && !v::PoseRecente(400,0xffffff00u));
+    CHECK(v::PoseRecente(0xfffffff0u,104) && !v::PoseRecente(0xfffffff0u,105));
     CHECK(!p.Confirme(true,false,1260,1170,1240));
     CHECK(!p.Confirme(true,true,3600,3510,1240));
     CHECK(!p.Confirme(true,true,4400,4310,1240));

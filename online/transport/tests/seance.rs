@@ -772,3 +772,21 @@ fn relais1155_deux_joueurs_meme_salon() {
     joueurs[1].recoit("jetons\tpris","n=42");
     for pc in &joueurs {pc.p.quitter();}
 }
+
+#[test]
+fn salon1156_meme_code_apres_plus_de_trois_entrees_et_retour() {
+    let a=Pc::hote_de(Genre::Code,None);
+    let code=a.p.code();
+    let cles: Vec<_>=(0..6).map(|_| SecretKey::generate()).collect();
+    for j in [0,1,2,3,4,0,5] {
+        let b=Pc::invite(code.clone(), "B",&cles[j]);
+        b.attendre("entré par le code initial", |p| p.phase()==DEDANS);
+        a.attendre("les deux", |p| p.presents().count_ones()==2);
+        b.p.quitter();
+        a.recoit("joueur\tparti","");
+        a.attendre("seul",|p| p.presents()==1);
+        assert!(a.p.code()==code);
+        a.oublier();
+    }
+    a.p.quitter();
+}

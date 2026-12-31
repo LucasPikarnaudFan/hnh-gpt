@@ -45,6 +45,7 @@ struct Invitation {
     secret: [u8; 16],
     fin_ms: u64,
     reste: u32,
+    permanent: bool,
     annulee: bool,
 }
 
@@ -53,6 +54,8 @@ impl Invitation {
         let non = |code: &str, texte: &str| Err(Refus::nouveau(code, texte));
         if self.annulee {
             non("invitation.annulee", "Cette invitation a été annulée.")
+        } else if self.permanent {
+            Ok(())
         } else if ms >= self.fin_ms {
             non("invitation.vieille", "Cette invitation n'est plus valable : demande un nouveau code.")
         } else if self.reste == 0 {
@@ -90,13 +93,22 @@ impl Porte {
 
     /// Rend son numero. `usages` : combien de joueurs differents peuvent entrer avec.
     pub fn inviter(&mut self, secret: [u8; 16], ms: u64, duree_ms: u64, usages: u32) -> Result<u32, Refus> {
+        self.ouvrir(secret, ms, duree_ms, usages, false)
+    }
+
+    /// Lié à cette porte seulement. Une révocation ou une migration l'invalide.
+    pub(crate) fn code_salon(&mut self, secret: [u8; 16], ms: u64) -> Result<u32, Refus> {
+        self.ouvrir(secret, ms, 0, 0, true)
+    }
+
+    fn ouvrir(&mut self, secret: [u8; 16], ms: u64, duree_ms: u64, usages: u32, permanent: bool) -> Result<u32, Refus> {
         if self.invitations.len() >= INVITATIONS_MAX {
             let morte = self.invitations.iter().position(|i| i.vaut(ms).is_err());
             let morte = morte.ok_or_else(|| Refus::nouveau("invitation.trop", "Trop d'invitations en cours : annules-en une."))?;
             self.invitations.remove(morte);
         }
         self.derniere += 1;
-        self.invitations.push(Invitation { numero: self.derniere, secret, fin_ms: ms.saturating_add(duree_ms), reste: usages, annulee: false });
+        self.invitations.push(Invitation { numero: self.derniere, secret, fin_ms: ms.saturating_add(duree_ms), reste: usages, permanent, annulee: false });
         Ok(self.derniere)
     }
 
@@ -130,7 +142,7 @@ impl Porte {
         self.admis.insert(qui, invitation);
         if let Some(i) = self.invitations.iter_mut().find(|i| Some(i.numero) == invitation)
         {
-            i.reste = i.reste.saturating_sub(1);
+            if !i.permanent { i.reste = i.reste.saturating_sub(1); }
         }
     }
 
@@ -195,6 +207,30 @@ mod essais {
     use super::*;
 
     const HEURE: u64 = 3_600_000;
+
+    #[test]
+    fn code_salon_1156_dure_jusqu_a_la_revocation() {
+        let mut p=Porte::default();
+        let s=[66;16];
+        let n=p.code_salon(s,0).unwrap();
+        for j in 1..=64 {
+            let id=joueur(j);
+            let ticket=p.frapper(&id,&s,HEURE*u64::from(j)).unwrap();
+            assert_eq!(ticket,Some(n));
+            p.admettre(id,ticket);
+            assert_eq!(p.frapper(&id,&s,HEURE*100).unwrap(),None);
+        }
+        assert!(p.frapper(&joueur(87), &[0;16], 0).is_err());
+        assert_eq!(p.exclure(joueur(12)),Some(n));
+        assert!(p.frapper(&joueur(12),&s,0).is_err());
+        assert!(p.annuler(n));
+        assert_eq!(code(p.frapper(&joueur(98), &s, 0)),"invitation.annulee");
+        // Les invitations ponctuelles supplémentaires restent bornées.
+        let t=p.inviter([73;16],0,HEURE,1).unwrap();
+        p.admettre(joueur(99),Some(t));
+        assert_eq!(code(p.frapper(&joueur(100), &[73;16],0)),"invitation.epuisee");
+        assert_eq!(code(p.frapper(&joueur(100), &[73;16],HEURE)),"invitation.vieille");
+    }
     fn joueur(n: u8) -> JoueurId {
         JoueurId([n; 32])
     }

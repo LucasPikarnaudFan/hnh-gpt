@@ -24,6 +24,27 @@ struct Tenue {
         return masque;
     }
 };
+// Une poignée de personnage peut être recyclée, et la première vue d'un
+// participant précède souvent la fin du chargement. Observer son identité,
+// sa continuité et la progression de l'horloge avant tout appel d'habillage.
+struct Stabilite {
+    Mot lo{},hi{},modele{};
+    U debut{},precedent{},horloge{},nouveau{},observations{};
+    std::array<float,3> position{};
+    bool Suivre(Mot l,Mot h,const HnhEtat& e,U t,U delai) {
+        float distance=0;
+        for(unsigned i=0;i<3;i++){const float d=e.pos[i]-position[i];distance+=d*d;}
+        if(!observations || l!=lo || h!=hi || e.modele!=modele || t-precedent>500u ||
+           !(distance<36.f) || (horloge==e.temps_ms && t-nouveau>=750u)) {
+            *this={};lo=l;hi=h;modele=e.modele;debut=t;nouveau=t;
+        }
+        if(e.temps_ms!=horloge){horloge=e.temps_ms;nouveau=t;}
+        if(!observations || t!=precedent)++observations;
+        for(unsigned i=0;i<3;i++)position[i]=e.pos[i];
+        precedent=t;
+        return observations>=8u && t-debut>=delai;
+    }
+};
 struct Reception {
     Tenue lue{}, brouillon{};
     U manque{}, numero{}, depuis{}, acceptee{};

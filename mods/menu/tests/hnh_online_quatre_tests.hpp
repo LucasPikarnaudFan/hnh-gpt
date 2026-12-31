@@ -2130,6 +2130,106 @@ void Severite() {
     g_m = nullptr;
 }
 
+// Taches du jeu imite. Une adresse nulle simule la lecture indisponible
+// sans dereferencer un pointeur invalide ni lancer le jeu.
+void LectureCreationVoiture() {
+    const auto banc=std::make_unique<Soiree>();
+    Soiree::Chez chez(*banc,0);
+    auto& monde=banc->P(0).monde;
+    auto& m=ve::M();
+    hnh_online::Contexte c{};
+    c.moi=monde.De(Monde::moi);
+    c.presents=3;
+    const auto attendre=[&](std::uint32_t t){
+        CHECK(!m.creation.epingle && !monde.epingles);
+        auto& tache=monde.taches.emplace_back();
+        tache.voiture=true;
+        const auto adresse=reinterpret_cast<std::uintptr_t>(tache.mots);
+        std::uint64_t epingle=0;
+        CHECK(shvi::script_object_pin(adresse,&epingle)==SHVI_OK && epingle);
+        m.creation={adresse,epingle,kRouge,1,t,false};
+        c.temps_ms=t;
+        return adresse;
+    };
+    m.registre.Connaitre(1,kRouge,{});
+    const auto adresse=attendre(1000);
+    m.creation.tache=0;
+    ve::FinirCreation(c);
+    CHECK(m.creation.epingle && monde.epingles==1 && !c.vehicule[1].lo);
+    c.temps_ms+=600;
+    ve::FinirCreation(c);
+    CHECK(m.creation.epingle && monde.epingles==1);
+    m.creation.tache=adresse;
+    ve::FinirCreation(c);
+    CHECK(!m.creation.illisible && monde.epingles==1);
+    auto& tache=monde.taches.back();
+    tache.mots[5]=monde.Naitre(70,true,kRouge,{});
+    tache.mots[6]=monde.sorte;
+    tache.mots[2]=5ull<<16;
+    ve::FinirCreation(c);
+    ve::FinirCreation(c);
+    CHECK(c.vehicule[1].lo==70 && m.copies[1].faite && !monde.epingles && monde.taches.size()==1);
+    CHECK(monde.Lignes("hnh_veh1156b etape=creee")==1);
+
+    attendre(2000);
+    monde.taches.back().mots[2]=5ull<<16; // fin explicite sans voiture
+    ve::FinirCreation(c);
+    CHECK(!m.creation.epingle && !monde.epingles);
+    attendre(0xfffffff0u);
+    m.creation.tache=0;
+    ve::FinirCreation(c);
+    c.temps_ms+=ve::kAbandonMs-1;
+    ve::FinirCreation(c);
+    CHECK(m.creation.epingle && monde.epingles==1);
+    ++c.temps_ms;
+    ve::FinirCreation(c);
+    CHECK(!m.creation.epingle && !monde.epingles && !ve::finir(c.temps_ms));
+
+    // Une sortie conserve la tache tant que sa lecture peut revenir.
+    const auto sortie=attendre(0);
+    m.creation.tache=0;
+    ve::FinirCreation(c);
+    ve::Abandonner(20);
+    CHECK(ve::finir(200) && monde.epingles==1);
+    m.orphelines.front().tache=sortie;
+    monde.taches.back().mots[2]=5ull<<16;
+    CHECK(!ve::finir(201) && !monde.epingles);
+    attendre(0);
+    m.creation.tache=0;
+    ve::FinirCreation(c);
+    ve::Abandonner(10);
+    CHECK(ve::finir(ve::kAbandonMs-1));
+    CHECK(!ve::finir(ve::kAbandonMs) && !monde.epingles);
+    CHECK(monde.fautes.empty());
+
+    if (hnh_online::ModeStable()) {
+        HnhVehicule e{};
+        e.numero=2; e.modele=kVerte; e.fait_foi=1;
+        c.pantin[1]=monde.De(monde.Naitre(71,false,kModeles[1],{}));
+        c.frais[1]=true;
+        c.etat[1].drapeaux=HNH_VIVANT;
+        m.registre.Accorder(1,2,kVerte,{},ve::kVolant,1000);
+        const auto observe=[&](std::uint32_t t,std::uint32_t vehicule,std::uint32_t pilote){
+            c.temps_ms=t;
+            e.temps_ms=vehicule;
+            c.etat[1].temps_ms=pilote;
+            ve::Creer(c,e);
+            return m.copies[2].vueA;
+        };
+        CHECK(observe(2000,1450,2000)==2000);
+        CHECK(observe(2100,1549,2100)==0);
+        CHECK(observe(2200,2200,1649)==0);
+        CHECK(observe(2300,2421,2300)==0);
+        CHECK(observe(2400,2400,2521)==0);
+        CHECK(observe(2500,2620,1950)==2500);
+        m.registre.Vider();
+        m.registre.Connaitre(2,kVerte,{});
+        CHECK(observe(2600,100,100)==2600); // voiture garee
+    }
+    g_m=nullptr;
+    g_c=nullptr;
+}
+
 void Tout() {
     const auto avant = shvi::api();
     const shvi_api jeu = Interface();
@@ -2138,6 +2238,7 @@ void Tout() {
     const std::string mot = garde ? garde : "";
     _putenv_s("SHVI_EXPERIMENTAL_VEHICLE", "1");
     Severite();
+    LectureCreationVoiture();
     PassagerProtege();
     {
         const auto soiree = std::make_unique<Soiree>();
