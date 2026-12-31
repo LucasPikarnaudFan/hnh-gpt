@@ -872,6 +872,56 @@ pub(super) fn add_containers_elsewhere(stored: &mut HashMap<String, StoredShader
     }
 }
 
+/// HNH: containers read in the game's files, kept in a folder of known programs (`super::make::hnh_preparer`), after what
+/// its file holds already.
+pub(super) fn ranger_containers(dir: &Path, found: &[Vec<u8>]) -> io::Result<()> {
+    let name = |body: &[u8]| Some(blake3::hash(body).to_hex()[..16].to_owned());
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(SHADERS_FILE);
+    let (known, whole) = index_file(&path, SHADERS_TAG, name)?;
+    let fresh = found.iter().map(Vec::as_slice).filter(|body| name(body).is_none_or(|name| !known.contains(&name)));
+    append(&path, whole, SHADERS_TAG, fresh).map(|_| ())
+}
+
+/// HNH: the tool behind the launcher's list (`super::make::hnh_preparer`, tests). The records of `sources` that `keep`
+/// wants (key, compute), once each, and `keys`, in the new folder `dest`. The sources are only read.
+#[cfg(test)]
+pub(super) fn extract(
+    sources: &[std::path::PathBuf],
+    dest: &Path,
+    keep: impl Fn(&str, bool) -> bool,
+    keys: [&HashSet<String>; 2],
+) -> io::Result<[usize; 2]> {
+    let mut seen = HashSet::new();
+    let mut bodies: Vec<Vec<u8>> = Vec::new();
+    let mut computes = 0;
+    for source in sources {
+        let file = std::fs::File::open(source.join(FILE))?;
+        read_records(BufReader::with_capacity(IO_BUFFER, file), TAG, |body| {
+            let (Some(key), Some((shaders, _))) = (indexed_key(body), header(body)) else { return false };
+            let compute = matches!(shaders.as_slice(), [only] if only.0 == "compute");
+            if keep(&key, compute) && seen.insert(key) {
+                computes += usize::from(compute);
+                bodies.push(body.clone());
+            }
+            true
+        })?;
+    }
+    std::fs::create_dir(dest)?;
+    append(&dest.join(FILE), 0, TAG, bodies.iter().map(Vec::as_slice))?;
+    for (name, keys) in [DRAWN_FILE, QUADS_FILE].iter().zip(keys) {
+        let mut keys: Vec<String> = keys.iter().cloned().collect();
+        keys.sort_unstable();
+        append_keys(&dest.join(name), &keys)?;
+    }
+    Ok([bodies.len() - computes, computes])
+}
+
+#[cfg(test)]
+pub(super) fn containers_de(dir: &Path) -> HashMap<String, StoredShader> {
+    parse_shaders(std::fs::File::open(dir.join(SHADERS_FILE)).unwrap(), None).unwrap().0
+}
+
 fn beyond(ours: &Path, theirs: &Path) -> Vec<Listed> {
     let open = |dir: &Path| std::fs::File::open(dir.join(FILE)).map(|file| BufReader::with_capacity(IO_BUFFER, file));
     let Ok(theirs) = open(theirs) else { return Vec::new() };

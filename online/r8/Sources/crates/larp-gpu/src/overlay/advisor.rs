@@ -811,7 +811,7 @@ pub fn alert_lines(cause: Cause) -> [String; 3] {
         ),
         Cause::Shaders { left } => (
             format!("COMPILING SHADERS ({left} left) - brief stutters or pop-in until done"),
-            "Tip: Clears automatically; run Shader Preparation in the launcher to avoid this",
+            "Tip: Clears automatically, nothing to do",
         ),
     };
     [what, fix.to_owned(), format!("{DISMISS_KEY} to dismiss  |  F10 -> HDR & FX -> Perf Alerts to disable")]

@@ -15,11 +15,13 @@ namespace Hnh {
     // Le pseudo des amis au-dessus de leur tête. Le menu dit où (hnh_online_noms.hpp) dans une petite mémoire partagée,
     // ouverte pour ce lancement seulement ; ici on dessine, dans de petites fenêtres transparentes que la souris traverse,
     // par-dessus le jeu. Rien n'est écrit dans le jeu, sur le disque ou sur le réseau. Fenêtré ou sans bordures.
+    // Quand la grande carte du jeu est ouverte, le menu donne la place de leur flèche : le pseudo s'écrit à côté, à toute distance.
     sealed class Etiquettes1160 : IDisposable {
         internal const string Nom="HNH_NOMS_HNH";
         internal const int Taille=216;
-        const int Perime=250; // ms sans nouvelle : une pause, la grande carte du jeu ou un chargement
+        const int Perime=250; // ms sans nouvelle : le jeu est arrêté, ou il charge
         const int Vite=15,Lent=100;
+        internal const int Bout=400000; // mètres : plus loin que tout ce que le menu accepte
         MemoryMappedFile fichier;
         MemoryMappedViewAccessor vue;
         readonly byte[] octets=new byte[Taille];
@@ -60,7 +62,8 @@ namespace Hnh {
         internal sealed class Ami {
             internal bool Visible;
             internal double X,Y,Force,Vie;
-            internal int Metres;
+            internal int Metres,Etat; // Etat : 1 en pause, 2 en voiture
+            internal bool Carte;      // à côté de sa flèche, sur la grande carte du jeu
             internal string Pseudo="";
             readonly byte[] lu=new byte[24];
             // Le nom ne change presque jamais : le relire seulement quand ses octets changent.
@@ -98,9 +101,13 @@ namespace Hnh {
                 int o=24+48*p;
                 float x=BitConverter.ToSingle(b,o),y=BitConverter.ToSingle(b,o+4),force=BitConverter.ToSingle(b,o+8),vie=BitConverter.ToSingle(b,o+12);
                 uint metres=BitConverter.ToUInt32(b,o+16);
-                if(!Entre(x,0,1) || !Entre(y,0,1) || !Entre(force,0,1) || !Entre(vie,-1,1) || metres>1000)continue;
+                int etat=BitConverter.ToInt32(b,o+20);
+                bool carte=(etat&~3)==4;
+                if(!Entre(x,0,1) || !Entre(y,0,1) || !Entre(force,0,1) || !Entre(vie,-1,1) || metres>(carte?Bout:1000))continue;
+                if(carte)etat&=3;
                 var a=amis[p];
                 a.X=x;a.Y=y;a.Force=force;a.Vie=vie;a.Metres=(int)metres;
+                a.Etat=etat==1 || etat==2?etat:0;a.Carte=carte;
                 a.Nommer(b,o+24,p);
                 a.Visible=force>=.04;
             }
@@ -108,6 +115,7 @@ namespace Hnh {
         }
         // De près, taille normale ; de loin, un peu plus petit, mais toujours lisible.
         internal static double Echelle(int metres){return Math.Round(20*(1-.38*Math.Min(1,Math.Max(0,metres-12)/110d)))/20;}
+        internal const double SurLaCarte=.85; // loin ou près, la même taille : c'est la carte qui dit la distance
         // Trois amis dans la même voiture : leurs têtes se touchent, leurs pseudos s'empilent. L'ordre des places ne change pas : rien ne saute.
         internal static void Ecarter(double[] x,double[] y,Ami[] amis,double large,double haut){
             for(int p=1;p<4;p++){
@@ -133,7 +141,7 @@ namespace Hnh {
             internal readonly Etiquette1160 Dessin=new Etiquette1160();
             Window fenetre;
             IntPtr hwnd;
-            int x=int.MinValue,y,cacheeA;
+            int x=int.MinValue,y,cacheeA,devantA;
             bool montree;
             internal bool Ouvrir(){
                 if(fenetre!=null)return true;
@@ -160,8 +168,9 @@ namespace Hnh {
                 Dessin.Decalage=(libre-dedans)*(double)Etiquette1160.Largeur/w;
                 int nx=coin.X+dedans,ny=coin.Y+Math.Max(0,Math.Min(c.H-t,(int)Math.Round(py-t)));
                 cacheeA=maintenant;
-                if(montree && nx==x && ny==y)return;
-                x=nx;y=ny;
+                // Plein écran sans bordure : le jeu passe devant tout quand il est activé (vodka, WM_ACTIVATE). L'étiquette reprend sa place deux fois par seconde.
+                if(montree && nx==x && ny==y && unchecked((uint)(maintenant-devantA))<500)return;
+                x=nx;y=ny;devantA=maintenant;
                 if(!SetWindowPos(hwnd,new IntPtr(-1),x,y,0,0,0x0011))return; // devant, sans taille ni activation
                 if(montree)return;
                 if(GetForegroundWindow()!=jeu)return;
@@ -217,7 +226,7 @@ namespace Hnh {
                     quelquun=true;
                     var n=pancartes[p]??(pancartes[p]=new Pancarte());
                     if(!n.Ouvrir()){Dispose();return;}
-                    n.Dessin.Montrer(a.Pseudo,p,a.Metres,a.Force,a.Vie,Echelle(a.Metres));
+                    n.Dessin.Montrer(a.Pseudo,p,a.Metres,a.Force,a.Vie,a.Carte?SurLaCarte:Echelle(a.Metres),a.Etat);
                     n.Placer(jeu,coin,c,px[p],py[p],t);
                 }
                 if(coups!=0){
@@ -246,7 +255,8 @@ namespace Hnh {
         }
     }
 
-    // Une étiquette : une flèche de la couleur du joueur vers sa tête, son pseudo, la distance, et sa vie s'il est blessé.
+    // Une étiquette : une flèche de la couleur du joueur vers sa tête, son pseudo, la distance (une petite voiture à côté s'il est en voiture ;
+    // « en pause » à la place s'il a mis son jeu en pause), et sa vie s'il est blessé.
     sealed class Etiquette1160 : FrameworkElement {
         internal const int Largeur=280,Hauteur=62;
         // Les couleurs des places : les mêmes que sur la carte du jeu (hnh_online_carte.hpp, kCouleurs).
@@ -269,11 +279,12 @@ namespace Hnh {
         internal bool Vide {get{return vide;}}
         internal double Zoom {set{if(zoom!=value){zoom=value;InvalidateVisual();}}}
         internal double Decalage {set{if(decalage!=value){decalage=value;InvalidateVisual();}}} // la tête n'est plus au milieu : le bord de l'image
-        static string Distance(int m){return m>=100?(m/10*10)+" m":m+" m";}
-        internal void Montrer(string pseudo,int p,int metres,double f,double v,double k){
+        static string Distance(int m){return m>=1000?m/1000+Langue.L(",",".")+m/100%10+" km":m>=100?(m/10*10)+" m":m+" m";}
+        internal static string Detail(int m,int etat){return etat==1?Langue.L("en pause","paused"):etat==2?Distance(m)+" 🚗":Distance(m);}
+        internal void Montrer(string pseudo,int p,int metres,double f,double v,double k,int etat=0){
             f=Math.Round(f*16)/16;
             v=v<0?-1:Math.Round(v*50)/50;
-            string d=Distance(metres);
+            string d=Detail(metres,etat);
             if(!vide && coups==0 && texte==pseudo && suite==d && place==p && force==f && vie==v && echelle==k)return;
             if(texte!=pseudo || place!=p || coups!=0)titre=null;
             if(suite!=d || place!=p || coups!=0)detail=null;

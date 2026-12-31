@@ -191,7 +191,7 @@ $opts+=$resourcesMods
 $opts+=$online
 $opts+="/resource:$probe,pc36.exe"
 foreach($ref in $refs){$opts+="/reference:$fw\$ref.dll"}
-foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256'){ $opts+="/resource:$r\$res,$res" }
+foreach($res in 'configuration-requise.json','gpt-public.xml','analyser.py','analyser191.py','gpt-start.ps1','coop-110.sha256','images.connus'){ $opts+="/resource:$r\$res,$res" }
 # Base autonome sur un PC sans installation HNH. Les six bibliothèques
 # graphiques proviennent du paquet de coop vérifié lors de l'installation.
 $variantes=@{}

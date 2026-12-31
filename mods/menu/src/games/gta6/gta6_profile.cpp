@@ -50,7 +50,11 @@
 #include "games/gta6/gta6_mode.h"
 #include "games/gta6/hnh_items.h"
 #include "games/gta6/hnh_objets.h"
+#include "games/gta6/hnh_passage.h"
+#include "games/gta6/hnh_pause.h"
+#include "games/gta6/hnh_ralenti.h"
 #include "games/gta6/hnh_portefeuille.h"
+#include "games/gta6/hnh_reperes.h"
 #include "games/gta6/hnh_sac.h"
 #include "games/gta6/hnh_buckme.h"
 #include "games/gta6/hnh_garage.h"
@@ -1062,12 +1066,151 @@ void NoterAvant(std::uint64_t* mots) { gta6::verrou::Noter(g_garde, reinterpret_
 std::uint32_t RemettreApres(const std::uint64_t* mots) { return gta6::verrou::Remettre(g_garde, reinterpret_cast<const gta6::verrou::Etat*>(mots)); }
 std::uint32_t HnhCallFaults() { return g_fautes.load(std::memory_order_relaxed); }
 
+// HNH 1.16.1 : en ligne, avec un ami, le menu Echap et la carte n'arretent plus le monde (hnh_pause.h). Hors ligne, rien n'est pose.
+using EcranFn = void (*)(void*);
+struct PauseDuJeu {
+    std::uintptr_t base = 0;  // nul : ce n'est pas le jeu attendu
+    bool posee = false;
+    EcranFn prendreEchap = nullptr, fermerEchap = nullptr, prendreEcran = nullptr, fermerEcran = nullptr;
+} g_pauseJeu;
+gta6::pause::Garde g_pause;
+void EchapTenu(void* menu) { g_pause.Tenue(true, reinterpret_cast<std::uintptr_t>(menu), reinterpret_cast<std::uintptr_t>(menu) + gta6::pause::kCaseEchap); }
+void PrendreEchapDetour(void* menu) { if (!g_pause.OuvrirEchap(NowUs())) g_pauseJeu.prendreEchap(menu), EchapTenu(menu); }
+void FermerEchapDetour(void* menu) { g_pause.FermerEchap(); g_pauseJeu.fermerEchap(menu); EchapTenu(menu); }
+void PrendreEcranDetour(void* ecran) {  // +1D : ses drapeaux ; +8 : ce que recevra 0x22FD570 a sa fermeture
+    const auto o = static_cast<const std::uint8_t*>(ecran);
+    const std::uintptr_t suivi = o[0x1D] & 4 ? *reinterpret_cast<const std::uintptr_t*>(o + 8) : 0;
+    if (suivi && g_pause.OuvrirEcran(suivi, NowUs())) return;
+    g_pauseJeu.prendreEcran(ecran);
+    if (suivi) g_pause.Tenue(false, suivi, suivi + gta6::pause::kCaseEcran);
+}
+void FermerEcranDetour(void* suivi) { g_pause.FermerEcran(reinterpret_cast<std::uintptr_t>(suivi)); g_pauseJeu.fermerEcran(suivi); }
+struct Detour { std::uint32_t rva; EcranFn ici; EcranFn* original; };
+constexpr Detour kDetoursPause[] = {{gta6::pause::kFermerEchap, &FermerEchapDetour, &g_pauseJeu.fermerEchap},
+                                    {gta6::pause::kFermerEcran, &FermerEcranDetour, &g_pauseJeu.fermerEcran},
+                                    {gta6::pause::kPrendreEchap, &PrendreEchapDetour, &g_pauseJeu.prendreEchap},
+                                    {gta6::pause::kPrendreEcran, &PrendreEcranDetour, &g_pauseJeu.prendreEcran}};
+void RetirerLaGarde() {
+    if (g_pauseJeu.base)
+        for (const Detour& d : kDetoursPause) MH_DisableHook(reinterpret_cast<void*>(g_pauseJeu.base + d.rva));
+    g_pauseJeu.posee = false;
+}
+bool PoserLaGarde() {  // les quatre, ou aucune
+    g_pause.heure = [](std::uint64_t poignee) { return gta6::pause::Heure(g_pauseJeu.base, poignee); };
+    const MH_STATUS st = MH_Initialize();
+    if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return false;
+    for (const Detour& d : kDetoursPause) {
+        void* original = nullptr;
+        if (MH_CreateHook(reinterpret_cast<void*>(g_pauseJeu.base + d.rva), reinterpret_cast<void*>(d.ici), &original) != MH_OK) return false;
+        *d.original = reinterpret_cast<EcranFn>(original);
+    }
+    for (const Detour& d : kDetoursPause)
+        if (MH_EnableHook(reinterpret_cast<void*>(g_pauseJeu.base + d.rva)) != MH_OK) return RetirerLaGarde(), false;
+    return g_pauseJeu.posee = true;
+}
+gta6::pause::Commandes g_commandes;
+std::int32_t HnhCommandes(const std::uint32_t* liste, std::int32_t n) { return g_commandes.Donner(liste, n); }
+void TenirLesCommandes(std::uint64_t t) {
+    if (!g_disableControlAction) return;
+    g_commandes.Tenir(t, [](std::uint32_t commande) {
+        std::uint64_t args[3] = {0, commande, 0}, ret[4] = {};
+        rage::ViNativeContext a{args, ret, 3, 0};
+        g_disableControlAction(&a);
+    });
+}
+// Avec la meme permission, au niveau 2 : la roue des armes et les autres ralentis laissent le monde a sa vitesse (hnh_ralenti.h).
+gta6::ralenti::Temps g_temps;
+bool g_tempsTenu = false;
+std::atomic<bool> g_ralentiRefuse{false};  // depuis la derniere lecture de HNH_PAUSE_ETAT
+bool SansRalenti() { return g_pause.SansRalenti(NowUs()); }
+void TempsScripts(rage::ViNativeContext* a) { g_temps.Scripts(SansRalenti(), a); }
+void TempsRoue(void* roue, std::uint32_t etat) { g_temps.Roue(SansRalenti(), roue, etat); }
+void TempsDouceur(void* t, std::int32_t vers) { g_temps.Douceur(SansRalenti(), t, vers); }
+void TempsPouvoir(void* p) { g_temps.Pouvoir(SansRalenti(), p); }
+void TempsCoup(void* geste, void* corps) { g_temps.Coup(SansRalenti(), geste, corps); }
+float TempsCinema(void* c) { return g_temps.Cinema(SansRalenti(), c); }
+void TempsFilm(void* moment, void* scene, std::int32_t quand) { g_temps.Film(SansRalenti(), moment, scene, quand); }
+void TempsVue(const void* v) { g_temps.Vue(SansRalenti(), v); }
+struct Porte { std::uint32_t rva; void* ici; void** original; };
+template <class F>
+Porte VersIci(const gta6::ralenti::Fonction& f, F* ici, F** original) { return {f.rva, reinterpret_cast<void*>(ici), reinterpret_cast<void**>(original)}; }
+const Porte kPortesTemps[] = {VersIci(gta6::ralenti::kScripts, &TempsScripts, &g_temps.scripts), VersIci(gta6::ralenti::kRoue, &TempsRoue, &g_temps.roue),
+                              VersIci(gta6::ralenti::kDouceur, &TempsDouceur, &g_temps.douceur), VersIci(gta6::ralenti::kPouvoir, &TempsPouvoir, &g_temps.pouvoir),
+                              VersIci(gta6::ralenti::kCoup, &TempsCoup, &g_temps.coup),          VersIci(gta6::ralenti::kCinema, &TempsCinema, &g_temps.cinema),
+                              VersIci(gta6::ralenti::kFilm, &TempsFilm, &g_temps.film),          VersIci(gta6::ralenti::kVue, &TempsVue, &g_temps.vue)};
+void LacherLeTemps() {
+    for (const Porte& p : kPortesTemps) MH_DisableHook(reinterpret_cast<void*>(g_pauseJeu.base + p.rva));
+    g_tempsTenu = false;
+}
+bool TenirLeTemps() {  // les huit, ou aucune ; apres la garde de la pause, qui porte la permission
+    const std::uintptr_t base = g_pauseJeu.base;
+    g_temps.ramener = reinterpret_cast<decltype(g_temps.ramener)>(base + gta6::ralenti::kRamener.rva);
+    g_temps.cases = reinterpret_cast<const volatile float*>(base + gta6::ralenti::kCases);
+    g_temps.resultat = reinterpret_cast<const volatile float*>(base + gta6::ralenti::kResultat);
+    for (const Porte& p : kPortesTemps)
+        if (MH_CreateHook(reinterpret_cast<void*>(base + p.rva), p.ici, p.original) != MH_OK) return false;
+    for (const Porte& p : kPortesTemps) MH_QueueEnableHook(reinterpret_cast<void*>(base + p.rva));
+    if (MH_ApplyQueued() != MH_OK) return LacherLeTemps(), false;
+    return g_tempsTenu = true;
+}
+// Le menu, a chaque passage pendant une partie en ligne : 0 rien, 1 Echap, 2 aussi les autres ecrans et les ralentis. Sans nouvelles pendant trois
+// secondes : 0.
+std::int32_t HnhSansPause(std::int32_t niveau) {
+    if (!g_pauseJeu.posee) return gta6::pause::kAutreJeu;
+    const std::int32_t evitees = g_pause.Permettre(niveau, NowUs());
+    if (g_pause.Relancer(NowUs(), [](std::uintptr_t ou) { reinterpret_cast<EcranFn>(g_pauseJeu.base + gta6::pause::kRendre)(reinterpret_cast<void*>(ou)); }))
+        SHVI_LOG("hnh: un ami est la : l'ecran deja ouvert rend sa pause, le monde repart");
+    if (g_tempsTenu) {
+        g_temps.Reprendre(SansRalenti());
+        static std::uint32_t dits = 0;  // au journal, une fois chacun
+        const std::uint32_t evites = g_temps.Evites();
+        if (evites) g_ralentiRefuse.store(true, std::memory_order_relaxed);
+        for (std::uint32_t k = 0, neufs = evites & ~dits; neufs >> k; ++k)
+            if (neufs >> k & 1) dits |= 1u << k, SHVI_LOG("hnh: ralenti refuse en ligne : %s", gta6::ralenti::kNoms[k]);
+    }
+    return evitees;
+}
+// 1 le jeu est en pause, 2 un script l'a demandee, 4 le joueur ; 8 le menu Echap est ouvert et le monde tourne, 16 un autre ecran ; 32 le monde est ralenti, 64 un ralenti
+// vient d'etre refuse.
+std::uint32_t HnhPauseEtat() {
+    const auto lue = [](std::uint32_t rva, std::uint32_t bit) { return *reinterpret_cast<const volatile std::uint8_t*>(g_pauseJeu.base + rva) ? bit : 0u; };
+    return lue(gta6::pause::kPauseCode, 1) | lue(gta6::pause::kPauseScript, 2) | lue(gta6::pause::kPauseJoueur, 4) | g_pause.Ouverts(NowUs()) |
+           (g_temps.MondeLent() ? 32u : 0u) | (g_ralentiRefuse.exchange(false, std::memory_order_relaxed) ? 64u : 0u);
+}
+
 bool IsMainStoryTick() {
     __try {
         const auto t = reinterpret_cast<std::uintptr_t>(t_tickThread);
         const auto root = t ? gta6::script::ThreadView(t).RootProgram() : 0;
         return root && gta6::script::ProgramView(root).NameHash() == kMainStory;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// HNH 1.16.1 : en ligne, le menu passe apres l'histoire (hnh_passage.h). Hors ligne, rien de ceci ne sert.
+gta6::passage::Porte g_porte;
+enum : int { kDehors = 0, kSansDroit = 1, kAvecDroit = 2 };
+std::atomic<int> g_droit{kDehors};             // le passage en cours, en ligne
+std::atomic<std::uint32_t> g_retenues{0};      // appels non faits, faute d'un script qui possede
+bool HasCoopPedRemovalContext();
+
+// 1 : ce passage est sur le script de l'histoire, et il peut creer, tenir et effacer. 0 : le reste du menu marche, mais rien de cela.
+std::int32_t HnhScriptPeut() {
+    const int d = g_droit.load(std::memory_order_relaxed);
+    if (d != kDehors) return d == kAvecDroit;
+    return IsMainStoryTick() && HasCoopPedRemovalContext();
+}
+// Le numero du script du moment (7 : l'histoire, le 31 decembre). S'il change d'un passage permis a l'autre, le jeu a deja repris les anciennes choses.
+std::uint32_t HnhScriptNumero() {
+    __try {
+        const auto t = reinterpret_cast<std::uintptr_t>(t_tickThread);
+        const auto instance = t ? gta6::script::ThreadView(t).Owner() : 0;
+        return instance ? *reinterpret_cast<const std::uint32_t*>(instance + gta6::script::instance::kId) : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+bool RetenirSansDroit(std::uint64_t cle) {
+    if (g_droit.load(std::memory_order_relaxed) != kSansDroit || !gta6::passage::Possede(cle)) return false;
+    g_retenues.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 #include "coop_camera_bridge.inl"
@@ -1085,6 +1228,17 @@ std::int32_t HnhGiveItem(std::uint64_t lo, std::uint64_t hi, std::uint32_t item,
     const std::int32_t rc = gta6::items::Give(g_give, ped, what);
     SHVI_LOG("hnh: objet %08X, sorte %u, quantite %d : %s (%d)", item, mode, amount,
              rc == gta6::items::kSent ? "envoye" : rc == gta6::items::kRefused ? "refuse par le jeu" : "pas envoye", rc);
+    return rc;
+}
+
+// HNH 1.16.1 : tourner un repere pose sur la carte (hnh_reperes.h). Une faute, et on ne le demande plus : l'appelant le voit au nombre negatif.
+gta6::reperes::Calls g_reperes;
+std::int32_t HnhBlipCap(std::int32_t repere, float degres) {
+    const std::int32_t rc = gta6::reperes::Tourner(g_reperes, repere, degres);
+    if (rc == gta6::reperes::kFaute) {
+        g_reperes = {};
+        SHVI_LOG("hnh: cap d'un repere : le jeu a fait une faute, plus demande");
+    }
     return rc;
 }
 
@@ -1379,11 +1533,38 @@ void TickAfterScriptCall() {
     if (busy.test_and_set(std::memory_order_acquire)) return;
     struct Release { ~Release() { busy.clear(std::memory_order_release); } } release;
     const std::uint64_t nowUs = NowUs();
-    const bool storyTick = IsMainStoryTick() &&
-                           ((g_wantStoryTick.load(std::memory_order_relaxed) &&
-                             g_wantStoryTick.exchange(false, std::memory_order_relaxed)) ||
-                            nowUs < g_wantStoryUntilUs.load(std::memory_order_relaxed));
-    if (!g_vi.gate.Allow(GetCurrentThreadId(), nowUs) && !storyTick && !IsCoopPedRemovalTick(nowUs)) return;
+    struct EnLigne {  // rend la main a la porte, quoi qu'il arrive dans le passage
+        gta6::passage::Sorte sorte = gta6::passage::Sorte::kNon;
+        ~EnLigne() {
+            if (sorte == gta6::passage::Sorte::kNon) return;
+            const bool peut = g_droit.exchange(kDehors, std::memory_order_relaxed) == kAvecDroit;
+            g_porte.Fini(sorte, peut, NowUs());
+        }
+    } enLigne;
+    if (gta6::passage::EnLigne()) {
+        gta6::passage::Bilan b;
+        if (g_porte.Relever(nowUs, &b))
+            SHVI_LOG("hnh_script1161 histoire=%u secours=%u attente_max=%u peut=%u retenues=%u trous=%u,%u,%u,%u", b.histoire, b.secours,
+                     b.attenteMaxMs, b.peut, g_retenues.exchange(0, std::memory_order_relaxed), b.trous[0], b.trous[1], b.trous[2], b.trous[3]);
+        const bool histoire = IsMainStoryTick();
+        const bool ecran = g_pause.Ouverts(nowUs) != 0;  // le joueur lit sa carte, et le monde tourne
+        if (ecran) TenirLesCommandes(nowUs);
+        const auto sorte = g_porte.Passer(histoire, GetCurrentThreadId(), nowUs, ecran);
+        if (sorte == gta6::passage::Sorte::kNon) return;
+        enLigne.sorte = sorte;
+        g_droit.store(histoire && HasCoopPedRemovalContext() ? kAvecDroit : kSansDroit, std::memory_order_relaxed);
+        static std::uint32_t numero = 0;  // un passage a la fois
+        if (g_droit.load(std::memory_order_relaxed) == kAvecDroit && numero != HnhScriptNumero()) {
+            SHVI_LOG("hnh: script de l'histoire : numero %u, avant %u", HnhScriptNumero(), numero);
+            numero = HnhScriptNumero();
+        }
+    } else {
+        const bool storyTick = IsMainStoryTick() &&
+                               ((g_wantStoryTick.load(std::memory_order_relaxed) &&
+                                 g_wantStoryTick.exchange(false, std::memory_order_relaxed)) ||
+                                nowUs < g_wantStoryUntilUs.load(std::memory_order_relaxed));
+        if (!g_vi.gate.Allow(GetCurrentThreadId(), nowUs) && !storyTick && !IsCoopPedRemovalTick(nowUs)) return;
+    }
     std::uint64_t n = ticks.fetch_add(1, std::memory_order_relaxed);
     if (n == 0) SHVI_LOG("gta6: first tick (after script_call, thread %lu)", GetCurrentThreadId());
     // T1.4 runtime check: script_call rate per tick (async continuations resume through it).
@@ -1582,6 +1763,8 @@ public:
         coop_camera::Disable();
         if (g_link.target) MH_DisableHook(g_link.target);
         if (g_call.target) MH_DisableHook(g_call.target);
+        if (g_tempsTenu) LacherLeTemps();
+        if (g_pauseJeu.posee) RetirerLaGarde();
         g_vi.tick = nullptr;
     }
     // Peds, vehicles and objects: the three pools named by the pool config (T1.8).
@@ -1633,6 +1816,10 @@ public:
     int CallScriptFunction(std::uint32_t program, std::uint32_t offset, const std::uint64_t* args, std::uint32_t argc,
                            std::uint64_t* ret, std::uint32_t retc) override {
         if (!g_call.original || !t_tickThread) return SHVI_E_NOT_READY;
+        if (g_droit.load(std::memory_order_relaxed) == kSansDroit) {  // HNH : le jeu refuserait, apres avoir pris une place pour rien
+            g_retenues.fetch_add(1, std::memory_order_relaxed);
+            return SHVI_E_NOT_READY;
+        }
         std::uintptr_t prog = 0;
         {
             std::lock_guard lock(g_programsMu);
@@ -1742,7 +1929,9 @@ public:
         }
         return SHVI_OK;
     }
-    CallGuard Guard() override { return g_garde ? CallGuard{&NoterAvant, &RemettreApres} : CallGuard{}; }
+    CallGuard Guard() override {
+        return g_garde ? CallGuard{&NoterAvant, &RemettreApres, &RetenirSansDroit} : CallGuard{nullptr, nullptr, &RetenirSansDroit};
+    }
 
     // ABI 1.7: a table-2 (strong) handle through the engine's own helper, owned by the current script instance.
     int PinScriptObject(std::uint64_t object, std::uint64_t* pin) override {
@@ -1833,6 +2022,23 @@ private:
             if (g_give) engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t, std::int32_t)>(EngineHash("HNH_GIVE_ITEM"), &HnhGiveItem);
             SHVI_LOG("hnh: don d'objet %s (%08X)", g_give ? "pret" : "absent : le jeu differe a", bad);
             engine_.Bind<std::uint32_t()>(EngineHash("HNH_CALL_FAULTS"), &HnhCallFaults);
+            engine_.Bind<std::int32_t()>(EngineHash("HNH_SCRIPT_PEUT"), &HnhScriptPeut);
+            engine_.Bind<std::uint32_t()>(EngineHash("HNH_SCRIPT_NUMERO"), &HnhScriptNumero);
+            g_reperes = gta6::reperes::Find(build_, exe.image.begin, exe.image.size, &bad);
+            if (g_reperes) engine_.Bind<std::int32_t(std::int32_t, float)>(EngineHash("HNH_BLIP_CAP"), &HnhBlipCap);
+            SHVI_LOG("hnh: cap d'un repere %s (%08X)", g_reperes ? "pret" : "absent : le jeu differe a", bad);
+            SHVI_LOG("hnh: passages %s", gta6::passage::EnLigne() ? "apres le script de l'histoire (en ligne)" : "comme avant (hors ligne)");
+            if (gta6::pause::Reconnu(exe.image.begin, exe.image.size, &bad)) {
+                g_pauseJeu.base = exe.image.begin;
+                engine_.Bind<std::uint32_t()>(EngineHash("HNH_PAUSE_ETAT"), &HnhPauseEtat);
+                if (gta6::passage::EnLigne()) PoserLaGarde();
+            }
+            engine_.Bind<std::int32_t(std::int32_t)>(EngineHash("HNH_SANS_PAUSE"), &HnhSansPause);
+            engine_.Bind<std::int32_t(const std::uint32_t*, std::int32_t)>(EngineHash("HNH_COMMANDES"), &HnhCommandes);
+            std::uint32_t temps = 0;
+            if (g_pauseJeu.posee && gta6::ralenti::Reconnu(exe.image.begin, exe.image.size, &temps)) TenirLeTemps();
+            SHVI_LOG("hnh: garde du temps %s (%08X)", g_tempsTenu ? "prete" : !g_pauseJeu.posee ? "non : sans celle de la pause" : temps ? "absente : le jeu differe a" : "non : refusee", temps);
+            SHVI_LOG("hnh: garde de la pause %s (%08X)", g_pauseJeu.posee ? "prete" : !g_pauseJeu.base ? "absente : le jeu differe a" : gta6::passage::EnLigne() ? "non : refusee" : "non : hors ligne", bad);
             if (g_give && gta6::verrou::Reconnu(exe.image.begin, exe.image.size, &bad)) {
                 g_garde.verrou = g_give.mutex;
                 g_garde.rendre = g_give.unlock;

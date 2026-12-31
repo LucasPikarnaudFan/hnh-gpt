@@ -358,6 +358,10 @@ fn les_deux_versions_jouent_ensemble() {
                 let numero = if sorte == EV_MESSAGE { 0x4854_0001 } else { 0 };
                 p.noyaux[de].poser_evenement(HnhEvenement { sorte, vers: TOUS, numero, a, ..HnhEvenement::default() });
             }
+            // Un geste (1.16.1) de chaque joueur neuf : `avancer` verifie que personne ne refuse rien.
+            if neufs >> de & 1 == 1 {
+                p.noyaux[de].poser_evenement(HnhEvenement { sorte: EV_MESSAGE, vers: TOUS, numero: 0x4847_0001, b: 5, ..HnhEvenement::default() });
+            }
         }
         for _ in 0..200 {
             p.avancer(50);
@@ -381,6 +385,8 @@ fn les_deux_versions_jouent_ensemble() {
             let neuf_ici = neufs >> i & 1 == 1;
             let attendues = if neuf_ici { 0 } else if i == 0 { neufs.count_ones() as usize } else { (neufs & 1) as usize };
             assert_eq!(annonces, attendues, "versions {neufs:04b}, place {i}");
+            let gestes = p.recus[i].iter().filter(|e| e.sorte == EV_MESSAGE && e.numero == 0x4847_0001).count();
+            assert_eq!(gestes, (neufs & !(1 << i)).count_ones() as usize, "versions {neufs:04b}, place {i}");
             // Un neuf sait qui, en face, a une version d'avant : l'hote de chacun, un invite de l'hote.
             if neuf_ici {
                 assert_eq!(p.noyaux[i].savent(), if i == 0 { neufs & 14 } else { neufs & 1 }, "versions {neufs:04b}, place {i}");
@@ -396,7 +402,8 @@ fn les_deux_versions_jouent_ensemble() {
     }
 }
 
-/// Ce que l'hote envoie en tout a trois invites, avant et maintenant. La foule prend au plus 5 Ko par seconde et par invite.
+/// Ce que l'hote envoie en tout a trois invites, avant et maintenant. La foule prend au plus 14 Ko par seconde et par invite (5 en 1.16.0),
+/// et le pire est ici : quatre-vingt-dix passants qui ne vont jamais ou leur vitesse le dit, donc que personne ne peut deviner.
 #[test]
 fn debit_de_l_hote_a_quatre() {
     for (dit, perte, conduisent) in [("a pied", 0, false), ("a pied, 1 % de pertes", 1, false), ("quatre au volant", 0, true), ("quatre au volant, 1 % de pertes", 1, true)] {
@@ -415,6 +422,6 @@ fn debit_de_l_hote_a_quatre() {
         println!("{dit} : 1.15.9 {:.1} ko/s en {:.0} messages/s, maintenant {:.1} ko/s en {:.0} messages/s", avant.0, avant.1, apres.0, apres.1);
         // Quand la ligne perd, les redites dependent des pertes qu'on a vues : a quelques centiemes pres d'une version a l'autre.
         let redites = if perte == 0 { 1.01 } else { 1.05 };
-        assert!(apres.0 < avant.0 * redites + 3.0 * 5.2 && apres.1 < avant.1 * 1.05 + 5.0, "{avant:?} {apres:?}");
+        assert!(apres.0 < avant.0 * redites + 3.0 * 14.5 && apres.1 < avant.1 * 1.05 + 5.0, "{avant:?} {apres:?}");
     }
 }

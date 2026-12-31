@@ -22,6 +22,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::Receiver;
 
+/// Ce que mes amis savent de cette partie.
+mod club;
+
 const PAS: Duration = Duration::from_millis(5);
 const BATTRE: u64 = 100;
 /// La liste des joueurs se redit, pour le ping ; et un jeu qui ne lit pas ses lignes ne fait pas tout redire sans fin.
@@ -42,7 +45,11 @@ pub fn ouvrir(texte: Option<&str>, permis: Permis) -> Result<Arc<Partie>, Refus>
     let absent = || Refus::nouveau("ordre.absent", "Aucune partie n'est demandée : ouvre-la depuis le launcher.");
     let o = match texte {
         Some(t) => Ordre::lire(t, ordre::maintenant())?,
-        None => ordre::prendre(fichier.as_deref().ok_or_else(absent)?, ordre::maintenant())?,
+        // Le Club d'abord : une invitation acceptée, ici ou dans le launcher, pendant que ce jeu tournait déjà.
+        None => match crate::club::prendre_le_passage() {
+            Some(o) => o,
+            None => ordre::prendre(fichier.as_deref().ok_or_else(absent)?, ordre::maintenant())?,
+        },
     };
     let racine = fichier.as_deref().and_then(|f| ordre::racine(f).ok());
     // Sans dossier a nous, une identite d'un soir : rien ne s'ecrit ailleurs.
@@ -51,6 +58,7 @@ pub fn ouvrir(texte: Option<&str>, permis: Permis) -> Result<Arc<Partie>, Refus>
         None => SecretKey::generate(),
     };
     let assemblage = modules::assembler(racine, &o, identite::joueur(&cle), permis)?;
+    crate::club::accueillir_le_jeu(racine, &o);
     let p = executer(o, cle, assemblage, Reglages::lire())?;
     p.autoriser_relais(std::env::var("HNH_PASSATION").as_deref() == Ok("1"));
     Ok(p)
@@ -59,6 +67,7 @@ pub fn ouvrir(texte: Option<&str>, permis: Permis) -> Result<Arc<Partie>, Refus>
 pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> Result<Arc<Partie>, Refus> {
     // `local` : HNH_ONLINE_LOCAL=1, plus fort que l'accord du joueur.
     let route = Route::choisir(o.chemin, o.relais.as_deref(), reglages.local)?;
+    let au_club = route.par_relais();
     let moi = identite::joueur(&cle);
     let social = a.racine.as_ref().map(|r| r.join("social"));
     // Le nom que le joueur a choisi. `o.profil` est celui de ses mods.
@@ -97,6 +106,9 @@ pub fn executer(o: Ordre, cle: SecretKey, a: Assemblage, reglages: Reglages) -> 
     };
     let (avatar, copies, vues) = (a.avatar, a.copies, a.vues);
     Partie::avec_seance(reglages, cote, route, cle, move |p, nouvelles| {
+        if let Some(g) = garde.as_ref().filter(|_| au_club) {
+            crate::club::Club::suivre(p, &g.racine, &g.ordre);
+        }
         if let Some(g) = &garde {
             p.a_une_reprise(&g.racine);
             if !g.ordre.reprise {
@@ -229,6 +241,7 @@ impl Seance<'_> {
                 self.annoncer_les_copies();
                 self.passer_la_main(ms);
                 self.suivre_depart(ms);
+                self.dire_au_club();
             }
             if ms >= redit + REDIRE {
                 redit = ms;
@@ -724,6 +737,10 @@ impl Seance<'_> {
 
     /// Ce que le genre de la partie repond a la place de l'hote ; rien : a lui de dire. Un exclu ou un bloque n'arrive pas jusqu'ici.
     fn d_office(&self, qui: &JoueurId) -> Option<Result<Role, Refus>> {
+        // L'hôte l'a invité par le Club, ou lui a ouvert sa partie : il a déjà dit oui.
+        if self.p.le_club().is_some_and(|c| c.attendu(qui)) {
+            return Some(Ok(Role::Invite));
+        }
         match self.session.fiche()?.genre {
             Genre::Code => Some(Ok(Role::Invite)),
             Genre::Amis if !self.social.as_deref().is_some_and(|d| Amis::ouvrir(d).contient(qui)) => {

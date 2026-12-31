@@ -216,7 +216,8 @@ fn le_temps_lu_est_a_l_horloge_du_lecteur() {
     let (min, max) = ages.iter().fold((f32::MAX, 0.0_f32), |m, a| (m.0.min(a.0), m.1.max(a.0)));
     let faux = ages.iter().fold(0.0_f32, |m, a| m.max(a.1));
     println!("{} lectures : age de {min} a {max} ms ; ecart avec l'age vrai, au pire : {faux:.1} ms", ages.len());
-    assert!(min >= 60.0 && max <= 320.0 && faux <= 8.0);
+    // La 1.16.0 montrait toujours les autres 60 ms en retard au moins. Sur une bonne ligne il n'en reste que vingt.
+    assert!(min >= 15.0 && max <= 160.0 && faux <= 8.0);
     p.iter().for_each(|x| x.quitter());
 }
 

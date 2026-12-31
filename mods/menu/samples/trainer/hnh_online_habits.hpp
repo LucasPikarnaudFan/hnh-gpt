@@ -174,7 +174,7 @@ inline float DistanceCarree(const HnhEtat& a,const HnhEtat& b) {
 inline const char* Transition(const Contexte& c,U j,const HnhEtat& moi) {
     const auto& e=c.etat[j];
     if(!c.frais[j] || !(c.presents&(1u<<j)) || !(e.drapeaux&HNH_VIVANT) ||
-       (e.drapeaux&(HNH_PAUSE|HNH_SAUTE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) ||
+       (e.drapeaux&(HNH_SAUTE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) ||
        !(DistanceCarree(e,moi)<120.f*120.f)) return "etat";
     if(e.drapeaux&HNH_EN_MISSION) return "mission";
     if(AUnePorte(c,j,e) || pantins::g.corps[j].m.transition || pantins::g.corps[j].m.transfert) return "vehicule";
@@ -222,7 +222,7 @@ class Studio {
         const auto ped=c.pantin[j];
         return j!=c.ma_place && r.complete && (c.presents&(1u<<j)) && c.frais[j] &&
             e.modele==r.lue.modele && (e.drapeaux&HNH_VIVANT) &&
-            !(e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_TOMBE|HNH_EN_MISSION|HNH_PAUSE)) &&
+            !(e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_TOMBE|HNH_EN_MISSION)) &&
             !e.vehicule && !c.assis[j] && trainer::Valid(ped) && !trainer::Same(ped,c.moi) &&
             trainer::Same(pantins::corps(j),ped) && pantins::A::DOES_ENTITY_EXIST(ped) &&
             !pantins::A::IS_PED_DEAD_OR_DYING(ped,true) && pantins::Modele(ped)==e.modele &&
@@ -274,7 +274,7 @@ public:
         const bool lire=salon_.Relire(c.ma_place,c.presents,t);
         if(!lecture_) return;
         const bool local=trainer::Valid(c.moi) && moi.modele && (moi.drapeaux&HNH_VIVANT) &&
-            !(moi.drapeaux&(HNH_SAUTE|HNH_TOMBE|HNH_NAGE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE|HNH_EN_MISSION|HNH_PAUSE)) &&
+            !(moi.drapeaux&(HNH_SAUTE|HNH_TOMBE|HNH_NAGE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE|HNH_EN_MISSION)) &&
             !AUnePorte(c,c.ma_place,moi);
         if(!local) stables_[c.ma_place]={};
         const bool stable=local && stables_[c.ma_place].Suivre(c.moi.lo,c.moi.hi,moi,t,2000u);
@@ -288,7 +288,7 @@ public:
         const bool seul=!salon_.presents && stable && t-lectureSeul_>=(salon_.confirmee.modele?5000u:kLecture);
         if(seul) lectureSeul_=t;
         if(lire && !stable && moi.vehicule && (moi.drapeaux&HNH_VIVANT) &&
-           !(moi.drapeaux&(HNH_EN_MISSION|HNH_PAUSE|HNH_ENTRE|HNH_SORT)) &&
+           !(moi.drapeaux&(HNH_EN_MISSION|HNH_ENTRE|HNH_SORT)) &&
            salon_.Rappeler(moi.modele,t,[&](const auto& e){return c.api->envoyer_evenement(&e);}))
             Noter("hnh_style envoi=1");
         if((lire || seul) && stable && pantins::A::DOES_ENTITY_EXIST(c.moi) &&

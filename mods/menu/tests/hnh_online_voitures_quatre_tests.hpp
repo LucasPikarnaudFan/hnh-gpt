@@ -62,6 +62,8 @@ void AuxPortieres(Soiree& s) {
 void Touches(Soiree& s, std::initializer_list<int> qui, int touche) {
     for (int k : qui) s.P(k).monde.touches.insert(touche);
     s.Passe(120);
+    // Script a trous : le menu peut ne pas passer pendant un quart de seconde. Le joueur garde le doigt sur la touche jusqu'a ce qu'il passe.
+    if (s.P(0).monde.passage == Passage::kTrous) s.Jusque(400, [&] { return std::none_of(qui.begin(), qui.end(), [&](int k) { return s.P(k).monde.sansPassage; }); }), s.Passe(60);
     for (int k : qui) s.P(k).monde.touches.erase(touche);
 }
 void ToutLeMondeDescend(Soiree& s) {

@@ -51,6 +51,7 @@ enum HnhSorte { HNH_EV_COUP = 1, HNH_EV_TIR = 2, HNH_EV_DEGATS = 3, HNH_EV_MORT 
 // ARRIVEE : de = qui arrive. Si c'est moi : j'entre, ou je reviens d'une coupure de plus de 4 s ; tout ce que mon jeu savait est a oublier.
 // DEGATS : a la victime seule, a >> 32 = 1 (un coup, 30 m au plus) ou 2 (une balle, 600 m au plus), force sur 1000 de sante.
 // METEO, HEURE : l'hote seul ; redits a qui arrive.
+// RECHERCHE (1.16.1) : numero = etoiles 0 a 5 ; a = 0 : un joueur a son maitre ; a = 1 : le maitre a ceux qui dependent de lui, jamais redit ; b = suite.
 typedef struct HnhEvenement { // arrive toujours, dans l'ordre, une seule fois
   uint32_t sorte, de, vers;   // places ; vers = 0xFFFFFFFF : tout le monde
   uint32_t numero;            // vehicule, arme ou temps, selon la sorte
@@ -79,7 +80,7 @@ void hnh_online_envoyer_vehicule(const HnhVehicule*);
 // 0 : il partira. Refuse : -1 pas en ligne, -2 hors bornes, -3 trop d'evenements (400 d'un coup, puis 200 par seconde), -4 reserve a l'hote
 // ou dit pour un autre, -5 personne a cette place, -6 trop loin, -7 trop de degats, -10 panne.
 int32_t hnh_online_envoyer_evenement(const HnhEvenement*);
-int32_t hnh_online_lire_etat(uint32_t place, HnhEtat* lisse);       // lisse et en retard de 100 ms environ ; 0 : rien de frais
+int32_t hnh_online_lire_etat(uint32_t place, HnhEtat* lisse);       // lisse et en retard de 20 a 40 ms sur une bonne ligne ; 0 : rien de frais
 int32_t hnh_online_lire_vehicules(HnhVehicule* liste, uint32_t au_plus);
 int32_t hnh_online_evenement(HnhEvenement* suivant);                // 1 : il y en avait un
 int32_t hnh_online_statut(char* texte, uint32_t taille, int32_t anglais);
@@ -87,8 +88,8 @@ int32_t hnh_online_statut(char* texte, uint32_t taille, int32_t anglais);
 // ---- Le monde partage (1.16) : les passants et la circulation. Facultatif : une ancienne bibliotheque n'a pas ces trois fonctions ----
 // Chaque joueur a un MAITRE : la plus petite place assez pres de lui, ou lui-meme. Le maitre laisse vivre la foule de son jeu et la decrit ; ceux
 // qui dependent de lui coupent la leur et montrent la sienne. Loin des autres, chacun est son propre maitre et rien ne change.
-#define HNH_MONDE_MAX 96u     // entites decrites au plus par un maitre
-#define HNH_MONDE_LIRE 64u    // entites rendues au plus a celui qui les montre
+#define HNH_MONDE_MAX 160u    // entites decrites au plus par un maitre
+#define HNH_MONDE_LIRE 96u    // entites rendues au plus a celui qui les montre
 
 enum HnhGenreMonde { HNH_G_PIETON = 1, HNH_G_VEHICULE = 2, HNH_G_ANIMAL = 3 };
 enum HnhDrapeauMonde {        // HnhMonde.drapeaux
@@ -105,8 +106,8 @@ typedef struct HnhMonde {     // un passant, un animal ou une voiture du maitre 
   float pos[3], vitesse[3];
   float cap, tangage, roulis; // degres ; tangage et roulis : vehicule seulement
   uint32_t drapeaux;          // HnhDrapeauMonde
-  uint32_t arme;              // en main ; 0 : rien
-  uint32_t habit;             // pieton : graine de tenue ; vehicule : couleurs (deux octets chacune), 0 : inconnu
+  uint32_t arme;              // en main ; 0 : rien. Vehicule (1.16.1) : l'etat de ses degats (hnh_online_degats.hpp) ; 0 : intact ou inconnu
+  uint32_t habit;             // pieton : graine de tenue ; vehicule (1.16.1) : sa version, couleur et pieces (HNH_GARAGE_VERSION) ; 0 : inconnu
   uint16_t dans;              // pieton : le numero du vehicule de cette liste ou il est assis ; 0 : a pied
   int16_t siege;              // -1 : au volant
   uint16_t sante;             // sur 1000
@@ -128,25 +129,37 @@ int32_t hnh_online_lire_monde(HnhMonde* liste, uint32_t au_plus);
 //   0x4856 HV : une voiture de la foule vient d'etre prise par un joueur, a tous. a = son numero | maitre << 32, pos = ou elle etait
 //   0x484D HM : une action de l'hote sur un joueur ou sur tous (hnh_online_pouvoirs.hpp). Seulement si de = 0
 //   0x4850 HP : ancienne sonde des passants, abandonnee en 1.16
+//   0x4847 HG : (1.16.1) un geste du joueur `de`, a tous. numero = 0x48470000 | geste ; a : bits 0 a 7 la cible (place + 1, 0 : personne),
+//               8 a 15 la variante, 32 a 63 le detail (numero du coup, arme, sorte d'explosion + 1) ; b : 32 bits bas la suite, ou le numero du
+//               geste choisi, 32 bits hauts l'heure de l'envoyeur ; pos = le lieu ; force = son cap, 0 a 360 degres. Un geste montre ne blesse jamais
+//   0x4844 HD : (1.16.1) degats d'une voiture. numero = 0x48440000 | genre (1 choc, 2 pneu, 3 vitre, 4 porte, 5 phares) ; a = numero partage,
+//               ou numero de foule | maitre << 32 | 1 << 63 ; b = piece ou suite ; pos = le point, dans le repere de la voiture ;
+//               force = 0 a 1. A tous : seulement de celui qui fait foi. Au maitre seul, sur une voiture de foule : une demande de celui qui
+//               vient d'en abimer la copie
+//   0x4842 HB : (1.16.1) un passant du maitre vient de blesser un joueur. de = le maitre, vers = le joueur touche, numero = 0x48420000 | genre
+//               (1 coup, 2 balle, 3 morsure), a = numero de l'entite | arme << 32, b = suite, force = sante perdue sur 1000, pos = d'ou ca vient
+//   0x484E HN : (1.16.1) « je vais monter dans cette voiture, et personne d'autre ne l'a ». numero = 0x484E0000 ; a = son modele ; pos = ou elle
+//     est ; force = son cap, 0 a 360. Elle nait d'avance chez les autres. Une ancienne version l'ignore.
 
 // ---- Avec une seance : le launcher ecrit l'ordre, l'hote dit oui a chacun, tout ce qui compte passe par des lignes de texte (UTF-8) ----
 // Une ligne : module<TAB>k<TAB>cle=valeur... Un texte commence par un guillemet, sans guillemet a la fin ; \\ \t \n \r y sont ecrits ainsi.
 // Les cles viennent dans n'importe quel ordre, et il peut y en avoir de nouvelles : lire par leur nom.
 #define HNH_LIGNE_MAX 4097u   // le zero de la fin compris
 
-// Heberger ou rejoindre, selon l'ordre du launcher. NULL : le fichier nomme par HNH_ONLINE_ORDRE, lu une fois puis efface.
+// Heberger ou rejoindre, selon l'ordre du launcher. NULL : d'abord le depart que le HNH Club vient de donner (`club	partir`, 1.16.1), sinon le
+// fichier nomme par HNH_ONLINE_ORDRE, lu une fois puis efface.
 // 0 : parti ; -1 : ce chemin sort du PC et n'est pas permis ; -2 : ordre faux, vieux, ou code mal ecrit ; -3 : une partie est deja ouverte ;
 // -4 : panne ; -5 : l'identite de ce PC est abimee. La raison en francais : hnh_online_statut.
 // Lit et ecrit sur le disque : jusqu'a trois secondes si le launcher tient la campagne. Pas depuis le fil de l'image.
 int32_t hnh_online_ouvrir(const char* ordre_json);
-// Une demande du joueur. 0 : partie ; -1 : pas en ligne ; -2 : ligne illisible ; -3 : trop de demandes d'un coup ; -10 : panne.
+// Une demande du joueur. 0 : partie ; -1 : pas en ligne (jamais pour le module `club`, qui vit aussi sans partie) ; -2 : ligne illisible ; -3 : trop de demandes d'un coup ; -10 : panne.
 // La reponse arrive par hnh_online_ligne : les faits si c'est oui, une ligne `refus` si c'est non.
 int32_t hnh_online_demander(const char* ligne);
 // La ligne suivante : sa longueur, 0 : aucune. Trop petit : la longueur voulue en negatif, et la ligne reste.
 int32_t hnh_online_ligne(char* texte, uint32_t taille);
 
 // Ce que la bibliotheque lit elle-meme dans hnh_online_demander (tout le reste va au module nomme) :
-//   entree	oui	id="<celui de la demande>	role="membre      role : membre ou invite (sans rien dire : invite)
+//   entree	oui	id="<celui de la demande>	role="membre      role : membre, invite (sans rien dire : invite) ou inconnu
 //   entree	non	id="...
 //   joueur	sortir	place=2	texte="la raison      dehors pour toute la partie, meme avec le code (hote). Le code avec lequel il est entre est
 //     annule (`invitation	fermee`) ; si c'etait celui de la partie, une ligne `invitation	prete` donne le neuf
@@ -182,6 +195,15 @@ int32_t hnh_online_ligne(char* texte, uint32_t taille);
 //                                               Exiger aussi phase=HNH_HOTE et place=0. Sans accord explicite, fermer le
 //                                               menu et couper les effets personnels. Aucun droit chez un invite.
 //   refus	<code>	texte="... ; annonce	<code>	texte="...
+//   HNH Club (1.16.1), avec ou sans partie ; rien avant que le jeu ait demande `club	lister`, sauf `club	partir`. Le dossier : HNH_ONLINE_RACINE,
+//   posee par le launcher pour les lancements en ligne ; sans elle, ou launcher ferme et sans partie : `refus	club.ferme`.
+//   Le jeu demande : club	lister ; club	inviter|accepter|refuser|rejoindre|annuler|ecarter	id="... ; club	ajouter	id="...	nom="... (nom : facultatif) ;
+//     club	visible	oui=true|false. Toujours une reponse en moins de 8 s : un fait, ou `refus	club.<raison>	texte="...	texte_en="...
+//   club	moi	id="...	nom="...	visible=true ; club	demande	id="...	nom="... ; club	rencontre	id="...	nom="... ; club	fin : la liste est complete
+//   club	ami	id="...	nom="...	etat="absent|launcher|en_jeu|dans_la_partie	partie="aucune|ouverte|pleine	joueurs=2	depuis=120	rejoindre=true
+//     (attente=true : il ne m'a pas encore ajoute). Redit seulement s'il change. club	parti	id="... : il n'est plus dans ma liste
+//   club	invitation	id="...	nom="...	sens="recue|envoyee	etat="attend|acceptee|refusee|expiree|echec	texte="...	texte_en="...
+//   club	partir	id="...	nom="... : apres un clic du joueur seulement. Quitter, puis hnh_online_ouvrir(NULL) dans les 5 minutes, quand il est libre
 //     annonce	campagne.a_part : une autre suite de la campagne attend le choix du joueur, dans le launcher, apres la partie
 
 #ifdef __cplusplus

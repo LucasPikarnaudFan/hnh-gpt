@@ -68,6 +68,10 @@ std::uint64_t* Invoker::CallImpl(bool gated) {
         ++denied_;
         return ret_;
     }
+    if (gated && guard_.retient && guard_.retient(hash_)) {  // HNH 1.16.1 : le script du moment ne possede rien (hnh_passage.h)
+        ++denied_;
+        return ret_;
+    }
     NativeTarget t = Lookup(hash_);
     if (!t.Valid()) {
         ++unresolved_;

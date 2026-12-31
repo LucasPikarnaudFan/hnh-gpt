@@ -516,8 +516,8 @@ namespace Hnh
                 try
                 {
                     Process[] p = Process.GetProcessesByName(nom);
-                    bool oui = p.Length > 0;
-                    foreach (Process x in p) x.Dispose();
+                    bool oui = false;
+                    foreach (Process x in p) { oui |= !Images1161.EstLaPreparation(x.Id); x.Dispose(); }
                     if (oui) return true;
                 }
                 catch { }

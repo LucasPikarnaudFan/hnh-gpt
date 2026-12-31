@@ -4,66 +4,108 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::lissage::Tampon;
+use crate::lissage::{Echantillon, Tampon, W_IMPULSIONS, rue_arretee};
 use crate::message::{Element, TAILLE_DISPARU, TAILLE_IDENTITE, taille_monde};
 use crate::{G_VEHICULE, HnhMonde, JOUEURS, MONDE_MAX, SANS_CIBLE, W_BAGARRE, W_MISSION, W_TIRE, W_VISE};
 
 /// On entre dans le monde d'un autre a la premiere distance, on en sort a la seconde : tourner sur la limite ne change rien.
 const ENTREE_M: f32 = 150.0;
 const SORTIE_M: f32 = 220.0;
-/// Entre deux changements de maitre d'une meme place : toute la foule de ce joueur change avec.
+/// Entre deux changements de maitre d'une meme place : toute la foule de ce joueur change avec. Moins si son maitre s'etait seulement tu.
 const ENTRE_MAITRES_MS: u64 = 3000;
+const APRES_UN_MUET_MS: u64 = 1000;
+/// L'ancien maitre compte encore pendant ce temps : ce qu'il a dit etait deja en route.
+pub const MAITRE_D_AVANT_MS: u64 = 1500;
 /// Jusqu'ou une entite se montre, en entrant puis en sortant.
 const PORTEE_PIETON_M: [f32; 2] = [130.0, 145.0];
 const PORTEE_VEHICULE_M: [f32; 2] = [220.0, 240.0];
-/// Au plus par joueur qui regarde.
-const PAR_JOUEUR: usize = 48;
+/// Au plus par joueur qui regarde : une 1.16.0, puis nous.
+const PAR_JOUEUR: [usize; 2] = [48, 96];
+/// Ce qu'une 1.16.0 accepte de connaitre d'un maitre.
+const MONDE_MAX_1160: usize = 96;
 const CHOISIR_MS: u64 = 200;
-/// Sans nouvelle depuis ce temps, une entite n'est plus montree.
-pub const OUBLI_MS: u64 = 2500;
+/// Sans nouvelle depuis ce temps, une entite n'est plus montree. Une 1.16.0 oublie apres 2,5 s.
+pub const OUBLI_MS: u64 = 6000;
 /// Ce que la foule prend a une ligne, en octets par seconde, selon son frein. Les joueurs et leurs voitures passent toujours avant.
-const BUDGET: [f64; 4] = [5000.0, 2500.0, 1000.0, 0.0];
+pub const BUDGET: [f64; 4] = [14_000.0, 2500.0, 1000.0, 0.0];
+/// Sous un frein : au moins cela, meme si les joueurs prennent tout le reste.
+pub const BUDGET_MIN: [f64; 4] = [0.0, 1000.0, 800.0, 0.0];
+/// Personne ne sait ce qu'un relais laisse passer. On part de ce debit, eprouve en vraie partie ; il monte tant que la ligne suit et que la foule
+/// en demande plus. La ligne attend : on retombe, et on ne revient que lentement au debit qui l'a bouchee.
+const DEBIT_AU_DEPART: f64 = 5000.0;
+const DEBIT_MIN: f64 = 1500.0;
+const MONTEE: f64 = 1000.0;
+const RETOUR: f64 = 100.0;
+/// Des que nos envois attendent autant, bien avant le premier frein, la foule cede : ainsi la file se vide sans que les joueurs ralentissent.
+const CEDER_MS: f64 = 45.0;
+const ENTRE_CEDER_MS: u64 = 700;
+/// Des ralentissements plus rapproches que cela n'en font qu'un.
+const MEME_RALENTI_MS: u64 = 3000;
+/// Une foule neuve est inutile a moitie dite : ces octets s'ajoutent une fois, etales pour ne pas faire de bosse chez le relais.
+const D_AVANCE: f64 = 6000.0;
+const D_AVANCE_PAR_S: f64 = 30_000.0;
 /// Ce qu'une ligne garde d'octets non depenses, en secondes de budget.
 const RESERVE_S: f64 = 0.25;
 /// Redire tout le monde une fois par seconde ne prend jamais plus que cette part : le reste est pour qui arrive, court ou se bat.
 const PART_DU_TOUR: f64 = 0.6;
 /// Une entite dite depuis ce temps repasse devant : chacune au moins une fois par seconde, le temps que sa nouvelle arrive.
 const ECHEANCE_MS: u64 = 700;
+/// Celle qui ne bouge pas et ne fait rien : redite vite, au cas ou la premiere nouvelle se perd, puis toutes les deux secondes environ. Trois
+/// de suite peuvent se perdre avant qu'on l'oublie.
+const ECHEANCES_POSEE_MS: [u64; 3] = [300, ECHEANCE_MS, 1800];
 
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
 }
 
 // ---- qui depend de qui
 
+/// Ou est un joueur qui peut partager son monde, et si son jeu se tait depuis peu (une image longue, le menu pause, une coupure).
+#[derive(Clone, Copy)]
+pub struct Oeil {
+    pub pos: [f32; 3],
+    pub muet: bool,
+}
+
 /// Chez l'hote : le maitre de chaque place presente. Un maitre est toujours son propre maitre.
 #[derive(Default)]
 pub struct Maitres {
     de: [Option<usize>; JOUEURS],
-    change: [Option<u64>; JOUEURS],
+    /// Jusqu'a quand il garde son maitre d'aujourd'hui, sauf s'il le perd.
+    tenu: [u64; JOUEURS],
+    /// Le maitre d'avant, et quand il a cesse de l'etre.
+    avant: [Option<(usize, u64)>; JOUEURS],
 }
 
 impl Maitres {
-    /// `yeux` : ou est chaque joueur qui peut partager son monde ; `None`, il reste seul avec le sien. Vrai : quelqu'un a change.
-    pub fn choisir(&mut self, presents: u32, yeux: &[Option<[f32; 3]>; JOUEURS], maintenant: u64) -> bool {
+    /// `yeux` : `None`, il reste seul avec son monde. Un muet ne mene personne, mais il garde son maitre : il retrouve sa rue telle qu'il
+    /// l'a laissee, au lieu de la voir changer deux fois. Vrai : quelqu'un a change.
+    pub fn choisir(&mut self, presents: u32, yeux: &[Option<Oeil>; JOUEURS], maintenant: u64) -> bool {
         let avant = self.de;
         for p in 0..JOUEURS {
             if presents & 1 << p == 0 {
-                (self.de[p], self.change[p]) = (None, None);
+                (self.de[p], self.tenu[p], self.avant[p]) = (None, 0, None);
                 continue;
             }
             let actuel = avant[p];
             // Celui que suit maintenant son ancien maitre compte comme le sien : deux amis cote a cote changent de monde ensemble.
             let sien = |m: usize| actuel.is_some_and(|a| a == m || a != p && self.de[a] == Some(m));
-            let pres = |m: usize| matches!((yeux[p], yeux[m]), (Some(a), Some(b)) if distance(a, b) < if sien(m) { SORTIE_M } else { ENTREE_M });
+            let mene = |m: usize| yeux[m].filter(|o| !o.muet);
+            let pres = |m: usize| match (yeux[p], mene(m)) {
+                (Some(a), Some(b)) => (!a.muet || sien(m)) && distance(a.pos, b.pos) < if sien(m) { SORTIE_M } else { ENTREE_M },
+                _ => false,
+            };
             let voulu = (0..p).find(|m| self.de[*m] == Some(*m) && pres(*m)).unwrap_or(p);
             if actuel == Some(voulu) {
                 continue;
             }
-            let perdu = actuel.is_none_or(|a| a != p && (self.de[a] != Some(a) || yeux[p].is_none() || yeux[a].is_none()));
-            if perdu || self.change[p].is_none_or(|t| maintenant >= t + ENTRE_MAITRES_MS) {
+            let perdu = actuel.is_none_or(|a| a != p && (self.de[a] != Some(a) || yeux[p].is_none() || mene(a).is_none()));
+            if perdu || maintenant >= self.tenu[p] {
                 self.de[p] = Some(voulu);
-                self.change[p] = actuel.map(|_| maintenant);
+                // Son maitre s'est tu : des qu'il reparle, on y retourne. Trois secondes ne servent qu'a qui passe et repasse la limite.
+                let muet = actuel.is_some_and(|a| yeux[a].is_some_and(|o| o.muet));
+                self.tenu[p] = if actuel.is_none() { 0 } else { maintenant + if muet { APRES_UN_MUET_MS } else { ENTRE_MAITRES_MS } };
+                self.avant[p] = actuel.map(|a| (a, maintenant));
             }
         }
         self.de != avant
@@ -72,6 +114,11 @@ impl Maitres {
     /// Le maitre de cette place, si ce n'est pas elle-meme.
     pub fn autre(&self, place: usize) -> Option<usize> {
         self.de[place].filter(|m| *m != place)
+    }
+
+    /// Le maitre que cette place vient de quitter.
+    pub fn d_avant(&self, place: usize, maintenant: u64) -> Option<usize> {
+        self.avant[place].filter(|(_, quand)| maintenant < quand + MAITRE_D_AVANT_MS).map(|a| a.0)
     }
 
     /// Quatre bits par place ; 15 : personne.
@@ -184,19 +231,49 @@ impl Foule {
 struct Connu {
     qui: Option<Identite>,
     dit: HnhMonde,
+    /// L'etat dit avant : avec lui, on devine ce que l'autre bout devine en ce moment.
+    dit_avant: Option<HnhMonde>,
     parti: Option<u64>,
+    /// Combien de fois de suite cet etat pose a deja ete dit.
+    fois: usize,
     /// La part de son tour deja gagnee depuis son dernier depart ; a 1, elle peut repartir.
     cumul: f64,
 }
 
-#[derive(Default)]
+/// La ligne vers cette place, et ce qu'il y a au bout.
+#[derive(Clone, Copy)]
+pub struct Ligne {
+    pub frein: usize,
+    /// Sous un frein, ce que les joueurs laissent, en octets par seconde.
+    pub reste: f64,
+    /// Il a la 1.16.1 : une foule plus grande, et rien a redire de ce qui ne bouge pas.
+    pub grande: bool,
+    /// Cette foule vient d'un autre joueur : elle a deja attendu son tour chez lui, elle ne l'attend pas deux fois.
+    pub relais: bool,
+}
+
 pub struct Suivi {
     maitre: Option<usize>,
     connus: BTreeMap<u16, Connu>,
     credit: f64,
+    /// Le debit du moment, jusqu'ou il peut monter, et ce qui reste de l'avance d'une foule neuve.
+    debit: f64,
+    plafond: f64,
+    avance: f64,
+    /// Le debit et le plafond d'avant le dernier ralentissement.
+    avant_frein: (f64, f64),
+    freinait: bool,
+    cede: Option<u64>,
     compte: u64,
     prochain_choix: u64,
     dernier: u64,
+}
+
+impl Default for Suivi {
+    fn default() -> Self {
+        let (debit, plafond) = (DEBIT_AU_DEPART, BUDGET[0]);
+        Self { maitre: None, connus: BTreeMap::new(), credit: 0.0, debit, plafond, avance: 0.0, avant_frein: (debit, plafond), freinait: false, cede: None, compte: 0, prochain_choix: 0, dernier: 0 }
+    }
 }
 
 impl Suivi {
@@ -209,28 +286,82 @@ impl Suivi {
             sur.push(Element::Disparu { maitre: m as u8, numero: 0 });
         }
         self.connus.clear();
+        self.avance = if maitre.is_some() { D_AVANCE } else { 0.0 };
         (self.maitre, self.prochain_choix) = (maitre, 0);
+    }
+
+    /// Ce frein ne venait pas de la ligne : elle porte toujours ce qu'elle portait.
+    pub fn pardonner(&mut self) {
+        if self.freinait || self.cede.is_some() {
+            (self.debit, self.plafond) = self.avant_frein;
+            (self.freinait, self.cede) = (false, None);
+        }
+    }
+
+    /// Ce que nos envois attendent en ce moment sur la ligne, sans frein : la foule prend moins tant que la file dure.
+    pub fn ceder(&mut self, attente: f64, maintenant: u64) {
+        let depuis = self.cede.map_or(u64::MAX, |t| maintenant.saturating_sub(t));
+        if attente > CEDER_MS && depuis >= ENTRE_CEDER_MS && self.maitre.is_some() {
+            if depuis > MEME_RALENTI_MS { self.avant_frein = (self.debit, self.plafond); }
+            self.plafond = (self.debit * 0.85).max(DEBIT_MIN);
+            self.debit = (self.debit * 0.7).max(DEBIT_MIN);
+            self.cede = Some(maintenant);
+        } else if depuis != u64::MAX && depuis > MEME_RALENTI_MS {
+            self.cede = None;
+        }
+    }
+
+    pub fn actif(&self) -> bool {
+        self.maitre.is_some()
     }
 
     /// Rien d'autre ne part en ce moment : la foule seule merite un paquet, mais pas a chaque tour.
     pub fn presse(&self, maintenant: u64) -> bool {
-        self.maitre.is_some() && maintenant >= self.dernier + 40
+        self.maitre.is_some() && maintenant >= self.dernier + if self.avance > 0.0 { 15 } else { 40 }
+    }
+
+    /// Ce que la foule peut prendre cette fois, d'apres ce que la ligne a supporte jusqu'ici.
+    fn gagner(&mut self, frein: usize, reste: f64, ecoule: f64) -> f64 {
+        if frein > 0 && !self.freinait {
+            if self.cede.is_none() { self.avant_frein = (self.debit, self.plafond); }
+            self.plafond = (self.debit * 0.7).max(DEBIT_MIN);
+            self.debit = self.plafond.min(DEBIT_AU_DEPART);
+        } else if frein == 0 {
+            self.plafond = (self.plafond + RETOUR * ecoule).min(BUDGET[0]);
+            // Il reste de quoi dire : la foule n'en demande pas plus.
+            if self.credit < self.debit * RESERVE_S / 2.0 {
+                self.debit = (self.debit + MONTEE * ecoule).min(self.plafond);
+            }
+        }
+        self.freinait = frein > 0;
+        let budget = if frein == 0 { self.debit } else { reste };
+        self.credit = (self.credit + budget * ecoule).min(budget * RESERVE_S);
+        if frein == 0 && self.credit < D_AVANCE_PAR_S * ecoule {
+            let avance = self.avance.min(D_AVANCE_PAR_S * ecoule);
+            self.avance -= avance;
+            self.credit += avance;
+        }
+        // Une petite foule n'en a pas besoin : ce qui n'a pas servi en trois secondes ne servira plus.
+        self.avance = (self.avance - D_AVANCE / 3.0 * ecoule).max(0.0);
+        budget
     }
 
     /// Ce qui part maintenant : `sur` recoit ce qui ne doit pas se perdre, le reste est rendu. `yeux` : ceux qui regarderont.
-    pub fn dire(&mut self, foule: &Foule, yeux: &[[f32; 3]], frein: usize, maintenant: u64, sur: &mut Vec<Element>) -> Vec<Element> {
+    pub fn dire(&mut self, foule: &Foule, yeux: &[[f32; 3]], ligne: Ligne, maintenant: u64, sur: &mut Vec<Element>) -> Vec<Element> {
         let Some(maitre) = self.maitre.map(|m| m as u8) else { return Vec::new() };
         let ecoule = maintenant.saturating_sub(self.compte).min(1000) as f64 / 1000.0;
         self.compte = maintenant;
-        self.credit = (self.credit + BUDGET[frein] * ecoule).min(BUDGET[frein] * RESERVE_S);
+        let budget = self.gagner(ligne.frein, ligne.reste, ecoule);
         // La ligne est bouchee : ne rien dire du tout, pas meme les departs. Ce que l'autre sait reste vrai de part et d'autre.
-        if BUDGET[frein] == 0.0 || yeux.is_empty() {
+        if budget == 0.0 || yeux.is_empty() {
             return Vec::new();
         }
         let loin = |e: &HnhMonde| yeux.iter().map(|o| distance(*o, e.pos)).fold(f32::MAX, f32::min);
         if maintenant >= self.prochain_choix {
-            self.prochain_choix = maintenant + CHOISIR_MS;
-            let gardes = self.choisir(foule, &loin, PAR_JOUEUR * yeux.len(), BUDGET[frein] * PART_DU_TOUR);
+            // Une foule neuve arrive par morceaux : ne pas faire attendre les derniers.
+            self.prochain_choix = maintenant + if self.avance > 0.0 { CHOISIR_MS / 4 } else { CHOISIR_MS };
+            let au_plus = (PAR_JOUEUR[usize::from(ligne.grande)] * yeux.len()).min(if ligne.grande { MONDE_MAX } else { MONDE_MAX_1160 });
+            let gardes = self.choisir(foule, &loin, au_plus, budget * PART_DU_TOUR, ligne.grande);
             let mut partis = 0;
             self.connus.retain(|n, c| {
                 let garde = gardes.contains(n);
@@ -252,10 +383,10 @@ impl Suivi {
             let Some((_, ou)) = foule.entite(tete) else { continue };
             let d = loin(&ou);
             if !pareils(&c.dit, &e) {
-                c.cumul += frequence(&e, d) * ecoule;
+                c.cumul += frequence(&e, d, c.surprise(&e, d)) * ecoule;
             }
             let g = groupes.entry(tete).or_default();
-            g.0 = g.0.max(c.urgence(&qui, &e, d, maintenant));
+            g.0 = g.0.max(c.urgence(&qui, &e, d, ligne, maintenant));
             if e.dans == 0 { g.1.insert(0, *n) } else { g.1.push(*n) }
         }
         let mut ordre: Vec<_> = groupes.into_values().filter(|g| g.0 >= 1.0).collect();
@@ -272,11 +403,13 @@ impl Suivi {
                 c.qui = Some(qui);
             }
             // L'occupant qui n'a rien de neuf laisse sa place : sa voiture le porte.
-            let repos = e.dans != 0 && pareils(&c.dit, &e) && c.parti.is_some_and(|t| maintenant < t + ECHEANCE_MS - CHOISIR_MS);
+            let repos = e.dans != 0 && pareils(&c.dit, &e) && c.parti.is_some_and(|t| maintenant < t + c.echeance(&e, ligne.grande).saturating_sub(CHOISIR_MS));
             if c.parti.is_some() && (repos || e.temps_ms <= c.dit.temps_ms) {
                 continue;
             }
             e.maitre = maitre;
+            c.fois = if c.parti.is_some() && pareils(&c.dit, &e) { c.fois + 1 } else { 0 };
+            c.dit_avant = c.parti.map(|_| c.dit);
             (c.dit, c.parti, c.cumul) = (e, Some(maintenant), 0.0);
             self.credit -= taille_monde(&e) as f64;
             partent.push(Element::Monde(e));
@@ -288,7 +421,9 @@ impl Suivi {
     }
 
     /// Les plus proches d'abord, un vehicule avec tous ses occupants ou pas du tout. Qui est deja montre y reste un peu plus facilement.
-    fn choisir(&self, foule: &Foule, loin: &impl Fn(&HnhMonde) -> f32, au_plus: usize, octets_max: f64) -> BTreeSet<u16> {
+    fn choisir(&self, foule: &Foule, loin: &impl Fn(&HnhMonde) -> f32, au_plus: usize, octets_max: f64, grande: bool) -> BTreeSet<u16> {
+        // Ce que coute une entite par seconde, dite au plus lentement.
+        let cout = |e: &HnhMonde| taille_monde(e) as f64 * if grande && calme(e) { 0.5 } else { 1.0 };
         let mut groupes: BTreeMap<u16, (f32, f64, Vec<u16>)> = BTreeMap::new();
         let prets = || foule.0.keys().filter_map(|n| foule.entite(*n).map(|(_, e)| (*n, e)));
         for (n, e) in prets().filter(|(_, e)| e.dans == 0) {
@@ -298,13 +433,13 @@ impl Suivi {
                 let rang = d * if connu { 0.85 } else { 1.0 } * if se_bat(&e) { 0.5 } else { 1.0 };
                 // Aucun jeu ne montre ce qui est d'une mission : cela ne prend la place de personne.
                 let rang = if e.drapeaux & W_MISSION == 0 { rang } else { rang + 1000.0 };
-                groupes.insert(n, (rang, taille_monde(&e) as f64, vec![n]));
+                groupes.insert(n, (rang, cout(&e), vec![n]));
             }
         }
         for (n, e) in prets().filter(|(_, e)| e.dans != 0) {
             // Assis dans une voiture que son maitre ne decrit pas : personne ne saurait ou le mettre.
             if let Some(g) = groupes.get_mut(&e.dans).filter(|_| foule.entite(e.dans).is_some_and(|v| v.0.genre == G_VEHICULE)) {
-                g.1 += taille_monde(&e) as f64;
+                g.1 += cout(&e);
                 g.2.push(n);
             }
         }
@@ -312,7 +447,7 @@ impl Suivi {
         ordre.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (mut gardes, mut octets) = (BTreeSet::new(), 0.0);
         for (_, taille, membres) in ordre {
-            if gardes.len() + membres.len() <= au_plus.min(MONDE_MAX) && octets + taille <= octets_max {
+            if gardes.len() + membres.len() <= au_plus && octets + taille <= octets_max {
                 octets += taille;
                 gardes.extend(membres);
             }
@@ -323,10 +458,10 @@ impl Suivi {
 
 impl Connu {
     /// Sous 1, rien ne part. L'echeance passe avant tout : personne n'attend plus d'une seconde.
-    fn urgence(&self, qui: &Identite, e: &HnhMonde, distance: f32, maintenant: u64) -> f64 {
+    fn urgence(&self, qui: &Identite, e: &HnhMonde, distance: f32, ligne: Ligne, maintenant: u64) -> f64 {
         let Some(parti) = self.parti else { return 7.0 - f64::from(distance) / 100.0 };
         let (neuf, depuis) = (e.temps_ms > self.dit.temps_ms, maintenant.saturating_sub(parti));
-        if neuf && depuis >= ECHEANCE_MS {
+        if neuf && depuis >= self.echeance(e, ligne.grande) {
             return 20.0 + depuis as f64 / 1000.0;
         }
         let d = &self.dit;
@@ -334,7 +469,32 @@ impl Connu {
         if self.qui != Some(*qui) || neuf && change && depuis >= 50 {
             return 8.0;
         }
-        if neuf { self.cumul } else { 0.0 }
+        if !neuf || depuis < 50 {
+            return 0.0;
+        }
+        // La-bas, on la devine a cote de la ou elle est : la corriger avant de redire celles qu'on devine bien.
+        let surprise = self.surprise(e, distance);
+        if surprise > 1.0 {
+            return 2.0 + f64::from(surprise).min(4.0);
+        }
+        if ligne.relais && self.cumul >= 0.5 { 1.0 + self.cumul } else { self.cumul }
+    }
+
+    fn echeance(&self, e: &HnhMonde, grande: bool) -> u64 {
+        if grande && calme(e) && pareils(&self.dit, e) { ECHEANCES_POSEE_MS[self.fois.min(2)] } else { ECHEANCE_MS }
+    }
+
+    /// De combien se trompe celui qui la devine la-bas depuis le dernier etat dit, dans les trois dixiemes de seconde qui viennent.
+    /// Au-dessus de 1, cela se voit.
+    fn surprise(&self, e: &HnhMonde, eloignee: f32) -> f32 {
+        if self.parti.is_none() || e.dans != 0 || self.dit.dans != 0 || e.temps_ms <= self.dit.temps_ms {
+            return 0.0;
+        }
+        let secondes = (e.temps_ms - self.dit.temps_ms) as f32 / 1000.0;
+        let la = self.dit.prolonge_depuis(self.dit_avant.as_ref(), secondes, false);
+        let erreur = distance(la.pos, e.pos) + 0.3 * distance(la.vitesse, e.vitesse);
+        let permis = if e.genre == G_VEHICULE { 0.3 + eloignee / 200.0 } else { 0.2 + eloignee / 400.0 };
+        erreur / permis
     }
 }
 
@@ -342,15 +502,22 @@ fn se_bat(e: &HnhMonde) -> bool {
     e.cible != SANS_CIBLE || e.drapeaux & (W_VISE | W_TIRE | W_BAGARRE) != 0
 }
 
-/// Combien de fois par seconde la dire : dix de pres, deux de loin, plus souvent si elle va vite ou se bat.
-fn frequence(e: &HnhMonde, distance: f32) -> f64 {
+/// Combien de fois par seconde la dire : dix de pres, deux ou trois de loin, plus souvent si elle va vite ou se bat. Celle qu'on devine sans se
+/// tromper laisse une partie de ses tours aux autres.
+fn frequence(e: &HnhMonde, distance: f32, surprise: f32) -> f64 {
     let vite = e.vitesse[0].hypot(e.vitesse[1]);
     let f = 250.0 / distance.max(25.0) + vite / 5.0;
-    f64::from(if se_bat(e) { f.max(8.0) } else { f }.clamp(2.0, 10.0))
+    let f = if se_bat(e) { f.max(8.0) } else { f * (0.7 + 0.3 * surprise).min(1.0) };
+    f64::from(f.clamp(2.5, 10.0))
 }
 
 fn immobile(e: &HnhMonde) -> bool {
     e.vitesse.iter().all(|v| v.abs() < 0.1)
+}
+
+/// Rien de ce qu'elle fait ne s'arreterait faute de nouvelle.
+fn calme(e: &HnhMonde) -> bool {
+    !se_bat(e) && e.drapeaux & W_IMPULSIONS == 0 && (e.dans != 0 || immobile(e))
 }
 
 /// Rien a redire entre ces deux etats : elle n'a pas bouge. Assise, c'est sa voiture qui bouge.
@@ -419,13 +586,19 @@ impl Copies {
         self.0.retain(|_, c| c.qui.is_some() || c.vu + OUBLI_MS >= maintenant);
     }
 
-    /// La foule de ce maitre a cet instant, les vehicules d'abord : le jeu les pose avant d'y asseoir quelqu'un.
-    pub fn lire(&self, maitre: usize, commun: f64, maintenant: u64) -> Vec<HnhMonde> {
+    /// La foule de ce maitre a cet instant, les vehicules d'abord : le jeu les pose avant d'y asseoir quelqu'un. `silence` : depuis quand le maitre
+    /// lui-meme n'a plus rien dit.
+    pub fn lire(&self, maitre: usize, commun: f64, silence: f64, maintenant: u64) -> Vec<HnhMonde> {
+        let (perdu, allure) = rue_arretee(silence);
         let vue = |((m, numero), c): (&(u8, u16), &Copie)| {
             if usize::from(*m) != maitre || c.vu + OUBLI_MS < maintenant {
                 return None;
             }
-            let (qui, e) = (c.qui?, c.tampon.afficher(commun)?);
+            let (qui, mut e) = (c.qui?, c.tampon.afficher(commun - perdu)?);
+            if allure < 1.0 {
+                (e.temps_ms, e.vitesse) = (e.temps_ms.saturating_add(perdu as u32), e.vitesse.map(|v| v * allure));
+                if allure <= 0.0 { e.drapeaux &= !W_IMPULSIONS; }
+            }
             ((qui.genre == G_VEHICULE) == (e.genre == G_VEHICULE))
                 .then_some(HnhMonde { numero: *numero, maitre: *m, genre: qui.genre, modele: qui.modele, arme: qui.arme, habit: qui.habit, ..e })
         };

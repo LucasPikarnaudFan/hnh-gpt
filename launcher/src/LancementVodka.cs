@@ -464,6 +464,7 @@ namespace Hnh
                 if(natif) psi=new ProcessStartInfo(c.Programme,c.Arguments) {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=c.Dossier};
                 foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().Where(k => k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)).ToList()) psi.EnvironmentVariables.Remove(k);
                 psi.EnvironmentVariables.Remove("HNH_ONLINE_ORDRE");
+                psi.EnvironmentVariables.Remove("HNH_ONLINE_RACINE");
                 if (natif && c.Arguments==GptSession.Flag+" X "+OnlinePartie.Mode) psi.EnvironmentVariables["HNH_ONLINE_ORDRE"]=OnlinePartie.OrdreValide(Online.Ordre);
                 Journal.Info("Lancement : " + c.Texte + " (sortie dans " + fichierSortie + ")");
                 p = Process.Start(psi);
@@ -532,8 +533,9 @@ namespace Hnh
         {
             foreach(string name in new[]{"vodka",Gpt.R2Name,"larp-coop","larp"}) {
                 Process[] l = Process.GetProcessesByName(name);
-                foreach (Process x in l) x.Dispose();
-                if(l.Length>0)return true;
+                bool partie=false;
+                foreach (Process x in l){partie|=!Images1161.EstLaPreparation(x.Id);x.Dispose();}
+                if(partie)return true;
             }
             return false;
         }

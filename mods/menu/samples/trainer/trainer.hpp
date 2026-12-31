@@ -170,6 +170,7 @@ inline constexpr const char* kAsyncBlocked = "needs a script-side Task<T>: crash
 inline constexpr const char* kSpawnChecked = "2026-11-26: ped and object creation through the script wrappers completes with the new entity once the task is pinned (ABI 1.7) and the model is the full 64-bit key";
 
 }  // namespace trainer
+#include "hnh_fautes.hpp"
 #include "hnh_police.hpp"
 #include "hnh_look.hpp"
 #include "hnh_vehicules.hpp"
@@ -1070,8 +1071,8 @@ private:
         if (!before) Log("trainer: " + f.id + ": refused by the game");
         return false;
     }
-    // Combien de fois le noyau a rattrape une faute du jeu depuis le lancement ; 0 s'il ne sait pas le dire.
-    std::uint32_t Fautes() const { return ditLesFautes_ ? shvi::invoke<std::uint32_t>(shvi::sdk::EngineHash("HNH_CALL_FAULTS")) : 0; }
+    // Combien de fois le noyau a rattrape une faute du jeu depuis le lancement ; 0 s'il ne sait pas le dire. Sans celles qui ont une solution de rechange.
+    std::uint32_t Fautes() const { return ditLesFautes_ ? ::hnh::SansCouvertes(shvi::invoke<std::uint32_t>(shvi::sdk::EngineHash("HNH_CALL_FAULTS"))) : 0; }
     // Une fonction du jeu appelee par cette ligne a fait une faute. Le noyau a rendu ce qu'elle tenait et ne l'appellera plus : la ligne
     // s'eteint, le dit une fois, et ne revient qu'au prochain lancement du jeu.
     bool Arreter(Feature& f) {

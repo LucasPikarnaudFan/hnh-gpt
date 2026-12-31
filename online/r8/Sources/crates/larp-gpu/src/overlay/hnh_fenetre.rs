@@ -32,6 +32,8 @@ mod essais;
 mod essais_place;
 #[cfg(test)]
 mod essais_reglages;
+#[cfg(test)]
+mod essais_club;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -850,6 +852,8 @@ impl Etat {
                 } else if let Some(id) = self.visee.clone() {
                     match self.sous {
                         0 if id == REPLI => self.replier(),
+                        // Une ligne qui se lit n'a rien à valider : Entrée va à son premier bouton, l'appui suivant le fait.
+                        0 if self.option(&id).is_some_and(|r| r.genre == Genre::Info && !r.boutons.is_empty()) => self.sous = 1,
                         0 => self.commander(&id, t),
                         k => self.bouton(&id, k - 1, t),
                     }

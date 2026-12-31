@@ -1358,6 +1358,9 @@ pub(crate) mod hnh_lignes;
 pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
+/// HNH: the world's programs waited for on arrival, and those made ahead of a session.
+pub(crate) use make::hnh_arrivee;
+pub use make::hnh_preparer;
 pub(crate) use created::keys_in;
 pub(crate) use make::gpt196;
 

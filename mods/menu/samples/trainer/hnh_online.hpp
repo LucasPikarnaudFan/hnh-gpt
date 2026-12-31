@@ -7,6 +7,7 @@
 #pragma once
 #include "hnh_online_contexte.hpp"
 #include "hnh_online_lignes.hpp"
+#include "hnh_online_registre.hpp"
 #include "trainer.hpp"
 
 // Les trois autres morceaux : pris des qu'ils sont la.
@@ -28,6 +29,7 @@
 #endif
 #include "hnh_online_carte.hpp"
 #include "hnh_online_noms.hpp"
+#include "hnh_online_pause.hpp"
 #include "hnh_online_pouvoirs.hpp"
 
 #include <cmath>
@@ -167,6 +169,15 @@ public:
     bool LigneSuivante(lignes::Ligne& l) { return Active() && lecteur_.Suivante(mots_, l); }
     // 0 : partie ; negatif : non (hnh_online_api.h). Une demande mal ecrite est vide, et ne part pas.
     std::int32_t Demander(const std::string& ligne) { return !Parle() ? -1 : ligne.empty() ? -2 : mots_.demander(ligne.c_str()); }
+    // Le HNH Club (qui est connecte, qui invite) vit aussi hors d'une partie. `ClubPret` charge la bibliotheque : seulement si le joueur l'a demande.
+    bool ClubPret() { return Preparer() && mots_.Parle(); }
+    bool ClubParle() const { return prete_ && mots_.Parle(); }
+    std::int32_t DemanderAuClub(const std::string& ligne) { return !ClubParle() ? -1 : ligne.empty() ? -2 : mots_.demander(ligne.c_str()); }
+    bool LigneDuClub(lignes::Ligne& l) { return ClubParle() && lecteur_.Suivante(mots_, l); }
+#if __has_include("hnh_online_gestes.hpp")
+    // Un geste choisi dans le menu. Faux : pas maintenant (en voiture, en l'air, a terre, en mission).
+    bool Geste(std::uint32_t n) { return Active() && gestes::Choisir(c_, n); }
+#endif
     void Quitter() {
         if (!Active()) return;
         Retirer();
@@ -226,6 +237,14 @@ public:
         (void)oui;
     }
 
+    // Les corps des amis d'abord, et rien d'autre (hnh_online_veilleur.hpp).
+    void RetirerLesCorps(std::uint32_t t) {
+#ifdef HNH_ONLINE_PANTINS
+        c_.temps_ms = t;
+        pantins::tout_retirer(c_);
+#endif
+        aFinir_ = true;
+    }
     // La partie est finie, mais une voiture ou un personnage demandes juste avant peuvent encore arriver : ils sont retires. Puis plus rien.
     bool AFinir() const { return aFinir_; }
     void Finir(std::uint32_t t) {
@@ -239,7 +258,8 @@ public:
 #ifdef HNH_ONLINE_MONDE
         reste = monde::finir(t) || reste;
 #endif
-        (void)t;
+        reste = registre::Reste() || reste;  // 1.16.1 : tant que le jeu dit qu'un de nos corps existe encore
+        reste = carte::finir(t) || reste;  // les points qui attendent le script de l'histoire
         aFinir_ = reste;
     }
 
@@ -281,6 +301,8 @@ public:
         c_.temps_ms = t;
         c_.presents = api_.presents() & ((1u << HNH_JOUEURS) - 1);
         c_.maitres = api_.maitres ? api_.maitres() : 0xFFFFu;
+        noms::Avant(c_);
+        const bool fige = pause_.Tour(c_, t);  // le menu Echap et la carte du jeu : avant tout ordre au jeu
 
         if (cadence_.Echeance(t)) {
             HnhEtat e = LireMoi(ped);
@@ -289,6 +311,7 @@ public:
                 enMission_ = mission(ped);
             }
             if (enMission_) e.drapeaux |= HNH_EN_MISSION;
+            pause_.Dire(e);
             if (Sain(e)) {
                 e.temps_ms = t;
                 moi_ = e;
@@ -303,6 +326,7 @@ public:
         // Exposer aussi les protections locales avant de traiter les coups.
         // La place locale n'est jamais marquée comme réplique fraîche.
         c_.etat[c_.ma_place]=moi_;
+        if (fige) return Garder();  // un ordre donne a un monde arrete attend avec tous les autres, et ils partiraient d'un coup a la reprise
         HnhEvenement e{};
         for (int n = 0; n < kParImage && Suivant(e); ++n) {
             if (!Sain(e)) continue;
@@ -431,6 +455,7 @@ private:
     // Rien ne reste dans le monde : les coups d'abord, puis les vehicules, puis les personnages qui y etaient assis.
     // `sorti` : je ne suis plus dans cette partie, ou plus au meme titre. Un chargement, lui, ne met pas fin a ce que l'hote a allume chez quelqu'un.
     void Retirer(bool sorti = true) {
+        pause_.Rendre(c_.temps_ms);
 #ifdef HNH_ONLINE_COMBAT
         combat::tout_retirer(c_);
 #endif
@@ -515,6 +540,7 @@ private:
     Panne panne_ = Panne::Rien;
     std::string manque_, fin_[2];
     CadenceEtat cadence_;
+    pause::Garde pause_;
     std::uint32_t phase_ = HNH_COUPE, ouverte_ = 0, appele_ = 0, sansMoi_ = 0, missionA_ = 0;
     std::deque<HnhEvenement> gardes_;
 #ifdef HNH_ONLINE_PANTINS

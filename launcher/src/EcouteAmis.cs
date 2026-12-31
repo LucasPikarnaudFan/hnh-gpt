@@ -15,8 +15,8 @@ namespace Hnh {
     internal sealed class Invitation1151 {
         internal readonly string Id,Nom,Code;
         internal readonly DateTime Limite;
-        internal Invitation1151(string id,string nom,string code){
-            Id=id;Nom=nom;Code=code;Limite=DateTime.UtcNow.AddSeconds(90);
+        internal Invitation1151(string id,string nom,string code,double secondes=90){
+            Id=id;Nom=nom;Code=code;Limite=DateTime.UtcNow.AddSeconds(secondes);
         }
         internal static bool Identifiant(string id){
             return id!=null&&Regex.IsMatch(id,@"\A[0-9a-fA-F]{64}\z");

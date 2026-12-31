@@ -24,8 +24,8 @@ pub const TOUS: u32 = u32::MAX;
 pub const MESSAGE_MAX: usize = 1100;
 
 /// Monde partage : ce qu'un maitre decrit au plus, et ce qu'un joueur en lit au plus.
-pub const MONDE_MAX: usize = 96;
-pub const MONDE_LIRE: usize = 64;
+pub const MONDE_MAX: usize = 160;
+pub const MONDE_LIRE: usize = 96;
 
 pub const VIVANT: u32 = 1;
 pub const VISE: u32 = 1 << 8;
@@ -52,9 +52,16 @@ pub const EV_RECHERCHE: u32 = 13;
 
 /// Les familles d'`EV_MESSAGE` que le noyau connait : les 16 bits hauts de `numero`.
 /// HC, ce qu'une version sait faire : le noyau la garde pour lui. HW, un coup sur la foule d'un maitre. HM, une action de l'hote.
+/// 1.16.1 : HG, un geste d'un joueur. HD, les degats d'une voiture. HB, un passant du maitre blesse un joueur.
 pub const FAMILLE_CAPACITE: u32 = 0x4843;
 pub const FAMILLE_COUP: u32 = 0x4857;
 pub const FAMILLE_HOTE: u32 = 0x484D;
+pub const FAMILLE_GESTE: u32 = 0x4847;
+pub const FAMILLE_DEGAT: u32 = 0x4844;
+pub const FAMILLE_BLESSURE: u32 = 0x4842;
+pub const FAMILLE_PRISE: u32 = 0x4856;
+/// `HnhEvenement.a` d'un degat HD : ce bit dit une voiture de la foule, son maitre au-dessus du bit 32 ; sans lui, une voiture partagee.
+pub const DEGAT_FOULE: u64 = 1 << 63;
 
 /// `HnhMonde.genre`.
 pub const G_PIETON: u8 = 1;

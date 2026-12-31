@@ -41,6 +41,7 @@ mod haptics;
 mod hnh_combinaisons;
 pub(crate) mod hnh_commandes;
 pub(crate) mod hnh_fenetre;
+mod hnh_manette;
 pub mod hnh_mods;
 pub(crate) mod hnh_vite;
 pub(crate) mod hnh_souris;
@@ -426,8 +427,8 @@ fn hotkeys_and_menu(
     chord: bool,
 ) -> (PadState, Vec<KeyState>) {
     let (pad, keys) = menu_input(pad, perf_key(keys), back, chord);
-    // HNH : les touches du menu de mods, quand il est chargé, après celles des réglages.
-    (pad, alert_key(hnh_mods::touches(keys)))
+    // HNH : les touches du menu de mods, quand il est chargé, après celles des réglages ; et la manette, dans sa fenêtre.
+    (hnh_manette::boutons(pad), alert_key(hnh_mods::touches(keys)))
 }
 
 fn alert_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {

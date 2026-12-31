@@ -41,9 +41,10 @@ namespace Hnh {
             }
             return CommunR3.Historique43(dossier);
         }
-        internal static void Historiques(StringDictionary env,string serie,string cache) {
-            string[] lus=Candidats(serie).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(p=>!Chemins.Memes(p,cache)&&Historique(p)).Take(4).ToArray();
+        // « livre » : la liste du launcher (Images1161), toujours la première. Un cache neuf connaît ainsi les programmes d'une partie en ligne.
+        internal static void Historiques(StringDictionary env,string serie,string cache,string livre=null) {
+            string[] lus=(livre==null?new string[0]:new[]{livre}).Concat(Candidats(serie).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(p=>!Chemins.Memes(p,cache)&&Historique(p))).Take(4).ToArray();
             env.Remove("LARP_HNH_DESSINS_CONNUS");
             if(lus.Length>0)env["LARP_HNH_DESSINS_CONNUS"]=String.Join(";",lus);
             string pret=lus.Length>0||Historique(cache)?"1":"0";

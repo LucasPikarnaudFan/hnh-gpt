@@ -8,6 +8,7 @@ use hnh_contrat::{
 };
 use hnh_mods::{Changement, Portee, Profils, sceller};
 use hnh_social::{Amis, Blocages, Catalogue, Personnage, bloquer, repere};
+use liaison::club;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -120,8 +121,15 @@ impl Ici<'_> {
                 let (id, mut a, mut b) = (champ::<JoueurId>(&d, "id")?, Amis::ouvrir(&social), Blocages::ouvrir(&social));
                 match commande {
                     "ami-ajouter" if id == self.moi()? => return Err(Refus::nouveau("ami.moi", "C'est ta propre identité.")),
-                    "ami-ajouter" => a.ajouter(id, &nom_propre(&champ::<String>(&d, "nom")?)?)?,
-                    "ami-retirer" => a.retirer(&id)?,
+                    // Son identifiant suffit : son vrai nom arrive quand il répond.
+                    "ami-ajouter" => match champ::<Option<String>>(&d, "nom")?.filter(|n| !n.trim().is_empty()) {
+                        Some(nom) => a.ajouter(id, &nom_propre(&nom)?)?,
+                        None => a.ajouter(id, &club::nom_par_defaut(&id))?,
+                    },
+                    "ami-retirer" => {
+                        a.retirer(&id)?;
+                        club::ecarter(self.racine.chemin(), id);
+                    }
                     "bloquer" => bloquer(&mut b, &mut a, id, champ::<Option<String>>(&d, "nom")?.as_deref().unwrap_or("Joueur bloqué"))?,
                     _ => b.retirer(&id)?,
                 }
@@ -508,7 +516,15 @@ mod tests {
         assert_eq!(f("ami-ajouter", json!({"id": MOI, "nom": "Moi"})), Err("ami.moi".into()));
         let r = f("bloquer", ami.clone()).unwrap();
         assert_eq!((r["amis"].as_array().unwrap().len(), r["bloques"].as_array().unwrap().len()), (0, 1));
-        assert_eq!(f("debloquer", ami).unwrap()["bloques"], json!([]));
+        assert_eq!(f("debloquer", ami.clone()).unwrap()["bloques"], json!([]));
+        // Son identifiant seul suffit ; un nom faux reste refusé. Retiré, il frappera dans le vide.
+        for vide in [json!({"id": ami["id"]}), json!({"id": ami["id"], "nom": "  "})] {
+            let r = f("ami-ajouter", vide).unwrap();
+            assert_eq!(r["amis"][0]["nom"], format!("Joueur {}", r["amis"][0]["repere"].as_str().unwrap().to_uppercase()));
+        }
+        assert!(f("ami-ajouter", json!({"id": ami["id"], "nom": "a\u{202e}b"})).is_err());
+        assert_eq!(f("ami-retirer", ami.clone()).unwrap()["amis"], json!([]));
+        assert!(std::fs::read_to_string(d.path().join("en ligne").join("club").join("souvenirs.json")).unwrap().contains(ami["id"].as_str().unwrap()));
         for (c, q) in [("inconnue", json!({})), ("campagne-points", json!({"id": "zz"})), ("ami-ajouter", json!([])), ("mod-regler", json!({"profil": "a"}))] {
             assert!(f(c, q).is_err(), "{c}");
         }

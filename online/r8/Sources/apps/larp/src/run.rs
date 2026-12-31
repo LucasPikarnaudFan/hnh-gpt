@@ -271,6 +271,14 @@ pub fn run(
             tracing::warn!("parachute mission guard unavailable for this title image");
         }
     }
+    // (HNH) Une paire de corps vidée pendant que le jeu relève ses contacts ne le ferme plus.
+    if std::env::var_os("LARP_HNH_CONTACT_GARDE").is_none_or(|v| v != "0") {
+        if larp_loader::garder_contacts(&hash, image.base()) {
+            tracing::info!("garde du relevé des contacts (LARP_HNH_CONTACT_GARDE) : en service");
+        } else {
+            tracing::warn!("garde du relevé des contacts (LARP_HNH_CONTACT_GARDE) : autre programme du jeu, rien ne change");
+        }
+    }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     // (HNH build) `LARP_MINIDUMP=1` (off by default since VODKA 0.7.1): a minidump in `minidumps` beside the
     // crash log for a crash, a panic and a lost device (`2`: with the memory the stacks point at).

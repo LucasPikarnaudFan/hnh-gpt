@@ -127,7 +127,7 @@ public:
         const bool tenait = tenue && tenue->on;
         ToutEteindre(false);
         if (!tenait && !enLigne_.EssaiEnCours() && t_.AllureChangee()) t_.Activate("look.allback");
-        avis_ = t_.Notices();  // une seule phrase, celle de la page En ligne
+        avis_ = t_.Notices();  // une seule phrase, celle du HNH Club
         t_.Fermer(true);
     }
 
@@ -203,13 +203,14 @@ public:
     std::string Modele() {
         std::string s = Ligne({"V", "2", Dit("fr", "en"), std::to_string(taille_), std::to_string(opacite_), std::to_string(fait_),
                                Valid(t_.Context().ped) ? "1" : "0"});
-        // F4 : la page commune passe avant les reglages et les fonctions solo.
+        if (t_.Ferme()) s += Ligne({"T", "Club", "F4"});  // la page commune et le personnage, rien d'autre : la fenetre s'appelle comme ce qu'elle montre
+        // F4 : la page commune passe avant les reglages et les fonctions solo. Fermee pendant une partie en ligne, la fenetre ne garde qu'elle (Repliee).
+        const bool club=enLigne_.Repliee();
         if (enLigne_.OuvrirCreateur()) s+=Ligne({"A","createur","1"});
         s+=enLigne_.Page();
-        s+=enLigne_.OngletHote();
-        s+=enLigne_.OngletCreateur();
+        if (!club) s+=enLigne_.OngletHote()+enLigne_.OngletCreateur();
         for (const Volet& v : LesVolets()) {
-            if (t_.Ferme()) break;  // pendant une partie en ligne : la page commune et le personnage, rien d'autre
+            if (club || t_.Ferme()) break;  // pendant une partie en ligne : la page commune et le personnage, rien d'autre
             if (aides_.EstLaPage(v)) {
                 s += aides_.Page(v);
                 continue;

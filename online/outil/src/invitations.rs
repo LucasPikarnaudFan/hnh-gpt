@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Read, Write};
 
 pub const ECOUTER: &str = "invitations-ecouter";
 pub const ENVOYER: &str = "invitation-envoyer";
-const RELAIS: &str = "https://euc1-1.relay.n0.iroh.link/";
+pub const RELAIS: &str = "https://euc1-1.relay.n0.iroh.link/";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

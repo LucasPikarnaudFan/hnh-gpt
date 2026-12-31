@@ -12,6 +12,8 @@
 //! | `X` | une ligne d'état (position, vitesse) |
 //! | `T` | son titre, et la touche qui l'ouvre (sans elle : « Mods », F4) |
 //! | `D` | où en est l'option visée : identifiant, ton, texte |
+//! | `P` | un point de couleur devant une option : identifiant, RRGGBB |
+//! | `N` | le nombre à côté d'une page, au lieu de ses options allumées : identifiant, nombre |
 //!
 //! Tout est borné ici : un menu qui se trompe ne casse pas la fenêtre, et la fenêtre ne lui rend jamais une valeur absurde.
 
@@ -62,6 +64,8 @@ pub(super) struct Rangee {
     pub choix: Arc<[String]>,
     /// Les boutons de la même rangée : identifiant et verbe.
     pub boutons: Vec<(String, String)>,
+    /// Le point devant son nom : 0xRRGGBB.
+    pub couleur: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -78,6 +82,8 @@ pub(super) struct Page {
     pub nom: String,
     pub resume: String,
     pub sections: Vec<Section>,
+    /// Le nombre à montrer à côté de son nom ; `None` : combien d'options y sont allumées.
+    pub compte: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -100,7 +106,7 @@ pub(super) struct Modele {
     pub pages: Vec<Page>,
     pub message: Option<(u32, Ton, String)>,
     pub etat: String,
-    /// Le menu des réglages : son titre et sa touche. `None` : le menu de mods.
+    /// Le nom de la fenêtre et sa touche. `None` : « Mods », F4.
     pub titre: Option<(String, String)>,
     /// Où en est une option, à lire à côté de son aide.
     pub detail: Option<(String, Ton, String)>,
@@ -115,6 +121,11 @@ fn borne(texte: &str) -> String {
 }
 
 impl Modele {
+    /// Les réglages (F10) : une autre touche que F4. Un autre nom avec F4 ne change que le titre.
+    pub(super) fn reglages(&self) -> bool {
+        self.titre.as_ref().is_some_and(|t| t.1 != "F4")
+    }
+
     /// Le modèle dit par `texte` ; `None` si ce n'en est pas un de cette forme.
     pub(super) fn lire(texte: &str) -> Option<Modele> {
         let mut lignes = texte.lines();
@@ -147,6 +158,7 @@ impl Modele {
                     nom: borne(nom),
                     resume: borne(resume),
                     sections: Vec::new(),
+                    compte: None,
                 }),
                 ["S", nom, avancee] => {
                     if let Some(p) = m.pages.last_mut() {
@@ -203,6 +215,7 @@ impl Modele {
                             .map(|(id, nom)| (borne(id), borne(nom)))
                             .take(3)
                             .collect(),
+                        couleur: None,
                     });
                     options += 1;
                 }
@@ -217,6 +230,17 @@ impl Modele {
                             (o.min, o.max, o.pas, o.decimales) = (0.0, dernier, 1.0, 0);
                         }
                         o.choix = choix;
+                    }
+                }
+                ["P", id, couleur] => {
+                    let derniere = m.pages.iter_mut().flat_map(|p| &mut p.sections).flat_map(|s| &mut s.options).rfind(|o| o.id == id);
+                    if let (Some(o), Ok(c)) = (derniere, u32::from_str_radix(couleur, 16)) {
+                        o.couleur = Some(c & 0xFF_FFFF);
+                    }
+                }
+                ["N", id, compte] => {
+                    if let (Some(p), Ok(n)) = (m.pages.iter_mut().rfind(|p| p.id == id), compte.parse::<u32>()) {
+                        p.compte = Some(n.min(99));
                     }
                 }
                 ["M", numero, sorte, texte] => m.message = Some((numero.parse().unwrap_or(0), ton(sorte), borne(texte))).filter(|m| !m.2.is_empty()),
@@ -349,6 +373,21 @@ mod essais {
         assert_eq!(m.option("player.heal").unwrap().texte, "Soigner");
         assert_eq!(m.message, Some((3, Ton::Refus, "Le jeu a refusé.".to_owned())));
         assert_eq!(m.etat, "X 1  Y 2");
+    }
+
+    #[test]
+    fn un_point_et_un_compte_se_lisent() {
+        let avec = |suite: &str| Modele::lire(&format!("{TEXTE}{suite}")).unwrap();
+        let m = avec("P\tplayer.god\t54F4E3\nN\tjoueur\t2\n");
+        assert_eq!((m.option("player.god").unwrap().couleur, m.option("player.heal").unwrap().couleur), (Some(0x54_F4_E3), None));
+        assert_eq!(m.pages[0].compte, Some(2));
+        // Mal écrits, ou pour personne : comme s'ils n'étaient pas là.
+        let m = avec("P\tplayer.god\tbleu\nP\tpersonne\tFFFFFF\nN\tjoueur\t-1\nN\tpersonne\t3\nP\tplayer.god\nN\n");
+        assert_eq!((m.option("player.god").unwrap().couleur, m.pages[0].compte), (None, None));
+        // Un autre nom, toujours avec F4 : pas les réglages.
+        let m = avec("T\tClub\tF4\n");
+        assert!(m.titre == Some(("Club".to_owned(), "F4".to_owned())) && !m.reglages());
+        assert!(avec("T\tSettings\tF10\n").reglages() && !avec("").reglages());
     }
 
     #[test]

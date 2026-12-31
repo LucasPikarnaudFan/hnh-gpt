@@ -21,7 +21,7 @@ __declspec(dllimport) void* __stdcall MapViewOfFile(void* carte, unsigned long c
 
 namespace hnh_online {
 
-enum class Morceau : std::uint16_t { kAucun = 0, kCombat = 1, kPantins = 2, kTenues = 3, kVehicules = 4, kMonde = 5, kPouvoirs = 6, kCarte = 7, kNoms = 8, kPage = 9, kMenu = 10 };
+enum class Morceau : std::uint16_t { kAucun = 0, kCombat = 1, kPantins = 2, kTenues = 3, kVehicules = 4, kMonde = 5, kPouvoirs = 6, kCarte = 7, kNoms = 8, kPage = 9, kMenu = 10, kPause = 11 };
 
 // La forme du fichier, lue aussi par le launcher (petit-boutiste, sans trou) : 64 octets, puis 64 gestes de 32 octets.
 struct GesteNote { std::uint32_t t_ms; std::uint16_t morceau, reserve; char quoi[24]; };

@@ -177,6 +177,21 @@ namespace Hnh {
             return new Soiree{Date=Copies.Date(dossier),Minutes=minutes<=1440?minutes:0,Joueurs=joueurs};
         }
 
+        // ---------- Le Club est-il relié ? ----------
+
+        internal enum Lien {Inconnu,SansAccord,Connexion,Coupe,Cache,Relie,Ailleurs}
+        internal static string DireLien(Lien l){
+            switch(l){
+                case Lien.SansAccord:return L("Connecte-toi pour voir qui est là.","Connect to see who is here.");
+                case Lien.Connexion:return L("Connexion au HNH Club…","Connecting to HNH Club…");
+                case Lien.Coupe:return L("Pas de réponse. Vérifie ta connexion Internet ; le HNH Club réessaie tout seul.","No answer. Check your Internet connection; HNH Club keeps trying by itself.");
+                case Lien.Cache:return L("Tu apparais absent : tes amis ne te voient pas, et tu ne les vois pas.","You appear away: your friends do not see you, and you do not see them.");
+                case Lien.Relie:return L("Connecté au HNH Club.","Connected to HNH Club.");
+                case Lien.Ailleurs:return L("Le HNH Club est déjà ouvert dans un autre launcher. Ferme l’autre.","HNH Club is already open in another launcher. Close the other one.");
+                default:return L("Disponible après la préparation.","Available after getting ready.");
+            }
+        }
+
         // ---------- La zone d'état : où on en est, et quoi faire ----------
 
         // Ce que la page sait. Aucun code et aucun identifiant : ces mots s'affichent.
@@ -188,6 +203,9 @@ namespace Hnh {
             internal double Secondes;           // depuis le départ du jeu
             internal string Detail="",Envie="",Demande="",Invitation="",TitreSouci="",Souci="",GesteSouci="";
             internal string Attend="";          // l'ami dont l'invitation n'a pas encore de réponse
+            internal Lien Lien;                 // le Club est-il relié ?
+            internal int Amis,Presents;
+            internal string Ouverte="";         // l'ami chez qui l'on peut entrer
         }
         internal sealed class Etat {
             internal string Couleur,Titre,Phrase;
@@ -210,6 +228,7 @@ namespace Hnh {
             Func<string[],string[]> avec=g=>suivra?g.Concat(new[]{"annuler"}).ToArray():g;
             if(s.Demande.Length>0)return Dit("Accent",s.Demande,L("Le jeu se lancera tout seul juste après.","The game will start by itself right after."),1,"annuler");
             if(s.Prepare)return Dit("Accent",vers.Length>0?vers:L("Préparation…","Getting ready…"),(suivra?apres.Trim():L("Tu n’as rien à faire.","Nothing for you to do."))+" "+Langue.F(s.Detail),suivra?1:0,avec(new string[0]));
+            if(s.AutreJeu&&vers.Length>0)return Dit("Accent",vers,L("Enregistre ta partie, puis quitte le jeu : tu rejoins ton ami aussitôt.","Save your game, then quit it: you join your friend right after."),1,"annuler");
             if(s.AutreJeu)return Dit("Alerte",L("Le jeu est déjà ouvert","The game is already running"),L("Ferme-le, puis reviens ici pour jouer avec tes amis.","Close it, then come back here to play with your friends."),0,avec(new string[0]));
             if(s.Occupe)return Dit("Accent",L("Le launcher travaille…","The launcher is busy…"),L("Les boutons reviennent dès que c’est fini.","The buttons come back as soon as it is done."),0);
             if(!s.JeuTrouve)return Dit("Alerte",L("Où est ton jeu ?","Where is your game?"),
@@ -228,7 +247,12 @@ namespace Hnh {
             if(s.Fin!=null)return Dit("Bon",L("Partie terminée","Session over"),L("Ta progression en ligne reste sur ce PC.","Your online progress stays on this PC."),0,suite);
             if(!s.Pret)return Dit("Accent",L("Vérification du PC…","Checking this PC…"),L("Tu n’as rien à faire.","Nothing for you to do."),0);
             if(s.Attend.Length>0)return Dit("Accent",s.Attend+L(" t’attend"," is waiting for you"),L("Clique sur « Rejoindre » pour entrer dans sa partie.","Click “Join” to enter their session."),0);
-            return Dit("Doux",L("Personne ne joue en ce moment","Nobody is playing right now"),
+            if(s.Ouverte.Length>0)return Dit("Bon",s.Ouverte+L(" a une partie ouverte"," has an open session"),L("Clique sur « Rejoindre » à côté de son nom.","Click “Join” next to their name."),0,suite);
+            if(s.Presents>0)return Dit("Bon",s.Presents==1?L("Un ami est connecté","One friend is online"):s.Presents+L(" amis sont connectés"," friends are online"),L("Clique sur « Inviter » : ta partie s’ouvre, et l’invitation part toute seule.","Click “Invite”: your session opens, and the invitation goes out by itself."),0,suite);
+            if(s.Lien==Lien.Cache)return Dit("Doux",L("Tu apparais absent","You appear away"),L("Tes amis ne te voient pas, et aucune invitation n’arrive.","Your friends do not see you, and no invitation comes in."),0,suite.Concat(new[]{"visible"}).ToArray());
+            if(s.Lien==Lien.Relie&&s.Amis>0)return Dit("Doux",L("Aucun ami connecté","No friend online"),L("Crée une partie : tes amis la verront dès qu’ils ouvriront leur launcher.","Create a session: your friends will see it as soon as they open their launcher."),0,suite);
+            // (Pas relié : le launcher ne sait pas qui joue, il ne dit donc pas que personne ne joue.)
+            return Dit("Doux",s.Lien==Lien.Inconnu||s.Lien==Lien.Relie?L("Personne ne joue en ce moment","Nobody is playing right now"):L("Prêt à jouer","Ready to play"),
                 suite.Length>0?L("La partie de ton ami est peut-être encore ouverte.","Your friend’s session may still be open."):L("Crée une partie, ou rejoins un ami.","Create a session, or join a friend."),0,suite);
         }
         static string Patience(Situation s,string phrase){

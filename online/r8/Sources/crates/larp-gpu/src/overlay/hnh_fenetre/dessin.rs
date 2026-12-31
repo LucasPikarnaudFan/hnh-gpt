@@ -265,7 +265,7 @@ impl Dessin<'_> {
             let c = if choisie { ACCENT } else if dessus { TEXTE } else { DOUX };
             self.dessin(ligne.x + self.u(34.0), ligne.milieu(), 23.0, c, icone(&page.icone));
             // Les cases des réglages ne sont pas des mods : pas de compte à côté.
-            let allumees = if m.titre.is_some() || page.icone == "reglages" { 0 } else { e.allumees(page) };
+            let allumees = if m.reglages() || page.icone == "reglages" { 0 } else { page.compte.map_or_else(|| e.allumees(page), |n| n as usize) };
             let mut fin = ligne.droite() - self.u(12.0);
             if allumees > 0 {
                 // Combien d'options y sont allumées.
@@ -285,13 +285,16 @@ impl Dessin<'_> {
         // En bas, comment s'en servir : autant de lignes que les pages en laissent, « fermer » la dernière à partir.
         let touche = m.titre.as_ref().map_or("F4", |t| &t.1);
         let sortir = if e.anglais { format!("{touche} or Esc") } else { format!("{touche} ou Échap") };
-        let aides: [[&str; 2]; 5] = [
+        let aides: [[&str; 2]; 6] = [
+            [self.mot("Manette", "Gamepad"), self.mot("View et croix haut", "View and D-pad up")],
             [self.mot("Barre du haut", "Top bar"), self.mot("déplacer", "move")],
             [self.mot("Souris", "Mouse"), self.mot("clic, glisser, molette", "click, drag, wheel")],
             [self.mot("Flèches", "Arrows"), self.mot("choisir et régler", "pick and change")],
             [self.mot("Entrée", "Enter"), self.mot("valider", "confirm")],
             [&sortir, self.mot("fermer", "close")],
         ];
+        // Les réglages (F10) ont leur propre combinaison.
+        let aides = &aides[usize::from(m.reglages())..];
         let (gras, petit) = (self.s(17.0, 600), self.s(17.0, 400));
         let pas = self.u(27.0);
         let bas = b.bas() - self.u(18.0);
@@ -470,7 +473,13 @@ impl Dessin<'_> {
                 fin - l
             }
         } - self.u(16.0);
-        let x = b.x + self.u(20.0);
+        let mut x = b.x + self.u(20.0);
+        if let Some(c) = r.couleur {
+            // Sa couleur sur la carte et au-dessus de sa tête, ou s'il est en jeu.
+            let rayon = self.u(7.0);
+            self.t.rond(x + rayon, case.milieu(), rayon, teinte(c));
+            x += rayon * 2.0 + self.u(12.0);
+        }
         let style = self.s(22.0, 400);
         let petit = self.s(17.0, 400);
         let marque = if r.refusee {
@@ -660,7 +669,7 @@ impl Dessin<'_> {
         let trait_ = self.fin(1.0);
         self.t.plein(Boite::new(b.x, b.y, b.l, trait_), voile(BORD, 0.6));
         let blanc = self.u(BLANC) + self.u(8.0);
-        let reglages = e.modele.as_ref().is_some_and(|m| m.titre.is_some());
+        let reglages = e.modele.as_ref().is_some_and(|m| m.reglages());
         // Les réglages ont de plus longues explications, et de plus courts résultats.
         let resultat = self.u(if reglages { 420.0 } else { 540.0 });
         let aide = Boite::new(b.x + blanc, b.y + self.u(12.0), b.l - resultat - blanc - self.u(24.0), b.h - self.u(24.0));

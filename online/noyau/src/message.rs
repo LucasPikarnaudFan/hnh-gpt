@@ -56,6 +56,16 @@ impl Element {
         matches!(self, Self::Maitres(_) | Self::Monde(_) | Self::Identite { .. } | Self::Disparu { .. })
     }
 
+    /// Ce que prend l'etat d'un joueur ou d'une voiture ; le reste est petit et rare.
+    pub fn taille(&self) -> usize {
+        match self {
+            Self::MonEtat { .. } => 77,
+            Self::Etat { .. } => 79,
+            Self::Vehicule { .. } => 97,
+            _ => 10,
+        }
+    }
+
     pub fn est_un_etat(&self) -> bool {
         matches!(self, Self::MonEtat { .. } | Self::Etat { .. } | Self::Vehicule { .. })
     }

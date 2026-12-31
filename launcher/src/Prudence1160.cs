@@ -14,8 +14,8 @@ namespace Hnh {
     internal sealed class Temoin1160 {
         internal const string Nom="jalon.bin";
         internal const int Taille=2112,Places=64;
-        internal const int Combat=1,Pantins=2,Vehicules=4,Monde=5,Pouvoirs=6,Carte=7,Noms=8;
-        internal static readonly string[] Morceaux={"aucun","combat","pantins","tenues","véhicules","monde","pouvoirs","carte","noms","page","menu"};
+        internal const int Combat=1,Pantins=2,Vehicules=4,Monde=5,Pouvoirs=6,Carte=7,Noms=8,Pause=11;
+        internal static readonly string[] Morceaux={"aucun","combat","pantins","tenues","véhicules","monde","pouvoirs","carte","noms","page","menu","pause"};
         internal sealed class Geste {
             internal int Morceau;
             internal int? Avant; // millisecondes de jeu jusqu'au dernier passage du menu ; null si l'horloge du jeu est repartie entre-temps
@@ -64,10 +64,10 @@ namespace Hnh {
         const int Recent=3000; // ms de jeu : au-delà, le dernier geste n'explique plus l'arrêt
         static readonly TimeSpan Longue=TimeSpan.FromMinutes(20);
         static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
-        static readonly string[] Cles={"monde","combat","carte","voitures"};
-        static readonly string[] Noms={"monde partagé","combat visible","joueurs sur la carte","voitures à plusieurs"};
-        static readonly string[] Variables={"HNH_MONDE_PARTAGE","HNH_COMBAT_VISIBLE","HNH_JOUEURS_CARTE","HNH_VOITURES_1160"};
-        static readonly int[] Pleins={2,2,2,1};
+        static readonly string[] Cles={"monde","combat","carte","voitures","pause"};
+        static readonly string[] Noms={"monde partagé","combat visible","joueurs sur la carte","voitures à plusieurs","Échap sans pause"};
+        static readonly string[] Variables={"HNH_MONDE_PARTAGE","HNH_COMBAT_VISIBLE","HNH_JOUEURS_CARTE","HNH_VOITURES_1160","HNH_PAUSE_EN_LIGNE"};
+        static readonly int[] Pleins={2,2,2,1,2};
         static readonly object Verrou=new object();
 
         sealed class Etat {
@@ -83,7 +83,7 @@ namespace Hnh {
             var l=PaquetPublic.Mods.FirstOrDefault(m=>m.EndsWith("/trainer.asi",StringComparison.OrdinalIgnoreCase));
             return l==null?"":l.Substring(0,64).ToUpperInvariant();
         }}
-        static readonly Regex Forme=new Regex(@"\Amenu=([0-9A-F]{0,64})\nmonde=([0-2]) ([01]) ([01])\ncombat=([0-2]) ([01]) ([01])\ncarte=([0-2]) ([01]) ([01])\nvoitures=([01]) ([01]) ([01])\narret=([0-9T:-]{0,19}) ([0-9]{1,4})\n\z",RegexOptions.CultureInvariant);
+        static readonly Regex Forme=new Regex(@"\Amenu=([0-9A-F]{0,64})\nmonde=([0-2]) ([01]) ([01])\ncombat=([0-2]) ([01]) ([01])\ncarte=([0-2]) ([01]) ([01])\nvoitures=([01]) ([01]) ([01])\npause=([0-2]) ([01]) ([01])\narret=([0-9T:-]{0,19}) ([0-9]{1,4})\n\z",RegexOptions.CultureInvariant);
         // Un fichier absent, abîmé ou d'un autre menu vaut « tout au maximum ». Rien n'est écrit tant que rien ne change.
         static Etat Lire(){
             var e=new Etat();
@@ -118,6 +118,7 @@ namespace Hnh {
         internal static int Combat {get{return Lire().Niveaux[1];}}
         internal static int Carte {get{return Lire().Niveaux[2];}}
         internal static int Voitures {get{return Lire().Niveaux[3];}}
+        internal static int Pause {get{return Lire().Niveaux[4];}}
         // Le bouton du joueur : tout revient au maximum, tout de suite. Une écriture refusée remonte jusqu'au bouton, qui le dit.
         internal static void Retablir(){
             lock(Verrou){
@@ -136,6 +137,8 @@ namespace Hnh {
                 case 1:return niveau==1?Langue.L("les tirs des autres joueurs ne sont plus montrés","other players’ shots are no longer shown")
                     :Langue.L("les coups et les tirs des autres joueurs ne sont plus montrés","other players’ punches and shots are no longer shown");
                 case 3:return Langue.L("la conduite à plusieurs passe en mode simple","riding together uses the simple mode");
+                case 4:return niveau==1?Langue.L("la roue des armes ralentit de nouveau ta partie, et certains écrans du jeu la mettent en pause","the weapon wheel slows your game again, and some game screens pause it")
+                    :Langue.L("la roue des armes ralentit de nouveau ta partie, et le menu Échap la met en pause","the weapon wheel slows your game again, and the Esc menu pauses it");
                 default:return niveau==1?Langue.L("les pseudos ne sont plus écrits sur la carte du jeu","player names are no longer written on the game map")
                     :Langue.L("les joueurs ne sont plus montrés sur la carte du jeu","players are no longer shown on the game map");
             }
@@ -205,7 +208,7 @@ namespace Hnh {
         }
         static int Reglage(int morceau){
             return morceau==Temoin1160.Monde?0:morceau==Temoin1160.Combat||morceau==Temoin1160.Pantins?1:
-                morceau==Temoin1160.Carte||morceau==Temoin1160.Noms?2:morceau==Temoin1160.Vehicules?3:-1;
+                morceau==Temoin1160.Carte||morceau==Temoin1160.Noms?2:morceau==Temoin1160.Vehicules?3:morceau==Temoin1160.Pause?4:-1;
         }
         // Le morceau à qui attribuer l'arrêt, 0 si rien ne permet de conclure.
         static int Morceau(Temoin1160 t,int code,int salon,double silence){

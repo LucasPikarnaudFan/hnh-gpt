@@ -10,6 +10,8 @@ const FILE_MS: f64 = 150.0;
 const REAPPRENDRE_MS: u64 = 60_000;
 /// Les mesures perdues depuis ce temps disent si la ligne perd des paquets.
 const PERTES_MS: u64 = 15_000;
+/// Sur la soixantaine de mesures de ce temps, aller et retour compris.
+const PERTES_VISIBLES: usize = 3;
 /// Plus long que cela au-dessus de la meilleure route connue, l'aller-retour cache une file, et on ne sait pas dans quel sens.
 const ROUTE_MS: f64 = 15.0;
 /// Alors l'heure apprise reste ; à chaque mesure, elle ne suit que la dérive de deux horloges ordinaires.
@@ -93,13 +95,18 @@ impl Horloge {
         let confirmee = suite.windows(2).map(|p| p[0].min(p[1])).fold(0.0, f64::max);
         (confirmee, suite.iter().skip(1).take(2).copied().fold(0.0, f64::max))
     }
+    /// Il s'est tu tout entier, puis il reparle : ce qui attendait sa réponse n'a mesuré que ce silence, pas une file.
+    pub fn oublier_le_silence(&mut self, maintenant: u64) {
+        self.en_vol.clear();
+        self.repondu = self.repondu.max(maintenant);
+    }
     /// Les mesures récentes qui ne reviendront pas : une plus jeune est déjà rentrée.
     fn perdues(&self, maintenant: u64) -> usize {
         self.en_vol.iter().filter(|v| v.1 <= self.repondu && v.1 + PERTES_MS > maintenant).count()
     }
-    /// Cette ligne perd des paquets, ou on ne le sait pas encore.
+    /// Cette ligne perd plus d'un paquet sur vingt, ou on ne le sait pas encore. Moins que cela se devine sans rien redire.
     pub fn perd(&self, maintenant: u64) -> bool {
-        self.mesures.len() <= 8 || self.perdues(maintenant) > 0
+        self.mesures.len() <= 8 || self.perdues(maintenant) >= PERTES_VISIBLES
     }
     /// Le numero du prochain aller-retour, s'il est l'heure d'en lancer un.
     pub fn lancer(&mut self, maintenant: u64) -> Option<u32> {
@@ -124,6 +131,11 @@ impl Horloge {
     pub fn reponse(&mut self, id: u32, recu: u32, rendu: u32, maintenant: u64) {
         let Some(i) = self.en_vol.iter().position(|v| v.0 == id) else { return };
         let Some((_, parti)) = self.en_vol.remove(i) else { return };
+        // Avant de connaitre l'heure, l'autre bout ne repond pas : ce qui precede la premiere reponse n'est pas perdu en route. Le compter
+        // faisait tout dire deux fois pendant les quinze secondes d'une arrivee.
+        if self.mesures.is_empty() {
+            self.en_vol.retain(|v| v.1 >= parti);
+        }
         self.repondu = self.repondu.max(parti);
         self.entendre(rendu);
         let tenue = rendu.wrapping_sub(recu);

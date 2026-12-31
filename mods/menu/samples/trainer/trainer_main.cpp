@@ -12,6 +12,7 @@
 #include "trainer.hpp"
 #include "hnh_appels.hpp"
 #include "hnh_fenetre.hpp"
+#include "hnh_online_veilleur.hpp"
 #include "hnh_panel.hpp"
 
 #include <shvi/platform.h>
@@ -303,6 +304,7 @@ void ScriptMain(void*) {
                     static_cast<float>(g_up.load() - g_down.load()), g_fast.load() != 0);
         t.SetMenuOuvert(fenetre ? fenetre->Ouverte() : menu->IsOpen());
         if (fenetre) fenetre->LaPageEnLigne().Prevenir();
+        if (fenetre) hnh_online::veilleur::Battre(&fenetre->LaPageEnLigne().LaPartie());  // HNH 1.16.1 : s'il se tait, un second script retire les amis
         t.Tick();
         if (fenetre) fenetre->AvantCommandes(now);
 
@@ -408,5 +410,7 @@ extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* a) {
     shvi::api() = trainer::hnh::appels::Garder(a);  // HNH : un nombre impossible ne part jamais vers le jeu (hnh_appels.hpp)
     int rc = a->keyboard_register(&OnKey, &g_input);
     if (rc != SHVI_OK) return rc;
-    return a->script_register(SHVI_THIS_MODULE, ScriptMain, nullptr);
+    rc = a->script_register(SHVI_THIS_MODULE, ScriptMain, nullptr);
+    if (rc == SHVI_OK && hnh_online::ModeStable()) a->script_register(SHVI_THIS_MODULE, hnh_online::veilleur::Script, nullptr);  // HNH : en ligne seulement
+    return rc;
 }

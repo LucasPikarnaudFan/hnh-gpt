@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <process.h>  // _getpid : deux suites lancees ensemble n'ont plus le meme dossier
 #include <limits>
 
 namespace fen {
@@ -33,7 +34,7 @@ std::size_t Lettres(std::string_view s) {
 
 // Un dossier shvi a nous, efface ensuite.
 struct Dossier {
-    std::filesystem::path ou = std::filesystem::temp_directory_path() / ("hnh-essai-menu-" + std::to_string(reinterpret_cast<std::uintptr_t>(this) & 0xFFFFFF));
+    std::filesystem::path ou = std::filesystem::temp_directory_path() / ("hnh-essai-menu-" + std::to_string(_getpid()) + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this) & 0xFFFFFF));
     Dossier() { std::filesystem::remove_all(ou); std::filesystem::create_directories(ou); }
     ~Dossier() { std::error_code e; std::filesystem::remove_all(ou, e); }
     std::string Nom() const { return ou.string() + "\\"; }
@@ -1454,6 +1455,7 @@ void FauteDuJeu() {
         Banc b(true, anglais);
         const auto dit = [&](const char* fr, const char* en) { return std::string(anglais ? en : fr); };
         std::uint64_t fautes = 3;  // celles d'avant le menu ne le regardent pas
+        ::hnh::FautesCouvertes() = 0;
         int appels = 0;
         g_bound.insert(H("HNH_CALL_FAULTS"));
         g_faux[H("HNH_CALL_FAULTS")] = [&fautes](const std::vector<std::uint64_t>&) { return fautes; };
@@ -1499,6 +1501,11 @@ void FauteDuJeu() {
         CHECK(appels == 2 && b.Message() == dit("Soigner", "Heal") + fin && b.Ton() == "non");
         b.Dire("agir\tmenu.alloff");
         CHECK(b.Ton() == "ok" && !b.O("player.nodamage").on);
+        // une faute qui a une solution de rechange (hnh_fautes.hpp) : le joueur n'en entend pas parler
+        const std::string dernier = b.Message();
+        ++fautes, ++::hnh::FautesCouvertes();
+        for (int k = 0; k < 5; ++k) b.Image(16);
+        CHECK(b.Message() == dernier && b.Ton() == "ok");
         // hors d'une ligne du menu : une phrase generale, une fois
         ++fautes;
         b.Image(16);
@@ -1513,6 +1520,7 @@ void FauteDuJeu() {
         b.Image(16);
         CHECK(b.O("time.clockspeed").arretee && !b.fx.t.Usable(b.O("time.clockspeed")));
     }
+    ::hnh::FautesCouvertes() = 0;
     g_faux.clear();
 }
 

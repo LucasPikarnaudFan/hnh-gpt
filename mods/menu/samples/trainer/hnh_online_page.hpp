@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// HNH : la page « En ligne » de la fenetre du menu (hnh_fenetre.hpp), a quatre joueurs. Coupee par defaut : elle ne se montre que si
-// shvi\hnh_en_ligne.txt commence par 1, ou si LARP_HNH_EN_LIGNE vaut 1. Rien n'est charge avant « Créer une partie » ou « Rejoindre ».
+// HNH : le « HNH Club », la page en ligne de la fenetre du menu (hnh_fenetre.hpp), a quatre joueurs : qui est dans la partie, quels amis sont connectes,
+// qui m'invite, et la discussion. Coupee par defaut : elle ne se montre que si shvi\hnh_en_ligne.txt commence par 1, ou si LARP_HNH_EN_LIGNE vaut 1.
+// Rien n'est charge avant « Créer une partie », « Rejoindre » ou « Voir mes amis ».
 // Le presse-papiers n'est lu qu'au clic sur « Rejoindre » ou sur « Dire le texte copié » (et le texte se montre avant de partir), et ecrit qu'au clic
 // sur « Copier le code ». Avec une bibliotheque qui parle (hnh_online_lignes.hpp), la page montre aussi qui frappe, les noms, la mission, les points
 // montres, le chat et le groupe (hnh_online_salon.hpp) ; avec une ancienne, elle reste comme avant.
@@ -8,6 +9,7 @@
 #include "hnh_langue.hpp"
 #include "hnh_online.hpp"
 #include "hnh_code_local.hpp"
+#include "hnh_online_club.hpp"
 #include "hnh_online_portes.hpp"
 #include "hnh_online_reperes.hpp"
 #include "hnh_online_carte.hpp"
@@ -19,6 +21,8 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -168,6 +172,7 @@ public:
         editeur_=ouvrirCreateur_=false;
         verifierA_=premiereLecture_=0;
         if (!connu_) garde_=style_={};
+        LireLeClub(dossier + "hnh_club.txt");
         montree_ = false;
         if (std::FILE* f = std::fopen((dossier + "hnh_en_ligne.txt").c_str(), "rb")) {
             montree_ = std::fgetc(f) == '1';
@@ -244,6 +249,8 @@ public:
             if (partie_.AFinir()) partie_.Finir(now);
             if (ordre_ && Valid(f_.t_.Context().ped)) SuivreLOrdre();
         }
+        SuivreLeClub(now);
+        if (depart_.a) Partir(now);
         if (partie_.Active()) SuiviAnonyme(now,partie_.Phase());
         AutresVersions(now);
         codeLocal_.Suivre(partie_.Phase()==HNH_HOTE, now, [this]{return partie_.Code();});
@@ -256,6 +263,8 @@ public:
             avis_.pop_front();
             avisA_ = 0;
         }
+        if (!douces_.empty())
+            if (std::string d = LaDouce(now); !d.empty()) return d;
         if (!partie_.Active() || guide_ == Guide::Rien) return {};
         if (guide_==Guide::Joueur) {
             const auto& c=partie_.Ici();
@@ -279,6 +288,7 @@ public:
         std::uint32_t indice=0;
         if (id.starts_with("online.perso.")) return ActionCreateur(id);
         if (id.starts_with(kHote)) return ActionHote(id);
+        if (AgirAuClub(id)) return true;
         if (id=="online.amis" || Avec(id,"online.ami.",indice)) {
             if (partie_.Phase()!=HNH_HOTE || !codeLocal_.Possible()) return false;
             std::string cible="ami";
@@ -340,95 +350,43 @@ public:
             return true;
         }
         if (id == "online.portes") return Portes(v != 0), true;
+        if (id == "online.annonces" || id == "online.visible" || id == "online.solo") return Regle(id, v != 0), true;
         if (id != "online.blessures") return false;
         Blessures(v != 0);
         return true;
     }
 
+    // Fenetre fermee pendant une partie en ligne : le Club seul part au moteur, sous un autre nom. A l'ouverture suivante, aucune page ne porte plus ce
+    // nom : F4 s'ouvre donc toujours sur le Club, tout en haut. En solo, F4 garde la page ou le joueur l'a laisse.
+    bool Repliee() const { return montree_ && partie_.Active() && !f_.ouverte_ && !OuvrirCreateur(); }
+
     std::string Page() {
         if (!montree_) return {};
+        if (std::exchange(vueOuverte_, f_.ouverte_) != f_.ouverte_) {  // F4 vient de s'ouvrir ou de se fermer : tout est replie, et les amis remis dans l'ordre
+            fiche_ = HNH_JOUEURS;
+            absents_ = false;
+            club_.Ranger(false);
+        } else club_.Ranger(f_.ouverte_);
         const std::uint32_t phase = partie_.Phase();
-        std::string s = F::Ligne({"C", "online", "joueur", Dit("En ligne", "Online"), Dit("Invite des amis, suis leur position et gère la partie depuis ce menu.", "Invite friends, track their location and manage your session here.")});
-        s += Frappent();
-
-        s += F::Ligne({"S", Dit("Ta partie", "Your game"), "0"});
-        s += Rangee("online.etat", "i", Court(phase), Dit("En ce moment", "Right now"), Phrase(phase), "");
-        s += LaSuite() + LaPause();
-        if (!partie_.Active()) {
-            // Avant d'ouvrir, pas apres : le jeu enregistre seul, et garderait une mort, une voiture detruite, l'heure et le ciel de l'hote.
-            s += Rangee("online.sauvegarde", "i", Dit("une copie", "a copy"), Dit("Ta sauvegarde", "Your save"),
-                        Dit("Joue en ligne sur une copie de ta partie avec mods : le jeu enregistre seul, et garderait une mort ou une voiture détruite.",
-                            "Play online on a copy of your modded game: the game saves by itself, and would keep a death or a wrecked car."), "");
-            s += Rangee("online.creer", "b", Dit("Créer", "Create"), Dit("Créer une partie", "Create a game"),
-                        Dit("Tu deviens l'hôte. Un code apparaît : trois amis peuvent te rejoindre avec lui.", "You become the host. A code appears: three friends can join you with it."), "");
-            s += Rangee("online.rejoindre", "b", Dit("Rejoindre", "Join"), Dit("Rejoindre avec le code copié", "Join with the copied code"),
-                        Dit("Copie le code reçu de ton ami, puis appuie ici. Ce que tu as copié n'est lu qu'à cet instant.", "Copy the code your friend sent you, then press here. What you copied is only read at that moment."), "");
-            return s;
-        }
-        s += Rangee("online.quitter", "b", Dit("Quitter", "Leave"), Dit("Quitter la partie", "Leave the game"),
-                    phase == HNH_HOTE ? Dit("Un joueur compatible peut reprendre le salon. Reste en jeu quelques secondes pour terminer le transfert.", "A compatible player may take over. Keep the game open for a few seconds to finish the handover.")
-                                      : Dit("Tu continues ton histoire en solo.", "You carry on with your story on your own."), "");
-        if (phase == HNH_HOTE) s += Section(Dit("Inviter", "Invite"));
-        if (phase == HNH_HOTE)
-            s += Rangee("online.copier", "b", Dit("Copier", "Copy"), Dit("Copier le code", "Copy the code"),
-                        CodeChange() ? Dit("Le code a changé : celui que tu as donné n'ouvre plus la partie. Copie-le de nouveau.", "The code has changed: the one you gave no longer opens the game. Copy it again.")
-                                     : Dit("Envoie-le ensuite à tes amis, et seulement à eux : ce code ouvre ta partie.", "Then send it to your friends, and only to them: this code opens your game."), "");
-        if (phase==HNH_HOTE && codeLocal_.Possible()) {
-            s += Rangee("online.amis","b",Dit("Ouvrir","Open"),Dit("Inviter un ami","Invite a friend"),
-                        Dit("Ouvre la liste de tes amis dans le launcher.","Open your friend list in the launcher."),"");
-            std::uint32_t index=0;
-            for (const auto& a:codeLocal_.Amis()) {
-                const auto numero=index++;
-                const bool homonyme=std::count_if(codeLocal_.Amis().begin(),codeLocal_.Amis().end(),[&](const auto& j){return a.nom==j.nom;})>1;
-                if (homonyme) continue;  // en cas de doute, le selecteur du launcher
-                s+=Rangee("online.ami."+std::to_string(numero),"b",Sur("ami-"+a.id)?Dit("Confirmer","Confirm"):Dit("Inviter","Invite"),
-                          a.nom,Dit("Appuie deux fois pour inviter cet ami dans ta partie.","Press twice to invite this friend to your session."),"");
-            }
-        }
-        if (!partie_.Dedans()) return s;
-        s += F::Ligne({"S", Dit("Joueurs", "Players"), "0"});
-        const hnh_online::Contexte& c = partie_.Ici();
-        for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) {
-            if (!(c.presents >> p & 1u) && p != c.ma_place) continue;
-            const std::string n = std::to_string(p);
-            const bool moi = p == c.ma_place;
-            const bool situe=!moi && Valid(c.moi) && c.frais[p] && hnh_online::Sain(c.etat[p]) && hnh_online::ModeStable();
-            const std::string etats = Etats(p);
-            const std::string distance=situe ? Joueur(p)+"  ·  "+Vers(c.etat[p].pos)+"  " : "";
-            s += Rangee("online.joueur." + n, "i", moi ? Dit("toi", "you") : Liaison(p), Joueur(p),
-                        (aPartDit_[p] ? Dit("Pas les mêmes passants que toi : il lui faut la même version du launcher HNH. ", "Not the same passers-by as you: they need the same version of the HNH launcher. ") : "") +
-                            distance + Role(p) + etats + (moi ? std::string() : SonPoint(p)) + (moi ? std::string(Dit("C'est toi.", "That is you.")) : !etats.empty() ? std::string() : Retard(p)),
-                        moi ? MesBoutons() : BoutonsDe(p));
-        }
-        for (std::uint32_t p = 0; p < HNH_JOUEURS && phase == HNH_HOTE && partie_.Parle(); ++p) {
-            if (!Peut(p)) continue;
-            const std::string n = std::to_string(p);
-            s += Rangee("online.passer." + n, "b", Sur("passer" + n + Joueur(p)) ? Dit("Confirmer", "Confirm") : Dit("Passer la main", "Hand over"), Dit("Passer la main à ", "Hand the game over to ") + Joueur(p),
-                        Dit("S'il dit oui, son PC tiendra la partie pour tout le monde. Toi, tu y restes.", "If they say yes, their PC will hold the game for everyone. You stay in it."), "");
-        }
-        s += Section(Dit("Ce que vous partagez", "What you share"));
-        if (partie_.SansSeance())
-            s += Rangee("online.sansseance", "i", Dit("par le launcher", "from the launcher"), Dit("Chat, groupe et missions", "Chat, group and missions"),
-                        Dit("Ils marchent dans une partie ouverte depuis le launcher HNH. Celle-ci partage les joueurs et leurs voitures.",
-                            "They work in a game opened from the HNH launcher. This one shares the players and their cars."), "");
-        const bool blessures = partie_.Blessures();
-        const char* const seBlesser = Dit("Les joueurs peuvent se blesser", "Players can hurt each other");
-        if (phase == HNH_HOTE)
-            s += F::Ligne({"O", "online.blessures", "t", "ue", blessures ? "1" : "0", "0", "1", "1", "0", "", "", seBlesser,
-                           Dit("Cochée : vos coups et vos tirs comptent entre vous. Décochée : personne ne se blesse. Elle vaut pour toute la partie.",
-                               "On: your punches and shots count between you. Off: nobody gets hurt. It applies to the whole game.")});
-        else
-            s += Rangee("online.blessures", "i", blessures ? Dit("oui", "yes") : Dit("non", "no"), seBlesser, Dit("C'est l'hôte qui le choisit, pour toute la partie.", "The host chooses this for the whole game."), "");
-        // Ce que ce jeu ne sait pas faire se dit, avec le nom de ce qui manque : sinon, on croirait a une panne.
-        if (const char* n = P::SansPersonnages())
-            s += Rangee("online.manque.joueurs", "i", Dit("coupé", "off"), Dit("Voir les autres joueurs", "Seeing the other players"),
-                        std::string(Dit("Ton jeu n'a pas la fonction ", "Your game does not have the function ")) + n + Dit(" : personne n'apparaît.", ": nobody appears."), "");
-        if (const char* n = P::SansVoitures())
-            s += Rangee("online.manque.voitures", "i", Dit("coupé", "off"), Dit("Partager les voitures", "Sharing cars"),
-                        std::string(Dit("Ton jeu n'a pas la fonction ", "Your game does not have the function ")) + n + Dit(" : chacun garde les siennes.", ": everyone keeps their own."), "");
-        s += Passants(hnh_online::NiveauMonde());
+        const bool dedans = partie_.Active() && partie_.Dedans();
+        std::string s = F::Ligne({"C", Repliee() ? "club" : "online", "monde", "HNH Club", EnTete(phase)});
+        // A cote du nom de la page : combien de gens attendent une reponse. Une fenetre qui ne connait pas cette ligne la laisse de cote.
+        s += F::Ligne({"N", Repliee() ? "club" : "online", std::to_string(Attendent())});
+        s += ARepondre() + Frappent();
+        if (dedans) s += LesJoueurs();
+        // Ce qui se joue en ce moment passe devant ; au repos, chaque morceau attend sous « Options avancées ».
+        const bool mission = salon_.LaMission().phase != S::Mission::Aucune, parle = dedans && partie_.Parle();
+        if (parle && mission) s += LaMission();
+        if (parle) s += LesDefis();
+        s += LesAmis();
+        if (parle) s += LeChat();
+        if (dedans) s += LesGestes();
+        if (parle) s += LesPoints();
+        s += MaPartie(phase) + Reglages(phase, dedans);
+        if (!dedans) return s;
+        s += Section(Dit("Ce que vous partagez", "What you share"), true) + Passants(hnh_online::NiveauMonde());
         // L'heure et le ciel sont dans « Actions de l'hôte » pour celui qui a cette page.
-        return partie_.Parle() ? s + LaMission() + LesDefis() + LesPoints() + LeChat() + LeGroupe() + LaCampagne() + (HoteAutorise() ? std::string() : LeCiel()) + LaPorte() : s;
+        return parle ? s + PourLHote() + (mission ? std::string() : LaMission()) + LeGroupe() + LaCampagne() + (HoteAutorise() ? std::string() : LeCiel()) + LaPorte() : s;
     }
     // Avec qui je partage la foule, en ce moment. Elle suit celui qui la fait vivre autour de moi (hnh_online_monde.hpp).
     std::string Passants(int niveau) const {
@@ -640,10 +598,11 @@ private:
             Dit("Tes choix seront réappliqués à tes prochaines parties sur ce PC.","Your choices will be applied to future sessions on this PC."),"");
         return s+fermer;
     }
-    std::string Joueur(std::uint32_t p) const {
+    std::string Pseudo(std::uint32_t p) const {
         const S::Joueur* const j = salon_.Qui(p);
-        return (j && !j->nom.empty() ? j->nom : Dit("Joueur ", "Player ") + std::to_string(p + 1)) + (p ? "" : Dit(" (l'hôte)", " (host)"));
+        return j && !j->nom.empty() ? j->nom : Dit("Joueur ", "Player ") + std::to_string(p + 1);
     }
+    std::string Joueur(std::uint32_t p) const { return Pseudo(p) + (p ? "" : Dit(" (l'hôte)", " (host)")); }
     bool Nomme(std::uint32_t p) const { return salon_.Qui(p) && !salon_.Qui(p)->nom.empty(); }
     static const char* Court(std::uint32_t phase) {
         switch (phase) {
@@ -735,6 +694,8 @@ private:
         SuiviAnonyme(maintenant_,HNH_COUPE,true);
         partie_.Quitter();
         Vider();
+        // « Inviter » ouvre maintenant une autre partie. La bibliotheque finit de fermer celle-ci : dans la meme seconde, l'invitation partirait encore pour elle.
+        for (auto& [n, v] : verbes_) v.a = maintenant_;
         f_.Dire(F::Bien, Dit("Partie quittée. Tu es de nouveau en solo.", "You left the game. You are on your own again."));
     }
     // Un code : une suite de lettres simples, sans espace au milieu. Vide : ce n'en est pas un.
@@ -763,10 +724,10 @@ private:
     }
     void Nouvelle(P::Nouvelle n, std::uint32_t place) {
         switch (n) {
-        case P::Nouvelle::Arrive: return Annoncer(F::Bien, Joueur(place) + Dit(" : il est dans la partie.", ": joined the game."), !Nomme(place));
+        case P::Nouvelle::Arrive: return Annoncer(F::Bien, Pseudo(place) + Dit(" a rejoint la partie.", " joined the game."), !Nomme(place));
         case P::Nouvelle::Part:
             if (hotePour_ == place) hotePour_ = HNH_JOUEURS;  // un autre peut prendre sa place : ce qui etait choisi pour lui ne passe pas a l'autre
-            return Annoncer(F::Info, Joueur(place) + Dit(" : il a quitté la partie.", ": left the game."), !Nomme(place));
+            return Annoncer(F::Info, Pseudo(place) + Dit(" est parti.", " left."), !Nomme(place));
         default:
             SuiviAnonyme(maintenant_,n==P::Nouvelle::Perdue ? HNH_PERDU : HNH_COUPE,true);
             Vider();
@@ -876,9 +837,17 @@ private:
 
     void SuivreLOrdre() {
         ordre_ = false;  // une seule fois, quoi qu'il arrive
-        if (!partie_.Suivre(maintenant_)) return f_.Dire(F::Non, Refus(Panne(partie_.LaPanne())));
+        const bool avant = partie_.Active();
+        if (!partie_.Suivre(maintenant_)) {
+            const bool chez = std::exchange(depart_, {}).a != 0;
+            if (avant && !partie_.Active()) Vider();
+            const std::string refus = Refus(Panne(partie_.LaPanne()));
+            return chez ? Annoncer(F::Non, refus) : f_.Dire(F::Non, refus);
+        }
         Vider();
-        Annoncer(F::Info, Dit("La partie préparée dans le launcher s'ouvre…", "The game prepared in the launcher is opening…"));
+        const Depart d = std::exchange(depart_, {});
+        if (!d.a) return Annoncer(F::Info, Dit("La partie préparée dans le launcher s'ouvre…", "The game prepared in the launcher is opening…"));
+        Annoncer(F::Info, d.creer ? Dit("Ta partie s'ouvre. Invitation pour ", "Your game is opening. Invitation for ") + d.nom + "." : Dit("Tu rejoins ", "You are joining ") + d.nom + "…", false);
     }
     // Ce que la partie permet ici. Pas encore dit : rien ne part. Non, ou rien ne vient : tout est rendu comme avant, et c'est dit une fois.
     void LesDroits(std::uint32_t now) {
@@ -920,6 +889,7 @@ private:
         editeur_=ouvrirCreateur_=essayage_=false;
         style_=garde_;
         salon_ = S{};
+        places_ = 0;
         dejaDansLeMonde_=false;
         if (partie_.Active()) Prevenir();
         avis_.clear();
@@ -928,6 +898,7 @@ private:
         codeLocal_.Effacer();
         accueillis_.clear();
         sur_.clear();
+        fiche_ = HNH_JOUEURS;
         guide_ = Guide::Rien;
         avisA_ = 0;
         attend_ = false;
@@ -991,24 +962,27 @@ private:
     std::string DuPoint(const S::Point& p) const { return !p.de.empty() && p.de == MonIdentite() ? std::string(Dit("Ton point", "Your point")) : Dit("Point de ", "Point from ") + DeQui(p.de); }
 
     void Entendre(const hnh_online::lignes::Ligne& l) {
+        if (DuClub(l)) return Ecouter(l);
         if (l.Est("invitation", "prete")) {
-            if (CodeChange()) Annoncer(F::Info, Dit("Le code de ta partie a changé : copie-le de nouveau pour tes amis (F4, page En ligne).", "Your game's code has changed: copy it again for your friends (F4, Online page)."));
+            std::int64_t n = 0;
+            if (l.Entier("places", n) && n >= 1 && n <= HNH_JOUEURS) places_ = static_cast<int>(n);
+            if (CodeChange()) Annoncer(F::Info, Dit("Le code de ta partie a changé : copie-le de nouveau pour tes amis (F4, HNH Club).", "Your game's code has changed: copy it again for your friends (F4, HNH Club)."));
             return;
         }
         switch (salon_.Recevoir(l, MaPlace())) {
         case S::Quoi::Rien: return;
         case S::Quoi::Parole: {
             const S::Parole& p = salon_.Paroles().back();
-            if (p.place != MaPlace()) Annoncer(F::Info, (p.nom.empty() ? Joueur(p.place) : p.nom) + (p.groupe ? Dit(" (groupe) : ", " (group): ") : Dit(" : ", ": ")) + p.texte, false);
+            if (p.place != MaPlace() && !Muet(p.place)) Annoncer(F::Info, (p.nom.empty() ? Joueur(p.place) : p.nom) + (p.groupe ? Dit(" (groupe) : ", " (group): ") : Dit(" : ", ": ")) + p.texte, false);
             return;
         }
         case S::Quoi::Entrant: {
             const S::Entrant& e = salon_.Entrants().back();
-            if (e.faux) return Annoncer(F::Non, Dit("Quelqu'un frappe sous le nom de ", "Someone is knocking under the name of ") + e.nom + Dit(", mais ce n'est PAS lui : réponds dans le menu (F4), page En ligne.", ", but it is NOT them: answer in the menu (F4), Online page."), false);
-            return Annoncer(F::Info, e.nom + Dit(" veut entrer dans ta partie : réponds-lui dans le menu (F4), page En ligne.", " wants to join your game: answer in the menu (F4), Online page."), false);
+            if (e.faux) return Annoncer(F::Non, Dit("Quelqu'un frappe sous le nom de ", "Someone is knocking under the name of ") + e.nom + Dit(", mais ce n'est PAS lui. F4 pour répondre.", ", but it is NOT them. F4 to answer."), false);
+            return Annoncer(F::Info, e.nom + Dit(" veut entrer dans ta partie. F4 pour répondre.", " wants to join your game. F4 to answer."), false);
         }
         case S::Quoi::Suite:
-            return Annoncer(F::Info, salon_.Suite() + Dit(" te propose d'être l'hôte à sa place : réponds dans le menu (F4).", " offers you to be the host instead: answer in the menu (F4)."), false);
+            return Annoncer(F::Info, salon_.Suite() + Dit(" te propose d'être l'hôte à sa place. F4 pour répondre.", " offers you to be the host instead. F4 to answer."), false);
         case S::Quoi::Refus: return Annoncer(F::Non, salon_.Phrase());
         case S::Quoi::Annonce: return Annoncer(F::Info, salon_.Phrase(), false);
         case S::Quoi::Point: {
@@ -1026,7 +1000,7 @@ private:
             if (!d.etape) return Annoncer(F::Info, std::string(Dit("Défi commun : ", "Shared challenge: ")) + d.texte);
             return Annoncer(F::Info, d.texte + (d.fini ? "" : " " + std::to_string(d.etape) + Dit(" sur ", " of ") + std::to_string(d.sur) + "."));
         }
-        case S::Quoi::Campagne: return Annoncer(F::Info, Dit("On t'invite dans la campagne : réponds dans le menu (F4), page En ligne.", "You are invited to the campaign: answer in the menu (F4), Online page."));
+        case S::Quoi::Campagne: return Annoncer(F::Info, Dit("On t'invite dans la campagne. F4 pour répondre.", "You are invited to the campaign. F4 to answer."));
         case S::Quoi::Etape:
             guide_ = salon_.LaMission().lieu || salon_.LaMission().total ? Guide::Objectif : Guide::Rien;
             return Annoncer(F::Info, std::string(Dit("Objectif : ", "Objective: ")) + salon_.LaMission().objectif);
@@ -1056,17 +1030,22 @@ private:
         if (p >= HNH_JOUEURS || !hnh_online::ReperesPermis()) return {};
         return std::string(Dit("Sur la carte : point ", "On the map: ")) + Dit(kFr[p], kEn[p]) + Dit(". ", " dot. ");
     }
-    // La liaison en mots simples. Le bit 25 : il est fige, faute de nouvelles.
-    const char* Liaison(std::uint32_t p) const {
+    // La liaison en mots simples, de la pire a la meilleure. Le bit 25 : il est fige, faute de nouvelles. 5 : pas encore mesuree.
+    int Qualite(std::uint32_t p) const {
         const std::uint32_t age = partie_.AgeReseau(p), ms = partie_.Delai(p);
-        if (age != 0xffffffffu && (age >> 25 & 1u)) return Dit("coupée un instant", "cut off for now");
-        if (!ms || ms > 60000) return Dit("on mesure", "measuring");
-        return ms <= 80 ? Dit("très bonne", "very good") : ms <= 150 ? Dit("bonne", "good") : ms <= 250 ? Dit("moyenne", "average") : Dit("lente", "slow");
+        if (age != 0xffffffffu && (age >> 25 & 1u)) return 0;
+        return !ms || ms > 60000 ? 5 : ms <= 80 ? 4 : ms <= 150 ? 3 : ms <= 250 ? 2 : 1;
+    }
+    static const char* Liaison(int qualite) {
+        static constexpr const char* kFr[] = {"liaison coupée", "liaison lente", "liaison moyenne", "liaison bonne", "liaison très bonne", "on mesure la liaison"};
+        static constexpr const char* kEn[] = {"cut off", "slow link", "average link", "good link", "very good link", "measuring the link"};
+        return Dit(kFr[qualite], kEn[qualite]);
     }
     std::string Retard(std::uint32_t p) const {
         const std::uint32_t ms = partie_.Delai(p);
         if (!ms || ms > 60000) return Dit("La qualité de la liaison avec lui.", "How good the connection with them is.");
-        return Dit("Ses gestes arrivent chez toi en ", "Their moves reach you in ") + Mesure(static_cast<double>(ms), 0, "ms") + ".";
+        return (ms < 150 ? Dit("Tu le vois presque en direct (", "You see them almost live (") : ms < 400 ? Dit("Tu le vois avec un petit retard (", "You see them slightly late (") : Dit("Tu le vois en retard (", "You see them late (")) +
+               Mesure(static_cast<double>(ms), 0, "ms") + ").";
     }
     std::string Role(std::uint32_t p) const {
         const S::Joueur* const j = salon_.Qui(p);
@@ -1083,18 +1062,18 @@ private:
             if (role == n.mot) r = Dit(n.fr, n.en);
         return j->present ? r : r + Dit("Coupé pour l'instant. ", "Cut off for now. ");
     }
+    // Trois boutons au plus par rangee : la fenetre n'en montre pas un de plus. Le reste est derriere « Plus ».
     std::string BoutonsDe(std::uint32_t p) const {
         const std::string n = std::to_string(p);
         std::string b;
-        if (!modsFermes_) b = "online.aller." + n + "=" + Dit("Se téléporter", "Teleport");  // d'un clic, c'est se teleporter
-        if (!partie_.Parle()) return b;
-        const std::uint32_t mien = salon_.GroupeDe(MonIdentite());
-        const S::Joueur* const j = salon_.Qui(p);
-        if (mien && j && !j->id.empty() && !salon_.GroupeDe(j->id) && !salon_.Invitee(mien, j->id)) b += "|online.inviter." + n + "=" + Dit("Dans mon groupe", "To my group");
-        if (partie_.Phase() == HNH_HOTE) b += "|online.sortir." + n + "=" + (Sur("sortir" + n + Joueur(p)) ? Dit("Oui, dehors", "Yes, out") : Dit("Faire sortir", "Remove"));
-        b += "|online.suivre."+n+"="+(guide_==Guide::Joueur && guideJoueur_==p ? Dit("Arrêter le suivi","Stop tracking") : Dit("Suivre","Track"));
-        return b.rfind('|', 0) == 0 ? b.substr(1) : b;
+        const auto bouton = [&](const char* id, const char* nom) { b += (b.empty() ? "" : "|") + std::string(id) + n + "=" + nom; };
+        if (partie_.Parle()) bouton("online.mots.", fiche_ == p && ficheMots_ ? Dit("Fermer", "Close") : "Message");
+        if (!modsFermes_) bouton("online.aller.", Dit("Y aller", "Go there"));  // d'un clic, c'est se teleporter
+        else bouton("online.suivre.", Suivi_(p) ? Dit("Arrêter le suivi", "Stop tracking") : Dit("Suivre", "Track"));
+        if (partie_.Parle()) bouton("online.plus.", fiche_ == p && !ficheMots_ ? Dit("Moins", "Less") : Dit("Plus", "More"));
+        return b;
     }
+    bool Suivi_(std::uint32_t p) const { return guide_ == Guide::Joueur && guideJoueur_ == p; }
     // Il est la, et son role lui permet de tenir la partie.
     bool Peut(std::uint32_t p) const {
         const S::Joueur* const j = salon_.Qui(p);
@@ -1114,7 +1093,8 @@ private:
         if (!salon_.LesRegles().passif) return b;  // la partie ne le permet pas
         return b + "|" + (salon_.Passif(moi) ? "online.passif.non=" : "online.passif.oui=") + (salon_.Passif(moi) ? Dit("Fin du mode passif", "Leave passive mode") : Dit("Mode passif", "Passive mode"));
     }
-    static std::string Section(const char* nom) { return F::Ligne({"S", nom, "0"}); }
+    // Au repos (`repos`) : la fenetre la range sous « Options avancées », tout en bas de la page.
+    static std::string Section(const char* nom, bool repos = false) { return F::Ligne({"S", nom, repos ? "1" : "0"}); }
 
     // L'hote et ceux a qui il a confie la partie : eux seuls lancent, recommencent ou arretent une mission.
     bool Mene() const {
@@ -1195,7 +1175,7 @@ private:
         const std::string& moi = MonIdentite();
         if (m.phase == S::Mission::Aucune)  // la bibliotheque n'en porte qu'une pour l'instant, et ne dit pas lesquelles : son nom est donc ecrit ici
             return moi.empty() ? std::string()
-                               : Section("Mission") + Rangee("online.proposer.colis", "b", Dit("Proposer", "Offer"), Dit("Les colis oubliés", "The lost parcels"),
+                               : Section("Mission", true) + Rangee("online.proposer.colis", "b", Dit("Proposer", "Offer"), Dit("Les colis oubliés", "The lost parcels"),
                                                              Dit("De 2 à 4 joueurs. Chacun dit s'il en est, accepte sa part, puis l'hôte lance la mission.", "2 to 4 players. Everyone says they are in, accepts their share, then the host starts it."), "");
         const bool mene = Mene(), dedans = m.Dedans(moi);
         const auto part = m.part.find(moi);
@@ -1271,11 +1251,11 @@ private:
                 s += Rangee(n, "b", Dit("Inviter", "Invite"), Dit("Dans la campagne : ", "To the campaign: ") + Joueur(p),
                             Dit("Il en garde une copie, et peut la reprendre demain, même sans toi. L'inviter ne le fait pas sortir de la partie.", "They keep a copy, and can carry on with it tomorrow, even without you. They stay in this game."), "");
         }
-        return s.empty() ? s : Section(Dit("Campagne", "Campaign")) + s;
+        return s.empty() ? s : Section(Dit("Campagne", "Campaign"), !c.Invite(moi)) + s;
     }
     std::string LeCiel() const {
         if (!Mene()) return {};
-        return Section(Dit("Heure et ciel", "Time and sky")) +
+        return Section(Dit("Heure et ciel", "Time and sky"), true) +
                Rangee("online.heure", "i", Dit("pour tous", "for everyone"), Dit("L'heure de la partie", "The time of day"), Dit("L'hôte la change dans son jeu, et les autres la suivent.", "The host's game changes, and the others follow."),
                       std::string("online.heure.480=") + Dit("Matin", "Morning") + "|online.heure.1170=" + Dit("Soir", "Evening") + "|online.heure.60=" + Dit("Nuit", "Night")) +
                Rangee("online.ciel", "i", Dit("pour tous", "for everyone"), Dit("Le ciel de la partie", "The sky"), Dit("Il change en quelques secondes, chez tout le monde.", "It changes in a few seconds, for everyone."),
@@ -1283,10 +1263,7 @@ private:
     }
     std::string LesPoints() const {
         const std::string& moi = MonIdentite();
-        std::string s = Section(Dit("Points sur la carte", "Points on the map"));
-        s += Rangee("online.point", "b", Dit("Montrer", "Show"), Dit("Montrer mon point de la carte", "Show my map point"),
-                    Dit("Pose d'abord un point sur la carte du jeu. Tous les joueurs le verront ici, avec la distance.", "First set a point on the game's map. Every player will see it here, with the distance."),
-                    salon_.GroupeDe(moi) ? std::string("online.point.groupe=") + Dit("À mon groupe", "To my group") : std::string());
+        std::string s;
         int montres = 0;
         for (auto it = salon_.Points().rbegin(); it != salon_.Points().rend() && montres < 6; ++it) {  // les plus neufs
             const auto& [m, p] = *it;
@@ -1297,35 +1274,66 @@ private:
             if (!moi.empty() && p.de == moi) b += "|online.point.efface." + n + "=" + Dit("Effacer", "Remove");
             s += Rangee("online.point.m" + n, "i", Loin(Distance(p.pos)), DuPoint(p) + (p.groupe ? Dit(" (groupe)", " (group)") : ""), Dit("Pour toi : ", "From where you are: ") + Vers(p.pos), b);
         }
-        return s;
+        return s.empty() ? s : Section(Dit("Points sur la carte", "Points on the map")) + s;
+    }
+    // Les gestes choisis (hnh_online_gestes.hpp) : un appui, et les autres joueurs le voient. Le bloc n'est la que si la partie sait les montrer.
+    template <class X>
+    static constexpr bool kSaitLesGestes = requires(X& p) { p.Geste(1u); };
+    std::string LesGestes() const {
+        if (!kSaitLesGestes<P> || !hnh_online::ModeStable() || hnh_online::NiveauCombat() < 1) return {};
+        const bool oui = GestePossible();
+        return Section(Dit("Gestes", "Gestures")) +
+               F::Ligne({"O", "online.gestes", "i", oui ? "u" : "", oui ? Dit("les autres le voient", "the others see it") : Dit("pas maintenant", "not now"), "0", "0", "0", "0", "",
+                         std::string("online.geste.1=") + Dit("Mains en l'air", "Hands up") + "|online.geste.2=" + Dit("Saluer", "Wave") + "|online.geste.3=" + Dit("Avoir peur", "Cower"),
+                         Dit("Faire un geste", "Make a gesture"), Dit("Ton personnage le fait tout de suite, et les autres joueurs le voient. À pied, et hors mission.", "Your character does it right away, and the other players see it. On foot, and not in a mission.")});
+    }
+    // Ce que mon etat dit deja ; le reste (a terre, accroche a un mur), c'est le geste qui le dit en refusant : grise un instant, sans message.
+    bool GestePossible() const {
+        const hnh_online::Contexte& c = partie_.Ici();
+        const HnhEtat& e = partie_.Moi();
+        constexpr std::uint32_t kOccupe = HNH_ENTRE | HNH_SORT | HNH_NAGE | HNH_TOMBE | HNH_SAUTE | HNH_EN_MISSION | HNH_TIRE | HNH_FRAPPE;
+        return Valid(c.moi) && (e.drapeaux & HNH_VIVANT) && !(e.drapeaux & kOccupe) && !e.vehicule && (!gesteNonA_ || maintenant_ - gesteNonA_ > 1500);
+    }
+    void FaireLeGeste(std::uint32_t n) {
+        if (n - 1u > 2u) return;
+        [&](auto& p) {
+            if constexpr (kSaitLesGestes<std::remove_cvref_t<decltype(p)>>)
+                if (!GestePossible() || !p.Geste(n)) gesteNonA_ = maintenant_ ? maintenant_ : 1;
+        }(partie_);
     }
     std::string LeChat() const {
         const bool groupe = salon_.GroupeDe(MonIdentite()) != 0;
         const auto boutons = [&](const std::string& id, const char* dire) { return id + ".tous=" + dire + (groupe ? "|" + id + ".groupe=" + Dit("À mon groupe", "To my group") : ""); };
         const auto& phrases = LesPhrases();
-        std::string s = Section("Chat");
-        s += F::Ligne({"O", "online.dire", "c", "ue", std::to_string(vite_), "0", std::to_string(phrases.size() - 1), "1", "0", "", boutons("online.dire", Dit("Dire", "Say")), Dit("Dire vite", "Quick words"),
+        std::string s = Section(Dit("Discussion", "Chat")), vite;
+        for (std::size_t k = 0; k < 3; ++k) vite += (k ? "|online.vite." : "online.vite.") + std::to_string(k) + "=" + Dit(kMots[k].fr, kMots[k].en);
+        s += Simple("online.vite", "i", Dit("à tous", "to everyone"), Dit("Message rapide", "Quick message"), Dit("Un appui l'envoie : les autres joueurs le voient à l'écran.", "One press sends it: the other players see it on screen."), vite);
+        s += F::Ligne({"O", "online.dire", "c", "u", std::to_string(vite_), "0", std::to_string(phrases.size() - 1), "1", "0", "", boutons("online.dire", Dit("Dire", "Say")), Dit("Autre phrase", "Another sentence"),
                        Dit("Choisis une phrase, puis « Dire ». Les autres joueurs la voient à l'écran.", "Choose a sentence, then “Say”. The other players see it on screen.")});
         std::vector<std::string> l{"L", "online.dire"};
         for (const char* p : phrases) l.push_back(p);
         s += F::Ligne(l);
+        s += Simple("online.point", "b", Dit("Montrer", "Show"), Dit("Montrer mon point de la carte", "Show my map point"),
+                    Dit("Pose d'abord un point sur la carte du jeu. Tous les joueurs le verront ici, avec la distance.", "First set a point on the game's map. Every player will see it here, with the distance."),
+                    groupe ? std::string("online.point.groupe=") + Dit("À mon groupe", "To my group") : std::string());
         if (brouillon_.empty())
-            s += Rangee("online.coller", "b", Dit("Préparer", "Prepare"), Dit("Dire le texte copié", "Say the copied text"),
+            s += Simple("online.coller", "b", Dit("Préparer", "Prepare"), Dit("Dire le texte copié", "Say the copied text"),
                         Dit("Écris ton message ailleurs, copie-le, puis appuie ici : tu le verras avant de l'envoyer.", "Write your message elsewhere, copy it, then press here: you will see it before sending."), "");
         else
-            s += Rangee("online.brouillon", "i", Dit("pas encore envoyé", "not sent yet"), Dit("Ton message", "Your message"), brouillon_, boutons("online.brouillon", Dit("Envoyer", "Send")) + "|online.brouillon.jeter=" + Dit("Effacer", "Remove"));
+            s += Simple("online.brouillon", "i", Dit("pas encore envoyé", "not sent yet"), Dit("Ton message", "Your message"), brouillon_, boutons("online.brouillon", Dit("Envoyer", "Send")) + "|online.brouillon.jeter=" + Dit("Effacer", "Remove"));
         const auto& t = salon_.Paroles();
         for (std::size_t k = t.size() > 5 ? t.size() - 5 : 0; k < t.size(); ++k)  // les cinq dernieres, dans l'ordre
-            s += Rangee("online.parole." + std::to_string(k), "i", t[k].groupe ? Dit("au groupe", "to the group") : Dit("à tous", "to everyone"),
-                        t[k].place == MaPlace() ? std::string(Dit("Toi", "You")) : t[k].nom.empty() ? Joueur(t[k].place) : t[k].nom, hnh_online::lignes::Montrable(t[k].texte, kParoleMax), "");
+            if (!Muet(t[k].place)) s += Rangee("online.parole." + std::to_string(k), "i", t[k].groupe ? Dit("au groupe", "to the group") : Dit("à tous", "to everyone"),
+                        hnh_online::lignes::Montrable((t[k].place == MaPlace() ? std::string(Dit("Toi", "You")) : t[k].nom.empty() ? Joueur(t[k].place) : t[k].nom) + Dit(" : ", ": ") + t[k].texte, 60),
+                        hnh_online::lignes::Montrable(t[k].texte, kParoleMax), "");  // se lit sans rien choisir ; entier dessous s'il est long
         return s;
     }
     std::string LeGroupe() const {
         const std::string& moi = MonIdentite();
         if (moi.empty()) return {};  // sans mon identite, rien ne dit dans quel groupe je suis
-        std::string s = Section(Dit("Groupe", "Group"));
         const S::Invite* const i = salon_.MonInvitation(moi);
         const std::uint32_t mien = salon_.GroupeDe(moi);
+        std::string s = Section(Dit("Groupe", "Group"), !i && !mien);
         if (i && !mien) {
             const std::string n = std::to_string(i->groupe);
             s += Rangee("online.groupe.invitation", "i", Dit("invitation", "invitation"), DeQui(i->par) + Dit(" t'invite dans son groupe", " invites you to their group"),
@@ -1335,15 +1343,21 @@ private:
         const S::Groupe* const g = salon_.LeGroupe(mien);
         if (!g)
             return s + Rangee("online.groupe.creer", "b", Dit("Créer", "Create"), Dit("Faire un groupe", "Make a group"),
-                              Dit("Il a ses points sur la carte et son chat à lui. Invite ensuite les joueurs avec leur bouton.", "It has its own map points and chat. Then invite players with their button."), "");
+                              Dit("Il a ses points sur la carte et son chat à lui. Invite ensuite les joueurs, ici même.", "It has its own map points and chat. Then invite players, right here."), "");
         std::string noms;
         for (const std::string& m : g->membres) noms += (noms.empty() ? "" : ", ") + (m == moi ? std::string(Dit("toi", "you")) : DeQui(m)) + (m == g->chef ? Dit(" (chef)", " (leader)") : "");
-        return s + Rangee("online.groupe", "i", std::to_string(g->membres.size()) + (g->membres.size() > 1 ? Dit(" joueurs", " players") : Dit(" joueur", " player")), Dit("Ton groupe", "Your group"),
-                          hnh_online::lignes::Montrable(noms, 130), std::string("online.groupe.quitter=") + Dit("Quitter", "Leave"));
+        s += Rangee("online.groupe", "i", std::to_string(g->membres.size()) + (g->membres.size() > 1 ? Dit(" joueurs", " players") : Dit(" joueur", " player")), Dit("Ton groupe", "Your group"),
+                    hnh_online::lignes::Montrable(noms, 130), std::string("online.groupe.quitter=") + Dit("Quitter", "Leave"));
+        for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) {
+            const S::Joueur* const j = salon_.Qui(p);
+            if (p == MaPlace() || !(partie_.Ici().presents >> p & 1u) || !j || j->id.empty() || salon_.GroupeDe(j->id) || salon_.Invitee(mien, j->id)) continue;
+            s += Rangee("online.inviter." + std::to_string(p), "b", Dit("Inviter", "Invite"), Dit("Dans mon groupe : ", "To my group: ") + Joueur(p), Dit("L'invitation vaut une minute.", "The invitation lasts a minute."), "");
+        }
+        return s;
     }
     // Jamais vu en jeu : coupe tant que le joueur ne le demande pas, et chacun pour soi.
     std::string LaPorte() const {
-        std::string s = Section(Dit("Portes, à l'essai", "Doors, being tested"));
+        std::string s = Section(Dit("Portes, à l'essai", "Doors, being tested"), !portes_);
         s += F::Ligne({"O", "online.portes", "t", "ue", portes_ ? "1" : "0", "0", "1", "1", "0", "", "", Dit("Portes communes", "Shared doors"),
                        Dit("Cochée : une porte ouverte par un joueur s'ouvre aussi chez toi. Les portes coulissantes n'en sont pas encore.", "On: a door opened by a player opens in your game too. Sliding doors are not covered yet.")});
         if (portes_)
@@ -1410,6 +1424,19 @@ private:
         else if (Avec(id, "online.membre.", n)) Repondre(n, "membre");
         else if (Avec(id, "online.refuse.", n)) Repondre(n, nullptr);
         else if (Avec(id, "online.sortir.", n)) Sortir(n);
+        else if (Avec(id, "online.vite.", n)) DireVite(n);
+        else if (id.starts_with("online.mot.") && id.size() == 14 && id[12] == '.') {
+            const auto p = static_cast<std::uint32_t>(id[11] - '0');
+            if (p < HNH_JOUEURS && p != MaPlace() && (partie_.Ici().presents >> p & 1u)) DireVite(static_cast<std::uint32_t>(id[13] - '0'), p);
+            else f_.Dire(F::Info, Dit("Ce joueur n'est plus là.", "This player is gone."));
+        }
+        else if (Avec(id, "online.ajouter.", n) || Avec(id, "online.muet.", n)) {
+            const S::Joueur* const j = salon_.Qui(n);
+            if (!j || j->id.empty() || n == MaPlace()) f_.Dire(F::Info, Dit("Ce joueur n'est plus là.", "This player is gone."));
+            else if (id[7] == 'a') AjouterEnAmi(j->id, Pseudo(n));
+            else if (muets_.erase(j->id)) f_.Dire(F::Info, Pseudo(n) + Dit(" : ses messages s'affichent de nouveau.", ": their messages show again."), false);
+            else if (muets_.size() < 64) muets_.insert(j->id), f_.Dire(F::Info, Pseudo(n) + Dit(" : ses messages sont coupés chez toi.", ": their messages are muted for you."), false);
+        }
         else if (Avec(id, "online.passer.", n)) Passer(n);
         else if (id == "online.pause.attendre" && salon_.LaPause() != S::Pause::Non) attend_ = true;
         else if (id == "online.pause.seul") Continuer();
@@ -1565,6 +1592,700 @@ private:
         if (brouillon_.find_first_not_of(' ') != std::string::npos) return f_.Dire(F::Info, Dit("Relis ton message, puis appuie sur « Envoyer ».", "Read your message again, then press “Send”."));
         brouillon_.clear();
         f_.Dire(F::Info, Dit("Rien à dire : copie d'abord un texte.", "Nothing to say: copy some text first."));
+    }
+
+    // ---- HNH Club : qui est dans la partie, quels amis sont connectes, qui m'invite. Les lignes « club » remplissent club_ (hnh_online_club.hpp), dans une
+    // partie ou non. Une seule regle : ce qui est utile se fait en un appui, ce qui ne se rattrape pas en demande deux.
+    using Club = hnh_online::Club;
+    static constexpr std::uint32_t kReponseMs = 15000;  // une demande au Club sans un mot en retour : la bibliotheque insiste d'abord une dizaine de secondes
+    static constexpr std::uint32_t kListeMs = 6000;     // la premiere liste d'amis
+    static constexpr std::uint32_t kPasseMs = 290000;   // un passage chez un ami n'attend pas plus : la bibliotheque l'oublie a cinq minutes, et le dit
+    static constexpr std::uint32_t kDouceMs = 8000;     // une annonce discrete, a l'ecran
+    static constexpr std::uint32_t kChangeMs = 600;     // le verbe d'une rangee vient de changer sous le doigt du joueur
+    struct Depart {  // je vais chez un ami, ou ma partie s'ouvre pour l'inviter : la bibliotheque a tout, le menu choisit le moment
+        std::string nom, id;
+        std::uint32_t a = 0, vuA = 0;  // a : 0, aucun
+        bool creer = false;
+        const char* attend = nullptr;
+    };
+    struct Douce {  // une annonce qui ne coupe ni une visee ni une scene
+        std::string texte;
+        std::uint32_t numero = 0, a = 0;  // numero : l'appel dont elle parle ; il n'attend plus, elle non plus
+    };
+    struct Mot { const char *fr, *en; };
+    static constexpr Mot kMots[] = {{"Viens ici", "Come here"}, {"On y va", "Let's go"}, {"Attends-moi", "Wait for me"}, {"J'arrive", "On my way"}, {"Aide-moi", "Help me"}, {"Merci", "Thanks"}};
+    enum class Acte { Rien, Accepter, Rejoindre, Inviter, Refuser };
+    using Actes = std::array<Acte, 2>;
+    struct Verbe { Acte geste = Acte::Rien; std::uint32_t a = 0; };
+
+    // Quatre fonctions de la partie, neuves a la 1.16.1 (hnh_online.hpp). Sans elles, le Club ne vit que dans une partie ouverte par le launcher.
+    template <class X>
+    static constexpr bool kHorsPartie = requires(X& p, hnh_online::lignes::Ligne& l) { p.ClubPret(); p.ClubParle(); p.DemanderAuClub(std::string()); p.LigneDuClub(l); };
+    bool ClubParle() const {
+        return [](const auto& p) {
+            if constexpr (kHorsPartie<std::remove_cvref_t<decltype(p)>>) return p.ClubParle();
+            else return p.Parle();
+        }(partie_);
+    }
+    // Une seance porte le Club. Hors d'une partie, il vit si le launcher a lance ce jeu en ligne (il en donne alors le dossier) et si le joueur le veut bien.
+    bool Suit() const { return partie_.Parle() || (solo_ && enLigne_); }
+    // Charge la bibliotheque : a la premiere ouverture de F4, jamais dans un jeu lance en solo.
+    bool ChargerLeClub() {
+        return [](auto& p) {
+            if constexpr (kHorsPartie<std::remove_cvref_t<decltype(p)>>) return p.ClubPret();
+            else return p.Parle();
+        }(partie_);
+    }
+    std::int32_t DireAuClub(const std::string& ligne) {
+        return [&](auto& p) {
+            if constexpr (kHorsPartie<std::remove_cvref_t<decltype(p)>>) return p.DemanderAuClub(ligne);
+            else return p.Demander(ligne);
+        }(partie_);
+    }
+    bool LigneDuClub(hnh_online::lignes::Ligne& l) {
+        return [&](auto& p) {
+            if constexpr (kHorsPartie<std::remove_cvref_t<decltype(p)>>) return p.LigneDuClub(l);
+            else return false;
+        }(partie_);
+    }
+    static bool DuClub(const hnh_online::lignes::Ligne& l) { return l.module == "club" || (l.module == "refus" && l.k.starts_with("club.")); }
+
+    // A chaque image. Jeu lance en solo : deux tests. Hors d'une seance, personne d'autre ne lit ses lignes : deux fois par seconde fenetre ouverte ou
+    // reponse attendue, sinon toutes les deux secondes.
+    void SuivreLeClub(std::uint32_t now) {
+        if (!montree_) return;
+        if (!Suit()) {
+            if (suivi1_) club_ = {}, verbes_.clear(), douces_.clear(), depart_ = {}, reponseA_ = 0, suivi1_ = seance1_ = liste_ = ferme_ = false;
+            return;
+        }
+        if (!charge_ && f_.ouverte_ && !partie_.Active()) charge_ = true, ChargerLeClub();
+        if (!ClubParle()) return;
+        suivi1_ = true;
+        // La camera du joueur, vue une fois : sans cela, la premiere question pourrait tomber en pleine scene, et sa reponse ne rien vouloir dire.
+        if (!cameraVue_ && now - calmeA_ >= 1000 && Valid(f_.t_.Context().ped)) calmeA_ = now ? now : 1, calme_ = !Scene();
+        if (const bool seance = partie_.Parle(); std::exchange(seance1_, seance) != seance && seance) liste_ = false, listeA_ = 0;  // une bibliotheque neuve, peut-etre
+        if (ferme_ && f_.ouverte_ && now - listeA_ >= 10000) liste_ = false;  // le launcher est peut-etre revenu
+        if (!liste_ && (!listeA_ || now - listeA_ >= 5000)) {
+            listeA_ = now ? now : 1;
+            liste_ = !DireAuClub(Ecrire("club", "lister").Dite());
+            fermeLu_ = false;  // cette liste-la dira elle-meme si le launcher est ferme
+        }
+        if (reponseA_ && now - reponseA_ > kReponseMs) {
+            reponseA_ = 0;
+            Annoncer(F::Non, Dit("Le Club ne répond pas. Vérifie que le launcher HNH est ouvert.", "The Club is not answering. Check that the HNH launcher is open."));
+        }
+        if (partie_.Parle() || now - lueA_ < (f_.ouverte_ || reponseA_ ? 500u : 2000u)) return;
+        lueA_ = now;
+        hnh_online::lignes::Ligne l;
+        for (int k = 0; k < kLignesParImage && LigneDuClub(l); ++k)
+            if (DuClub(l)) Ecouter(l);
+    }
+    void Ecouter(const hnh_online::lignes::Ligne& l) {
+        using Q = Club::Quoi;
+        if (l.module == "refus") {  // sa phrase, telle quelle
+            // Launcher ferme : la rangee des amis le dit. Un mot de plus, seulement si le joueur vient de demander quelque chose.
+            if (l.k == "club.ferme" && (fermeLu_ = ferme_ = true) && !reponseA_ && !visibleDit_) return;
+            reponseA_ = 0;
+            if (std::exchange(visibleDit_, false)) liste_ = false, listeA_ = 0;  // la case dit peut-etre l'inverse de ce qui est : on redemande
+            const std::string dit = hnh_online::lignes::Montrable(l.Texte(anglais && l.Cherche("texte_en") ? "texte_en" : "texte"), kParoleMax);
+            return Annoncer(F::Non, dit.empty() ? std::string(Dit("Le Club n'a pas pu le faire. Réessaie dans un instant.", "The Club could not do it. Try again in a moment.")) : dit, false);
+        }
+        const bool attendue = reponseA_ != 0;
+        if (l.k == "invitation" || l.k == "partir") reponseA_ = 0;
+        if (l.k == "moi") visibleDit_ = false;
+        if (l.k == "fin") ferme_ = std::exchange(fermeLu_, false);
+        const Q q = club_.Recevoir(l, maintenant_, anglais, attendue);
+        if (ferme_ && l.k == "ami" && std::any_of(club_.Amis().begin(), club_.Amis().end(), [](const Club::Ami& a) { return a.Connecte(); })) ferme_ = fermeLu_ = false;  // le launcher est revenu
+        const std::string qui = club_.Qui();
+        const auto dit = [&](const char* fr, const char* en) { return club_.Phrase().empty() ? qui + Dit(fr, en) : club_.Phrase(); };
+        switch (q) {
+        case Q::Rien: return;
+        case Q::Connecte:
+            if (!annonces_ || partie_.EnMission() || (connecteA_ && maintenant_ - connecteA_ < 30000)) return;
+            connecteA_ = maintenant_ ? maintenant_ : 1;
+            return Doucement(qui + Dit(" est connecté.", " is online."));
+        case Q::Invite: return Doucement(qui + Dit(" t'invite dans sa partie.", " invites you to their game."), club_.Dernier());
+        case Q::Demande: return Doucement(qui + Dit(" veut être ton ami.", " wants to be your friend."), club_.Dernier());
+        case Q::Perimee: return f_.Dire(F::Info, dit(" : l'invitation n'est plus valable.", ": the invitation is no longer valid."), false);
+        case Q::Envoyee: return f_.Dire(F::Info, dit(" est invité. On attend sa réponse.", " is invited. Waiting for an answer."), false);
+        case Q::Acceptee: return Annoncer(F::Bien, dit(" arrive.", " is on the way."), false);
+        case Q::Refusee: return Annoncer(F::Info, dit(" ne vient pas cette fois.", " can't come this time."), false);
+        case Q::SansReponse: return Annoncer(F::Info, dit(" n'a pas répondu. Tu peux l'inviter de nouveau.", " did not answer. You can invite them again."), false);
+        case Q::Echec: return Annoncer(F::Non, dit(" : l'invitation n'est pas passée. Réessaie.", ": the invitation did not go through. Try again."), false);
+        case Q::Partir:
+            depart_ = {};
+            depart_.nom = qui;
+            depart_.id = l.Texte("id");
+            depart_.a = maintenant_ ? maintenant_ : 1;
+            depart_.creer = std::exchange(creer_, false);
+            return;
+        }
+    }
+    // Une demande du joueur. La reponse viendra par une ligne : ce qui change, ou « refus club. » et sa phrase.
+    bool DemanderAuClub(const Ecrire& e, const std::string& dit, bool reponse = false) {
+        const std::int32_t r = DireAuClub(e.Dite());
+        if (r) return f_.Dire(F::Non, r == -3 ? Dit("Doucement : trop de demandes d'un coup. Attends un instant.", "Easy: too many requests at once. Wait a moment.")
+                                              : Dit("Le Club n'a pas pris ta demande. Réessaie dans un instant.", "The Club did not take your request. Try again in a moment.")), false;
+        if (reponse) reponseA_ = maintenant_ ? maintenant_ : 1;
+        f_.Dire(F::Info, dit, false);
+        return true;
+    }
+
+    // ---- Ce qui se dit a l'ecran sans deranger : une invitation, une demande d'ami, un ami qui se connecte.
+    void Doucement(const std::string& phrase, std::uint32_t numero = 0) {
+        if (f_.ouverte_) return f_.Dire(F::Info, phrase, false);
+        if (douces_.size() >= 4) douces_.pop_front();
+        douces_.push_back({hnh_online::lignes::Montrable(phrase + (numero ? Dit(" F4 pour répondre.", " F4 to answer.") : ""), kEcranMax), numero, maintenant_});
+    }
+    std::string LaDouce(std::uint32_t now) {
+        while (!douces_.empty()) {
+            const Douce& d = douces_.front();
+            const bool vaut = d.numero ? club_.Attend(d.numero) : now - d.a < 30000;  // « connecte » ne se dit pas une demi-minute plus tard
+            if (vaut && !Calme(now)) return douceA_ = 0, std::string();
+            if (vaut && !douceA_) douceA_ = now ? now : 1;
+            if (vaut && now - douceA_ < kDouceMs) return d.texte;
+            douces_.pop_front();
+            douceA_ = 0;
+        }
+        return {};
+    }
+    // Ni visee, ni tir, ni scene du jeu.
+    bool Calme(std::uint32_t now) {
+        if (calmeA_ && now - calmeA_ < 250) return calme_;
+        calmeA_ = now ? now : 1;
+        const auto la = [](const char* n) { return shvi::native_exists(shvi::sdk::EngineHash(n)); };
+        namespace A = shvi::nativedb::all;
+        const bool vise = partie_.Active() ? (partie_.Moi().drapeaux & (HNH_VISE | HNH_TIRE)) != 0
+                                           : la("IS_PLAYER_FREE_AIMING") && la("GET_PLAYER_INDEX") && A::IS_PLAYER_FREE_AIMING(A::GET_PLAYER_INDEX());
+        return calme_ = !vise && !Scene();
+    }
+    // Une scene du jeu ou un ecran noir : ce n'est plus la camera du joueur. Un jeu qui ne l'a jamais dite sienne en trois minutes n'est plus cru.
+    bool Scene() {
+        namespace A = shvi::nativedb::all;
+        const auto la = [](const char* n) { return shvi::native_exists(shvi::sdk::EngineHash(n)); };
+        if (la("IS_SCREEN_FADED_OUT") && A::IS_SCREEN_FADED_OUT()) return true;
+        if (!la("IS_GAMEPLAY_CAM_RENDERING")) return false;
+        if (!cameraA_) cameraA_ = maintenant_ ? maintenant_ : 1;
+        if (A::IS_GAMEPLAY_CAM_RENDERING()) cameraVue_ = true;
+        else return cameraVue_ || maintenant_ - cameraA_ < 180000;
+        return false;
+    }
+
+    // ---- Aller chez un ami. La bibliotheque a deja tout : il ne reste qu'a ouvrir, hors d'une mission et d'une scene du jeu.
+    const char* Empeche() {
+        const auto& ped = f_.t_.Context().ped;
+        if (!Valid(ped)) return "";  // un chargement : rien a dire, cela passera
+        if (partie_.EnMission() || (partie_.mission && partie_.mission(ped))) return Dit("après ta mission", "after your mission");
+        return Scene() ? Dit("après la scène", "after the scene") : nullptr;
+    }
+    void Partir(std::uint32_t now) {
+        if (now - depart_.vuA < 250) return;
+        depart_.vuA = now;
+        if (now - depart_.a > kPasseMs) return void(depart_ = {});
+        if (const char* const attend = Empeche()) {
+            if (*attend && attend != depart_.attend) {
+                depart_.attend = attend;
+                Annoncer(F::Info, (depart_.creer ? std::string(Dit("Ta partie s'ouvrira ", "Your game will open ")) : Dit("Tu rejoindras ", "You will join ") + depart_.nom + " ") + attend + ".", false);
+            }
+            return;
+        }
+        if (!partie_.Active()) return void(ordre_ = true);  // comme un ordre du launcher : les mods se ferment d'abord, puis la partie s'ouvre (Prevenir, SuivreLOrdre)
+        SuiviAnonyme(now, HNH_COUPE, true);
+        SuivreLOrdre();
+    }
+
+    // ---- Mes amis.
+    bool ResteUnePlace() const { return Combien() < Places(); }
+    // L'hote le sait de la bibliotheque. Un invite sait seulement qu'elle est pleine, par un ami qui y joue avec lui.
+    int Places() const {
+        if (places_) return places_;
+        for (const Club::Ami& a : club_.Amis())
+            if (a.etat == Club::Etat::AvecMoi && a.partie == Club::Acces::Pleine) return Combien();
+        return HNH_JOUEURS;
+    }
+    int Combien() const {
+        const hnh_online::Contexte& c = partie_.Ici();
+        int n = 0;
+        for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) n += p == c.ma_place || (c.presents >> p & 1u);
+        return n;
+    }
+    // Ce que je peux faire avec lui. Le premier est le verbe de sa rangee : un appui.
+    Actes AvecLui(const Club::Ami& a) const {
+        if (Club::De(club_.Invitations(), a.id)) return {Acte::Accepter, Acte::Refuser};
+        if (!a.Connecte() || a.etat == Club::Etat::AvecMoi) return {};
+        const bool hote = partie_.Phase() == HNH_HOTE, invite = !a.invite && (!partie_.Active() || (hote && ResteUnePlace()));
+        const Acte un = invite ? Acte::Inviter : Acte::Rien, deux = a.rejoindre ? Acte::Rejoindre : Acte::Rien;
+        if (un == Acte::Rien || (deux != Acte::Rien && !hote)) return {deux, un};
+        return {un, deux};
+    }
+    static std::string EtatDe(const Club::Ami& a) {
+        switch (a.etat) {
+        case Club::Etat::Launcher: return a.attente ? Dit("demande envoyée", "request sent") : Dit("launcher ouvert", "launcher open");
+        case Club::Etat::AvecMoi: return Dit("dans ta partie", "in your game");
+        case Club::Etat::EnJeu:
+            if (a.partie == Club::Acces::Pleine) return Dit("partie pleine", "game full");
+            if (a.partie == Club::Acces::Aucune) return Dit("en jeu", "playing");
+            return a.joueurs > 1 ? Dit("en partie, ", "in a game, ") + std::to_string(a.joueurs) + Dit(" joueurs", " players") : std::string(Dit("en partie", "in a game"));
+        default: return a.attente ? Dit("demande envoyée", "request sent") : Dit("absent", "away");
+        }
+    }
+    std::string Depuis(const Club::Ami& a) const {
+        if (a.attente || !a.depuis) return EtatDe(a);
+        const std::uint32_t s = a.depuis + (maintenant_ - a.luA) / 1000;
+        const std::string n = s < 3600 ? std::to_string(std::max(1u, s / 60)) + " min" : s < 86400 ? std::to_string(s / 3600) + " h" : std::to_string(s / 86400) + Dit(" j", " d");
+        return s < 60 ? Dit("parti à l'instant", "just left") : anglais ? "seen " + n + " ago" : "vu il y a " + n;
+    }
+    std::string LeVerbe(Acte g, const std::string& id) const {
+        switch (g) {
+        case Acte::Accepter: return Sur("chez" + id) ? Dit("Confirmer", "Confirm") : Dit("Accepter", "Accept");
+        case Acte::Rejoindre: return Sur("chez" + id) ? Dit("Confirmer", "Confirm") : Dit("Rejoindre", "Join");
+        case Acte::Inviter: return Dit("Inviter", "Invite");
+        case Acte::Refuser: return Dit("Non merci", "No thanks");
+        default: return {};
+        }
+    }
+    static const char* Bouton(Acte g) { return g == Acte::Accepter ? "accepter." : g == Acte::Rejoindre ? "rejoindre." : g == Acte::Inviter ? "inviter." : "refuser."; }
+    std::string Pourquoi(const Club::Ami& a, Acte g) const {
+        const bool active = partie_.Active(), hote = partie_.Phase() == HNH_HOTE;
+        if (g == Acte::Accepter) return Dit("Il t'a invité dans sa partie.", "They invited you to their game.");
+        if (g == Acte::Rejoindre) return active ? Dit("Tu quittes cette partie et tu entres dans la sienne, sans code.", "You leave this game and enter theirs, without a code.") : Dit("Tu entres dans sa partie, sans code.", "You enter their game, without a code.");
+        if (g == Acte::Inviter) return active ? Dit("Il reçoit ton invitation tout de suite.", "They get your invitation right away.") : Dit("Ta partie s'ouvre, puis il reçoit ton invitation.", "Your game opens, then they get your invitation.");
+        if (a.etat == Club::Etat::AvecMoi) return Dit("Vous jouez ensemble : sa carte est plus haut.", "You are playing together: their card is above.");
+        if (a.invite) return a.mot.empty() ? Dit("Invitation envoyée. On attend sa réponse.", "Invitation sent. Waiting for an answer.") : a.mot;
+        if (!a.Connecte()) return Dit("Il réapparaîtra ici dès qu'il ouvrira son launcher.", "They will show up here as soon as they open their launcher.");
+        return hote ? Dit("Ta partie est complète : attends qu'une place se libère.", "Your game is full: wait for a free spot.") : Dit("Seul l'hôte peut inviter dans cette partie. Demande-lui.", "Only the host can invite to this game. Ask them.");
+    }
+    std::string UnAmi(const Club::Ami& a) {
+        const std::string n = std::to_string(a.numero), id = "online.club." + n, nom = club_.NomDe(a);
+        const Actes g = AvecLui(a);
+        const auto [v, neuf] = verbes_.try_emplace(a.numero, Verbe{g[0], maintenant_ - kChangeMs});
+        if (!neuf && v->second.geste != g[0]) v->second = {g[0], maintenant_};
+        const std::string boutons = g[1] == Acte::Rien ? std::string() : "online.club." + std::string(Bouton(g[1])) + n + "=" + LeVerbe(g[1], a.id), etat = a.Connecte() ? EtatDe(a) : Depuis(a);
+        const std::string s = g[0] == Acte::Rien ? Simple(id, "i", a.invite ? Dit("invitation envoyée", "invitation sent") : etat, a.invite ? nom + " · " + etat : nom, Pourquoi(a, g[0]), boutons)
+                                                  : Simple(id, "b", LeVerbe(g[0], a.id), nom + " · " + etat, Pourquoi(a, g[0]), boutons);
+        return s + Pastille(id, a.etat == Club::Etat::Launcher ? 0x6CB6FFu : a.Connecte() ? 0x5BE08Au : 0x6B7482u);
+    }
+    std::string LesAmis() {
+        std::string s = Section(Dit("Amis connectés", "Friends online"));
+        if (!Suit() || !club_.Parle()) return s + SansLeClub();
+        // Personne ne sait plus qui est la : dire « parti a l'instant » d'un ami qui joue toujours serait faux.
+        if (ferme_) return s + Simple("online.personne", "i", Dit("launcher fermé", "launcher closed"), Dit("Tes amis", "Your friends"), Dit("Ouvre le launcher HNH : qui est connecté s'affiche ici tout seul.", "Open the HNH launcher: who is online shows up here by itself."), "");
+        for (const Club::Appel& d : club_.Demandes()) {
+            const std::string n = std::to_string(d.numero);
+            s += Simple("online.appel." + n, "b", Dit("Accepter", "Accept"), d.nom + Dit(" veut être ton ami", " wants to be your friend"),
+                        Dit("Amis, vous voyez quand l'autre est là et vous vous invitez d'un appui.", "As friends, you see when the other is around and invite each other with one press."), "online.non." + n + "=" + Dit("Refuser", "Refuse"));
+        }
+        for (const std::uint32_t n : club_.EnHaut()) s += UnAmi(*club_.LAmi(n));
+        int absents = 0, avecMoi = 0;
+        std::string la;
+        for (const Club::Ami& a : club_.Amis()) {
+            avecMoi += a.etat == Club::Etat::AvecMoi;
+            if (a.Connecte() || std::count(club_.EnHaut().begin(), club_.EnHaut().end(), a.numero)) continue;
+            ++absents;
+            if (absents_) la += Simple("online.absent." + std::to_string(a.numero), "i", Depuis(a), club_.NomDe(a), a.attente ? Dit("Il n'a pas encore accepté d'être ton ami.", "They have not accepted to be your friend yet.") : Pourquoi(a, Acte::Rien), "") +
+                                Pastille("online.absent." + std::to_string(a.numero), 0x6B7482u);
+        }
+        if (club_.EnHaut().empty()) {
+            const bool personne = club_.Amis().empty(), cache = !club_.Visible();
+            s += Simple("online.personne", "i", cache ? Dit("invisible", "invisible") : personne ? Dit("aucun ami", "no friends yet") : avecMoi ? Dit("tous ici", "all here") : Dit("personne", "nobody"),
+                        personne ? Dit("Ajoute un ami dans le launcher", "Add a friend in the launcher") : cache ? Dit("Tu es invisible", "You are invisible") : avecMoi ? Dit("Tes amis connectés sont avec toi", "Your online friends are with you") : Dit("Aucun ami connecté", "No friends online"),
+                        personne ? Dit("Dans la page Club du launcher, copie ton identifiant et envoie-le à ton ami. Il apparaîtra ici.", "In the launcher's Club page, copy your identifier and send it to your friend. They will show up here.")
+                        : cache  ? Dit("Coche « Mes amis me voient », plus bas, pour voir qui est là et inviter.", "Tick “My friends can see me”, below, to see who is around and to invite.")
+                                 : Dit("Un ami apparaît ici dès qu'il ouvre son launcher ou son jeu.", "A friend shows up here as soon as they open their launcher or game."), "");
+        }
+        if (absents)
+            s += Simple("online.absents", "b", absents_ ? Dit("Cacher", "Hide") : Dit("Voir", "Show"), Dit("Amis absents (", "Friends away (") + std::to_string(absents) + ")", Dit("Ceux dont le launcher et le jeu sont fermés.", "Those whose launcher and game are closed."), "") + la;
+        int croises = 0;
+        for (const Club::Appel& r : club_.Rencontres())
+            if (salon_.Place(r.id) >= S::kPlaces && ++croises <= 3)  // encore dans ma partie : le bouton est sur sa carte
+                s += Simple("online.croise." + std::to_string(r.numero), "b", Dit("Ajouter", "Add"), r.nom + Dit(" · croisé dans une partie", " · met in a game"), Dit("Ajoute-le en ami : tu verras quand il est là, et vous vous inviterez d'un appui.", "Add them as a friend: you will see when they are around, and invite each other with one press."), "");
+        return s;
+    }
+    // Le Club ne dit rien : la bibliotheque n'est pas chargee, elle est d'avant la 1.16.1, ou le launcher ne lui repond pas.
+    std::string SansLeClub() {
+        std::string s;
+        if (partie_.Phase()==HNH_HOTE && codeLocal_.Possible()) {
+            s += Rangee("online.amis","b",Dit("Ouvrir","Open"),Dit("Inviter un ami","Invite a friend"),
+                        Dit("Ouvre la liste de tes amis dans le launcher.","Open your friend list in the launcher."),"");
+            std::uint32_t index=0;
+            for (const auto& a:codeLocal_.Amis()) {
+                const auto numero=index++;
+                const bool homonyme=std::count_if(codeLocal_.Amis().begin(),codeLocal_.Amis().end(),[&](const auto& j){return a.nom==j.nom;})>1;
+                if (homonyme) continue;  // en cas de doute, le selecteur du launcher
+                s+=Rangee("online.ami."+std::to_string(numero),"b",Sur("ami-"+a.id)?Dit("Confirmer","Confirm"):Dit("Inviter","Invite"),
+                          a.nom,Dit("Appuie deux fois pour inviter cet ami dans ta partie.","Press twice to invite this friend to your session."),"");
+            }
+            return s;
+        }
+        const char* const amis = Dit("Tes amis", "Your friends");
+        if (!Suit() || !ClubParle()) {
+            if (enLigne_ && !solo_)
+                return Simple("online.voir", "b", Dit("Voir", "Show"), Dit("Voir mes amis", "Show my friends"), Dit("Qui est connecté, qui t'invite, même sans partie en ligne.", "Who is online, who invites you, even without an online game."), "");
+            return Simple("online.personne", "i", Dit("dans le launcher", "in the launcher"), amis, Dit("Ouvre une partie depuis le launcher HNH pour voir ici qui est connecté.", "Open a game from the HNH launcher to see here who is online."), "");
+        }
+        if (listeA_ && maintenant_ - listeA_ < kListeMs) return Simple("online.personne", "i", Dit("un instant…", "one moment…"), amis, Dit("On regarde qui est connecté.", "Looking for who is online."), "");
+        return Simple("online.personne", "i", Dit("pas de nouvelles", "no news"), amis, Dit("Ouvre le launcher HNH : tes amis apparaissent ici tout seuls quand il est ouvert.", "Open the HNH launcher: your friends show up here by themselves once it is open."), "");
+    }
+
+    // ---- Ceux qui attendent ma reponse, tout en haut.
+    std::size_t Attendent() const {
+        const auto& i = club_.Invitations();
+        return static_cast<std::size_t>(std::count_if(i.begin(), i.end(), [](const Club::Appel& a) { return !a.plusTard; })) + club_.Demandes().size() +
+               (partie_.Parle() && partie_.Phase() == HNH_HOTE ? salon_.Entrants().size() : 0u);
+    }
+    std::string ARepondre() const {
+        std::string s;
+        if (depart_.a)
+            s += Simple("online.depart", "i", depart_.attend ? depart_.attend : Dit("tout de suite", "right now"), depart_.creer ? std::string(Dit("Ta partie s'ouvre", "Your game is opening")) : Dit("Tu rejoins ", "You are joining ") + depart_.nom,
+                        Dit("Cela se fait tout seul, dès que le jeu le permet.", "It happens by itself, as soon as the game allows it."), std::string("online.depart.annuler=") + Dit("Annuler", "Cancel"));
+        for (const Club::Appel& i : club_.Invitations()) {
+            if (i.plusTard) continue;
+            const std::string n = std::to_string(i.numero);
+            s += Simple("online.appel." + n, "b", LeVerbe(Acte::Accepter, i.id), i.nom + Dit(" t'invite dans sa partie", " invites you to their game"),
+                        partie_.Active() ? Dit("Tu quittes cette partie et tu entres dans la sienne. Plus tard : elle reste à côté de son nom.", "You leave this game and enter theirs. Later: it stays next to their name.")
+                                         : Dit("Tu entres dans sa partie, sans code. Plus tard : l'invitation reste à côté de son nom.", "You enter their game, without a code. Later: the invitation stays next to their name."),
+                        "online.plustard." + n + "=" + Dit("Plus tard", "Later"));
+        }
+        s += LaSuite() + LaPause();
+        return s.empty() ? s : Section(Dit("À toi de répondre", "Your turn to answer")) + s;
+    }
+
+    // ---- Les joueurs de la partie : une carte chacun, moi en dernier.
+    std::string LesJoueurs() {
+        const hnh_online::Contexte& c = partie_.Ici();
+        const auto la = [&](std::uint32_t p) { return p < HNH_JOUEURS && p != c.ma_place && (c.presents >> p & 1u); };
+        if (!la(fiche_) || salon_.Identite(fiche_) != ficheDe_) fiche_ = HNH_JOUEURS;  // il est parti, ou un autre a pris sa place
+        std::string s = Section(Dit("Dans la partie", "In the game"));
+        for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
+            if (la(p)) s += Carte(p);
+        if (Combien() < 2)
+            s += Simple("online.seul", "i", Libres(Places() - 1), Dit("Tu es seul pour l'instant", "You are alone for now"),
+                        partie_.Phase() == HNH_HOTE ? Dit("Invite un ami connecté, juste en dessous, ou envoie-lui le code de ta partie.", "Invite an online friend, just below, or send them your game's code.") : Dit("Les autres apparaîtront ici dès qu'ils arrivent.", "The others will show up here as they arrive."), "");
+        if (c.ma_place < HNH_JOUEURS) s += Simple("online.joueur." + std::to_string(c.ma_place), "i", Dit("toi", "you"), Joueur(c.ma_place), Tient({Role(c.ma_place), Etats(c.ma_place), Dit("C'est toi.", "That is you.")}), MesBoutons());
+        return s;
+    }
+    std::string Carte(std::uint32_t p) {
+        const std::string n = std::to_string(p), etats = Etats(p), etat = EnMots(p);
+        const hnh_online::Contexte& c = partie_.Ici();
+        std::string s = Simple("online.joueur." + n, "i", OuEtLiaison(p), NomEtEtat(p, etat),
+                               Tient({aPartDit_[p] ? Dit("Pas les mêmes passants que toi : il lui faut la même version du launcher HNH. ", "Not the same passers-by as you: they need the same version of the HNH launcher. ") : "",
+                                      Role(p), etats, SonPoint(p), etats.empty() ? Retard(p) + " " : std::string(), Situe(p) ? Vers(c.etat[p].pos) : std::string()}),
+                               BoutonsDe(p));
+        if (hnh_online::ReperesPermis()) s += Pastille("online.joueur." + n, hnh_online::carte::kCouleurs[p].rvb);
+        if (fiche_ == p) s += ficheMots_ ? LesMots(p) : LesActes(p);
+        return s;
+    }
+    // Trop long pour la rangee, c'est le nom qui cede : coupe par la fenetre, ce serait l'etat.
+    std::string NomEtEtat(std::uint32_t p, const std::string& etat) const {
+        std::string s = Joueur(p);
+        if (etat.empty()) return s;
+        s += " · " + etat;
+        const std::size_t place = modsFermes_ && Suivi_(p) ? 27 : 33;  // « Arrêter le suivi » prend plus de place que « Suivre »
+        for (std::size_t n = 22; n >= 8 && Coupe(s, place) < s.size(); --n) s = hnh_online::lignes::Montrable(Pseudo(p), n) + " · " + etat;
+        return s;
+    }
+    bool Situe(std::uint32_t p) const {
+        const hnh_online::Contexte& c = partie_.Ici();
+        return Valid(c.moi) && c.frais[p] && hnh_online::Sain(c.etat[p]);
+    }
+    // Ce qu'il fait, en deux mots. Vide : on ne le sait pas encore.
+    std::string EnMots(std::uint32_t p) const {
+        const hnh_online::Contexte& c = partie_.Ici();
+        const HnhEtat& e = c.etat[p];
+        if (!c.frais[p] || !hnh_online::Sain(e)) return {};
+        if (!(e.drapeaux & HNH_VIVANT)) return Dit("mort", "dead");
+        if (e.drapeaux & HNH_PAUSE) return Dit("en pause", "paused");
+        if (e.drapeaux & HNH_EN_MISSION) return Dit("en mission", "in a mission");
+        if (!e.vehicule) return Dit("à pied", "on foot");
+        if (e.siege == -1) return Dit("en voiture", "driving");
+        for (std::uint32_t q = 0; q < HNH_JOUEURS; ++q) {
+            const bool moi = q == c.ma_place;
+            const HnhEtat& a = moi ? partie_.Moi() : c.etat[q];
+            if (q == p || !(moi || c.frais[q]) || a.vehicule != e.vehicule || a.siege != -1) continue;
+            return moi ? std::string(Dit("ton passager", "your passenger")) : Dit("passager de ", "riding with ") + hnh_online::lignes::Montrable(Pseudo(q), 12);
+        }
+        return Dit("passager", "passenger");
+    }
+    // Sa distance et sa liaison, dans la place d'une valeur : vingt-quatre lettres.
+    std::string OuEtLiaison(std::uint32_t p) const {
+        const int q = Qualite(p);
+        if (!Situe(p)) return Liaison(q);
+        const double d = Distance(partie_.Ici().etat[p].pos);
+        const std::string ou = d < 10000 ? Loin(d) : Mesure(d / 1000, 0, "km"), tout = ou + " · " + Liaison(q == 4 ? 3 : q);
+        return q == 5 || Coupe(tout, 24) < tout.size() ? ou : tout;
+    }
+    // Des phrases bout a bout, tant qu'elles tiennent sous la fenetre : la premiere compte le plus.
+    static std::string Tient(std::initializer_list<std::string> phrases) {
+        std::string s;
+        for (const std::string& p : phrases)
+            if (Coupe(s + p, 130) == s.size() + p.size()) s += p;
+        while (s.ends_with(' ')) s.pop_back();
+        return s;
+    }
+    // Lui parler : la partie n'a qu'une discussion, son nom devant dit a qui l'on parle.
+    std::string LesMots(std::uint32_t p) const {
+        const std::string n = std::to_string(p);
+        const auto rangee = [&](int de, const char* id, const std::string& nom) {
+            std::string b;
+            for (int k = de; k < de + 3; ++k) b += (b.empty() ? "" : "|") + std::string("online.mot.") + n + "." + std::to_string(k) + "=" + Dit(kMots[k].fr, kMots[k].en);
+            return Simple(id + n, "i", Dit("à voix haute", "out loud"), nom, Dit("Un appui l'envoie, avec son nom devant. Toute la partie le voit.", "One press sends it, with their name in front. The whole game sees it."), b);
+        };
+        return rangee(0, "online.motsa.", Dit("Dire à ", "Say to ") + Pseudo(p)) + rangee(3, "online.motsb.", Dit("Ou bien", "Or"));
+    }
+    std::string LesActes(std::uint32_t p) const {
+        const std::string n = std::to_string(p), nom = Pseudo(p), &id = salon_.Identite(p);
+        std::string s;
+        if (!modsFermes_)
+            s += Simple("online.suivre." + n, "b", Suivi_(p) ? Dit("Arrêter", "Stop") : Dit("Suivre", "Track"), Dit("Suivre ", "Track ") + nom, Dit("Sa distance et sa direction s'affichent à l'écran quand F4 est fermé.", "Their distance and direction show on screen when F4 is closed."), "");
+        if (club_.Parle() && !id.empty()) {
+            const Club::Ami* const a = club_.ParIdentite(id);
+            if (!a) s += Simple("online.ajouter." + n, "b", Dit("Ajouter", "Add"), Dit("Ajouter en ami : ", "Add as a friend: ") + nom, Dit("Tu verras quand il est connecté, et vous vous inviterez d'un appui.", "You will see when they are online, and invite each other with one press."), "");
+            else s += Simple("online.ajouter." + n, "i", a->attente ? Dit("demande envoyée", "request sent") : Dit("ton ami", "your friend"), nom, a->attente ? Dit("Il n'a pas encore accepté d'être ton ami.", "They have not accepted to be your friend yet.") : Dit("Il est dans ta liste d'amis.", "They are in your friends list."), "");
+        }
+        if (!id.empty())
+            s += Simple("online.muet." + n, "b", Muet(p) ? Dit("Remettre", "Unmute") : Dit("Couper", "Mute"), (Muet(p) ? Dit("Ses messages sont coupés : ", "Messages muted: ") : Dit("Couper les messages de ", "Mute messages from ")) + nom,
+                        Dit("Chez toi seulement, et jusqu'à la fermeture du jeu. Il n'en saura rien.", "Only for you, and until the game closes. They will not know."), "");
+        return s + ActesDeLHote(p);
+    }
+    std::string ActesDeLHote(std::uint32_t p) const {
+        const hnh_online::Contexte& c = partie_.Ici();
+        if (partie_.Phase() != HNH_HOTE || !partie_.Parle() || p == c.ma_place) return {};
+        const std::string n = std::to_string(p);
+        std::string s;
+        if (Peut(p))
+            s += Rangee("online.passer." + n, "b", Sur("passer" + n + Joueur(p)) ? Dit("Confirmer", "Confirm") : Dit("Passer la main", "Hand over"), Dit("Passer la main à ", "Hand the game over to ") + Joueur(p),
+                        Dit("S'il dit oui, son PC tiendra la partie pour tout le monde. Toi, tu y restes.", "If they say yes, their PC will hold the game for everyone. You stay in it."), "");
+        if (c.presents >> p & 1u)
+            s += Simple("online.sortir." + n, "b", Sur("sortir" + n + Joueur(p)) ? Dit("Oui, dehors", "Yes, out") : Dit("Faire sortir", "Remove"), Dit("Faire sortir ", "Remove ") + Joueur(p),
+                        Dit("Dehors pour toute la partie, même avec le code. Il faut appuyer deux fois.", "Out for the whole game, even with the code. It takes two presses."), "");
+        return s;
+    }
+    // Les memes gestes pour chacun, ranges au repos : « Plus », sur sa carte, les y montre directement.
+    std::string PourLHote() const {
+        std::string s;
+        for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
+            if (fiche_ != p || ficheMots_) s += ActesDeLHote(p);
+        return s.empty() ? s : Section(Dit("Pour l'hôte", "For the host"), true) + s;
+    }
+    bool Muet(std::uint32_t p) const { return p < S::kPlaces && !salon_.Identite(p).empty() && muets_.count(salon_.Identite(p)); }
+
+    // ---- L'en-tete, ma partie et mes reglages.
+    static std::string Libres(int n) { return std::to_string(n) + (n > 1 ? Dit(" places libres", " free spots") : Dit(" place libre", " free spot")); }
+    std::string EnTete(std::uint32_t phase) const {
+        const bool dedans = partie_.Active() && partie_.Dedans();
+        const std::string nom = !club_.MonNom().empty() ? club_.MonNom() : dedans && Nomme(MaPlace()) ? Pseudo(MaPlace()) : std::string();
+        std::string s = nom.empty() ? nom : nom + " · ";
+        if (dedans) {
+            const int n = Combien(), libres = Places() - n;
+            int pire = 5;
+            for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p)
+                if (p != MaPlace() && (partie_.Ici().presents >> p & 1u)) pire = std::min(pire, Qualite(p));
+            s += std::to_string(n) + (n > 1 ? Dit(" joueurs", " players") : Dit(" joueur", " player"));
+            s += libres > 0 ? ", " + Libres(libres) : std::string(Dit(", partie complète", ", game full"));
+            return pire > 4 ? s : s + " · " + Liaison(std::min(pire, 3));  // les memes mots que sur les cartes
+        }
+        if (partie_.Active()) return s + (phase == HNH_REJOINT ? Dit("connexion à la partie…", "joining the game…") : Dit("la partie s'ouvre…", "the game is opening…"));
+        const auto la = std::count_if(club_.Amis().begin(), club_.Amis().end(), [](const Club::Ami& a) { return a.Connecte(); });
+        if (!la) return s + Dit("Crée une partie, ou rejoins un ami.", "Create a game, or join a friend.");
+        return s + std::to_string(la) + (la > 1 ? Dit(" amis connectés. Invite-les, ou rejoins-les.", " friends online. Invite them, or join them.") : Dit(" ami connecté. Invite-le, ou rejoins-le.", " friend online. Invite them, or join them."));
+    }
+    std::string MaPartie(std::uint32_t phase) {
+        const std::string etat = Rangee("online.etat", "i", Court(phase), Dit("En ce moment", "Right now"), Phrase(phase), "");
+        if (!partie_.Active())
+            return Section(Dit("Jouer ensemble", "Play together")) +
+                   Simple("online.creer", "b", Dit("Créer", "Create"), Dit("Créer une partie", "Create a game"),
+                          Dit("Tu deviens l'hôte. Un code apparaît : trois amis peuvent te rejoindre avec lui.", "You become the host. A code appears: three friends can join you with it."), "") +
+                   Simple("online.rejoindre", "b", Dit("Rejoindre", "Join"), Dit("Rejoindre avec le code copié", "Join with the copied code"),
+                          Dit("Copie le code reçu de ton ami, puis appuie ici. Ce que tu as copié n'est lu qu'à cet instant.", "Copy the code your friend sent you, then press here. What you copied is only read at that moment."), "") +
+                   // Avant d'ouvrir, pas apres : le jeu enregistre seul, et garderait une mort, une voiture detruite, l'heure et le ciel de l'hote.
+                   Rangee("online.sauvegarde", "i", Dit("une copie", "a copy"), Dit("Ta sauvegarde", "Your save"),
+                          Dit("Joue en ligne sur une copie de ta partie : le jeu enregistre seul, et garderait une mort ou une voiture détruite.",
+                              "Play online on a copy of your game: the game saves by itself, and would keep a death or a wrecked car."), "") + etat;
+        std::string s = Section(Dit("Ma partie", "My game")) + etat;
+        if (phase == HNH_HOTE)
+            s += Simple("online.copier", "b", Dit("Copier", "Copy"), Dit("Copier le code", "Copy the code"),
+                        CodeChange() ? Dit("Le code a changé : celui que tu as donné n'ouvre plus la partie. Copie-le de nouveau.", "The code has changed: the one you gave no longer opens the game. Copy it again.")
+                                     : Dit("Envoie-le ensuite à tes amis, et seulement à eux : ce code ouvre ta partie.", "Then send it to your friends, and only to them: this code opens your game."), "");
+        return s + Simple("online.quitter", "b", Dit("Quitter", "Leave"), Dit("Quitter la partie", "Leave the game"),
+                          phase == HNH_HOTE ? Dit("Un joueur compatible peut reprendre le salon. Reste en jeu quelques secondes pour terminer le transfert.", "A compatible player may take over. Keep the game open for a few seconds to finish the handover.")
+                                            : Dit("Tu continues ton histoire en solo.", "You carry on with your story on your own."), "");
+    }
+    std::string Reglages(std::uint32_t phase, bool dedans) const {
+        std::string s;
+        if (dedans) {
+            const bool blessures = partie_.Blessures();
+            const char* const seBlesser = Dit("Les joueurs peuvent se blesser", "Players can hurt each other");
+            if (phase == HNH_HOTE)
+                s += Case("online.blessures", blessures, seBlesser, Dit("Cochée : vos coups et vos tirs comptent entre vous. Décochée : personne ne se blesse. Elle vaut pour toute la partie.",
+                                                                        "On: your punches and shots count between you. Off: nobody gets hurt. It applies to the whole game."));
+            else
+                s += Simple("online.blessures", "i", blessures ? Dit("oui", "yes") : Dit("non", "no"), seBlesser, Dit("C'est l'hôte qui le choisit, pour toute la partie.", "The host chooses this for the whole game."), "");
+        }
+        if (club_.Parle()) {
+            if (club_.Visible() >= 0)
+                s += Case("online.visible", club_.Visible() != 0, Dit("Mes amis me voient", "My friends can see me"), Dit("Décochée : tu parais absent, tu ne vois plus qui est connecté et personne ne peut t'inviter.", "Off: you look away, you no longer see who is online and nobody can invite you."));
+            s += Case("online.annonces", annonces_, Dit("Me dire quand un ami se connecte", "Tell me when a friend comes online"), Dit("Un mot discret à l'écran, jamais pendant une mission, une visée ou une scène du jeu.", "A quiet word on screen, never during a mission, while aiming or in a scene."));
+            if (enLigne_)
+                s += Case("online.solo", solo_, Dit("Voir mes amis même en solo", "Show my friends in solo too"), Dit("Dès que tu ouvres F4, même sans partie en ligne.", "As soon as you open F4, even without an online game."));
+        }
+        if (dedans) {
+            if (partie_.SansSeance())
+                s += Rangee("online.sansseance", "i", Dit("par le launcher", "from the launcher"), Dit("Chat, groupe et missions", "Chat, group and missions"),
+                            Dit("Ils marchent dans une partie ouverte depuis le launcher HNH. Celle-ci partage les joueurs et leurs voitures.",
+                                "They work in a game opened from the HNH launcher. This one shares the players and their cars."), "");
+            // Ce que ce jeu ne sait pas faire se dit, avec le nom de ce qui manque : sinon, on croirait a une panne.
+            if (const char* n = P::SansPersonnages())
+                s += Rangee("online.manque.joueurs", "i", Dit("coupé", "off"), Dit("Voir les autres joueurs", "Seeing the other players"),
+                            std::string(Dit("Ton jeu n'a pas la fonction ", "Your game does not have the function ")) + n + Dit(" : personne n'apparaît.", ": nobody appears."), "");
+            if (const char* n = P::SansVoitures())
+                s += Rangee("online.manque.voitures", "i", Dit("coupé", "off"), Dit("Partager les voitures", "Sharing cars"),
+                            std::string(Dit("Ton jeu n'a pas la fonction ", "Your game does not have the function ")) + n + Dit(" : chacun garde les siennes.", ": everyone keeps their own."), "");
+        }
+        return s.empty() ? s : Section(Dit("Réglages en ligne", "Online settings")) + s;
+    }
+    // Une rangee de tous les jours : sans la pastille « à l'essai » des autres.
+    static std::string Simple(const std::string& id, const char* genre, const std::string& valeur, const std::string& nom, const std::string& aide, const std::string& boutons) {
+        return F::Ligne({"O", id, genre, "u", valeur, "0", "0", "0", "0", "", boutons, nom, aide});
+    }
+    static std::string Case(const char* id, bool oui, const char* nom, const char* aide) { return F::Ligne({"O", id, "t", "u", oui ? "1" : "0", "0", "1", "1", "0", "", "", nom, aide}); }
+    // Le point de couleur devant le nom, dans cette fenetre comme sur la carte. Un moteur qui ne connait pas cette ligne la laisse de cote.
+    static std::string Pastille(const std::string& id, std::uint32_t rvb) {
+        char c[8];
+        std::snprintf(c, sizeof(c), "%06X", rvb & 0xFFFFFFu);
+        return F::Ligne({"P", id, c});
+    }
+
+    // ---- Les boutons du Club. Vrai : c'en etait un.
+    bool AgirAuClub(const std::string& id) {
+        std::uint32_t n = 0;
+        if (Avec(id, "online.club.", n)) SonGeste(n, Acte::Rien);
+        else if (Avec(id, "online.club.accepter.", n)) SonGeste(n, Acte::Accepter);
+        else if (Avec(id, "online.club.rejoindre.", n)) SonGeste(n, Acte::Rejoindre);
+        else if (Avec(id, "online.club.inviter.", n)) SonGeste(n, Acte::Inviter);
+        else if (Avec(id, "online.club.refuser.", n)) SonGeste(n, Acte::Refuser);
+        else if (Avec(id, "online.appel.", n) || Avec(id, "online.plustard.", n) || Avec(id, "online.non.", n)) RepondreA(n, id[7]);
+        else if (Avec(id, "online.croise.", n)) {
+            if (const Club::Appel* const r = Club::Trouver(club_.Rencontres(), n)) AjouterEnAmi(std::string(r->id), std::string(r->nom));
+        } else if (Avec(id, "online.geste.", n)) FaireLeGeste(n);
+        else if (id == "online.absents") absents_ = !absents_;
+        else if (id == "online.voir") VoirMesAmis();
+        else if (id == "online.annonces") Regle(id, !annonces_);
+        else if (id == "online.solo") Regle(id, !solo_);
+        else if (id == "online.visible") Regle(id, club_.Visible() < 1);
+        else if (id == "online.depart.annuler") {
+            const Depart d = std::exchange(depart_, {});
+            // La bibliotheque s'en souvient : ma prochaine partie l'inviterait encore, ou elle dirait dans cinq minutes que ce depart a trop attendu.
+            if (d.a) DireAuClub(Ecrire("club", "annuler").Texte("id", d.id).Dite());
+            if (d.a) f_.Dire(F::Info, Dit("Annulé : tu restes ici.", "Cancelled: you stay here."));
+        } else if (Avec(id, "online.mots.", n) && n < HNH_JOUEURS) Deplier(n, true);
+        else if (Avec(id, "online.plus.", n) && n < HNH_JOUEURS) Deplier(n, false);
+        else if (id == "online.club" || id.starts_with("online.absent.") || id == "online.personne" || id == "online.seul" || id == "online.depart") return true;
+        else return false;
+        return true;
+    }
+    void Deplier(std::uint32_t p, bool mots) {
+        const bool ferme = fiche_ == p && ficheMots_ == mots;
+        fiche_ = ferme ? HNH_JOUEURS : p;
+        ficheMots_ = mots;
+        ficheDe_ = salon_.Identite(p);
+    }
+    // Le verbe d'une rangee peut changer pendant qu'il la regarde (« Inviter » devient « Rejoindre ») : un appui qui tombe a cet instant ne compte pas.
+    void SonGeste(std::uint32_t numero, Acte g) {
+        const Club::Ami* const a = club_.LAmi(numero);
+        if (!a) return f_.Dire(F::Info, Dit("Il n'est plus dans ta liste.", "They are no longer in your list."));
+        const Actes la = AvecLui(*a);
+        const std::string nom = club_.NomDe(*a), qui = a->id;
+        const auto v = verbes_.find(numero);
+        if (g == Acte::Rien) {
+            if (la[0] == Acte::Rien) return f_.Dire(F::Info, Pourquoi(*a, Acte::Rien), false);
+            if (v == verbes_.end() || v->second.geste != la[0] || maintenant_ - v->second.a < kChangeMs)
+                return f_.Dire(F::Info, nom + Dit(" vient de changer. Regarde sa ligne, puis appuie de nouveau.", " just changed. Look at their line, then press again."), false);
+            g = la[0];
+        } else if (g != la[0] && g != la[1])
+            return f_.Dire(F::Info, nom + Dit(" vient de changer. Regarde sa ligne, puis appuie de nouveau.", " just changed. Look at their line, then press again."), false);
+        FaireLeGeste(g, qui, nom);
+    }
+    void FaireLeGeste(Acte g, const std::string& qui, const std::string& nom) {
+        if (g == Acte::Refuser) {
+            if (DemanderAuClub(Ecrire("club", "refuser").Texte("id", qui), nom + Dit(" : invitation refusée.", ": invitation declined.")))
+                if (const Club::Appel* const i = Club::De(club_.Invitations(), qui)) club_.Repondu(i->numero);
+            return;
+        }
+        const bool active = partie_.Active();
+        if (g == Acte::Inviter) {
+            if (!active && !DansLeMonde()) return;
+            if (DemanderAuClub(Ecrire("club", "inviter").Texte("id", qui), active ? Dit("Invitation pour ", "Inviting ") + nom + "…" : Dit("Ta partie s'ouvre, puis on invite ", "Your game opens, then we invite ") + nom + "…", true)) creer_ = !active;
+            return;
+        }
+        if (active && !Confirme("chez" + qui, Dit("Tu quitteras cette partie pour aller chez ", "You will leave this game to join ") + nom + Dit(". Appuie encore pour confirmer.", ". Press again to confirm."), false)) return;
+        if (DemanderAuClub(Ecrire("club", g == Acte::Accepter ? "accepter" : "rejoindre").Texte("id", qui), Dit("On prévient ", "Letting them know: ") + nom + "…", true)) creer_ = false;
+    }
+    // `quoi` : la lettre du bouton, « appel », « plustard » ou « non ».
+    void RepondreA(std::uint32_t numero, char quoi) {
+        const Club::Appel *const i = Club::Trouver(club_.Invitations(), numero), *const d = Club::Trouver(club_.Demandes(), numero);
+        if (!i && !d) return f_.Dire(F::Info, Dit("Trop tard : cette invitation n'est plus valable.", "Too late: this invitation is no longer valid."));
+        const std::string qui = i ? i->id : d->id, nom = i ? i->nom : d->nom;
+        if (quoi == 'p') return club_.PlusTard(numero), f_.Dire(F::Info, Dit("Plus tard. L'invitation reste à côté de son nom.", "Later. The invitation stays next to their name."));
+        if (i) return FaireLeGeste(quoi == 'a' ? Acte::Accepter : Acte::Refuser, qui, nom);
+        if (quoi == 'a' ? AjouterEnAmi(qui, nom, true) : DemanderAuClub(Ecrire("club", "ecarter").Texte("id", qui), nom + Dit(" : demande refusée.", ": request declined."))) club_.Repondu(numero);
+    }
+    bool AjouterEnAmi(const std::string& qui, const std::string& nom, bool oui = false) {
+        return DemanderAuClub(Ecrire("club", "ajouter").Texte("id", qui).Texte("nom", nom), nom + (oui ? Dit(" est maintenant ton ami.", " is now your friend.") : Dit(" : demande d'ami envoyée.", ": friend request sent.")));
+    }
+    void VoirMesAmis() {
+        if (!enLigne_) return;
+        solo_ = true;
+        EcrireLeClub();
+        if (!ChargerLeClub()) return f_.Dire(F::Non, Panne(partie_.LaPanne()));
+        charge_ = true;
+        f_.Dire(F::Info, Dit("On regarde qui est connecté…", "Looking for who is online…"));
+    }
+    void Regle(const std::string& id, bool oui) {
+        if (id == "online.visible") {
+            if (club_.Visible() < 0 || !DemanderAuClub(Ecrire("club", "visible").Oui("oui", oui), oui ? Dit("Tes amis te voient de nouveau.", "Your friends can see you again.") : Dit("Tu parais absent à tes amis.", "You look away to your friends."))) return;
+            club_.SeMontrer(oui);  // la bibliotheque le redit, ou refuse
+            visibleDit_ = true;
+            return;
+        }
+        (id == "online.solo" ? solo_ : annonces_) = oui;
+        EcrireLeClub();
+        f_.Dire(F::Info, id == "online.solo" ? (oui ? Dit("Tes amis se montreront dès que tu ouvres F4.", "Your friends will show as soon as you open F4.") : Dit("En solo, tes amis ne se montreront plus.", "In solo, your friends will no longer show."))
+                                             : (oui ? Dit("Tu sauras quand un ami se connecte.", "You will know when a friend comes online.") : Dit("Les connexions ne se diront plus.", "You will no longer be told.")));
+    }
+    // shvi\hnh_club.txt : deux reglages du joueur. Ni pseudo, ni ami.
+    void LireLeClub(const std::string& chemin) {
+        reglagesDuClub_ = chemin;
+        annonces_ = solo_ = true;
+#if defined(_WIN32)
+        enLigne_ = kHorsPartie<P> && GetEnvironmentVariableW(L"HNH_ONLINE_RACINE", nullptr, 0) > 1;
+#endif
+        std::FILE* const f = std::fopen(chemin.c_str(), "rb");
+        if (!f) return;
+        char l[64];
+        while (std::fgets(l, sizeof(l), f)) {
+            char cle[16] = {};
+            int v = 0;
+            if (std::sscanf(l, "%15s %d", cle, &v) != 2) continue;
+            if (!std::strcmp(cle, "annonces")) annonces_ = v != 0;
+            else if (!std::strcmp(cle, "solo")) solo_ = v != 0;
+        }
+        std::fclose(f);
+    }
+    void EcrireLeClub() const {
+        if (std::FILE* const f = std::fopen(reglagesDuClub_.c_str(), "wb")) {
+            std::fprintf(f, "annonces %d\nsolo %d\n", annonces_ ? 1 : 0, solo_ ? 1 : 0);
+            std::fclose(f);
+        }
+    }
+    // Un mot tout pret, a tous ; ou a l'un d'eux, son nom devant s'ils sont plus de deux.
+    void DireVite(std::uint32_t k, std::uint32_t a = HNH_JOUEURS) {
+        if (k >= std::size(kMots)) return;
+        std::string t = Dit(kMots[k].fr, kMots[k].en);
+        if (a < HNH_JOUEURS && Combien() > 2) {
+            t[0] = static_cast<char>(t[0] >= 'A' && t[0] <= 'Z' ? t[0] + 32 : t[0]);
+            t = Pseudo(a) + ", " + t;
+        }
+        Parler(t + Dit(" !", "!"), false);
     }
 
     // ---- « Actions de l'hôte » (hnh_online_pouvoirs.hpp). Une page a elle, que seul l'hote autorise voit. Le module envoie et verifie ; ici, les boutons,
@@ -1859,6 +2580,7 @@ private:
     bool montree_ = false, ordre_ = false, portes_ = false;
     bool attend_ = false;  // l'hote a disparu, et le joueur a choisi de l'attendre
     std::uint32_t maintenant_ = 0;
+    std::uint32_t gesteNonA_ = 0;  // le dernier geste refuse
     std::deque<std::string> avis_;  // a dire a l'ecran, fenetre fermee
     std::uint32_t avisA_ = 0, surA_ = 0, guidePoint_ = 0, nommesA_ = 0;
     std::vector<std::string> accueillis_;  // acceptes « comme membre », pas encore invites dans la campagne
@@ -1878,6 +2600,19 @@ private:
     Guide guide_ = Guide::Rien;
     std::uint32_t hotePour_ = hnh_online::pouvoirs::kTous;  // « Actions de l'hôte » : pour qui. HNH_JOUEURS : personne, il est parti
     std::vector<std::uint32_t> hoteListe_;                  // ce que la liste « Pour qui » montrait
+    // HNH Club. Il dure tant que le jeu tourne : une partie quittee ne vide pas la liste d'amis.
+    Club club_;
+    std::map<std::uint32_t, Verbe> verbes_;                 // le verbe que montre la rangee de chaque ami, et depuis quand
+    std::set<std::string> muets_;                           // ceux dont je ne veux plus lire les messages, par identite
+    std::deque<Douce> douces_;
+    Depart depart_;
+    int places_ = 0;                                        // de ma partie, dites par la bibliotheque ; 0 : pas dites
+    std::string reglagesDuClub_, ficheDe_;
+    std::uint32_t listeA_ = 0, lueA_ = 0, reponseA_ = 0, connecteA_ = 0, douceA_ = 0, calmeA_ = 0, cameraA_ = 0;
+    std::uint32_t fiche_ = HNH_JOUEURS;                     // la carte depliee, et pour qui : la place peut changer de joueur
+    bool ficheMots_ = false, vueOuverte_ = false, absents_ = false, liste_ = false, charge_ = false, creer_ = false, visibleDit_ = false;
+    bool enLigne_ = false, suivi1_ = false, seance1_ = false, ferme_ = false, fermeLu_ = false;  // lance en ligne ; suivi, en seance a l'image d'avant ; launcher ferme
+    bool annonces_ = true, solo_ = true, calme_ = true, cameraVue_ = false;
 };
 
 }  // namespace trainer::hnh

@@ -190,7 +190,7 @@ fn une_foule_a_trois_programmes() {
     let code = h.lignes.iter().find_map(|l| lire_ligne(l).ok().and_then(|l| l.1["code"].as_str().map(str::to_owned))).unwrap();
     // Une taille ou une valeur fausse : rien n'est lu, rien n'est pris.
     let nan = [HnhMonde { cap: f32::NAN, ..un[0] }];
-    assert_eq!([poser(un.as_ptr(), 1), poser(std::ptr::null(), 0), poser(std::ptr::null(), 1), poser(un.as_ptr(), 97), poser(un.as_ptr(), u32::MAX), poser(nan.as_ptr(), 1)], [0, 0, -2, -2, -2, -2]);
+    assert_eq!([poser(un.as_ptr(), 1), poser(std::ptr::null(), 0), poser(std::ptr::null(), 1), poser(un.as_ptr(), MONDE_MAX as u32 + 1), poser(un.as_ptr(), u32::MAX), poser(nan.as_ptr(), 1)], [0, 0, -2, -2, -2, -2]);
     assert_eq!(unsafe { hnh_online_lire_monde(std::ptr::null_mut(), 9) }, 0);
 
     let invite = || Invite(Command::new(std::env::current_exe().unwrap()).args(["un_invite", "--exact", "--nocapture"]).env(CODE, &code).spawn().unwrap());

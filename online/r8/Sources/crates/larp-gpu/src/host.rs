@@ -16811,6 +16811,7 @@ impl Meter {
         crate::mips::hnh_lectures::ligne();
         crate::hnh_vides::ligne();
         crate::hnh_connus::ligne();
+        crate::pipeline::hnh_arrivee::bilan("jeu");
         crate::dlss::hnh_couleur::ligne(frames);
         crate::hnh_renforts::ligne(frames);
         copy_line(frames);

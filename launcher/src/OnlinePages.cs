@@ -51,7 +51,6 @@ namespace Hnh {
             onlineOccupe=true;
             OnlineReponse r;
             try{
-                if(commande=="fiche"||commande.StartsWith("ordre-",StringComparison.Ordinal))await SuspendreInvitations();
                 if(outil.Immediat)r=outil.Appeler(commande,args);
                 else{Rafraichir();r=await Task.Run(()=>outil.Appeler(commande,args));}
             }finally{onlineOccupe=false;}

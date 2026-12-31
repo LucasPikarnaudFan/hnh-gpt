@@ -50,6 +50,7 @@ struct CallGuard {
     static constexpr std::size_t kMots = 24;
     void (*note)(std::uint64_t* mots) = nullptr;
     std::uint32_t (*remet)(const std::uint64_t* mots) = nullptr;  // rend ce qui a ete remis, pour le journal
+    bool (*retient)(std::uint64_t cle) = nullptr;                 // 1.16.1 : pas maintenant ; elle rend zero et reste appelable
 };
 // Combien de fonctions du jeu ont fait une faute rattrapee depuis le lancement : appelees d'ici, ou par le profil (un appel de script).
 inline std::atomic<std::uint32_t> g_fautes{0};
@@ -72,7 +73,7 @@ public:
     void SetGate(Gate g) { gate_ = std::move(g); }
     void SetCrossmap(const Crossmap* m) { crossmap_ = m; }
     void SetDenylist(const Denylist* d) { denylist_ = d; }  // gated path only
-    void SetGuard(CallGuard g) { guard_ = g.note && g.remet ? g : CallGuard{}; }
+    void SetGuard(CallGuard g) { guard_ = g.note && g.remet ? g : CallGuard{nullptr, nullptr, g.retient}; }
 
     // --- SHV-style API -------------------------------------------------
     void Begin(std::uint64_t hash);

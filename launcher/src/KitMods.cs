@@ -24,7 +24,7 @@ namespace Hnh {
         // Ne jamais déployer le kit du paquet dans le dossier du joueur.
         internal static string Racine {get{return Path.Combine(Gpt.Root,"Mods");}}
         // Contenu Online versionné. L'ancien kit solo et son retour restent intacts.
-        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1160");}}
+        internal static string KitOnline {get{return Path.Combine(Gpt.Root,"modules","menu-1161");}}
         internal static void InstallerOnline(){
             for(int i=0;i<PaquetPublic.Mods.Length;i++){
                 string l=PaquetPublic.Mods[i],chemin=l.Substring(66);
@@ -136,9 +136,11 @@ namespace Hnh {
             env["LARP_LAZY_DRAWN_REPLAY"]=warm;
             var lignes=new StringBuilder();
             env.Remove("HNH_ONLINE_ORDRE");
+            env.Remove("HNH_ONLINE_RACINE");
             env.Remove("LARP_HNH_EN_LIGNE");
             if(enLigne){
                 env["HNH_ONLINE_ORDRE"]=ordre;
+                env["HNH_ONLINE_RACINE"]=Online.Racine;     // comme OnlineXS.Plan
                 env["HNH_ONLINE_STABILITE"]="1";
                 env["HNH_PASSATION"]=OnlineXS.Passation?"1":"0";
                 env["HNH_PASSANTS_PROCHES"]=OnlineXS.PassantsProches?"1":"0";
@@ -181,6 +183,7 @@ namespace Hnh {
             if(Directory.Exists(partie))return 41;
             Gpt.MakeFolder(partie);
             CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));
+            if(enLigne)cmd.EnvironmentVariables["LARP_HNH_RENFORTS"]="0"; // comme OnlineXS.Destiner : le relevé des contacts du jeu
             if(!enLigne)Objectif60.Mesurer(cmd.EnvironmentVariables,partie);
             if(LancementVodka.VodkaTourne())return 41;
             if(enLigne)Prudence1160.Poser(cmd.EnvironmentVariables,partie);

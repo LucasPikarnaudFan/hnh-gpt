@@ -5,6 +5,7 @@
 pub mod adresses;
 pub mod api;
 pub mod arbitre;
+pub mod club;
 pub mod code;
 pub mod copies;
 pub mod heure;
@@ -157,9 +158,16 @@ pub fn ouvrir_avec(ordre: Option<&str>, permis: modules::Permis) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hnh_online_demander(ligne: *const c_char) -> i32 {
     garde(-10, || {
-        let Some(p) = partie().filter(|p| p.a_une_seance() && !p.finie()) else { return -1 };
         let lue = if ligne.is_null() { None } else { unsafe { CStr::from_ptr(ligne) }.to_str().ok() };
-        match lue.map(lire_ligne) {
+        let lue = lue.map(lire_ligne);
+        // Le Club vit aussi sans partie : après « Quitter », le joueur voit encore ses amis.
+        if let Some(Ok((module, quoi))) = &lue
+            && module == club::MODULE
+        {
+            return club::demander(quoi.clone());
+        }
+        let Some(p) = partie().filter(|p| p.a_une_seance() && !p.finie()) else { return -1 };
+        match lue {
             Some(Ok((module, quoi))) => if p.demander(module, quoi) { 0 } else { -3 },
             _ => -2,
         }
@@ -176,7 +184,7 @@ pub unsafe extern "C" fn hnh_online_ligne(texte: *mut c_char, taille: u32) -> i3
             let n = unsafe { poser_texte(l, texte, taille) };
             (n >= 0, n)
         };
-        partie().and_then(|p| p.ligne(poser)).unwrap_or(0)
+        partie().and_then(|p| p.ligne(poser)).or_else(|| club::ligne(poser)).unwrap_or(0)
     })
 }
 

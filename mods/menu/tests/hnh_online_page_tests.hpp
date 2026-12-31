@@ -338,7 +338,7 @@ void Heberger() {
     g_f.evenements = {e};
     b.Image(300);
     CHECK((b.Aide("online.joueur.1").find("Sur la carte : point bleu clair. ") != std::string::npos) == hnh_online::ReperesPermis() && b.Aide("online.joueur.0").find("Sur la carte") == std::string::npos);  // qui est qui : sa couleur, jamais la mienne
-    CHECK(b.La("online.joueur.1") && b.Valeur("online.joueur.1") == "très bonne" && b.Aide("online.joueur.1").find("46\xC2\xA0ms") != std::string::npos && b.Message().find("Joueur 2") == 0);
+    CHECK(b.La("online.joueur.1") && b.Valeur("online.joueur.1") == "liaison très bonne" && b.Aide("online.joueur.1").find("46\xC2\xA0ms") != std::string::npos && b.Message().find("Joueur 2") == 0);
     // un evenement impossible est laisse
     e.de = 9;
     g_f.evenements = {e};
@@ -640,7 +640,7 @@ void Textes() {
         };
         tient();
         // avant d'ouvrir une partie, la page dit de jouer sur une copie : le jeu enregistre seul ; une fois dedans, elle n'en parle plus
-        CHECK(b.La("online.sauvegarde") && (*b.Ligne("O", "online.sauvegarde"))[12].find(anglais ? "a copy of your modded game" : "une copie de ta partie avec mods") != std::string::npos);
+        CHECK(b.La("online.sauvegarde") && (*b.Ligne("O", "online.sauvegarde"))[12].find(anglais ? "a copy of your game" : "une copie de ta partie") != std::string::npos);
         g_f.la = false;
         b.Dire("agir\tonline.creer");
         tient();
@@ -902,7 +902,7 @@ void Droits() {
         const std::string numero = b.Ligne("M") ? (*b.Ligne("M"))[1] : "?";
         CHECK(!b.La("player.god") && !b.La("tp.waypoint") && !b.Ligne("C", "joueur") && !b.Ligne("C", "favoris") && !b.Ligne("C", "armes") && !b.La("menu.taille") && b.La("online.quitter"));
         const std::string lui = b.Boutons("online.joueur.1");
-        CHECK(lui.find("online.aller.") == std::string::npos && lui.rfind("online.sortir.1=", 0) == 0);  // ni teleportation, ni bouton vide
+        CHECK(lui.find("online.aller.") == std::string::npos && lui.rfind("online.mots.1=", 0) == 0);  // ni teleportation, ni bouton vide
         b.Dire("agir\tplayer.god");  // un clic en retard, ou un raccourci
         b.Dire("regler\tplayer.god\t1");
         CHECK(!b.O("player.god").on);
@@ -990,10 +990,10 @@ void Passer() {
 void Exclure() {
     Banc b;
     b.Parler(true);
-    CHECK(b.Boutons("online.joueur.1").find("online.sortir.1=Faire sortir") != std::string::npos && b.Boutons("online.joueur.0").find("sortir") == std::string::npos);
+    CHECK(b.Valeur("online.sortir.1") == "Faire sortir" && b.Nom("online.sortir.1") == "Faire sortir Zoé" && !b.La("online.sortir.0"));
     b.Dire("agir\tonline.sortir.1");
     b.Image(300);
-    CHECK(g_f.demandes.empty() && b.Message().find("Zoé") == 0 && b.Boutons("online.joueur.1").find("Oui, dehors") != std::string::npos);
+    CHECK(g_f.demandes.empty() && b.Message().find("Zoé") == 0 && b.Valeur("online.sortir.1") == "Oui, dehors");
     b.Attendre(30, 300);  // trop tard : il faut redemander
     b.Dire("agir\tonline.sortir.1");
     CHECK(g_f.demandes.empty());
@@ -1007,7 +1007,7 @@ void Exclure() {
     CHECK(g_f.demandes.empty());
     Banc i;  // un invite
     i.Parler(false);
-    CHECK(i.Boutons("online.joueur.0").find("sortir") == std::string::npos);
+    CHECK(!i.La("online.sortir.0") && !i.La("online.sortir.1"));
     for (int k = 0; k < 2; ++k) i.Dire("agir\tonline.sortir.0");
     CHECK(g_f.demandes.empty() && i.Message().find("Seul l'hôte") == 0);
 }
@@ -1035,7 +1035,7 @@ void Bavarder() {
     Banc b;
     b.Parler(true);
     b.Entendre({"chat\tdit\tplace=1 nom=\"Zoé\" texte=\"On se retrouve au port\" groupe=false"});
-    CHECK(b.Message() == "Zoé : On se retrouve au port" && b.Aide("online.parole.0") == "On se retrouve au port" && b.Nom("online.parole.0") == "Zoé" && b.AEcran().empty());
+    CHECK(b.Message() == "Zoé : On se retrouve au port" && b.Aide("online.parole.0") == "On se retrouve au port" && b.Nom("online.parole.0") == "Zoé : On se retrouve au port" && b.AEcran().empty());
     b.Dire("regler\tonline.dire\t2");
     b.Dire("agir\tonline.dire.tous");
     CHECK(b.Demande() == "chat\tdire\ttexte=\"J'arrive.\" groupe=false" && b.Boutons("online.dire").find("groupe") == std::string::npos);
@@ -1110,15 +1110,15 @@ void Montrer() {
 void Grouper() {
     Banc b;
     b.Parler(true);
-    CHECK(b.La("online.groupe.creer") && b.Boutons("online.joueur.1").find("inviter") == std::string::npos);
+    CHECK(b.La("online.groupe.creer") && !b.La("online.inviter.1"));
     b.Dire("agir\tonline.groupe.creer");
     CHECK(b.Demande() == "social\tcreer");
     b.Entendre({"social\tgroupe\tg=3 qui=\"id-hote\""});
-    CHECK(b.Aide("online.groupe") == "toi (chef)" && b.Boutons("online.dire").find("online.dire.groupe=") != std::string::npos);
+    CHECK(b.Aide("online.groupe") == "toi (chef)" && b.Valeur("online.inviter.1") == "Inviter" && b.Boutons("online.dire").find("online.dire.groupe=") != std::string::npos);
     b.Dire("agir\tonline.inviter.1");
     CHECK(b.Demande() == "social\tinviter\tqui=\"id-ami\"");
     b.Entendre({"social\tinvite\tg=3 qui=\"id-ami\" par=\"id-hote\" fin=9"});
-    CHECK(b.Boutons("online.joueur.1").find("inviter") == std::string::npos);  // deja invitee
+    CHECK(!b.La("online.inviter.1"));  // deja invitee
     b.Entendre({"social\tentre\tg=3 qui=\"id-ami\""});
     CHECK(b.Aide("online.groupe") == "toi (chef), Zoé" && b.Valeur("online.groupe") == "2 joueurs");
     b.Entendre({"social\tsorti\tg=3 qui=\"id-hote\""});
@@ -1982,9 +1982,11 @@ void DroitsALaReleve() {
 }
 
 #include "hnh_online_pouvoirs_tests.hpp"
+#include "hnh_online_club_tests.hpp"
 
 void Tout() {
     Pouvoirs();
+    LeClub();
     SuiviAnonyme();
     AutresVersions();
     LotsCreateur();

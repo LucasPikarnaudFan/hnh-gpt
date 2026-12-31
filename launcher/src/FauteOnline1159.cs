@@ -190,8 +190,10 @@ namespace Hnh {
     internal sealed class Mesures1160 {
         const RegexOptions Sans=RegexOptions.CultureInvariant;
         const int Maximum=200;
-        static readonly string[] Sujets={"monde","combat1160","sieges1160","pouvoirs","carte1160","noms1160"};
-        static readonly Regex Ligne=new Regex(@"^\[[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\] .{0,80}?hnh_("+String.Join("|",Sujets)+") (.+)$",Sans);
+        // « monde », « pouvoirs », et tout sujet qui porte 1160 ou 1161 : une mesure ajoutée au menu se montre sans rien changer ici.
+        const string Sujet="hnh_(monde|pouvoirs|[a-z]{2,20}(?=116[01] ))(?:116[01])?";
+        static readonly Regex Ligne=new Regex(@"^\[[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\] .{0,80}?"+Sujet+" (.+)$",Sans);
+        static readonly Regex Est=new Regex(Sujet+" ",Sans);
         static readonly Regex Jeton=new Regex(@"\A([a-z0-9_]{1,32})=([0-9,./-]{1,40})\z",Sans);
         // Un compte ou une durée ; des petits comptes par place, « 3,0,1 » ; une part, « 40/64 ». Une suite signée, décimale
         // ou grande a la forme d'une position, quatre nombres à points celle d'une adresse : rien de cela ne passe.
@@ -208,16 +210,16 @@ namespace Hnh {
             return p.Success&&int.Parse(p.Groups[1].Value,CultureInfo.InvariantCulture)<=int.Parse(p.Groups[2].Value,CultureInfo.InvariantCulture);
         }
         sealed class Mesure {internal string Derniere;internal double? Haut;internal int Releves;}
-        readonly SortedDictionary<int,Dictionary<string,Mesure>> tout=new SortedDictionary<int,Dictionary<string,Mesure>>();
+        readonly SortedDictionary<string,Dictionary<string,Mesure>> tout=new SortedDictionary<string,Dictionary<string,Mesure>>(StringComparer.Ordinal);
         int nombre,ecartes;
-        internal static bool Reconnait(string l){return l.Contains("hnh_")&&Sujets.Any(s=>l.Contains("hnh_"+s+" "));}
+        internal static bool Reconnait(string l){return l.Contains("hnh_")&&Est.IsMatch(l);}
         // Faux si la ligne ne donne aucune mesure alors qu'elle devrait.
         internal bool Lire(string l){
             var m=Ligne.Match(l);
             if(!m.Success)return false;
             // Une phrase du menu, « voitures suspendues deux minutes » : ni une mesure, ni une incohérence.
             if(m.Groups[2].Value.IndexOf('=')<0)return true;
-            int sujet=Array.IndexOf(Sujets,m.Groups[1].Value);
+            string sujet=m.Groups[1].Value;
             bool garde=false;
             foreach(string mot in m.Groups[2].Value.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries)){
                 var j=Jeton.Match(mot);
@@ -245,7 +247,7 @@ namespace Hnh {
             if(nombre>0){
                 b.AppendLine("| Sujet | Mesure | Dernière valeur | Plus haute | Relevés |\n|---|---|---:|---:|---:|");
                 foreach(var s in tout)foreach(var v in s.Value)
-                    b.AppendLine("| "+Sujets[s.Key].Replace("1160","")+" | "+v.Key+" | "+v.Value.Derniere+" | "
+                    b.AppendLine("| "+s.Key+" | "+v.Key+" | "+v.Value.Derniere+" | "
                         +(v.Value.Haut.HasValue?v.Value.Haut.Value.ToString("0.######",CultureInfo.InvariantCulture):"—")+" | "+v.Value.Releves+" |");
                 b.AppendLine("\nValeurs notées par le menu sur ce PC, sans interprétation.");
             }

@@ -84,6 +84,7 @@ namespace Hnh {
                 DirePreparation("Préparation interrompue. "+e.Message,L("Préparation interrompue. ","Getting ready stopped. ")+Club1160.Bilan(bilanAuto),"Alerte");
             }
             finally{E.Occupe=onlineOccupe=autoOccupe=false;Rafraichir();}
+            if(pretAuto)await ImagesAuto();
             SuiteClub();
         }
         FrameworkElement ProfilAuto(bool montrerGeneration=true) {

@@ -9,6 +9,8 @@
 // laissees de cote, voir kPasSu.
 #pragma once
 #include "hnh_online_contexte.hpp"
+#include "hnh_online_gestes.hpp"
+#include "hnh_online_registre.hpp"
 #include "hnh_online_tables.hpp"
 
 #include <shvi/natives_full.hpp>
@@ -454,6 +456,7 @@ inline HnhEtat lire_moi(const Contexte& c) {
             }
         }
     }
+    gestes::Completer(c, moi, e, monte);  // 1.16.1 : le saut sur place et l'accroupi, que le jeu ne dit pas
     if (Montre(1)) MaVisee(LaMienne(), e, moi, monte, !interrompre, c.temps_ms);
     return e;
 }
@@ -463,6 +466,7 @@ struct Attente {
     std::uint64_t tache = 0, attache = 0, modele = 0;
     std::uint32_t depuis = 0, vuA=0;
     Ref candidat{};
+    std::uint32_t script = 0;  // 1.16.1 : le script qui l'a demande, seul a pouvoir l'effacer
 };
 // Le flux de présence précède parfois l'état de jeu. Attendre deux états
 // distincts du même modèle, sans extrapoler depuis l'ancien occupant.
@@ -565,8 +569,17 @@ struct Tout {
     Reprises reprises[HNH_JOUEURS], auLoin[HNH_JOUEURS];  // auLoin : quand sa vraie place est loin de moi ; elles ne retardent pas son retour
     Reprises assis[HNH_JOUEURS];  // ses copies nees pendant qu'il est en voiture
     unsigned vises = 0;            // ordres de visee donnes, pour le bilan de « combat »
+    registre::Livre nes;           // 1.16.1 : tous les corps nes d'ici, jusqu'a ce que le jeu dise qu'ils n'existent plus. Il survit a la partie.
+    std::uint32_t bilanA = 0, balaiA = 0;
+    std::uint64_t bilan = 0;
+    Ref sosie{};                   // l'autre heros de mon histoire, cache par nous (Sosie)
+    std::uint32_t sosieA = 0, sosieVuA = 0;
+    bool sosieDu = false;          // il doit etre remontre, des qu'il est assez pres pour cela
+    gestes::Memoire gestes{};      // 1.16.1 : ce que je fais, et ce que font les autres (hnh_online_gestes.hpp)
 };
 inline Tout g;
+inline const bool kLeRegistreEstIci = (registre::Ou() = &g.nes, true);
+inline const bool kGestesRanges = (gestes::Ou() = &g.gestes) != nullptr;
 inline Mienne& LaMienne() { return g.mienne; }
 // Espacer les demandes des deux pools. Une tâche anormalement longue
 // n'immobilise pas les autres joueurs pendant toute sa durée de vie.
@@ -625,34 +638,23 @@ inline int Arrive(const Attente& a, Ref* fait) {
     if (Quelquun(*fait)) return 1;
     return ((q[2] >> 16) & 0xFF) == 5 ? -1 : 0;
 }
-inline void Supprimer(Ref ped,std::uint64_t attendu=0) {
-    if (!Quelquun(ped) || !A::DOES_ENTITY_EXIST(ped)) return;
-    if (AvantEffacer()) AvantEffacer()(ped);  // son point sur la carte part avant lui
-    bool pres = true;
-    if (ModeStable()) {
-        // Ne pas reprendre la propriété d'une entité en cours de retrait.
-        const Ref local = A::PLAYER_PED_ID();
-        if (Meme(local,ped) || (attendu && Modele(ped)!=attendu)) return;
-        if (!Quelquun(local)) {  // un chargement : a quelle distance est-il ? Le jeu le range alors lui-meme, au lieu de le garder pour toujours
-            if (!La("SET_PED_AS_NO_LONGER_NEEDED")) return;
-            Jalon(Morceau::kPantins, "rendre pieton", g.ms);
-            A::SET_PED_AS_NO_LONGER_NEEDED(shvi_p2u(&ped));
-            return;
+// Il doit partir : cache tout de suite, efface des que le script du moment en a le droit, et garde au registre jusqu'a ce que le jeu ne le trouve plus
+// (hnh_online_registre.hpp). Avant la 1.16.1, un seul essai, jamais verifie : le jeu l'ignorait une fois sur deux, et l'ami se voyait en double.
+inline void Supprimer(Ref ped,std::uint64_t attendu=0,bool tardif=false) {
+    const Ref local = A::PLAYER_PED_ID();
+    if (!Quelquun(ped) || Meme(local,ped)) return;
+    if (A::DOES_ENTITY_EXIST(ped)) {
+        if (AvantEffacer()) AvantEffacer()(ped);  // son point sur la carte part avant lui
+        if (GarderAssise() && Quelquun(local)) {
+            const Vec3 la = A::GET_ENTITY_COORDS(ped, false), ici = A::GET_ENTITY_COORDS(local, false);
+            const bool pres = !ModeStable() || std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= registre::kPresM;
+            const std::uint64_t modele = attendu ? attendu : Modele(ped);
+            if (!tables::Entier(ped, pres) && GarderAssise()(ped, modele)) return registre::Tenir(ped, modele, g.ms);
         }
-        // Le jeu ne dit pas s'il l'a simplifie : quatre-vingts metres, comme pour les ordres. Efface de plus loin, il resterait pour toujours.
-        const Vec3 la = A::GET_ENTITY_COORDS(ped, false), ici = A::GET_ENTITY_COORDS(local, false);
-        pres = std::hypot(la.x - ici.x, la.y - ici.y, la.z - ici.z) <= 80.0f;
-    } else A::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
-    Jalon(Morceau::kPantins, "retirer pieton", g.ms);
-    // Simplifie au loin, DELETE_PED ne ferait rien, sans le dire (lu dans le jeu : 0x1a233b3), et il resterait la : le jeu le range alors lui-meme.
-    if (!tables::Entier(ped, pres) && La("SET_PED_AS_NO_LONGER_NEEDED")) {
-        if (GarderAssise() && GarderAssise()(ped, attendu ? attendu : Modele(ped))) return;
-        A::SET_PED_AS_NO_LONGER_NEEDED(shvi_p2u(&ped));
-        return;
     }
-    A::DELETE_PED(shvi_p2u(&ped));
+    registre::Retirer(Morceau::kPantins, ped, attendu, registre::Sorte::kPieton, g.ms, tardif);
 }
-inline void RendreModele(std::uint64_t modele) { if (modele) shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), modele); }
+inline void RendreModele(std::uint64_t modele) { registre::RendreModele(modele); }  // tout de suite, ou au premier passage qui en a le droit
 inline void Retirer(Corps& p) {
     if (p.phase == Phase::kModele) RendreModele(p.modele);
     if (p.phase == Phase::kCreation) {
@@ -665,23 +667,33 @@ inline void Retirer(Corps& p) {
     p = Corps{};
 }
 // Il conduit loin de moi, et n'a pas de copie (Eloigne) : sa voiture, elle, peut naitre et rouler sans conducteur visible.
+#define HNH_PANTINS_AU_LOIN 1
+inline bool (*&AuVolantLoin())(std::uint32_t place, std::uint32_t t) { static bool (*f)(std::uint32_t, std::uint32_t) = nullptr; return f; }  // « voitures » : un essai, une fois par minute
 inline bool RouleLaBas(std::uint32_t j) { return j < HNH_JOUEURS && g.corps[j].phase == Phase::kAucun && g.corps[j].rouleLaBas; }
+inline void RendreSosie();
 // Vrai tant qu'il en reste un. A appeler aussi apres la partie, jusqu'a ce que ce soit faux.
 inline bool finir(std::uint32_t t) {
-    bool reste = false;
     g.ms = t;
+    if (g.sosieDu) RendreSosie();
+    bool reste = g.sosieDu;
+    registre::Tour(t);
     for (Attente& o : g.orphelins) {
         Ref fait{};
         if (!o.attache) continue;
         if (!o.depuis) o.depuis = t ? t : 1;
         const int a = Arrive(o, &fait);
         if (a == 0 && t - o.depuis < kOrphelin) { reste = true; continue; }
-        if (a>0 && ModeStable() && !Confirme(o,fait,t) && t-o.depuis<kOrphelin) { reste=true;continue; }
-        if (a > 0 && !DejaPris(fait)) Supprimer(fait,o.modele);
+        const bool aRetirer = a > 0 && !DejaPris(fait);
+        if (a>0 && ModeStable() && !Confirme(o,fait,t) && t-o.depuis<kOrphelin) {
+            if (aRetirer && !registre::EnRetrait(fait)) registre::Tenir(fait,o.modele,t);  // cache des qu'il arrive : son ami a deja son corps
+            reste=true;continue;
+        }
+        if (aRetirer) Supprimer(fait,o.modele,true);
         RendreModele(o.modele);
         Lacher(o);
     }
-    return reste;
+    reste = gestes::FinirDegats(t) || reste;
+    return registre::Reste() || reste;
 }
 // Le meme chemin que « Faire apparaitre une personne » du menu : la fonction de script du jeu, qui rend une tache a suivre.
 inline HnhEtat ALaPortiere(HnhEtat e) {
@@ -709,9 +721,11 @@ inline bool Creer(Corps& p, const HnhEtat& e) {
     a[3] = shvi_f2u(e.cap * kRad);
     a[6] = a[10] = 1;
     p.attente = Attente{};
+    const std::uint32_t script = registre::Script();
     Jalon(Morceau::kPantins, "creer pieton", g.ms);
     if (shvi::script_function_call(0x48391B87u, 0x18247u, a, 13, &p.attente.tache, 1) != SHVI_OK || !p.attente.tache) return false;
     if (shvi::script_object_pin(p.attente.tache, &p.attente.attache) != SHVI_OK || !p.attente.attache) { p.attente = Attente{}; return false; }
+    p.attente.script = script;
     return true;
 }
 // Loin de moi, le jeu simplifie ses personnages : il leur manque des morceaux, et un ordre ou une sante ecrite peut l'arreter (VI:MP). Au-dela de
@@ -834,7 +848,7 @@ inline bool RepliqueAPied(const Contexte& c,std::uint32_t j,const Corps& p,const
         &p==&g.corps[j] && p.phase==Phase::kLa && Quelquun(p.ped) && Quelquun(c.moi) &&
         !Meme(c.moi,p.ped) && Meme(c.pantin[j],p.ped) && (c.presents&(1u<<j)) && c.frais[j] &&
         e.modele && e.modele==p.annonce && (e.drapeaux&HNH_VIVANT) &&
-        !(e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_PAUSE|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) &&
+        !(e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_NAGE|HNH_TOMBE|HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) &&
         !(c.etat[c.ma_place].drapeaux&(HNH_TIRE|HNH_RECHARGE|HNH_FRAPPE)) &&
         !p.m.transition && !e.vehicule && !c.assis[j];
 }
@@ -975,12 +989,12 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     const bool bon = c.frais[place] && Sain(e) && e.modele;
     switch (p.phase) {
         case Phase::kAucun:
-            if (!bon || !(e.drapeaux & HNH_VIVANT) || (e.drapeaux&HNH_PAUSE)) { p.arrivant={};return; }
+            if (!bon || !(e.drapeaux & HNH_VIVANT)) { p.arrivant={};return; }
             // Dans une foule, le jeu peut simplifier a moins de soixante-douze metres : la copie neuve ne s'assied pas, est retiree, refaite, sans fin.
             // De moins en moins souvent alors, et sa voiture roule sans conducteur visible. Tout pres de moi, le jeu ne simplifie personne : sans attendre.
             if (ModeStable() && e.vehicule && !g.assis[place].Peut(t) && Loin(e.pos, c.etat[c.ma_place].pos) > tables::kToutPresM) { p.rouleLaBas = true; return; }
             if (p.rouleLaBas) {
-                if (e.vehicule && Loin(e.pos, c.etat[c.ma_place].pos) > kOrdresRetour) return;
+                if (e.vehicule && Loin(e.pos, c.etat[c.ma_place].pos) > kOrdresRetour && !(AuVolantLoin() && AuVolantLoin()(place, t))) return;
                 p = Corps{};
                 p.arrivant = {e.modele,t,t,e.temps_ms,true};  // deja connu : rien a attendre, il roule vers moi
             }
@@ -990,6 +1004,8 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
                 return;
             }
             if ((p.attend && t - p.depuis < p.prochain) || !Place()) return;
+            // Un ami, un corps : l'ancien d'abord s'en va. Et rien ne se demande pendant un passage sans droit : ce serait refuse, et perdu.
+            if (registre::Attend(static_cast<std::uint8_t>(place),t) || registre::Plein() || !registre::Peut()) return;
             p.attend = false;
             p.annonce = e.modele;
             p.modele = Est("IS_MODEL_A_PED", e.modele) ? e.modele : Modele(c.moi);  // refuse : le mien, que ce jeu montre deja
@@ -1003,14 +1019,13 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         case Phase::kModele:
             if (!bon) {if(t-p.depuis>=10000u) Retirer(p);return;}
             if(e.modele!=p.annonce || !(e.drapeaux&HNH_VIVANT)){Retirer(p);return;}
-            if(e.drapeaux&HNH_PAUSE) return;
             if ((shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("HAS_MODEL_LOADED"), p.modele) & 0xFF) == 0) {
                 if (t - p.depuis < 10000) return;
                 Noter("pantins : joueur %u, le modele 0x%llX ne se charge pas", place, static_cast<unsigned long long>(p.modele));
                 Retirer(p);
                 return Plus_tard(p, t, 10000);
             }
-            if (EnCreation(t) || VoitureOccupee(t))return;
+            if (EnCreation(t) || VoitureOccupee(t) || !registre::Peut())return;
             if(ModeStable() && (!Quelquun(c.moi) || !A::DOES_ENTITY_EXIST(c.moi)))return;
             g.demande=true;g.demandeA=t;
             if(ModeStable() && !APortee(A::GET_ENTITY_COORDS(c.moi,false),e)){Retirer(p);return;}
@@ -1030,6 +1045,9 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
             if(bon && (e.modele!=p.annonce || !(e.drapeaux&HNH_VIVANT))){Retirer(p);return;}
             const int a = Arrive(p.attente, &fait);
             if(a==0)p.attente.candidat={};
+            // Connu des sa premiere image : la foule ne le decrit a personne, et il ne peut plus etre oublie.
+            if(a>0 && !Meme(fait,c.moi) && !DejaPris(fait,&p) && (!registre::Connait(fait) || registre::EnRetrait(fait)))
+                registre::Naitre(Morceau::kPantins,fait,Modele(fait),p.attente.script,static_cast<std::uint8_t>(place));
             if (a == 0 || (a>0 && ModeStable() && !Confirme(p.attente,fait,t))) {
                 if (t - p.depuis < kAbandon) return;
                 Noter("pantins : joueur %u, son personnage n'est pas arrive en vingt secondes : redemande", place);
@@ -1037,11 +1055,12 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
                 return Plus_tard(p, t, 10000);
             }
             Lacher(p.attente);
-            shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), p.modele);
+            RendreModele(p.modele);
             if (a < 0) return Plus_tard(p, t, p.refus < 30 ? 100 : 5000);
             if (!Quelquun(fait) || Meme(fait,c.moi) || DejaPris(fait,&p) || !A::DOES_ENTITY_EXIST(fait) ||
                 (ModeStable() && Modele(fait)!=p.modele)) {
                 Noter("hnh_arrivee refuse=1");
+                if(!DejaPris(fait,&p))Supprimer(fait);  // ne de notre demande, et de travers : il ne reste pas la
                 return Plus_tard(p,t,500);
             }
             p.ped = fait;
@@ -1052,7 +1071,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         }
         case Phase::kPreparation:
             // Ne jamais asseoir, armer ou habiller une référence sur sa première image.
-            if(!bon || (e.drapeaux&HNH_PAUSE) || !Quelquun(c.moi)){
+            if(!bon || !Quelquun(c.moi)){
                 if(t-p.depuis>=3000u) Retirer(p);
                 return;
             }
@@ -1061,12 +1080,15 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
             if(Meme(p.ped,c.moi) || DejaPris(p.ped,&p) || !A::DOES_ENTITY_EXIST(p.ped) ||
                (ModeStable() && Modele(p.ped)!=p.modele)){
                 Noter("hnh_arrivee refuse=1");
+                if(!DejaPris(p.ped,&p))Supprimer(p.ped);
                 return Plus_tard(p,t,500);
             }
             if(!A::DOES_ENTITY_EXIST(c.moi))return;
             if(ModeStable() && !APortee(A::GET_ENTITY_COORDS(c.moi,false),e)){Retirer(p);return;}
             if(!p.prepare) {
                 Preparer(p,c,place);
+                // Une copie neuve n'est pas toujours dessinee (VI:MP, meme version). Ici, le 31/12 a 13:51:47 : encore transparente 2,7 s apres sa naissance.
+                if(La("SET_ENTITY_ALPHA")) A::SET_ENTITY_ALPHA(p.ped,255,false);
                 p.prepare=true;
                 return;
             }
@@ -1077,10 +1099,17 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
             return;
         case Phase::kLa: break;
     }
-    if (!Quelquun(p.ped) || Meme(p.ped,c.moi) || !A::DOES_ENTITY_EXIST(p.ped)) { p.phase = Phase::kAucun; return Plus_tard(p, t, 500); }  // le jeu l'a range : on le refait
+    if (!Quelquun(p.ped) || Meme(p.ped,c.moi) || !A::DOES_ENTITY_EXIST(p.ped)) {  // le jeu l'a range : on le refait
+        if(!DejaPris(p.ped,&p))Supprimer(p.ped,p.modele);  // s'il ne l'avait perdu qu'un instant, il partira quand meme
+        return Plus_tard(p, t, 500);
+    }
     if(ModeStable() && t-p.modeleVerifieA>=750u) {
         p.modeleVerifieA=t;
-        if(Modele(p.ped)!=p.modele){Noter("hnh_arrivee refuse=1");return Plus_tard(p,t,500);}
+        if(Modele(p.ped)!=p.modele){
+            Noter("hnh_arrivee refuse=1");
+            if(!DejaPris(p.ped,&p))Supprimer(p.ped,p.modele);
+            return Plus_tard(p,t,500);
+        }
     }
     if (!bon) {
         // Plus de nouvelles : il s'arrete, et il baisse son arme.
@@ -1096,7 +1125,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
         // Attendre un changement de modèle confirmé et la fin de la
         // transition. Une place attribuée durablement n'est pas une entrée.
         if(ModeStable()) {
-            if((e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_TIRE|HNH_FRAPPE|HNH_PAUSE)) ||
+            if((e.drapeaux&(HNH_ENTRE|HNH_SORT|HNH_TIRE|HNH_FRAPPE)) ||
                (La("IS_PED_GETTING_INTO_A_VEHICLE") && A::IS_PED_GETTING_INTO_A_VEHICLE(p.ped)) ||
                (EncoreAssis(p.ped) && !e.vehicule && !A::IS_PED_DEAD_OR_DYING(p.ped,true))) {  // mort au volant, il n'en sortira jamais seul
                 p.changement={};
@@ -1130,6 +1159,7 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     // Il ne vise qu'avec la bonne arme, vue dans sa main (Armer), et si elle tire. Sinon : rien, comme en 1.15.9.
     if(ModeStable() && !(Montre(1) && e.arme && p.suiviArme.confirmee && p.suiviArme.cible==e.arme && p.feu.Lire(e.arme)))
         e.drapeaux&=~static_cast<std::uint32_t>(HNH_VISE);
+    gestes::Devancer(c, place, e, p.m);
     const Ordre o = Decider(e, vu, p.m, t, ModeStable());
     // Véritable changement de zone confirmé. Le nouveau corps passe par
     // le chargement normal du modèle, sans téléporter une entité existante.
@@ -1164,25 +1194,97 @@ inline void Avancer(const Contexte& c, std::uint32_t place, Corps& p) {
     }
     // Sa sante n'est jamais recopiee : « combat » y tient une reserve et y mesure les coups. Seule sa mort se montre (Geste::kMourir).
     if (o.geste != Geste::kAssis && o.geste != Geste::kMourir) Armer(c,place,p,e);
-    if (A::DOES_ENTITY_EXIST(p.ped)) Faire(p, e, o);
+    if (!A::DOES_ENTITY_EXIST(p.ped)) return;
+    // 1.16.1 : un geste en cours tient la copie. Sa fin lui rend aussitot sa marche.
+    if (gestes::Suivre(c, place, p.ped, e, vu.pos, vu.cap, o.geste == Geste::kSauter, o.geste == Geste::kMourir, o.geste == Geste::kRester, p.suiviArme.confirmee && p.suiviArme.cible == e.arme,
+                        OccupeParUnePorte)) p.m.geste = Geste::kRien;
+    else Faire(p, e, o);
 }
 
 // ------------------------------------------------------------------ ce que la page appelle
+// L'autre heros de mon histoire (Jason ou Lucia), quand un ami joue ce meme personnage pres de moi : deux fois le meme a l'ecran. Le mien quitte les
+// yeux, rien d'autre : ni ordre, ni deplacement, ni effacement. Jamais en mission, ni assis (il conduit, ou je le conduis), ni si l'histoire l'avait
+// deja cache. Rendu des que ce n'est plus vrai.
+inline void RendreSosie() {
+    if (Quelquun(g.sosie) && A::DOES_ENTITY_EXIST(g.sosie)) {
+        g.sosieDu = !registre::PeutSeCacher(g.sosie);  // simplifie : le montrer arreterait le jeu. « finir » recommence, meme apres la partie
+        if (g.sosieDu) return;
+        A::SET_ENTITY_VISIBLE(g.sosie, true);
+    }
+    g.sosie = Ref{};
+    g.sosieDu = false;
+}
+inline void Sosie(const Contexte& c) {
+    const std::uint32_t t = c.temps_ms;
+    if (t - g.sosieA < (Quelquun(g.sosie) ? 100u : 500u)) return;
+    g.sosieA = t;
+    if (!Montre(1) || !La("VI_GET_SECONDARY_PLAYER_PED") || !La("SET_ENTITY_VISIBLE") || !La("IS_ENTITY_VISIBLE")) return RendreSosie();
+    const Ref lui = registre::Jeu<Ref>("VI_GET_SECONDARY_PLAYER_PED");
+    if (Quelquun(g.sosie) && !Meme(g.sosie, lui)) RendreSosie();  // j'ai change de heros, ou l'histoire a change le sien
+    if (!Quelquun(lui) || Meme(lui, c.moi) || !A::DOES_ENTITY_EXIST(lui) || (c.etat[c.ma_place].drapeaux & HNH_EN_MISSION) != 0 ||
+        Quelquun(registre::Jeu<Ref>("GET_VEHICLE_PED_IS_USING", lui.lo, lui.hi, false))) return RendreSosie();
+    const std::uint64_t modele = Modele(lui);
+    const Vec3 la = A::GET_ENTITY_COORDS(lui, false);
+    bool deux = false;
+    for (std::uint32_t k = 0; k < HNH_JOUEURS && !deux; ++k) {
+        const Corps& p = g.corps[k];
+        if (k == c.ma_place || p.phase != Phase::kLa || p.modele != modele || !Quelquun(p.ped)) continue;
+        const Vec3 ici = A::GET_ENTITY_COORDS(p.ped, false);
+        deux = std::hypot(ici.x - la.x, ici.y - la.y, ici.z - la.z) < 60.0f;
+    }
+    if (deux) g.sosieVuA = t, g.sosieDu = false;
+    if (Quelquun(g.sosie)) { if (t - g.sosieVuA > 3000u) RendreSosie(); return; }  // trois secondes : le temps que le corps de l'ami renaisse
+    if (!deux || !registre::PeutSeCacher(lui) || !A::IS_ENTITY_VISIBLE(lui)) return;
+    Jalon(Morceau::kPantins, "cacher sosie", t);
+    A::SET_ENTITY_VISIBLE(lui, false);
+    g.sosie = lui;
+    Noter("hnh_corps1161 sosie=1");
+}
 inline void tout_retirer(Contexte& c) {
     g.ms = c.temps_ms;
+    RendreSosie();
     for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
         g.reprises[k] = g.auLoin[k] = g.assis[k] = Reprises{};
         Retirer(g.corps[k]);
         c.pantin[k] = Ref{};
     }
     g.demande=g.voiture=false;
+    gestes::ToutRetirer();
     g.mienne=Mienne{};
     g.su = 0;  // la prochaine partie redemande ce que le jeu sait faire
 }
+// Une ligne rare : combien d'amis, combien de corps, combien attendent caches, combien sont partis, et combien l'ont fait trop tard.
+inline void Bilan(const Contexte& c) {
+    unsigned amis = 0, corps = 0;
+    for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
+        amis += k != c.ma_place && (c.presents >> k & 1u);
+        corps += g.corps[k].phase == Phase::kLa || g.corps[k].phase == Phase::kPreparation;
+    }
+    const std::uint64_t vu = amis | corps << 4 | std::uint64_t{registre::Caches() & 0xFFu} << 8 | std::uint64_t{g.nes.retires} << 16 | std::uint64_t{g.nes.tardifs} << 40;
+    if (vu == g.bilan || (g.bilanA && c.temps_ms - g.bilanA < 10000u)) return;
+    g.bilan = vu;
+    g.bilanA = c.temps_ms ? c.temps_ms : 1;
+    Noter("hnh_corps1161 amis=%u corps=%u caches=%u retires=%u tardifs=%u", amis, corps, registre::Caches(), g.nes.retires, g.nes.tardifs);
+}
+// Une fois par seconde, sur notre seul registre : un corps ne pour un ami, et qui n'est pas celui qu'il a, s'en va, quel que soit le chemin qui l'a laisse la.
+inline void Balayer(std::uint32_t t) {
+    if (t - g.balaiA < 1000u) return;
+    g.balaiA = t;
+    for (std::size_t k = g.nes.fiches.size(); k-- > 0;) {
+        const registre::Fiche f = g.nes.fiches[k];
+        if (f.retirer || f.place >= HNH_JOUEURS) continue;
+        const Corps& p = g.corps[f.place];
+        const bool leSien = p.phase == Phase::kCreation ? Meme(p.attente.candidat, f.r) : (p.phase == Phase::kLa || p.phase == Phase::kPreparation) && Meme(p.ped, f.r);
+        if (!leSien) Supprimer(f.r, f.modele, true);
+    }
+}
 inline void tour(Contexte& c) {
     g.ms = c.temps_ms;
-    for (const Attente& o : g.orphelins) if (o.attache) { finir(c.temps_ms); break; }
+    registre::Voir(c);
+    finir(c.temps_ms);
+    Balayer(c.temps_ms);
     if (!c.api || !Quelquun(c.moi) || c.ma_place>=HNH_JOUEURS || !PeutCreer()) return;
+    gestes::Tour(c);
     for (std::uint32_t k = 0; k < HNH_JOUEURS; ++k) {
         Corps& p = g.corps[k];
         if ((p.phase==Phase::kLa || p.phase==Phase::kPreparation) && Meme(p.ped,c.moi)) { p=Corps{}; c.pantin[k]=Ref{}; continue; }
@@ -1195,8 +1297,11 @@ inline void tour(Contexte& c) {
         c.pantin[k] = corps(k);
         c.separes = (c.separes & ~(1u << k)) | (p.separe ? 1u << k : 0u);
     }
+    Sosie(c);
+    Bilan(c);
 }
 inline void evenement(Contexte& c, const HnhEvenement& ev) {
+    if (gestes::Evenement(c, ev)) return;
     if ((ev.sorte != HNH_EV_DEPART && ev.sorte!=HNH_EV_ARRIVEE) || ev.de >= HNH_JOUEURS) return;
     if (ev.de==c.ma_place) return;
     if ((g.corps[ev.de].phase==Phase::kLa || g.corps[ev.de].phase==Phase::kPreparation) && Meme(g.corps[ev.de].ped,c.moi))

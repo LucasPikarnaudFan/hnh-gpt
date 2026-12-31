@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::horloge::{Horloge, PING_VALIDE_MS, Seau};
-use crate::lissage::Tampon;
+use crate::lissage::{Echantillon, IMPULSIONS, Tampon};
 use crate::message::{self, Element};
-use crate::monde::{Copies, Foule, Maitres, Suivi, maitre_de};
+use crate::monde::{BUDGET, BUDGET_MIN, Copies, Foule, Ligne, MAITRE_D_AVANT_MS, Maitres, Oeil, Suivi, distance, maitre_de};
 use crate::sieges::{Mot, Table};
 use crate::{
-    Canal, DETRUIT, EN_MISSION, EV_ARRIVEE, EV_COUP, EV_DEGATS, EV_DEPART, EV_DESCENDRE, EV_HEURE, EV_MESSAGE, EV_METEO, EV_MISSION, EV_MONTER, EV_TIR,
-    Envoi, FAMILLE_CAPACITE, FAMILLE_COUP, FAMILLE_HOTE, GENRE_COUP, HnhEtat, HnhEvenement, HnhMonde, HnhVehicule, JOUEURS, Juge, MAITRES_INCONNUS,
-    MONDE_MAX, Refus, TOUS, VEHICULES, regles,
+    Canal, DEGAT_FOULE, DETRUIT, EN_MISSION, EV_ARRIVEE, EV_COUP, EV_DEGATS, EV_DEPART, EV_DESCENDRE, EV_HEURE, EV_MESSAGE, EV_METEO, EV_MISSION,
+    EV_MONTER, EV_RECHERCHE, EV_TIR, Envoi, FAMILLE_BLESSURE, FAMILLE_PRISE, FAMILLE_CAPACITE, FAMILLE_COUP, FAMILLE_DEGAT, FAMILLE_GESTE, FAMILLE_HOTE, GENRE_COUP,
+    HnhEtat, HnhEvenement, HnhMonde, HnhVehicule, JOUEURS, Juge, MAITRES_INCONNUS, MONDE_MAX, Refus, TOUS, VEHICULES, regles,
 };
 
 /// Un etat (moi, la voiture que je conduis) part des que le jeu l'a pose, 40 fois par seconde au plus. Le jeu en pose 25 a 30.
@@ -20,12 +20,23 @@ const ENTRE_ETATS_MS: u64 = 25;
 const REPOS_MS: u64 = 200;
 /// L'hote groupe ce qu'il relaie, chacun groupe ses evenements : 67 messages par seconde au plus, l'autre en accepte 120.
 const GROUPE_MS: u64 = 15;
-/// Quand la ligne prend du retard, envoyer autant ne fait qu'allonger la file : seul le plus neuf part, vingt fois par seconde, puis
-/// huit, puis quatre. Peu de nouvelles fraîches se montrent bien ; soixante vieilles de deux secondes figent tout le monde.
+/// Quand la ligne prend du retard, envoyer autant ne fait qu'allonger la file. On ne garde que cette part du débit d'avant : la foule, les
+/// redites et le lointain se taisent d'abord. Si cela ne suffit pas, seul le plus neuf de chaque joueur part, au pire à ces rythmes : peu de
+/// nouvelles fraîches se montrent bien ; soixante vieilles de deux secondes figent tout le monde.
+const PART_AU_FREIN: [f64; 4] = [1.0, 0.66, 0.28, 0.14];
+const INSUFFISANT: f64 = 0.7;
 const RYTHMES_MS: [u64; 4] = [GROUPE_MS, 50, 120, 250];
+/// Une ligne qui freine dit moins souvent ce qui est à plus de cette distance de celui qui regarde.
+const LOIN_M: f32 = 150.0;
+const LOIN_MS: u64 = 120;
+/// Rien n'a bougé depuis la dernière fois : un joueur, une voiture avec son conducteur, une voiture vide. Le premier mouvement part tout de suite.
+const POSE_MS: [u64; 3] = [100, 200, 700];
 /// L'attente en trop qui fait passer au rythme suivant, puis celle où la file est considérée vide.
 const FILE_MS: [f64; 3] = [120.0, 250.0, 900.0];
 const FILE_VIDE_MS: f64 = 90.0;
+/// Le silence complet d'un autre joueur, qui parle d'ordinaire trente fois par seconde.
+const MUET_MS: u64 = 1000;
+const PARDON_MS: u64 = 10_000;
 /// La file vide depuis ce temps, on reprend d'un cran. Si elle revient dans la minute, on attend deux fois plus, jusqu'au second.
 const TENIR_MS: (u64, u64) = (2_000, 30_000);
 /// Ce que l'hôte relaie a pu attendre sur sa ligne : l'invité l'accepte jusque-là, et le montre en retard.
@@ -52,21 +63,66 @@ const PORTEE_COUP_M: f32 = 30.0;
 const PORTEE_TIR_M: f32 = 600.0;
 /// Avec un juge : la voiture est la ou est son conducteur, a un retard pres. Vide, elle depend de l'hote (`autorite`).
 const VOITURE_M: f32 = 150.0;
-/// Ce que ma version sait faire, dit a l'autre des le debut : `numero`, et le bit 0 de `a`, le monde partage.
+/// Ce que ma version sait faire, dit a l'autre des le debut : `numero`, et dans `a` le bit 0, le monde partage ; le bit 1 (1.16.1), une foule
+/// de 96 par joueur, et montrer sans nouvelle ce qui ne bouge pas.
 const HC: u32 = FAMILLE_CAPACITE << 16 | 1;
 const SAIT_LE_MONDE: u64 = 1;
+const SAIT_LA_GRANDE_FOULE: u64 = 2;
+/// Une voiture de la foule n'est prise qu'une fois : le premier message arrive chez l'hote gagne. Un numero ne ressert pas avant une minute.
+const PRISE_MS: u64 = 30_000;
+const PRISES_GARDEES: usize = 64;
 /// L'hote refait le tour des maitres a ce rythme. Un datagramme se perd : un changement se dit trois fois de suite, puis chaque seconde.
 const MAITRES_MS: u64 = 200;
 const REDIRE_MAITRES_MS: (u64, u64) = (100, 1000);
 /// Sans nouvelle des maitres depuis ce temps, chacun reprend sa propre foule.
 const MAITRES_VALIDES_MS: u64 = 3500;
-/// Un jeu muet depuis ce temps ne montre plus de monde a personne ; plus court, c'est une coupure, et son dernier etat suffit.
+/// Un jeu muet depuis ce temps ne mene plus personne ; plus court, c'est un accroc, et son dernier etat suffit.
 const SANS_ETAT_MS: f64 = 2000.0;
+/// `a_envoyer` tourne toutes les 5 ms ; un trou pareil, c'est ce PC qui s'est arrete.
+const ARRET_MS: u64 = 500;
 /// Une ligne bouchee depuis ce temps ne porte plus de foule : ce joueur reprend la sienne.
 const BOUCHEE_MS: u64 = 3000;
 /// Les coups sur la foule d'un autre : une rafale de mitraillette, une voiture dans la foule. D'un coup, puis par seconde.
 const COUPS: (f64, f64) = (40.0, 20.0);
 const FORCES: (f64, f64) = (10_000.0, 5_000.0);
+/// Les passants d'un maitre qui blessent les autres joueurs : une fusillade entiere, puis deux vies pleines par seconde.
+const BLESSURES: (f64, f64) = (40.0, 20.0);
+const PERTES: (f64, f64) = (4_000.0, 2_000.0);
+/// Les gestes d'un joueur, et les pieces cassees des voitures : un tonneau en casse une vingtaine, et toutes se redisent a qui arrive.
+const GESTES: (f64, f64) = (30.0, 15.0);
+const CASSES: (f64, f64) = (200.0, 40.0);
+/// Dans la police : cinq etoiles au plus.
+const ETOILES_MAX: u32 = 5;
+
+/// Ce que chaque famille a le droit de faire : combien de fois, et pour quelle force en tout.
+struct Comptes {
+    coups: (Seau, Seau),
+    blessures: (Seau, Seau),
+    gestes: Seau,
+    casses: Seau,
+}
+
+impl Comptes {
+    /// `retard_s` : ce qui a pu s'accumuler pendant une coupure ; `marge` : le meme compte, tenu par l'autre bout, ne refuse rien de juste.
+    fn new(retard_s: f64, marge: f64, maintenant: u64) -> Self {
+        let seau = |(coup, seconde): (f64, f64)| Seau::new(coup + seconde * retard_s, seconde * marge, maintenant);
+        Self { coups: (seau(COUPS), seau(FORCES)), blessures: (seau(BLESSURES), seau(PERTES)), gestes: seau(GESTES), casses: seau(CASSES) }
+    }
+    fn prendre(&mut self, e: &HnhEvenement, maintenant: u64) -> Result<(), Refus> {
+        let (nombre, forces) = match famille(e) {
+            FAMILLE_COUP => (&mut self.coups.0, Some(&mut self.coups.1)),
+            FAMILLE_BLESSURE => (&mut self.blessures.0, Some(&mut self.blessures.1)),
+            FAMILLE_GESTE => (&mut self.gestes, None),
+            FAMILLE_DEGAT => (&mut self.casses, None),
+            _ => return Ok(()),
+        };
+        if !nombre.prendre(maintenant) {
+            return Err(Refus::TROP_SOUVENT);
+        }
+        let force = f64::from(e.force);
+        if forces.is_some_and(|f| f.prendre_au_plus(force, maintenant) < force) { Err(Refus::TROP_DE_DEGATS) } else { Ok(()) }
+    }
+}
 
 struct Liaison {
     active: bool,
@@ -76,11 +132,16 @@ struct Liaison {
     seau_evenements: Seau,
     degats: Seau,
     demandes: Seau,
-    coups: Seau,
-    forces: Seau,
+    comptes: Comptes,
     /// Sa version connait les elements du monde partage. Rien de neuf ne part vers qui ne l'a pas dit : il refuserait tout le message.
     sait: bool,
+    /// Il a la 1.16.1 (`SAIT_LA_GRANDE_FOULE`).
+    grande: bool,
     suivi: Suivi,
+    /// Le dernier etat dit de chaque joueur et de chaque voiture, et quand.
+    dits: BTreeMap<(u8, u32), (u64, Element)>,
+    /// Octets par seconde quand la ligne ne freine pas : les joueurs et leurs voitures, puis tout.
+    flux: (f64, f64),
     /// Depuis quand sa ligne est au rythme le plus lent.
     bouchee: Option<u64>,
     ordre_rapide: u32,
@@ -97,6 +158,10 @@ struct Liaison {
     frein_a: u64,
     tenir: u64,
     reprise: Option<u64>,
+    /// La derniere fois qu'il a dit quelque chose, le frein a cet instant, et le dernier silence pardonne.
+    entendu: u64,
+    frein_entendu: usize,
+    pardonne: Option<u64>,
 }
 
 impl Liaison {
@@ -109,10 +174,12 @@ impl Liaison {
             seau_evenements: Seau::new(EVENEMENTS_COUP + EVENEMENTS_SECONDE * RATTRAPAGE_S, EVENEMENTS_SECONDE * 1.1, maintenant),
             degats: Seau::new(DEGATS_COUP, DEGATS_SECONDE, maintenant),
             demandes: Seau::new(DEMANDES_COUP, DEMANDES_SECONDE, maintenant),
-            coups: Seau::new(COUPS.0 + COUPS.1 * RATTRAPAGE_S, COUPS.1 * 1.1, maintenant),
-            forces: Seau::new(FORCES.0 + FORCES.1 * RATTRAPAGE_S, FORCES.1 * 1.1, maintenant),
+            comptes: Comptes::new(RATTRAPAGE_S, 1.1, maintenant),
             sait: false,
+            grande: false,
             suivi: Suivi::default(),
+            dits: BTreeMap::new(),
+            flux: (0.0, 0.0),
             bouchee: None,
             ordre_rapide: 0,
             ordre_sur: 0,
@@ -126,7 +193,22 @@ impl Liaison {
             frein_a: maintenant,
             tenir: TENIR_MS.0,
             reprise: None,
+            entendu: maintenant,
+            frein_entendu: 0,
+            pardonne: None,
         }
+    }
+    /// Plus un mot de lui, meme en retard, puis il reparle : son PC, le notre ou toute la ligne s'est arrete. Ce n'est pas une file, ou ses
+    /// messages continueraient d'arriver : reprendre comme avant, sans remonter cran par cran. Pas plus d'une fois en dix secondes.
+    fn entendre(&mut self, maintenant: u64) {
+        let muet = maintenant.saturating_sub(self.entendu) >= MUET_MS;
+        if muet && self.pardonne.is_none_or(|p| maintenant >= p + PARDON_MS) {
+            self.pardonne = Some(maintenant);
+            self.horloge.oublier_le_silence(maintenant);
+            self.suivi.pardonner();
+            (self.frein, self.frein_a, self.bouchee) = (self.frein.min(self.frein_entendu), maintenant, None);
+        }
+        (self.entendu, self.frein_entendu) = (maintenant, self.frein);
     }
     fn poser(&mut self, e: Element) {
         if self.active && (self.sait || !e.est_neuf()) {
@@ -142,9 +224,12 @@ impl Liaison {
         let (attente, derniere) = self.horloge.attentes(maintenant);
         // Un seul long retard ralentit déjà d'un cran ; deux de suite, ce n'est plus un hasard.
         let voulu = FILE_MS.iter().filter(|seuil| attente > **seuil).count().max(usize::from(derniere > FILE_MS[1]));
+        if self.frein == 0 { self.suivi.ceder(attente, maintenant); }
         if voulu > self.frein {
             let rechute = self.reprise.is_some_and(|a| maintenant.saturating_sub(a) < 2 * TENIR_MS.1);
             self.tenir = if rechute { (self.tenir * 2).min(TENIR_MS.1) } else { TENIR_MS.0 };
+            // Le deuxieme cran ne suffisait pas : cette ligne porte bien moins que la part gardee du debit d'avant.
+            if self.frein == 2 { self.flux.1 = (self.flux.1 * INSUFFISANT).max(self.flux.0); }
             (self.frein, self.frein_a, self.reprise) = (voulu, maintenant, None);
         } else if attente > FILE_VIDE_MS {
             self.frein_a = maintenant;
@@ -153,6 +238,76 @@ impl Liaison {
         }
         self.bouchee = if self.frein + 1 == RYTHMES_MS.len() { self.bouchee.or(Some(maintenant)) } else { None };
     }
+}
+
+impl Liaison {
+    /// Le temps entre deux groupes d'etats.
+    fn rythme(&self) -> u64 {
+        if self.frein == 0 {
+            return GROUPE_MS;
+        }
+        let (joueurs, tout) = self.flux;
+        let foule = if self.suivi.actif() { self.pour_la_foule() } else { 0.0 };
+        let reste = tout * PART_AU_FREIN[self.frein] - foule;
+        if reste >= joueurs { GROUPE_MS } else { (33.0 * joueurs / reste.max(1.0)).min(RYTHMES_MS[self.frein] as f64) as u64 }
+    }
+
+    /// Sous un frein, la foule n'a que ce que les joueurs laissent, en octets par seconde.
+    fn pour_la_foule(&self) -> f64 {
+        let (joueurs, tout) = self.flux;
+        (tout * PART_AU_FREIN[self.frein] - joueurs).clamp(BUDGET_MIN[self.frein], BUDGET[self.frein])
+    }
+
+    fn compter(&mut self, joueurs: usize, tout: usize, ecoule: f64) {
+        if self.frein == 0 {
+            let garde = (-ecoule / 1000.0).exp();
+            self.flux = (self.flux.0 * garde + joueurs as f64, self.flux.1 * garde + tout as f64);
+        }
+    }
+
+    /// Ce qui n'a pas bouge depuis qu'on l'a dit attend son tour. Sous un frein, ce qui est loin de celui qui regarde aussi.
+    fn trier(&mut self, elements: Vec<Element>, table: &Table, ici: Option<[f32; 3]>, maintenant: u64) -> Vec<Element> {
+        let (grande, frein, dits) = (self.grande, self.frein, &mut self.dits);
+        let passe = |e: &Element| {
+            let (cle, pos, pose) = match e {
+                Element::MonEtat { etat, .. } => ((0, 0), etat.pos, POSE_MS[0]),
+                Element::Etat { place, etat, .. } => ((1, u32::from(*place)), etat.pos, POSE_MS[0]),
+                Element::Vehicule { vehicule: v, .. } => ((2, v.numero), v.pos, POSE_MS[if table.conducteur(v.numero).is_some() { 1 } else { 2 }]),
+                _ => return true,
+            };
+            if let Some((quand, avant)) = dits.get(&cle) {
+                let depuis = maintenant.saturating_sub(*quand);
+                let loin = frein > 0 && ici.is_some_and(|i| distance(i, pos) > LOIN_M);
+                if depuis < LOIN_MS && loin || depuis < pose && grande && rien_de_neuf(avant, e) {
+                    return false;
+                }
+            }
+            dits.insert(cle, (maintenant, *e));
+            true
+        };
+        elements.into_iter().filter(passe).collect()
+    }
+}
+
+/// Deux etats qui se montrent pareil, d'une chose posee : l'autre bout n'a rien a en apprendre.
+fn rien_de_neuf(avant: &Element, e: &Element) -> bool {
+    let pres = |a: &[f32], b: &[f32], ecart: f32| a.iter().zip(b).all(|(x, y)| (x - y).abs() < ecart);
+    match (avant, e) {
+        (Element::MonEtat { etat: a, .. }, Element::MonEtat { etat: b, .. }) => meme_joueur(a, b),
+        (Element::Etat { etat: a, generation: g, .. }, Element::Etat { etat: b, generation: h, .. }) => g == h && meme_joueur(a, b),
+        (Element::Vehicule { vehicule: a, .. }, Element::Vehicule { vehicule: b, .. }) => {
+            a.immobile() && b.immobile() && pres(&a.pos, &b.pos, 0.01) && pres(&a.orientation, &b.orientation, 0.001)
+                && pres(&[a.volant, a.gaz, a.frein], &[b.volant, b.gaz, b.frein], 0.02)
+                && (a.modele, a.moteur, a.caisse, a.drapeaux, a.fait_foi) == (b.modele, b.moteur, b.caisse, b.drapeaux, b.fait_foi)
+        }
+        _ => false,
+    }
+}
+
+fn meme_joueur(a: &HnhEtat, b: &HnhEtat) -> bool {
+    a.immobile() && b.immobile() && b.drapeaux & IMPULSIONS == 0 && distance(a.pos, b.pos) < 0.01 && distance(a.vise, b.vise) < 0.05
+        && ((a.cap - b.cap + 540.0).rem_euclid(360.0) - 180.0).abs() < 0.5
+        && (a.drapeaux, a.modele, a.arme, a.sante, a.armure, a.vehicule, a.siege) == (b.drapeaux, b.modele, b.arme, b.sante, b.armure, b.vehicule, b.siege)
 }
 
 /// Un seul état par joueur et par voiture : le dernier posé.
@@ -182,6 +337,10 @@ struct Fiche {
     ordre_auteur: u32,
     /// Une autorité quittée ne fournit plus de poses, même pendant le passage de volant.
     releve: bool,
+    /// Qui en décidait juste avant, et jusqu'à quand : ce qu'il a cassé était déjà en route.
+    avant: Option<(u32, u64)>,
+    /// Hote : ce qui est casse, pour le redire a qui arrive.
+    casses: Vec<HnhEvenement>,
     maj: u64,
     prochain_repos: u64,
 }
@@ -214,8 +373,7 @@ pub struct Noyau {
     liste_pings: Option<(u32, u64)>,
     evenements: VecDeque<HnhEvenement>,
     seau_evenements: Seau,
-    coups: Seau,
-    forces: Seau,
+    comptes: Comptes,
     /// Derniers meteo, heure et mission : redits a qui arrive.
     monde: [Option<HnhEvenement>; 3],
     prochains_pings: u64,
@@ -228,9 +386,15 @@ pub struct Noyau {
     /// Hote : le maitre de chacun, le prochain tour, puis combien de fois le redire vite et quand.
     maitres: Maitres,
     prochains_maitres: u64,
+    /// Le dernier appel de `a_envoyer`.
+    tour: u64,
+    /// Hote : les voitures de la foule prises il y a peu (`a` du message), par qui et quand.
+    prises: VecDeque<(u64, u32, u64)>,
     redire_maitres: (u32, u64),
     /// Invite : ce que l'hote en a dit, l'ordre du paquet et l'heure de son arrivee.
     maitres_recus: Option<(u16, u32, u64)>,
+    /// Invite : la liste d'avant le dernier changement, et quand il l'a appris.
+    maitres_d_avant: Option<(u16, u64)>,
     /// La foule de chaque maitre : la mienne, et chez l'hote celles qu'il relaie.
     foules: [Foule; JOUEURS],
     copies: Copies,
@@ -265,8 +429,7 @@ impl Noyau {
             liste_pings: None,
             evenements: VecDeque::new(),
             seau_evenements: Seau::new(EVENEMENTS_COUP, EVENEMENTS_SECONDE, maintenant),
-            coups: Seau::new(COUPS.0, COUPS.1, maintenant),
-            forces: Seau::new(FORCES.0, FORCES.1, maintenant),
+            comptes: Comptes::new(0.0, 1.0, maintenant),
             monde: [None; 3],
             prochains_pings: maintenant,
             maintenant,
@@ -275,8 +438,11 @@ impl Noyau {
             sait_le_monde: true,
             maitres: Maitres::default(),
             prochains_maitres: maintenant,
+            tour: 0,
+            prises: VecDeque::new(),
             redire_maitres: (0, maintenant),
             maitres_recus: None,
+            maitres_d_avant: None,
             foules: std::array::from_fn(|_| Foule::default()),
             copies: Copies::default(),
         }
@@ -347,7 +513,8 @@ impl Noyau {
         };
         self.liaisons[i].poser(accueil);
         self.dire_ce_que_je_sais(place);
-        for e in self.monde.into_iter().flatten() {
+        // Ce qui est casse se redit au nom de l'hote : celui qui l'avait dit ne conduit peut-etre plus.
+        for e in self.monde.into_iter().flatten().chain(self.vehicules.values().flat_map(|f| f.casses.iter().map(|c| HnhEvenement { de: 0, ..*c }))) {
             self.liaisons[i].poser(Element::Evenement(e));
         }
         self.dire_presents(place);
@@ -374,7 +541,7 @@ impl Noyau {
             }
             self.place = None;
             self.presents = 0;
-            self.maitres_recus = None;
+            (self.maitres_recus, self.maitres_d_avant) = (None, None);
             self.foules = std::array::from_fn(|_| Foule::default());
             self.copies = Copies::default();
             self.vehicules.clear();
@@ -407,7 +574,7 @@ impl Noyau {
     /// Avant tout element nouveau : une 1.15 recoit un message d'une famille qu'elle ignore, et la partie marche comme avant.
     fn dire_ce_que_je_sais(&mut self, a_qui: u32) {
         if let Some(de) = self.place.filter(|_| self.hote || self.sait_le_monde) {
-            let e = HnhEvenement { sorte: EV_MESSAGE, de, vers: a_qui, numero: HC, a: SAIT_LE_MONDE, ..HnhEvenement::default() };
+            let e = HnhEvenement { sorte: EV_MESSAGE, de, vers: a_qui, numero: HC, a: SAIT_LE_MONDE | SAIT_LA_GRANDE_FOULE, ..HnhEvenement::default() };
             self.liaisons[if self.hote { a_qui as usize } else { 0 }].poser(Element::Evenement(e));
         }
     }
@@ -433,6 +600,7 @@ impl Noyau {
             return Err(Refus::message("sens interdit"));
         }
         let l = &mut self.liaisons[de as usize];
+        l.entendre(maintenant);
         if canal == Canal::Sur {
             if ordre.wrapping_sub(l.recu_sur).cast_signed() <= 0 {
                 return Ok(());
@@ -443,7 +611,12 @@ impl Noyau {
         for e in elements {
             if let Element::Evenement(e) = &e && famille(e) == FAMILLE_CAPACITE {
                 // Gardee ici : ni rendue au jeu, ni relayee. Un vieil hote pourrait relayer celle d'un autre invite, elle ne dit rien de lui.
-                self.liaisons[de as usize].sait |= (self.hote || e.de == 0) && e.a & SAIT_LE_MONDE != 0;
+                let l = &mut self.liaisons[de as usize];
+                if (self.hote || e.de == 0) && !l.sait {
+                    (l.sait, l.grande) = (e.a & SAIT_LE_MONDE != 0, e.a & SAIT_LA_GRANDE_FOULE != 0);
+                    // Il arrive : sa foule n'attend pas le prochain tour.
+                    self.prochains_maitres = maintenant;
+                }
             } else if e.est_neuf() {
                 if !self.appliquer_monde(de, e, ordre) {
                     suite = Err(Refus::message("trop d'entites"));
@@ -493,6 +666,8 @@ impl Noyau {
                         (etat.pos, etat.vitesse) = (ici, [0.0; 3]);
                     }
                 }
+                // Il vient de dire ou il est : son maitre se choisit tout de suite, sa foule n'attend que cela.
+                if self.joueurs[i].dernier().is_none() { self.prochains_maitres = self.maintenant; }
                 if self.joueurs[i].ajouter(ordre, etat, self.horloge_hote.commun(self.maintenant)) {
                     self.relayer(de, Element::Etat { place: de as u8, generation: self.generations[i], ordre, etat });
                 }
@@ -614,6 +789,9 @@ impl Noyau {
             Element::Disparu { numero, .. } if self.hote => self.foules[de as usize].disparu(numero),
             Element::Disparu { maitre, numero } => self.copies.disparu(maitre, numero),
             Element::Maitres(m) if self.maitres_recus.is_none_or(|(_, o, _)| ordre.wrapping_sub(o).cast_signed() > 0) => {
+                if let Some((avant, ..)) = self.maitres_recus.filter(|r| r.0 != m) {
+                    self.maitres_d_avant = Some((avant, maintenant));
+                }
                 self.maitres_recus = Some((m, ordre, maintenant));
             }
             _ => {}
@@ -636,8 +814,20 @@ impl Noyau {
         maitre_de(self.maitres(), place as usize).map(|m| m as u32)
     }
 
-    /// Hote : ou est ce joueur, s'il peut partager un monde. Pas en mission, pas muet, et une ligne qui porte une foule.
-    fn oeil(&self, place: usize) -> Option<[f32; 3]> {
+    /// Est-ce `de` qui fait vivre la foule de cette place ? Juste apres un changement, celui d'avant compte encore.
+    fn mene(&self, de: u32, place: u32) -> bool {
+        let avant = || {
+            if self.hote {
+                return self.maitres.d_avant(place as usize, self.maintenant).map(|m| m as u32);
+            }
+            let (mot, _) = self.maitres_d_avant.filter(|(_, quand)| self.maintenant < quand + MAITRE_D_AVANT_MS)?;
+            maitre_de(mot, place as usize).map(|m| m as u32)
+        };
+        de != place && self.present(place) && (self.maitre(place) == Some(de) || avant() == Some(de))
+    }
+
+    /// Hote : ou est ce joueur, s'il peut partager un monde. Pas en mission, et une ligne qui porte une foule.
+    fn oeil(&self, place: usize) -> Option<Oeil> {
         let commun = self.horloge_hote.commun(self.maintenant);
         let l = &self.liaisons[place];
         let (sait, etat, age) = if place == 0 {
@@ -647,7 +837,7 @@ impl Noyau {
             let e = self.joueurs[place].dernier()?;
             (l.sait && l.bouchee.is_none_or(|b| self.maintenant < b + BOUCHEE_MS), e, commun - f64::from(e.temps_ms))
         };
-        (sait && age < SANS_ETAT_MS && etat.drapeaux & EN_MISSION == 0).then_some(etat.pos)
+        (sait && etat.drapeaux & EN_MISSION == 0).then_some(Oeil { pos: etat.pos, muet: age >= SANS_ETAT_MS })
     }
 
     /// Hote : refaire le tour des maitres, et le dire.
@@ -698,18 +888,86 @@ impl Noyau {
     pub fn lire_monde(&self, maintenant_ms: u64) -> Vec<HnhMonde> {
         let Some(moi) = self.place.filter(|_| !self.hote && self.horloge().connue()) else { return Vec::new() };
         match self.maitre(moi) {
-            Some(m) if m != moi => self.copies.lire(m as usize, self.horloge().commun(maintenant_ms), maintenant_ms),
+            Some(m) if m != moi => {
+                let commun = self.horloge().commun(maintenant_ms);
+                let silence = self.joueurs[m as usize].arrivee().map_or(0.0, |a| commun - a);
+                self.copies.lire(m as usize, commun, silence, maintenant_ms)
+            }
             _ => Vec::new(),
         }
     }
 
     /// Un coup sur une entite : seulement chez le maitre dont je montre la foule, et sur quelque chose.
     fn coup_permis(&self, e: &HnhEvenement) -> Result<(), Refus> {
-        if self.maitre(e.de) != Some(e.vers) {
+        // Son maitre vient de changer : il a touche ce qu'il voyait encore, et l'ancien le fait toujours vivre.
+        if self.maitre(e.de) != Some(e.vers) && !self.mene(e.vers, e.de) {
             return Err(Refus::RESERVE);
         }
         let (genre, cible) = (e.numero & 0xFFFF, e.a as u32);
         if (1..=3).contains(&genre) && (1..=0xFFFF).contains(&cible) { Ok(()) } else { Err(Refus::HORS_BORNES) }
+    }
+
+    /// Un passant blesse un joueur : seul le maitre de ce joueur peut le dire, et a lui seul. `a` : le passant, son arme au-dessus du bit 32.
+    fn blessure_permise(&self, e: &HnhEvenement) -> Result<(), Refus> {
+        if e.vers == TOUS || !self.mene(e.de, e.vers) {
+            return Err(Refus::RESERVE);
+        }
+        if (1..=3).contains(&(e.numero & 0xFFFF)) && (1..=0xFFFF).contains(&(e.a as u32)) { Ok(()) } else { Err(Refus::HORS_BORNES) }
+    }
+
+    /// Une voiture de la foule prise par un joueur, dit a tous : `a` la nomme, et son maitre au-dessus du bit 32. Elle vient de sa rue.
+    fn prise_permise(&self, e: &HnhEvenement) -> Result<(), Refus> {
+        let (numero, maitre) = (e.a as u32, (e.a >> 32) as u32);
+        if e.numero & 0xFFFF != 1 || !(1..=0xFFFF).contains(&numero) || maitre >= JOUEURS as u32 {
+            return Err(Refus::HORS_BORNES);
+        }
+        if e.vers == TOUS && (maitre == e.de || self.mene(maitre, e.de)) { Ok(()) } else { Err(Refus::RESERVE) }
+    }
+
+    /// Hote : deux joueurs prennent la meme voiture dans la meme seconde. Un seul l'a, le meme partout : l'autre ne recoit que l'annonce du premier.
+    fn prendre(&mut self, e: &HnhEvenement) -> Result<(), Refus> {
+        let maintenant = self.maintenant;
+        self.prises.retain(|p| p.2 + PRISE_MS > maintenant);
+        if self.prises.iter().any(|p| p.0 == e.a && p.1 != e.de) {
+            return Err(Refus::RESERVE);
+        }
+        if self.prises.len() >= PRISES_GARDEES { self.prises.pop_front(); }
+        self.prises.push_back((e.a, e.de, maintenant));
+        Ok(())
+    }
+
+    /// Les etoiles de la police : un joueur le dit a son maitre (`a` = 0), le maitre a ceux qui dependent de lui (`a` = 1).
+    fn recherche_permise(&self, e: &HnhEvenement) -> Result<(), Refus> {
+        let juste = match e.a {
+            0 => e.vers != TOUS && self.mene(e.vers, e.de),
+            1 => (0..JOUEURS as u32).any(|p| (e.vers == TOUS || e.vers == p) && self.mene(e.de, p)),
+            _ => return Err(Refus::HORS_BORNES),
+        };
+        if e.numero > ETOILES_MAX { Err(Refus::HORS_BORNES) } else if juste { Ok(()) } else { Err(Refus::RESERVE) }
+    }
+
+    /// Une piece cassee : celui qui decide de cette voiture, ou qui en decidait a l'instant. Celles de la foule sont a leur maitre. Qui vient
+    /// d'en abimer la copie le demande a celui qui decide, et a lui seul : son jeu tranche, puis le dit a tous.
+    fn degat_permis(&self, e: &HnhEvenement) -> Result<(), Refus> {
+        let (genre, numero, maitre) = (e.numero & 0xFFFF, e.a as u32, (e.a & !DEGAT_FOULE) >> 32);
+        let foule = e.a & DEGAT_FOULE != 0;
+        let bornes = if foule { 1..=0xFFFF } else { 1..=VEHICULES as u32 };
+        if !(1..=5).contains(&genre) || !bornes.contains(&numero) || maitre >= JOUEURS as u64 || !foule && maitre != 0 || e.force > 1.0 {
+            return Err(Refus::HORS_BORNES);
+        }
+        let juste = if foule {
+            if maitre == u64::from(e.de) { (0..JOUEURS as u32).any(|p| (e.vers == TOUS || e.vers == p) && self.mene(e.de, p)) } else { maitre == u64::from(e.vers) && self.mene(e.vers, e.de) }
+        } else {
+            let avant = self.vehicules.get(&numero).and_then(|f| f.avant).filter(|(_, fin)| self.maintenant < *fin);
+            [e.de, e.vers].contains(&self.autorite(numero)) || avant.is_some_and(|a| a.0 == e.de)
+        };
+        if juste { Ok(()) } else { Err(Refus::RESERVE) }
+    }
+
+    /// Un message dit a tous ne va qu'a ceux qu'il regarde : la foule d'un maitre et ses etoiles, a ceux qui en dependent.
+    fn regarde(&self, e: &HnhEvenement, place: u32) -> bool {
+        let au_groupe = e.sorte == EV_RECHERCHE && e.a == 1 || famille(e) == FAMILLE_DEGAT && e.a & DEGAT_FOULE != 0;
+        e.vers != TOUS || !au_groupe || self.mene(e.de, place)
     }
 
     fn relayer(&mut self, sauf: u32, e: Element) {
@@ -734,6 +992,7 @@ impl Noyau {
             if de.unwrap_or(0) == vers.unwrap_or(0) { continue; }
             if let Some(f) = self.vehicules.get_mut(&numero) {
                 f.releve = true;
+                f.avant = Some((de.unwrap_or(0), self.maintenant + MAITRE_D_AVANT_MS));
             }
             for l in &mut self.liaisons {
                 let garder = |e: &Element| !matches!(e, Element::Vehicule { vehicule, .. } if vehicule.numero == numero);
@@ -785,11 +1044,14 @@ impl Noyau {
             auteur: TOUS,
             ordre_auteur: 0,
             releve: false,
+            avant: None,
+            casses: Vec::new(),
             maj: maintenant,
             prochain_repos: maintenant + REPOS_MS,
         });
         if f.releve || f.dernier.modele != v.modele || (f.dernier.drapeaux ^ v.drapeaux) & DETRUIT != 0 {
             if v.temps_ms <= f.dernier.temps_ms { return false; }
+            if f.dernier.modele != v.modele || v.drapeaux & DETRUIT != 0 { f.casses.clear(); }
             // Ne pas interpoler la fin de vie d'une copie avec une nouvelle
             // voiture ni laisser une correction antérieure tirer une épave.
             f.tampon = Tampon::new();
@@ -799,6 +1061,8 @@ impl Noyau {
             return false;
         }
         if v.temps_ms >= f.dernier.temps_ms {
+            // Reparee : il n'y a plus rien de casse a redire.
+            if v.caisse > f.dernier.caisse.saturating_add(50) { f.casses.clear(); }
             f.dernier = v;
         }
         f.maj = maintenant;
@@ -864,8 +1128,14 @@ impl Noyau {
                 FAMILLE_CAPACITE => return Err(Refus::RESERVE),
                 FAMILLE_HOTE if e.de != 0 => return Err(Refus::RESERVE),
                 FAMILLE_COUP => self.coup_permis(&e)?,
+                FAMILLE_BLESSURE => self.blessure_permise(&e)?,
+                FAMILLE_DEGAT => self.degat_permis(&e)?,
+                FAMILLE_PRISE => self.prise_permise(&e)?,
+                // Dix gestes ; dans les huit premiers bits de `a`, la place de celui qu'ils visent, comptee a partir de un ; `force`, le cap.
+                FAMILLE_GESTE if !(1..=10).contains(&(e.numero & 0xFFFF)) || e.a & 0xFF > JOUEURS as u64 || e.force > 360.0 => return Err(Refus::HORS_BORNES),
                 _ => {}
             },
+            EV_RECHERCHE => self.recherche_permise(&e)?,
             _ => {}
         }
         if e.vers == e.de || e.vers != TOUS && !self.present(e.vers) {
@@ -896,15 +1166,21 @@ impl Noyau {
         if e.sorte == EV_MONTER && e.de != 0 && !self.liaisons[e.de as usize].demandes.prendre(self.maintenant) {
             return Err(Refus::TROP_SOUVENT);
         }
-        if famille(&e) == FAMILLE_COUP {
-            let l = &mut self.liaisons[e.de as usize];
-            compter(&mut l.coups, &mut l.forces, &e, self.maintenant)?;
-        }
+        // L'hote compte les siens comme chaque invite compte les siens ; ceux d'un invite, avec de quoi rattraper une coupure.
+        let comptes = if e.de == 0 { &mut self.comptes } else { &mut self.liaisons[e.de as usize].comptes };
+        comptes.prendre(&e, self.maintenant)?;
+        if famille(&e) == FAMILLE_PRISE { self.prendre(&e)?; }
         self.asseoir(&e);
         if e.de == 0 && e.vers == TOUS && [EV_METEO, EV_HEURE, EV_MISSION].contains(&e.sorte) {
             self.monde[(e.sorte - EV_METEO) as usize] = Some(e);
         }
+        if famille(&e) == FAMILLE_DEGAT && e.vers == TOUS && e.a & DEGAT_FOULE == 0 && let Some(f) = self.vehicules.get_mut(&(e.a as u32)) {
+            retenir(&mut f.casses, e);
+        }
         for p in (0..JOUEURS as u32).filter(|p| *p != e.de && (e.vers == TOUS || e.vers == *p)) {
+            if !self.regarde(&e, p) {
+                continue;
+            }
             if p == 0 { self.annoncer(e) } else { self.liaisons[p as usize].poser(Element::Evenement(e)) }
         }
         Ok(())
@@ -937,9 +1213,21 @@ impl Noyau {
         let ecoule = maintenant_ms.saturating_sub(self.maintenant).min(1000) as f64;
         self.maintenant = self.maintenant.max(maintenant_ms);
         let maintenant = self.maintenant;
+        // Ce PC s'est arrete un moment : les autres n'y sont pour rien. Lire d'abord ce qu'ils ont dit pendant ce temps, juger ensuite.
+        if self.tour != 0 && maintenant > self.tour + ARRET_MS {
+            self.prochains_maitres = maintenant + 2 * MAITRES_MS;
+        }
+        self.tour = maintenant;
         self.liaisons[0].horloge.glisser(ecoule);
-        self.joueurs.iter_mut().for_each(|t| t.glisser(ecoule));
-        self.vehicules.values_mut().for_each(|f| f.tampon.glisser(ecoule));
+        let commun = self.horloge().commun(maintenant);
+        self.joueurs.iter_mut().for_each(|t| {
+            t.glisser(ecoule);
+            t.attendre(commun, ecoule);
+        });
+        self.vehicules.values_mut().for_each(|f| {
+            f.tampon.glisser(ecoule);
+            f.tampon.attendre(commun, ecoule);
+        });
         self.copies.glisser(ecoule);
         self.copies.purger(maintenant);
         self.foules.iter_mut().for_each(|f| f.purger(maintenant));
@@ -963,6 +1251,8 @@ impl Noyau {
             self.choisir_les_maitres();
         }
         let regards = self.regards();
+        // Ou est celui qui est au bout de chaque ligne. L'hote, lui, relaie a tout le monde : rien n'y est loin.
+        let ici: [_; JOUEURS] = std::array::from_fn(|i| self.joueurs[i].dernier().filter(|_| self.hote).map(|e| e.pos));
         let mut envois = Vec::new();
         for (i, l) in self.liaisons.iter_mut().enumerate().filter(|(_, l)| l.active) {
             l.regler(maintenant);
@@ -976,38 +1266,45 @@ impl Noyau {
             if l.sait {
                 l.suivi.suivre(regards[i].as_ref().map(|r| r.0), &mut l.sur);
                 if du && let Some((maitre, yeux)) = &regards[i] && (!l.rapide.is_empty() || l.suivi.presse(maintenant)) {
-                    foule = l.suivi.dire(&self.foules[*maitre], yeux, l.frein, maintenant, &mut l.sur);
+                    let ligne = Ligne { frein: l.frein, reste: l.pour_la_foule(), grande: l.grande, relais: self.hote && *maitre != 0 };
+                    foule = l.suivi.dire(&self.foules[*maitre], yeux, ligne, maintenant, &mut l.sur);
                 }
             }
+            let mut tout = 0;
             let mut ajouter = |canal, messages: Vec<Vec<u8>>| {
+                tout += messages.iter().map(Vec::len).sum::<usize>();
                 envois.extend(messages.into_iter().map(|octets| Envoi { vers: i as u32, canal, octets }));
             };
             if !l.sur.is_empty() && maintenant >= l.prochain_sur {
                 l.prochain_sur = maintenant + GROUPE_MS;
                 ajouter(Canal::Sur, message::ecrire(Canal::Sur, &mut l.ordre_sur, &std::mem::take(&mut l.sur)));
             }
+            let mut joueurs = 0;
             if du && !(l.rapide.is_empty() && foule.is_empty()) {
-                l.prochain_rapide = maintenant + RYTHMES_MS[l.frein];
+                l.prochain_rapide = maintenant + l.rythme();
                 for e in &mut l.rapide {
                     if let Element::Pong { recu, rendu, .. } = e {
                         *rendu = recu.wrapping_add((maintenant as u32).wrapping_sub(*rendu));
                     }
                 }
+                // D'abord le plus neuf de chacun, ensuite seulement ce qui peut attendre : sinon c'est le plus vieux qui partirait.
                 let neufs = std::mem::take(&mut l.rapide);
+                let neufs = if l.frein == 0 { neufs } else { plus_neufs(neufs) };
+                let neufs = l.trier(neufs, &self.table, ici[i], maintenant);
+                joueurs = neufs.iter().map(Element::taille).sum();
                 let mut elements = std::mem::take(&mut l.redites);
-                if l.frein == 0 {
+                if l.frein > 0 {
+                    elements.clear();
+                } else if l.horloge.perd(maintenant) {
                     // Redire double l'envoi. Un relais ne perd rien, mais il cesse de lire qui lui en envoie trop : ne redire que si
                     // cette ligne perd des paquets.
-                    if l.horloge.perd(maintenant) {
-                        l.redites = neufs.iter().filter(|e| e.est_un_etat()).copied().collect();
-                    }
-                    elements.extend(neufs);
-                } else {
-                    elements = plus_neufs(neufs);
+                    l.redites = neufs.iter().filter(|e| e.est_un_etat()).copied().collect();
                 }
+                elements.extend(neufs);
                 elements.extend(foule);
                 ajouter(Canal::Rapide, message::ecrire(Canal::Rapide, &mut l.ordre_rapide, &elements));
             }
+            l.compter(joueurs, tout, ecoule);
         }
         envois
     }
@@ -1083,9 +1380,7 @@ impl Noyau {
             return self.trancher(e);
         }
         let e = self.controler(e)?;
-        if famille(&e) == FAMILLE_COUP {
-            compter(&mut self.coups, &mut self.forces, &e, self.maintenant)?;
-        }
+        self.comptes.prendre(&e, self.maintenant)?;
         self.asseoir(&e);
         self.liaisons[0].poser(Element::Evenement(e));
         Ok(())
@@ -1182,13 +1477,32 @@ fn famille(e: &HnhEvenement) -> u32 {
     if e.sorte == EV_MESSAGE { e.numero >> 16 } else { 0 }
 }
 
-/// Les coups sur la foule d'un autre : ni trop, ni trop fort.
-fn compter(coups: &mut Seau, forces: &mut Seau, e: &HnhEvenement, maintenant: u64) -> Result<(), Refus> {
-    let force = f64::from(e.force);
-    if !coups.prendre(maintenant) {
-        return Err(Refus::TROP_SOUVENT);
+/// Les pieces dont parle ce degat (hnh_online_degats.hpp) : pneus, vitres et portes se nomment une a une, ou d'un masque ; un choc et les feux
+/// disent tout leur etat a la fois.
+fn pieces(e: &HnhEvenement) -> u32 {
+    match (e.numero & 0xFFFF, (e.b >> 16 & 0xFF) as u32) {
+        (2..=4, 0) => 1 << (e.b & 31),
+        (2..=4, masque) => masque,
+        _ => 1,
     }
-    if forces.prendre_au_plus(force, maintenant) < force { Err(Refus::TROP_DE_DEGATS) } else { Ok(()) }
+}
+
+/// Garde de quoi redire l'etat d'une voiture : pour chaque piece, la derniere nouvelle. Ainsi vingt-quatre messages au plus.
+fn retenir(casses: &mut Vec<HnhEvenement>, e: HnhEvenement) {
+    let genre = |c: &HnhEvenement| c.numero & 0xFFFF;
+    // Trois fois mille : reparee. Ses feux restent ce qu'ils sont.
+    if genre(&e) == 1 && [0, 16, 32].iter().all(|d| e.b >> d & 0xFFFF == 1000) {
+        return casses.retain(|c| genre(c) == 5);
+    }
+    casses.push(e);
+    let mut redites = [0_u32; 6];
+    // De la plus neuve a la plus ancienne : celle dont tout a ete redit depuis ne sert plus.
+    for i in (0..casses.len()).rev() {
+        let (vues, siennes) = (&mut redites[genre(&casses[i]) as usize % 6], pieces(&casses[i]));
+        let inutile = siennes & !*vues == 0;
+        *vues |= siennes;
+        if inutile { casses.remove(i); }
+    }
 }
 
 fn mouvement(sorte: u32, place: u32) -> HnhEvenement {

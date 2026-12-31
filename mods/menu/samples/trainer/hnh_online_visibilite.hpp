@@ -87,7 +87,7 @@ struct Suivi {
         const bool neuf=P::Montre(1);
         // Depuis la 1.16 la visée est dite : elle ne suspend pas ce contrôle, qui l'ignorait déjà.
         const U interdits=HNH_SAUTE|HNH_TOMBE|HNH_NAGE|(neuf?0u:U{HNH_VISE})|HNH_TIRE|HNH_FRAPPE|HNH_RECHARGE|
-                          HNH_ENTRE|HNH_SORT|HNH_EN_MISSION|HNH_PAUSE;
+                          HNH_ENTRE|HNH_SORT|HNH_EN_MISSION;
         for(U j=0;j<HNH_JOUEURS;++j) {
             auto& s=suivis[j];
             if(j==c.ma_place){s={};continue;}
@@ -131,7 +131,8 @@ struct Suivi {
                 case Etat::Ecart:s.Signaler(t,"ecart");break;
                 case Etat::Rendre:
                     if(s.aRetabli && t-s.retabli<15000u)break;
-                    if(!visible && P::La("SET_ENTITY_VISIBLE")) A::SET_ENTITY_VISIBLE(p.ped,true);
+                    // Simplifié, le montrer arrêterait le jeu (hnh_online_registre.hpp) : ce sera pour plus tard.
+                    if(!visible && P::La("SET_ENTITY_VISIBLE") && registre::PeutSeCacher(p.ped)) A::SET_ENTITY_VISIBLE(p.ped,true);
                     else if(visible && alpha==0 && P::La("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(p.ped);
                     else {s.Signaler(t,"bloque");break;}
                     s.aRetabli=true;s.retabli=t;s.obs={};s.Signaler(t,"retabli");

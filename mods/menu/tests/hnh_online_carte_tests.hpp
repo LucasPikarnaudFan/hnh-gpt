@@ -27,6 +27,7 @@ namespace cartes {
 
 namespace ca = hnh_online::carte;
 namespace no = hnh_online::noms;
+namespace gr = hnh_online::grande;
 using hnh_online::Contexte;
 using Ref = shvi_entity_ref;
 
@@ -36,6 +37,8 @@ struct Pose {
     float x = 0, y = 0, z = 0;
     std::vector<std::uint32_t> couleurs;
     std::string pseudo;       // le texte libre que le jeu a recopie
+    std::uint32_t script = 0; // celui qui l'a pose : lui seul le voit et le retire ; il part avec lui
+    int cap = -1;             // en degres ; -1 : le jeu n'en a pas recu
 };
 struct Jeu {
     std::map<std::uint32_t, Pose> poses;
@@ -48,6 +51,22 @@ struct Jeu {
     bool relu = false;  // son programme est celui que le menu a relu : lui seul accepte un texte libre
     std::uint32_t refuseStyle = 0, fleche = 0;  // fleche : la seule entree, hors les couleurs, que le menu a le droit d'ajouter ; zero : aucune
     float regard = 0;  // de combien le dernier regard passait au-dessus de quelqu'un
+    // La regle des scripts (hnh_passage.h). kAvant : les essais d'avant, un seul script et rien de dit. kVieux : le noyau de la 1.16.0, qui passe apres
+    // n'importe lequel ; sans gestionnaire, la fonction fait une faute et reste arretee. kNeuf : celui de la 1.16.1 ; elle n'est pas appelee, et rend zero.
+    enum Noyau { kAvant, kVieux, kNeuf } noyau = kAvant;
+    std::uint32_t script = 0;    // celui du moment ; 7 : l'histoire
+    std::uint32_t histoire = 7;  // le numero de l'histoire
+    int retenus = 0;             // appels faits sans le droit
+    std::uint32_t fautesDuJeu = 0;
+    int capFaute = 0;            // la fonction du cap fait une faute au n-ieme appel
+    bool sourd = false;          // SET_BLIP_COORDS repond toujours non
+    bool Droit() const { return noyau == kAvant || script == histoire; }
+    void Entrer(Noyau n) { noyau = n, script = histoire; if (n == kNeuf) absentes.clear(); }
+    // Le script de l'histoire finit et un autre prend sa place : le jeu retire tout ce qu'il avait pose. `reste` : un second a cote, le premier vit encore.
+    void Changer(std::uint32_t numero, bool reste = false) {
+        for (auto it = poses.begin(); it != poses.end();) it = !reste && it->second.script == histoire ? poses.erase(it) : std::next(it);
+        histoire = script = numero;
+    }
     void Faute(const char* f) { if (fautes.size() < 20) fautes.emplace_back(f); }
     int Total() const { int n = 0; for (const auto& [h, k] : appels) n += k; return n; }
     int Fois(const char* n) const { const auto it = appels.find(shvi::sdk::EngineHash(n)); return it == appels.end() ? 0 : it->second; }
@@ -59,6 +78,12 @@ struct Jeu {
     }
 };
 inline Jeu* g_j = nullptr;
+// Ce que le noyau dit au menu depuis la 1.16.1. Les essais d'avant n'en ont rien : ils restent ceux du chemin de secours.
+inline std::set<std::uint64_t> DuNoyau() {
+    std::set<std::uint64_t> r;
+    for (const char* n : {"HNH_BLIP_CAP", "HNH_SCRIPT_PEUT", "HNH_SCRIPT_NUMERO", "HNH_CALL_FAULTS"}) r.insert(shvi::sdk::EngineHash(n));
+    return r;
+}
 inline std::uint64_t g_nom = 0;
 inline std::vector<std::uint64_t> g_cases;
 alignas(16) inline std::uint64_t g_rendu[8];
@@ -72,6 +97,7 @@ inline std::map<std::uint64_t, Fonction>& Fonctions() {
             if (p.style != ca::kAmi && p.style != hnh_online::reperes::kStyle) j.Faute("un style que ce jeu ne dessine pas");
             if (j.refuseTout || p.style == j.refuseStyle) return;
             j.poses[++j.dernier] = p;
+            j.poses[j.dernier].script = j.script;
             r[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(j.dernier)));  // le jeu etend le signe
         };
         n("BLIP_ADD_FOR_COORDS", [naitre](Jeu& j, const std::uint64_t* a, std::uint64_t* r) {
@@ -88,14 +114,19 @@ inline std::map<std::uint64_t, Fonction>& Fonctions() {
         });
         n("SET_BLIP_COORDS", [](Jeu& j, const std::uint64_t* a, std::uint64_t* r) {
             const auto it = j.poses.find(static_cast<std::uint32_t>(a[0]));
-            if (it == j.poses.end() || it->second.corps) return j.Faute("un point perdu ou porte est deplace");
+            if (j.sourd) return;
+            if (it == j.poses.end() || it->second.corps) {  // le vrai cherche dans tous ses points et rend faux (0x44EF2D0) ; avant la 1.16.1, le menu ne regardait pas
+                if (j.noyau != Jeu::kNeuf) j.Faute("un point perdu ou porte est deplace");
+                return;
+            }
             it->second.x = shvi_u2f(a[1]), it->second.y = shvi_u2f(a[1] >> 32), it->second.z = shvi_u2f(a[2]);
             r[0] = 1;
         });
-        n("DOES_BLIP_EXIST", [](Jeu& j, const std::uint64_t* a, std::uint64_t* r) { r[0] = !j.oublie && j.poses.count(static_cast<std::uint32_t>(a[0])); });
+        n("DOES_BLIP_EXIST", [](Jeu& j, const std::uint64_t* a, std::uint64_t* r) { const auto it = j.poses.find(static_cast<std::uint32_t>(a[0])); r[0] = !j.oublie && it != j.poses.end() && it->second.script == j.script; });
         n("REMOVE_BLIP", [](Jeu& j, const std::uint64_t* a, std::uint64_t*) {
             auto* const boite = reinterpret_cast<std::uint64_t*>(static_cast<std::uintptr_t>(a[0]));
             if (a[0] % 16 || boite[1]) j.Faute("la case du numero n'a pas la forme attendue");
+            if (const auto it = j.poses.find(static_cast<std::uint32_t>(boite[0])); it != j.poses.end() && it->second.script != j.script) j.Faute("un point retire par un autre script que le sien");
             if (!j.poses.erase(static_cast<std::uint32_t>(boite[0]))) j.Faute("un point retire deux fois");
             boite[0] = 0;
         });
@@ -106,7 +137,7 @@ inline std::map<std::uint64_t, Fonction>& Fonctions() {
             bool connue = teinte == ca::kGris;
             for (const auto& c : ca::kCouleurs) connue = connue || c.jeu == teinte;
             if (!connue && (!j.fleche || teinte != j.fleche)) j.Faute("un effet que personne n'a choisi");
-            if (!connue && !it->second.corps) j.Faute("une fleche sur un point qui n'a pas de cap");
+            if (!connue && !it->second.corps && it->second.cap < 0) j.Faute("une fleche sur un point qui n'a pas de cap");
             it->second.couleurs.push_back(static_cast<std::uint32_t>(a[1]));
             r[0] = 1;
         });
@@ -126,6 +157,18 @@ inline std::map<std::uint64_t, Fonction>& Fonctions() {
             if (!it->second.pseudo.empty()) j.Faute("des lettres rendues pendant que la carte les lit peut-etre");
             if (!lettres || !*lettres || std::strlen(lettres) > 23 || !hnh_online::lignes::Utf8(lettres) || std::strpbrk(lettres, "~<>\n\r\t")) return j.Faute("un pseudo sale est arrive au jeu");
             it->second.pseudo = lettres;
+        });
+        // Le noyau de la 1.16.1.
+        n("HNH_SCRIPT_PEUT", [](Jeu& j, const std::uint64_t*, std::uint64_t* r) { r[0] = j.Droit(); });
+        n("HNH_SCRIPT_NUMERO", [](Jeu& j, const std::uint64_t*, std::uint64_t* r) { r[0] = j.script; });
+        n("HNH_CALL_FAULTS", [](Jeu& j, const std::uint64_t*, std::uint64_t* r) { r[0] = j.fautesDuJeu; });
+        n("HNH_BLIP_CAP", [](Jeu& j, const std::uint64_t* a, std::uint64_t* r) {  // hnh_reperes.h : 1 fait, 0 pas un cap, -1 absent, -2 une faute
+            const float cap = shvi_u2f(a[1]);
+            if (j.capFaute < 0) return void(r[0] = static_cast<std::uint64_t>(std::int64_t{-1}));
+            if (j.capFaute > 0 && --j.capFaute == 0) return void((j.capFaute = -1, r[0] = static_cast<std::uint64_t>(std::int64_t{-2})));
+            if (!(cap >= 0 && cap < 360) || cap != std::floor(cap)) j.Faute("un cap que le jeu ne range pas");
+            if (const auto it = j.poses.find(static_cast<std::uint32_t>(a[0])); it != j.poses.end() && !it->second.corps) it->second.cap = static_cast<int>(cap);
+            r[0] = 1;
         });
         n("GET_ENTITY_COORDS", [](Jeu& j, const std::uint64_t* a, std::uint64_t* r) {
             const auto it = j.corps.find(a[0]);
@@ -170,7 +213,15 @@ inline shvi_api Interface() {
             if (g_cases[k + 1] == 0x50 && g_j->corps.count(g_cases[k]) && !relues.count(g_nom)) g_j->Faute("un ami, peut-etre simplifie, est donne a une fonction qui n'a pas ete relue");
         g_cases.resize(16);
         const auto it = Fonctions().find(g_nom);
-        if (it == Fonctions().end() || g_j->absentes.count(g_nom)) g_j->Faute("une fonction absente est appelee");
+        static const std::set<std::uint64_t> possede{shvi::sdk::EngineHash("BLIP_ADD_FOR_COORDS"), shvi::sdk::EngineHash("BLIP_ADD_FOR_ENTITY"), shvi::sdk::EngineHash("DOES_BLIP_EXIST"), shvi::sdk::EngineHash("REMOVE_BLIP")};
+        if (possede.count(g_nom) && !g_j->Droit()) {
+            ++g_j->retenus;
+            if (g_j->noyau == Jeu::kVieux) ++g_j->fautesDuJeu, g_j->absentes.insert(g_nom);  // Invoker : arretee, et native_exists dit non
+            return g_rendu;
+        }
+        if (it == Fonctions().end() || g_j->absentes.count(g_nom)) {
+            if (g_j->noyau != Jeu::kVieux) g_j->Faute("une fonction absente est appelee");
+        }
         else it->second(*g_j, g_cases.data(), g_rendu);
         return g_rendu;
     };
@@ -237,6 +288,9 @@ struct Banc {
         shvi::api() = &api;
         ca::M() = {};
         no::M() = {};
+        j.absentes = DuNoyau();
+        hnh_online::reperes::LAttente() = {};
+        ::hnh::FautesCouvertes() = 0;
         c.ma_place = moi;
         c.presents = 15;
         c.moi = {90, 0x50};
@@ -250,6 +304,7 @@ struct Banc {
     }
     ~Banc() {
         ca::Retirer();
+        ::hnh::FautesCouvertes() = 0;
         shvi::api() = avant;
         g_j = nullptr;
     }
@@ -356,7 +411,7 @@ inline void QuatreJoueurs() {
         CHECK(b.Point(dernier));
         ca::Retirer();
         CHECK(b.j.poses.empty() && b.j.fautes.empty());
-        CHECK(!b.j.journal.empty() && b.j.journal.back().rfind("hnh_carte1160 reperes=0 crees=", 0) == 0);
+        CHECK(!b.j.journal.empty() && b.j.journal.back().rfind("hnh_carte1161 reperes=0 fleches=0 noms=0 refuses=0 secours=", 0) == 0);
         const int fini = b.j.Total();
         ca::Retirer();
         CHECK(b.j.Total() == fini);
@@ -600,7 +655,7 @@ inline void PseudoSurLePoint() {
         ca::Retirer();
         CHECK(b.j.poses.empty() && b.j.fautes.empty() && dit(b.j) == 0);
         for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
-        CHECK(b.j.journal.back().rfind("hnh_carte1160 reperes=0 ", 0) == 0 && b.j.journal.back().find(" noms=") != std::string::npos);
+        CHECK(b.j.journal.back().rfind("hnh_carte1161 reperes=0 ", 0) == 0 && b.j.journal.back().find(" noms=") != std::string::npos);
         for (const auto& l : b.j.journal) CHECK(l.find("Zo") == std::string::npos && l.find("ABC") == std::string::npos);  // personne n'est nomme au journal
     }
     {   // le salon dit le nom apres coup ; puis il en dit un autre ; puis il se tait
@@ -786,9 +841,380 @@ inline void FlecheSurLePoint() {
         b.Naitre(1);
         b.Image();
         CHECK(b.Point(1) && b.Point(1)->couleurs.size() == 1 && b.j.fautes.empty());  // niveau 1 : les points, sans pseudo et sans fleche
-        for (const auto& l : b.j.journal) CHECK(l.find("fleche") == std::string::npos);
+        for (const auto& l : b.j.journal) CHECK(l.find("fleche=") == std::string::npos);
     }
     Reglage("");
+}
+
+// ------------------------------------------------------------------ 1.16.1 : un seul point par ami, deplace et tourne par nous ; et la regle des scripts
+constexpr std::uint32_t kFleche = 0x2DF48390u;  // celle que la vraie table contient
+struct AvecFleche {
+    Programme p;
+    AvecFleche() {
+        std::vector<Style> s{{ca::kAmi, 0, 3, {-1, -1}}, {ca::kGris, 0, 7, {-1}}, {kFleche, 0, 0, {4}}};
+        for (const auto& c : ca::kCouleurs) s.push_back({c.jeu, 0, 7, {-1}});
+        p.Ranger(s);
+    }
+    void Pour(Banc& b) const { b.j.relu = true, b.j.fleche = kFleche; }
+};
+inline int Ecart(int a, float b) { return static_cast<int>(std::fabs(std::remainder(static_cast<float>(a) - b, 360.0f)) + 0.5f); }
+
+// Le defaut de la 1.16.0, tel que le journal du 31 decembre le montre : le menu passe apres n'importe quel script, la premiere demande tombe sur un script qui
+// ne possede rien, la fonction fait une faute et s'arrete : aucun point pour trois amis, jusqu'a la fin. Avec le noyau d'aujourd'hui : trois points, aucune faute.
+inline void LaRegleDesScripts() {
+    for (const bool neuf : {false, true}) {
+        AvecFleche a;
+        Banc b;
+        a.Pour(b);
+        b.j.Entrer(neuf ? Jeu::kNeuf : Jeu::kVieux);
+        for (int p = 1; p < 4; ++p) b.Naitre(p);
+        std::mt19937 de(31);
+        for (int k = 0; k < 3000; ++k) {
+            b.j.script = de() % 5 ? 33 : b.j.histoire;  // un passage sur cinq apres l'histoire, sans ordre
+            b.Image();
+        }
+        std::printf("carte, regle des scripts, %s : %d points pour 3 amis, %u fautes du jeu\n", neuf ? "1.16.1" : "1.16.0", static_cast<int>(b.j.poses.size()), b.j.fautesDuJeu);
+        if (neuf) CHECK(b.j.poses.size() == 3 && b.j.retenus == 0 && b.j.fautesDuJeu == 0 && b.j.fautes.empty());
+        else CHECK(b.j.poses.empty() && b.j.fautesDuJeu >= 2);
+        b.j.script = b.j.histoire;
+    }
+}
+
+// Proche, en voiture, loin, proche, son personnage change : le meme point du debut a la fin, la ou il est, dans son sens, a chaque image.
+inline void UnSeulPoint() {
+    AvecFleche a;
+    for (const bool neuf : {false, true}) {  // le chemin d'avant, puis l'ordinaire : le meme trajet
+        Banc b;
+        a.Pour(b);
+        if (neuf) b.j.Entrer(Jeu::kNeuf);
+        b.c.presents = 3;
+        no::Ranger(b.c.nom[1], "Zoé");
+        float x = 10, cap = 0, ecart = 0;
+        int tourne = 0, sans = 0;
+        std::set<std::uint32_t> numeros;
+        b.Naitre(1);
+        for (int k = 0; k < 3000; ++k) {  // une minute : 50 m/s, un tour en six secondes
+            b.Aller(1, x += 1, 20, 5);
+            b.c.etat[1].cap = cap = std::remainder(cap + 1.2f, 360.0f);
+            if (k == 700) b.Effacer(1);
+            if (k == 1500) b.Naitre(1, 777);
+            if (k == 2200) b.Effacer(1), b.Naitre(1, 778);
+            b.Image();
+            if (b.j.poses.size() != 1) { CHECK(!"un point, et un seul, a chaque image"); break; }
+            const auto& [numero, y] = *b.j.poses.begin();
+            numeros.insert(numero);
+            if (!y.corps) ecart = std::max(ecart, std::fabs(y.x - x));
+            if (!y.corps && y.cap >= 0) tourne = std::max(tourne, Ecart(y.cap, cap));
+            sans += !y.corps && y.cap < 0;
+        }
+        std::printf("carte, un trajet, %s : %d points tour a tour, %.1f m de retard au pire, %d images sans fleche\n", neuf ? "1.16.1" : "1.16.0", static_cast<int>(numeros.size()), ecart, sans);
+        if (neuf) {
+            CHECK(numeros.size() == 1 && ecart == 0 && tourne <= 1 && sans == 0 && b.j.Fois("BLIP_ADD_FOR_COORDS") == 1 && b.j.Fois("BLIP_ADD_FOR_ENTITY") == 0 && b.j.Fois("_0x6D506409F43F5177") == 1);
+            const Pose& y = b.j.poses.begin()->second;
+            CHECK(y.pseudo == "Zoé" && y.couleurs == (std::vector<std::uint32_t>{ca::kCouleurs[1].jeu, kFleche}) && y.style == ca::kAmi);
+            // Immobile : une verification toutes les deux secondes, et ce que le noyau dit a chaque passage. Il se retourne : un ordre, pas plus.
+            const auto carte = [&] { return b.j.Total() - b.j.Fois("HNH_SCRIPT_PEUT") - b.j.Fois("HNH_SCRIPT_NUMERO") - b.j.Fois("HNH_CALL_FAULTS"); };
+            const int avant = carte();
+            for (int k = 0; k < 500; ++k) b.Image();
+            CHECK(carte() - avant <= 6);
+            const int tours = b.j.Fois("HNH_BLIP_CAP");
+            b.c.etat[1].cap = -179.6f;
+            for (int k = 0; k < 50; ++k) b.Image();
+            CHECK(b.j.Fois("HNH_BLIP_CAP") == tours + 1 && b.j.poses.begin()->second.cap == 180);
+            for (const float fou : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1e30f}) b.c.etat[1].cap = fou, b.Image();
+            CHECK(b.j.poses.begin()->second.cap == 180);
+            // A terre : gris, sans fleche, la ou il est tombe ; releve : le sien.
+            b.c.etat[1].cap = 90;
+            b.c.etat[1].drapeaux = 0;
+            b.Image();
+            CHECK(b.j.poses.size() == 1 && b.j.poses.begin()->second.couleurs == std::vector<std::uint32_t>{ca::kGris} && b.j.poses.begin()->second.pseudo == "Zoé");
+            b.c.etat[1].drapeaux = HNH_VIVANT;
+            b.Image();
+            CHECK(b.j.poses.size() == 1 && b.Point(1) && b.Point(1)->cap == 90 && !b.Point(1)->corps);
+            for (int k = 0; k < 1600; ++k) b.Image();  // le journal : les cinq mots que le chef lit, dans cet ordre
+            CHECK(b.j.journal.back().rfind("hnh_carte1161 reperes=1 fleches=1 noms=1 refuses=0 secours=0 crees=3 ", 0) == 0);
+            CHECK(std::count(b.j.journal.begin(), b.j.journal.end(), "carte : tournent 2df48390:4") == 1);
+        } else CHECK(numeros.size() >= 4 && ecart >= 3 && sans > 700);
+        ca::Retirer();
+        CHECK(b.j.poses.empty() && b.j.fautes.empty());
+        for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+    }
+}
+
+// L'histoire se tait (pause, chargement) et le menu passe apres un script qui ne possede rien : les points suivent et tournent toujours, rien n'est demande qui
+// serait refuse, et ce qui a change entre-temps se fait des qu'elle revient. Puis la partie finit pendant un de ces silences.
+inline void SansLeDroit() {
+    AvecFleche a;
+    Banc b;
+    a.Pour(b);
+    b.j.Entrer(Jeu::kNeuf);
+    b.c.presents = 7;  // moi, 1 et 2
+    no::Ranger(b.c.nom[1], "Un"), no::Ranger(b.c.nom[2], "Deux"), no::Ranger(b.c.nom[3], "Trois");
+    b.Naitre(1);
+    b.Image();
+    CHECK(b.j.poses.size() == 2);
+    b.j.script = 33;
+    float x = 0;
+    for (int k = 0; k < 1000; ++k) {
+        b.Aller(1, x += 1, 3, 4);
+        b.c.etat[1].cap = static_cast<float>(k % 360);
+        if (k == 100) b.c.presents = 11;                      // 2 part, 3 arrive
+        if (k == 200) b.c.etat[1].drapeaux = 0;               // 1 tombe,
+        if (k == 300) b.c.etat[1].drapeaux = HNH_VIVANT;      // et se releve
+        if (k == 400) no::Ranger(b.c.nom[1], "Autre");
+        b.Image();
+        const Pose* const lui = b.Point(1);
+        if (!lui || lui->x != x || lui->cap != k % 360) { CHECK(!"il suit et il tourne sans le script de l'histoire"); break; }
+    }
+    CHECK(b.j.retenus == 0 && b.j.poses.size() == 2 && !b.Point(3) && b.Point(1)->pseudo == "Un");  // 2 est encore dessine : personne d'autre que l'histoire ne peut le retirer
+    b.j.script = b.j.histoire;
+    b.Image();
+    CHECK(!b.Point(2) && b.Point(3) && b.Point(3)->pseudo == "Trois");
+    for (int k = 0; k < 12; ++k) b.Image();
+    CHECK(b.j.poses.size() == 2 && b.Point(1) && b.Point(1)->pseudo == "Autre" && b.j.retenus == 0);
+    // La fin, pendant un silence : rien ne part, puis tout.
+    b.j.script = 33;
+    ca::Retirer();
+    CHECK(b.j.poses.size() == 2 && b.j.retenus == 0 && b.j.journal.back().find(" attente=2") != std::string::npos);
+    for (int k = 0; k < 50; ++k) if (!ca::finir(b.t += 20)) { CHECK(!"il en reste"); break; }
+    b.j.script = b.j.histoire;
+    CHECK(!ca::finir(b.t += 20) && b.j.poses.empty() && !ca::finir(b.t += 20) && b.j.fautes.empty());
+    // La meme fin, mais l'histoire qui revient n'est plus la meme : le jeu a deja tout retire, on oublie.
+    b.Image();
+    CHECK(b.j.poses.size() == 2);
+    b.j.script = 33;
+    ca::Retirer();
+    b.j.Changer(12);
+    CHECK(b.j.poses.empty() && !ca::finir(b.t += 20) && b.j.fautes.empty());
+    // Une fin pendant un silence, et une nouvelle partie avant qu'il cesse : les anciens partent avant que les nouveaux naissent.
+    b.Image();
+    b.j.script = 33;
+    ca::Retirer();
+    b.Image(), b.Image();
+    CHECK(b.j.poses.size() == 2);
+    b.j.script = b.j.histoire;
+    b.Image();
+    CHECK(b.j.poses.size() == 2 && b.Point(1) && b.Point(3) && hnh_online::reperes::LAttente().n == 0 && b.j.fautes.empty());
+    for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+}
+
+// Le script de l'histoire change (une autre sauvegarde) : le jeu a retire nos points. Ils reviennent dans la meme image, une seule fois, et ce n'est pas un refus.
+inline void UnAutreScript() {
+    AvecFleche a;
+    for (const bool silence : {false, true}) {
+        Banc b;
+        a.Pour(b);
+        b.j.Entrer(Jeu::kNeuf);
+        for (int p = 1; p < 4; ++p) b.Naitre(p);
+        for (int k = 0; k < 30; ++k) b.Image();
+        const int avant = b.j.Fois("BLIP_ADD_FOR_COORDS");
+        CHECK(b.j.poses.size() == 3 && avant == 3);
+        for (std::uint32_t n = 8; n < 12; ++n) {
+            if (silence) {
+                b.j.script = 33;
+                b.j.poses.clear();  // l'ancien vient de finir ; personne n'a encore pris sa place
+                const int places = b.j.Fois("SET_BLIP_COORDS");
+                for (int k = 0; k < 40; ++k) for (int p = 1; p < 4; ++p) b.Aller(p, static_cast<float>(k + p), 0, 0), b.Image();
+                CHECK(b.j.poses.empty() && b.j.Fois("SET_BLIP_COORDS") == places + 3);  // le jeu a dit une fois qu'il ne l'a plus : on ne le lui redemande pas
+            }
+            b.j.Changer(n);
+            b.Image();
+            CHECK(b.j.poses.size() == 3 && b.j.Fois("BLIP_ADD_FOR_COORDS") == avant + 3 * static_cast<int>(n - 7));
+            for (int k = 0; k < 250; ++k) b.Image();
+            CHECK(b.j.poses.size() == 3 && b.j.Fois("BLIP_ADD_FOR_COORDS") == avant + 3 * static_cast<int>(n - 7));
+        }
+        CHECK(b.j.fautes.empty() && ca::M().perdus == 0 && ca::M().refuses == 0 && ca::M().scripts == 4 && ca::M().sait > 0);
+        ca::Retirer();
+        CHECK(b.j.poses.empty() && !ca::finir(b.t));
+        for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+    }
+    {   // Deux scripts de l'histoire cote a cote, tour a tour : le premier vit encore, ses points aussi. Jamais un second point ; a la fin, chacun retire les siens.
+        Banc b;
+        a.Pour(b);
+        b.j.Entrer(Jeu::kNeuf);
+        for (int k = 0; k < 400; ++k) {
+            for (int p = 1; p < 4; ++p) b.Aller(p, static_cast<float>(k + p), 0, 0);
+            b.j.Changer(k / 50 % 2 ? 8 : 7, true);
+            b.Image();
+            if (b.j.poses.size() != 3) { CHECK(!"trois points"); break; }
+        }
+        CHECK(b.j.Fois("BLIP_ADD_FOR_COORDS") == 3 && b.Point(1)->x == 400);
+        b.j.Changer(8, true);
+        ca::Retirer();
+        CHECK(b.j.poses.size() == 3);
+        b.j.Changer(7, true);
+        ca::M() = {};
+        b.c.presents = 1;
+        b.Image();
+        CHECK(b.j.poses.empty() && b.j.fautes.empty());
+    }
+    {   // Portes par leur personnage (le secours) : la meme chose
+        Banc b;
+        a.Pour(b);
+        b.j.Entrer(Jeu::kNeuf);
+        b.j.absentes.insert(shvi::sdk::EngineHash("HNH_BLIP_CAP"));
+        for (int p = 1; p < 4; ++p) b.Naitre(p);
+        for (int k = 0; k < 300; ++k) b.Image();
+        b.j.Changer(9);
+        b.Image();
+        CHECK(b.j.poses.size() == 3 && b.Point(1) && b.Point(1)->corps && b.j.Fois("BLIP_ADD_FOR_ENTITY") == 6 && ca::M().secours == 6 && b.j.fautes.empty());
+        b.j.Changer(9 + 1), b.Image(), b.j.Changer(9 + 2), b.Image();
+        CHECK(b.Point(1) && b.Point(1)->corps);  // ce n'est pas lui qui les perd : il les porte toujours
+    }
+}
+
+// Ce que le jeu refuse a un autre chemin, et le joueur n'en entend pas parler : la faute est comptee comme couverte.
+inline void Rechanges() {
+    AvecFleche a;
+    const auto naitre = [&](Banc& b) {
+        a.Pour(b);
+        b.j.Entrer(Jeu::kNeuf);
+        for (int p = 1; p < 4; ++p) no::Ranger(b.c.nom[p], "Luc");
+        b.Naitre(1), b.Naitre(2);  // 3 est loin
+    };
+    {   // poser un point fait une faute et s'arrete : les amis proches sont portes, dans la meme image ; loin, rien d'autre n'existe
+        Banc b;
+        naitre(b);
+        const std::uint64_t pose = shvi::sdk::EngineHash("BLIP_ADD_FOR_COORDS");
+        const Fonction vraie = Fonctions()[pose];
+        Fonctions()[pose] = [pose](Jeu& j, const std::uint64_t*, std::uint64_t*) { ++j.fautesDuJeu, j.absentes.insert(pose); };
+        for (int k = 0; k < 300; ++k) b.Image();
+        CHECK(b.j.poses.size() == 2 && b.Point(1) && b.Point(1)->corps && b.Point(1)->couleurs.size() == 2 && b.Point(1)->pseudo == "Luc" && b.Point(2) && b.Point(2)->corps);
+        CHECK(b.j.fautesDuJeu == 1 && ::hnh::FautesCouvertes() == 1 && ::hnh::SansCouvertes(b.j.fautesDuJeu) == 0 && ca::M().secours == 2 && ca::M().sait > 0 && b.j.fautes.empty());
+        for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+        ca::Retirer();
+        CHECK(b.j.poses.empty());
+        Fonctions()[pose] = vraie;
+    }
+    {   // tourner un point fait une faute, tout de suite ou plus tard : les amis proches sont portes, et tournent ; celui qui est loin garde un point
+        for (const int quand : {1, 3, 40}) {
+            Banc b;
+            naitre(b);
+            b.j.capFaute = quand;
+            for (int k = 0; k < 300; ++k) {
+                for (int p = 1; p < 4; ++p) b.Aller(p, static_cast<float>(k + p), 0, 0), b.c.etat[p].cap = static_cast<float>(k);
+                b.Image();
+            }
+            CHECK(b.j.poses.size() == 3 && b.Point(1) && b.Point(1)->corps && b.Point(2) && b.Point(2)->corps && b.Point(3) && !b.Point(3)->corps && !ca::M().cap && b.j.fautes.empty());
+            CHECK(std::count_if(b.j.journal.begin(), b.j.journal.end(), [](const std::string& l) { return l.find("ne tourne plus un point") != std::string::npos; }) == 1);
+            for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+        }
+    }
+    {   // un refus sans faute : l'ami proche est porte ; il s'eloigne : l'autre style ; il revient : le meme point
+        Banc b;
+        naitre(b);
+        b.c.presents = 3;
+        b.j.refuseStyle = ca::kAmi;  // refuse aussi porte : rien tout de suite, et l'autre style deux secondes plus tard
+        for (int k = 0; k < 102; ++k) b.Image();
+        CHECK(b.j.poses.size() == 1 && b.Point(1) && b.Point(1)->style == hnh_online::reperes::kStyle && !b.Point(1)->corps && b.Point(1)->couleurs.size() == 2);
+        b.Effacer(1);
+        for (int k = 0; k < 102; ++k) b.Image();
+        b.Naitre(1, 555);
+        for (int k = 0; k < 102; ++k) b.Image();
+        CHECK(b.j.poses.size() == 1 && b.Point(1) && !b.Point(1)->corps && b.j.fautes.empty());
+    }
+    {   // la carte se vide (un chargement) : le point revient des l'image ou il bouge ; et un jeu qui repond toujours non, mais garde ses points, n'en empile pas
+        Banc b;
+        naitre(b);
+        b.c.presents = 3;
+        for (int k = 0; k < 200; ++k) b.Image();
+        b.j.poses.clear();
+        b.Aller(1, 50, 0, 0);
+        b.Image(), b.Image();
+        CHECK(b.j.poses.size() == 1 && b.Point(1) && b.Point(1)->x == 50);
+        b.j.sourd = true;
+        for (int k = 0; k < 500; ++k) b.Aller(1, static_cast<float>(k), 0, 0), b.Image();
+        CHECK(b.j.poses.size() == 1 && b.j.Fois("BLIP_ADD_FOR_COORDS") == 2 && ca::M().sait > 0 && b.j.fautes.empty());
+        b.j.sourd = false;
+    }
+    {   // le reglage 1, apres un arret du jeu ici : le chemin de la 1.16.0, sans fleche ni pseudo
+        Reglage("1");
+        Banc b;
+        naitre(b);
+        for (int k = 0; k < 100; ++k) b.Image();
+        CHECK(b.j.poses.size() == 3 && b.Point(1) && b.Point(1)->corps && b.Point(1)->couleurs.size() == 1 && b.Point(1)->pseudo.empty() && b.j.Fois("HNH_BLIP_CAP") == 0 && b.j.fautes.empty());
+        Reglage("");
+    }
+}
+
+// Les lieux (objectif, points montres) suivent la meme regle.
+inline void LesLieux() {
+    namespace re = hnh_online::reperes;
+    Banc b;
+    b.j.Entrer(Jeu::kNeuf);
+    re::M() = {};
+    std::array<re::Lieu, 3> l{{{1, 2, 3}, {100, 2, 3}, {200, 2, 3}}};
+    const auto images = [&](std::size_t n, int fois) { while (fois--) re::Tenir(l.data(), n, b.t += 20); };
+    b.j.script = 33;
+    images(2, 200);
+    CHECK(b.j.poses.empty() && b.j.retenus == 0);  // sans le droit, rien n'est demande
+    b.j.script = b.j.histoire;
+    images(2, 1);
+    CHECK(b.j.poses.size() == 2);
+    b.j.script = 33;
+    images(1, 200);
+    CHECK(b.j.poses.size() == 2 && b.j.retenus == 0);
+    b.j.script = b.j.histoire;
+    images(1, 1);
+    CHECK(b.j.poses.size() == 1);
+    images(3, 200);
+    b.j.Changer(9);
+    images(3, 1);
+    CHECK(b.j.poses.size() == 3 && b.j.Fois("BLIP_ADD_FOR_COORDS") == 7);
+    images(3, 300);
+    CHECK(b.j.Fois("BLIP_ADD_FOR_COORDS") == 7);
+    b.j.script = 33;
+    re::Retirer();
+    CHECK(b.j.poses.size() == 3 && ca::finir(b.t));
+    b.j.script = b.j.histoire;
+    CHECK(!ca::finir(b.t) && b.j.poses.empty() && b.j.fautes.empty());
+    for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+    re::M() = {};
+}
+
+// Au hasard : les scripts vont et viennent, l'histoire change, la carte se vide, le jeu refuse, chacun arrive, tombe et part.
+inline void HasardDesScripts() {
+    AvecFleche a;
+    std::mt19937 de(1161);
+    const auto un = [&](int n) { return static_cast<int>(de() % static_cast<unsigned>(n)); };
+    for (int partie = 0; partie < 6; ++partie) {
+        Banc b;
+        a.Pour(b);
+        b.j.Entrer(Jeu::kNeuf);
+        std::uint64_t id = 1000;
+        int silence = 0, longs = 0, scripts = 0, pleins = 0, permis = 0;
+        for (int k = 0; k < 60000; ++k) {
+            const int p = 1 + un(3);
+            switch (un(300)) {
+                case 0: case 1: if (!b.c.pantin[p].lo) b.Naitre(p, ++id); break;
+                case 2: if (b.c.pantin[p].lo && b.j.Droit()) b.Effacer(p, un(2) != 0); break;  // sans le droit, le jeu ne les efface pas non plus
+                case 3: b.c.presents ^= 1u << p; break;
+                case 4: b.c.etat[p].drapeaux ^= HNH_VIVANT; break;
+                case 5: b.c.frais[p] = !b.c.frais[p]; break;
+                case 6: silence = 1 + un(un(12) ? 20 : 400); longs += silence > 20; break;
+                case 7: if (!un(6)) b.j.poses.clear(); break;
+                case 8: if (!un(6)) b.j.Changer(b.j.histoire + 1), ++scripts; break;
+                case 9: b.j.refusePorte = !un(4); break;
+                case 10: b.j.refuseTout = !un(8); break;
+                case 11: if (!un(20)) { ca::Retirer(); while (un(8) && ca::finir(b.t)) {} } break;
+                case 12: if (!un(4)) no::Ranger(b.c.nom[p], std::string(static_cast<std::size_t>(un(20)), static_cast<char>('a' + un(26)))); break;
+                case 13: if (partie == 5 && !un(100)) b.j.capFaute = 1; break;
+                default: b.Aller(p, b.c.etat[p].pos[0] + 1, b.c.etat[p].pos[1], 5), b.c.etat[p].cap += 3;
+            }
+            b.j.script = silence > 0 ? --silence, 33 : b.j.histoire;
+            b.Image(static_cast<std::uint32_t>(5 + un(40)));
+            std::size_t presents = 0;
+            for (int q = 1; q < 4; ++q) presents += b.c.presents >> q & 1u;
+            const std::size_t attente = hnh_online::reperes::LAttente().n;
+            if (b.j.poses.size() > presents + attente || (b.j.Droit() && b.j.poses.size() > presents)) { CHECK(!"jamais plus d'un point par joueur"); break; }
+            permis += b.j.Droit(), pleins += b.j.Droit() && b.j.poses.size() == presents;
+        }
+        CHECK(b.j.retenus == 0 && b.j.fautes.empty() && scripts > 10 && longs > 5 && pleins > permis / 3);
+        for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
+        b.j.script = b.j.histoire;
+        ca::Retirer();
+        CHECK(!ca::finir(b.t) && b.j.poses.empty());
+    }
 }
 
 // Au hasard, longtemps : ce qui doit rester vrai a chaque image.
@@ -834,7 +1260,7 @@ inline void Hasard(bool pseudos) {
     for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
     CHECK(trous > 0 && fins > 0 && (nommes > 10000) == pseudos);  // les refus, les silences, les fins et les pseudos ont bien ete joues
     int lignes = 0;
-    for (const auto& l : b.j.journal) lignes += l.rfind("hnh_carte1160 ", 0) == 0;
+    for (const auto& l : b.j.journal) lignes += l.rfind("hnh_carte1161 ", 0) == 0;
     CHECK(lignes > 10 && lignes <= static_cast<int>(duree / ca::kJournal) + 2 * (fins + 1) + 1);  // une toutes les trente secondes au plus, la premiere et la derniere de chaque partie
 }
 
@@ -880,8 +1306,16 @@ inline void AuDessusDesTetes() {
     CHECK(regards >= 38 && regards <= 41 && std::fabs(b.j.regard - no::kMurPied) < 1e-3f);  // quatre par seconde, a une image pres
     b.c.assis[1] = 7;  // dans sa voiture, moi a pied : le regard passe au-dessus du toit
     image(25);
-    CHECK(r.visibles == 2 && std::fabs(b.j.regard - no::kMurAssis) < 1e-3f);
+    CHECK(r.visibles == 2 && std::fabs(b.j.regard - no::kMurAssis) < 1e-3f && r.amis[1].etat == 2);  // « en voiture »
+    b.c.etat[1].drapeaux |= HNH_PAUSE;  // et en pause : c'est ce qui compte le plus
+    image();
+    CHECK(r.amis[1].etat == 1);
     b.c.assis[1] = 0;
+    image();
+    CHECK(r.amis[1].etat == 1);
+    b.c.etat[1].drapeaux &= ~static_cast<std::uint32_t>(HNH_PAUSE);
+    image();
+    CHECK(r.visibles == 2 && r.amis[1].etat == 0);
     // blesse, puis mort
     b.c.etat[1].sante = 400;
     image();
@@ -899,7 +1333,7 @@ inline void AuDessusDesTetes() {
     CHECK(b.j.Total() - avant <= 2 * 4 + 20 + 2);  // cache : ou il est et le mur, quatre fois par seconde ; la camera ; rien d'autre
     b.c.assis[0] = b.c.assis[1] = 3;
     image(12);
-    CHECK(r.visibles == 2);
+    CHECK(r.visibles == 2 && r.amis[1].etat == 0);  // je le sais deja
     b.c.assis[0] = b.c.assis[1] = 0;
     b.j.mur = false;
     image(25);
@@ -960,6 +1394,205 @@ inline void AuDessusDesTetes() {
     no::tout_retirer(b.c);
     CHECK(r.visibles == 0 && cadre.sequence % 2 == 0);
     CHECK(b.j.fautes.empty());
+}
+
+// La grande carte du jeu, rangee en memoire comme dans le vrai programme : celui qui tient les cartes, deux cases, et dans chacune une carte, son genre, ses
+// drapeaux, la taille de son dessin et ses quatre matrices. L'oeil est a 4000 m du lieu (1000, -500, 0), penche de 20 degres, sur un dessin de 1920 x 1080.
+struct GrandeCarte {
+    static constexpr std::uint32_t kTient = 0x40, kFonctions = 0x80, kLu = 0x100;
+    std::vector<std::uint8_t> programme = std::vector<std::uint8_t>(0x200, 7), tient = std::vector<std::uint8_t>(0x240), grande = std::vector<std::uint8_t>(0x1d900), petite = grande;
+    ca::nom::Lue lue{kLu, 0x40, 0xcbf29ce484222325ull}, autre{kLu, 0x40, 1};
+    ca::nom::Programme avant = ca::nom::Jeu();
+    ca::fleche::Programme avant2 = ca::fleche::Jeu();
+    gr::Programme avant3 = gr::Jeu();
+    template <class T> static void Mettre(std::vector<std::uint8_t>& ou, std::uint32_t la, T v) { std::memcpy(ou.data() + la, &v, sizeof(v)); }
+    static std::uint64_t La(const std::vector<std::uint8_t>& x) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(x.data())); }
+    GrandeCarte() {
+        for (std::uint32_t k = 0; k < lue.octets; ++k) lue.empreinte = (lue.empreinte ^ programme[lue.debut + k]) * 0x100000001b3ull;
+        Mettre(programme, kTient, La(tient));
+        for (auto* const x : {&petite, &grande}) {
+            Mettre(*x, 0, La(programme) + kFonctions);
+            Mettre(*x, 0x1a4e0 + 0x930, x == &grande ? 0x0d90a8d1u : 0x1234u);
+            Mettre<std::uint8_t>(*x, 0x19aa6, 2);
+            Mettre(*x, 0x19a44, 1920.0f), Mettre(*x, 0x19a48, 1080.0f), Mettre(*x, 0x19a90, 1.0f);
+        }
+        static constexpr float kVue[4][16] = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+                                              {1, 0, 0, 0, 0, 0.939692616f, -0.342020154f, 0, 0, 0.342020154f, 0.939692616f, 0, -1000, 469.846313f, -4171.01025f, 1},
+                                              {1.20628512f, 0, 0, 0, 0, 2.14450693f, 0, 0, 0, 0, -1.00004995f, -1, 0, 0, -1.00004995f, 0},
+                                              {960, 0, 0, 0, 0, -540, 0, 0, 0, 0, 1, 0, 960, 540, 0, 1}};
+        static constexpr std::uint32_t kOu[4] = {0, 0x40, 0x80, 0x200};
+        for (int k = 0; k < 4; ++k) std::memcpy(grande.data() + 0x1a4e0 + kOu[k], kVue[k], 64);
+        Ouvrir(true);
+        ca::nom::Jeu() = {La(programme), &autre, 1};
+        ca::fleche::Jeu().combien = 0;
+        gr::Jeu() = {&lue, 1, kTient, kFonctions};
+    }
+    ~GrandeCarte() { ca::nom::Jeu() = avant, ca::fleche::Jeu() = avant2, gr::Jeu() = avant3; }
+    GrandeCarte(const GrandeCarte&) = delete;
+    GrandeCarte& operator=(const GrandeCarte&) = delete;
+    void Ouvrir(bool oui, bool premiere = false) { Mettre(tient, premiere ? 0x230 : 0x228, La(petite)), Mettre<std::uint64_t>(tient, premiere ? 0x228 : 0x230, oui ? La(grande) : 0); }
+};
+inline float g_fenetre = 16.0f / 9.0f;
+
+// La grande carte ouverte : le pseudo est a cote de la fleche, ou qu'il soit, et plus rien au-dessus des tetes. Les places attendues viennent des vraies
+// instructions du jeu (0x2A7D600 et ce qu'elle appelle), suivies une a une hors du jeu.
+inline void SurLaGrandeCarte() {
+    static constexpr float kLieux[3][5] = {{1000, -500, 0, 0.500000f, 0.500000f}, {2200, 300, 0, 0.669358f, 0.311384f}, {-400, -1500, 40, 0.266766f, 0.774257f}};
+    const auto pres = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    {   // la formule seule ; la hauteur est d'abord aplatie comme le jeu le fait
+        const GrandeCarte g;
+        gr::Vue v;
+        float x = 0, y = 0;
+        CHECK(gr::Relue() && gr::Ouverte(&v) && v.large == 1920 && v.haute == 1080);
+        for (const auto& l : kLieux) CHECK(gr::Poser(v, {l[0], l[1], l[2]}, &x, &y) && pres(x, l[3]) && pres(y, l[4]));
+        v.plat = 0.5f;
+        CHECK(gr::Poser(v, {-400, -1500, 80}, &x, &y) && pres(x, 0.266766f) && pres(y, 0.774257f));
+        CHECK(!gr::Poser(v, {60000, 0, 0}, &x, &y) && !gr::Poser(v, {0, 60000, 0}, &x, &y));  // hors du dessin
+        for (auto& ligne : v.m[2]) ligne[3] = 0;
+        CHECK(!gr::Poser(v, {1000, -500, 0}, &x, &y));  // rien a diviser
+    }
+    GrandeCarte g;
+    Banc b;
+    b.j.absentes.clear();
+    b.j.noyau = Jeu::kNeuf;
+    b.j.script = b.j.histoire;
+    no::Cadre cadre{};
+    no::M().cadre = &cadre;
+    no::M().fenetre = [] { return g_fenetre; };
+    g_fenetre = 16.0f / 9.0f;
+    const no::Trame& r = cadre.trame;
+    const auto touche = [](int) { return false; };
+    bool menu = false, ecran = true;  // la fenetre du menu ; un ecran du jeu, que « pause » voit
+    const auto image = [&](int n = 1) {
+        while (n--) {
+            b.c.enfoncee = menu ? nullptr : +touche;
+            no::Avant(b.c);
+            if (ecran) b.c.enfoncee = nullptr;  // comme « pause », juste apres
+            b.Image();
+            no::tour(b.c);
+        }
+    };
+    b.Aller(0, 0, 0, 5);
+    for (int p = 1; p < 4; ++p) b.Aller(p, kLieux[p - 1][0], kLieux[p - 1][1], kLieux[p - 1][2]);
+    b.Naitre(1);  // un seul a un personnage ici : les autres sont au bout de la carte
+    no::Ranger(b.c.nom[1], "Zoé"), no::Ranger(b.c.nom[2], "Luc");
+    b.c.etat[2].drapeaux |= HNH_PAUSE;
+    b.c.assis[3] = 5;
+    image();
+    CHECK(r.visibles == 14 && b.j.poses.size() == 3);
+    for (int p = 1; p < 4; ++p) CHECK(pres(r.amis[p].x, kLieux[p - 1][3]) && pres(r.amis[p].y, kLieux[p - 1][4] - no::kAuDessus) && r.amis[p].force == 1 && r.amis[p].vie == -1);
+    CHECK(r.amis[1].etat == 4 && r.amis[2].etat == 5 && r.amis[3].etat == 6 && r.amis[1].metres == 1118 && std::string(r.amis[1].nom) == "Zoé" && std::string(r.amis[2].nom) == "Luc" && !r.amis[3].nom[0]);
+    CHECK(b.j.Fois("GET_SCREEN_COORD_FROM_WORLD_COORD") == 0 && b.j.Fois("GET_ENTITY_COORDS") == 0);  // rien n'est demande au jeu pour ca
+    // Ils bougent, moi aussi, et la carte glisse sous eux : dans chaque image, le pseudo est au-dessus de la fleche telle que le jeu l'a recue.
+    int faux = 0, hors = 0;
+    for (int k = 0; k < 600; ++k) {
+        b.Aller(1, 1000 + 3.0f * static_cast<float>(k), -500 + static_cast<float>(k), 2);
+        b.Aller(2, 2200 - 9.0f * static_cast<float>(k), 300, 30);
+        const float glisse = -1000 + 0.7f * static_cast<float>(k);
+        GrandeCarte::Mettre(g.grande, 0x1a4e0 + 0x40 + 48, glisse);
+        if (k == 200) b.Effacer(1);
+        if (k == 400) b.Naitre(1, 777);
+        image();
+        for (int p = 1; p < 3; ++p) {
+            const Pose* const y = b.Point(p);
+            if (!y) { ++faux; continue; }
+            const double cs = 0.939692616, sn = 0.342020154, px = double(y->x) + glisse, py = double(y->y) * cs + double(y->z) * sn + 469.846313, pz = -double(y->y) * sn + double(y->z) * cs - 4171.01025;
+            const double ex = (px * 1.20628512 / -pz + 1) / 2, ey = (1 - py * 2.14450693 / -pz) / 2;
+            const bool dedans = ex >= 0.02 && ex <= 0.98 && ey >= 0.02 && ey <= 0.98, dit = (r.visibles >> p & 1u) != 0;
+            hors += !dedans;
+            if (dit != dedans && std::fabs(ex - 0.02) > 1e-4 && std::fabs(ex - 0.98) > 1e-4) ++faux;
+            if (dit && (std::fabs(r.amis[p].x - ex) > 1e-4 || std::fabs(r.amis[p].y + no::kAuDessus - ey) > 1e-4)) ++faux;
+        }
+    }
+    std::printf("grande carte : %d places fausses, %d hors du dessin, sur 1200\n", faux, hors);
+    CHECK(faux == 0 && hors == 48);  // 48 : compte a part, avec la meme route
+    GrandeCarte::Mettre(g.grande, 0x1a4e0 + 0x40 + 48, -1000.0f);
+    for (int p = 1; p < 4; ++p) b.Aller(p, kLieux[p - 1][0], kLieux[p - 1][1], kLieux[p - 1][2]);
+    image();
+    CHECK(r.visibles == 14);
+    // A terre : la ou sa croix grise est posee. Parti : tout de suite plus rien, comme sa fleche.
+    b.c.etat[1].drapeaux = 0;
+    image();
+    b.Aller(1, 2200, 300, 0);
+    image();
+    CHECK(r.visibles == 14 && pres(r.amis[1].x, 0.5f) && r.amis[1].vie == -1);
+    b.c.etat[1].drapeaux = HNH_VIVANT;
+    image();
+    CHECK(pres(r.amis[1].x, 0.669358f));
+    b.c.presents = 13;
+    image();
+    CHECK(r.visibles == 12 && b.j.poses.size() == 2);
+    b.c.presents = 15;
+    image();
+    CHECK(r.visibles == 14);
+    // Le jeu refuse sa fleche : le pseudo reste, a sa place.
+    {
+        const auto poses = b.j.poses;
+        b.j.poses.clear();
+        b.j.refuseTout = true;
+        image(150);
+        CHECK(b.j.poses.empty() && r.visibles == 14 && pres(r.amis[1].x, 0.669358f));
+        b.j.refuseTout = false;
+        image(150);
+        CHECK(b.j.poses.size() == 3 && r.visibles == 14);
+    }
+    // La fenetre du menu par-dessus : plus rien, et l'image suivante revient.
+    menu = true, image();
+    CHECK(r.visibles == 0);
+    menu = false, image();
+    CHECK(r.visibles == 14);
+    // Pas de grande carte : fermee, dans l'autre case, pas encore chargee, cachee, une autre sorte, un autre objet, une taille folle, plus personne pour la tenir.
+    // Les tetes, elles, restent cachees tant qu'un ecran du jeu est ouvert, et reviennent apres.
+    const auto rien = [&](const char* quoi) { image(); if (r.visibles) std::printf("  la grande carte se croit ouverte : %s\n", quoi); CHECK(r.visibles == 0); };
+    const auto revient = [&] { image(); CHECK(r.visibles == 14); };
+    g.Ouvrir(false), rien("fermee");
+    g.Ouvrir(true, true), revient();
+    g.Ouvrir(true), revient();
+    for (const auto& [ou, quoi] : {std::pair<std::uint32_t, const char*>{0x19aa6, "pas chargee"}, {0x19aaa, "cachee"}, {0x1a4e0 + 0x930, "une autre sorte"}, {0u, "un autre objet"}}) {
+        g.grande[ou] ^= 1, rien(quoi);
+        g.grande[ou] ^= 1, revient();
+    }
+    for (const float t : {0.0f, 63.0f, 20000.0f, std::numeric_limits<float>::quiet_NaN()}) GrandeCarte::Mettre(g.grande, 0x19a44, t), rien("une taille folle");
+    GrandeCarte::Mettre(g.grande, 0x19a44, 1920.0f), revient();
+    GrandeCarte::Mettre(g.grande, 0x19a90, std::numeric_limits<float>::infinity()), rien("une hauteur folle");
+    GrandeCarte::Mettre(g.grande, 0x19a90, 1.0f), revient();
+    GrandeCarte::Mettre<std::uint64_t>(g.programme, GrandeCarte::kTient, 0), rien("personne ne la tient");
+    GrandeCarte::Mettre<std::uint64_t>(g.programme, GrandeCarte::kTient, 0x10), rien("une adresse qui n'existe pas");
+    GrandeCarte::Mettre(g.programme, GrandeCarte::kTient, GrandeCarte::La(g.tient)), revient();
+    // Le jeu reprend : les tetes, comme avant.
+    g.Ouvrir(false), ecran = false;
+    b.Aller(1, 30, 40, 5);
+    image(12);
+    CHECK(r.visibles == 2 && r.amis[1].etat == 0 && std::fabs(r.amis[1].x - 0.8f) < 1e-4f);
+    // La carte s'ouvre sans que « pause » le dise : jamais les tetes par-dessus.
+    g.Ouvrir(true), image();
+    CHECK(r.visibles == 14 && r.amis[1].etat == 4 && std::fabs(r.amis[1].x - 0.8f) > 0.1f);
+    // La fenetre n'a pas la forme de la carte : rien n'est ecrit au mauvais endroit, et le journal le dit une fois. Pas connue : rien non plus.
+    const auto dit = [&](const char* quoi) { return std::count_if(b.j.journal.begin(), b.j.journal.end(), [&](const std::string& l) { return l.find(quoi) != std::string::npos; }); };
+    CHECK(dit("hnh_noms1161 grande carte dessin=1920x1080 fenetre=1.778 pseudos montres") == 1 && dit("pas la meme forme") == 0);
+    g_fenetre = 21.0f / 9.0f, image(300);
+    CHECK(r.visibles == 0 && dit("pas la meme forme") == 1);
+    g_fenetre = 0, image();
+    CHECK(r.visibles == 0);
+    g_fenetre = 1366.0f / 768.0f, image();  // un pixel de trop ne compte pas
+    CHECK(r.visibles == 14);
+    image(1600);
+    CHECK(dit(" carte=") >= 1);
+    for (const auto& l : b.j.journal) CHECK(l.find("Zo") == std::string::npos && l.find("Luc") == std::string::npos);
+    // Un seul octet different dans ce qui a ete relu, ou le reglage « 1 » : la carte ne se lit pas, et rien d'autre ne change.
+    for (const bool octet : {true, false}) {
+        if (octet) g.programme[GrandeCarte::kLu + 5] ^= 1;
+        else Reglage("1");
+        no::M().pret = 0;
+        ecran = true, rien("un autre jeu, ou coupee");
+        ecran = false, image(12);
+        CHECK(!no::M().grande && (r.visibles & 2u) && r.amis[1].etat == 0);
+        if (octet) g.programme[GrandeCarte::kLu + 5] ^= 1;
+        else Reglage("");
+    }
+    no::tout_retirer(b.c);
+    CHECK(r.visibles == 0 && b.j.fautes.empty());
+    for (const auto& f : b.j.fautes) std::printf("  %s\n", f.c_str());
 }
 
 // Sans canal du launcher : rien n'est demande au jeu. Un nom de canal truque n'ouvre rien. Le vrai s'ouvre, et le launcher y lit ce que le menu ecrit.
@@ -1037,10 +1670,18 @@ inline void Tout() {
     OuEstLeJeu();
     PseudoSurLePoint();
     FlecheSurLePoint();
+    LaRegleDesScripts();
+    UnSeulPoint();
+    SansLeDroit();
+    UnAutreScript();
+    Rechanges();
+    LesLieux();
+    HasardDesScripts();
     Hasard(false);
     Hasard(true);
     Pseudos();
     AuDessusDesTetes();
+    SurLaGrandeCarte();
     Canal();
     Compte();
     ca::M() = {};

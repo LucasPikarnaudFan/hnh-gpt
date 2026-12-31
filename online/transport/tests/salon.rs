@@ -273,6 +273,63 @@ fn coupure_et_retour() {
     attendre("dedans encore", 8, || dedans(&b) && b.place() == 1 && h.p.presents() == 0b11);
 }
 
+/// Une prise entre l'invite et l'hote, sur ce PC : elle fait suivre tout, ou plus rien du tout, comme une box qui decroche.
+struct Fil {
+    porte: std::net::SocketAddr,
+    coupe: Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn fil(hote: std::net::SocketAddr) -> Fil {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let (devant, derriere) = (Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").unwrap()), Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").unwrap()));
+    let (coupe, invite) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
+    let porte = devant.local_addr().unwrap();
+    let (d, a, c, i) = (devant.clone(), derriere.clone(), coupe.clone(), invite.clone());
+    std::thread::spawn(move || {
+        let mut o = [0; 65_536];
+        loop {
+            let Ok((n, de)) = d.recv_from(&mut o) else { continue };
+            *i.lock().unwrap() = Some(de);
+            if !c.load(SeqCst) {
+                let _ = a.send_to(&o[..n], hote);
+            }
+        }
+    });
+    let c = coupe.clone();
+    std::thread::spawn(move || {
+        let mut o = [0; 65_536];
+        loop {
+            let Ok((n, _)) = derriere.recv_from(&mut o) else { continue };
+            if let Some(vers) = *invite.lock().unwrap() && !c.load(SeqCst) {
+                let _ = devant.send_to(&o[..n], vers);
+            }
+        }
+    });
+    Fil { porte, coupe }
+}
+
+/// La box decroche huit ou douze secondes : moins de trois secondes apres son retour, l'invite est de nouveau dedans, a sa place.
+#[test]
+fn la_ligne_coupee_se_retrouve_en_moins_de_trois_secondes() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let h = heberger(4, 0);
+    let mut i = code::lire(&h.p.code()).unwrap();
+    let f = fil(*i.adresse.ip_addrs().next().unwrap());
+    i.adresse = EndpointAddr::new(i.adresse.id).with_ip_addr(f.porte);
+    let (b, _recus) = rejoindre(&code::ecrire(&i), &SecretKey::generate());
+    attendre("dedans", 8, || dedans(&b));
+    for duree in [7500, 12_000] {
+        std::thread::sleep(Duration::from_millis(1500));
+        f.coupe.store(true, SeqCst);
+        std::thread::sleep(Duration::from_millis(duree));
+        assert!(!dedans(&b), "la coupure est vraie : rien ne passe a cote");
+        f.coupe.store(false, SeqCst);
+        let t = attendre("retour", 15, || dedans(&b) && b.place() == 1 && h.p.presents() == 0b11);
+        println!("ligne coupee {duree} ms : dedans {} ms apres son retour", t.as_millis());
+        assert!(t < Duration::from_secs(3), "{duree} : {t:?}");
+    }
+}
+
 #[test]
 fn la_fiche_sans_entrer() {
     let h = heberger(4, 0);

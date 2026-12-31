@@ -6,7 +6,11 @@
 #include "games/gta6/hnh_buckme.h"
 #include "games/gta6/hnh_items.h"
 #include "games/gta6/hnh_objets.h"
+#include "games/gta6/hnh_passage.h"
+#include "games/gta6/hnh_pause.h"
 #include "games/gta6/hnh_portefeuille.h"
+#include "games/gta6/hnh_ralenti.h"
+#include "games/gta6/hnh_reperes.h"
 #include "games/gta6/hnh_sac.h"
 #include "games/gta6/hnh_tenue.h"
 #include "games/gta6/hnh_verrou.h"
@@ -17,11 +21,14 @@
 #include <intrin.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
 #include <thread>
+#include <atomic>
 #include <vector>
 
 namespace items = shvi::gta6::items;
@@ -1340,6 +1347,525 @@ void TestVerrou() {
     CHECK(demi.Invoke<int>(5) == 0 && demi.LastRestored() == 0);
 }
 
+// 1.16.1 : en ligne, le menu Echap et la carte n'arretent plus le monde (hnh_pause.h).
+// Un ecran ouvert avant la permission a pris la pause du jeu : le noyau la lui fait rendre quand un ami arrive, une seule fois, et jamais apres sa fermeture.
+void TestPauseRendue() {
+    namespace P = shvi::gta6::pause;
+    constexpr std::uint64_t t = 5000000, s = 1000000;
+    P::Garde g;
+    std::uint64_t cases[7] = {};  // la case ou chaque ecran range sa poignee ; 0 : le menu Echap
+    int rendues = 0;
+    const auto ou = [&](int k) { return reinterpret_cast<std::uintptr_t>(&cases[k]); };
+    const auto tenue = [&](int k) { g.Tenue(!k, 0x1000u * (k + 1), ou(k)); };
+    const auto prend = [&](int k) { cases[k] = 0x500 + k, tenue(k); };
+    const auto rendre = [&](std::uintptr_t la) { ++rendues, *reinterpret_cast<std::uint64_t*>(la) = 0; };
+    prend(0), prend(1);
+    CHECK(!g.Relancer(t, rendre) && cases[0] && cases[1]);  // seul dans sa partie : Echap est celui de toujours
+    g.Permettre(0, t);
+    CHECK(!g.Relancer(t, rendre) && !g.Ouverts(t));
+    // Dix secondes plus tard, l'ami arrive. Niveau 1 : le menu Echap seulement ; niveau 2 : l'autre ecran aussi.
+    g.Permettre(1, t + 10 * s);
+    CHECK(g.Relancer(t + 10 * s, rendre) == 1 && !cases[0] && cases[1] && g.Ouverts(t + 10 * s) == 8);
+    g.Permettre(2, t + 11 * s);
+    CHECK(g.Relancer(t + 11 * s, rendre) == 1 && !cases[1] && g.Ouverts(t + 11 * s) == 24);
+    CHECK(!g.Relancer(t + 11 * s, rendre) && rendues == 2);  // une seule fois
+    g.FermerEchap(), tenue(0), g.FermerEcran(0x2000);
+    CHECK(!g.Ouverts(t + 11 * s) && !g.Relancer(t + 11 * s, rendre));
+    // Ferme avant que l'ami arrive : plus rien a rendre, meme si la case resservait.
+    g.Permettre(0, t + 12 * s);
+    prend(0), prend(2);
+    g.FermerEchap(), g.FermerEcran(0x3000);
+    g.Permettre(2, t + 12 * s);
+    CHECK(!g.Relancer(t + 12 * s, rendre) && cases[0] && cases[2] && !g.Ouverts(t + 12 * s));
+    // Ferme sans la rendre (un sous-ecran s'ouvre par-dessus) : elle est toujours prise, donc toujours a rendre.
+    prend(0), g.FermerEchap(), tenue(0);
+    CHECK(g.Relancer(t + 12 * s, rendre) == 1 && !cases[0]);
+    // La case ne contient plus la meme poignee : on n'y touche pas.
+    prend(0), cases[0] = 0x999;
+    CHECK(!g.Relancer(t + 12 * s, rendre) && cases[0] == 0x999);
+    // Plus d'ecrans que la memoire n'en tient : les autres gardent leur pause jusqu'a leur fermeture, sans faute.
+    for (int k = 0; k < 7; ++k) prend(k);
+    CHECK(g.Relancer(t + 12 * s, rendre) == 1 + P::Garde::kEcrans && cases[5] && cases[6]);
+    // Une partie chargee, menu Echap ouvert : le jeu a repris toutes ses poignees, et la case de cet ecran n'existe plus. Quand l'ami arrive, personne ne la lit.
+    alignas(16) static std::uint64_t reserve[16][2], jeu[7];  // comme en 0x74462B0 : debut, places, libres, taille, ..., les bits
+    static std::uint32_t bits[1];
+    jeu[0] = reinterpret_cast<std::uint64_t>(reserve), jeu[1] = 16, jeu[3] = 16, jeu[6] = reinterpret_cast<std::uint64_t>(bits);
+    const auto neuve = [&](int n, std::uint64_t heure) { return bits[0] |= 1u << n, reserve[n][1] = heure, reinterpret_cast<std::uint64_t>(reserve[n]); };
+    for (const int cas : {0, 1, 2, 3}) {  // rien n'a change ; la reserve est vide ; la meme place sert a un autre ; ce n'etait pas une poignee
+        P::Garde vraie;
+        vraie.heure = [](std::uint64_t p) { return P::Heure(reinterpret_cast<std::uintptr_t>(jeu) - P::kReserve, p); };
+        auto* la = static_cast<std::uint64_t*>(VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        *la = cas == 3 ? 0x1234 : neuve(3, 77);
+        vraie.Tenue(true, 0x1000, reinterpret_cast<std::uintptr_t>(la));
+        bits[0] = cas == 1 ? 0 : bits[0];
+        if (cas == 2) neuve(3, 78);
+        DWORD avant = 0;
+        if (cas) VirtualProtect(la, 4096, PAGE_NOACCESS, &avant);  // la lire arreterait cet essai
+        vraie.Permettre(2, t);
+        CHECK(vraie.Relancer(t, rendre) == (cas ? 0 : 1) && !vraie.Relancer(t, rendre) && vraie.Ouverts(t) == (cas ? 0u : 8u));
+        VirtualFree(la, 0, MEM_RELEASE);
+        bits[0] = 0;
+    }
+    // Deux fils : le jeu ouvre et ferme, le menu donne et retire la permission. Jamais une poignee n'est rendue apres la fermeture, ni deux fois.
+    P::Garde deux;
+    std::atomic<bool> fini{false};
+    std::atomic<int> fautes{0}, faites{0};
+    std::uint64_t la = 0;
+    bool vit = false;  // protege par le meme verrou que la case, dans le jeu : ici, par celui de la garde
+    std::thread menu([&] {
+        for (std::uint64_t n = 0; !fini; ++n) {
+            deux.Permettre(n & 1 ? 2 : 0, t);
+            faites += deux.Relancer(t, [&](std::uintptr_t p) { fautes += !vit || !*reinterpret_cast<std::uint64_t*>(p), *reinterpret_cast<std::uint64_t*>(p) = 0; });
+        }
+    });
+    for (int n = 1; n <= 200000; ++n) {
+        if (deux.OuvrirEchap(t)) { deux.FermerEchap(); continue; }
+        vit = true, la = static_cast<std::uint64_t>(n);
+        deux.Tenue(true, 0x1000, reinterpret_cast<std::uintptr_t>(&la));
+        deux.FermerEchap();  // a partir d'ici, plus personne n'y touche
+        vit = false, la = 0;
+        fautes += deux.Ouverts(t) != 0;  // un ecran ferme qui resterait « ouvert » priverait le joueur de ses commandes
+    }
+    fini = true;
+    menu.join();
+    CHECK(!fautes);
+    std::printf("  la pause rendue : %d fois pendant que l'ecran s'ouvrait et se fermait\n", faites.load());
+}
+
+void TestPause() {
+    namespace P = shvi::gta6::pause;
+    // Ce que dit le code lu : chaque appel tombe sur la fonction attendue, les deux qui prennent une poignee prennent la meme, les deux qui la rendent aussi,
+    // et les trois octets de pause sont ceux que le jeu lit. `fin` : la fin de l'instruction, d'ou le deplacement se compte.
+    const auto vers = [](std::uint32_t rva, int ou, int fin) -> std::uint32_t {
+        for (const P::Site& s : P::kSites) {
+            std::int32_t d = 0;
+            if (s.rva == rva && fin <= s.n) return std::memcpy(&d, s.bytes + ou, 4), rva + static_cast<std::uint32_t>(fin + d);
+        }
+        return 0;
+    };
+    CHECK(vers(0x2356967, 2, 7) == P::kPauseScript && vers(0x2356967, 20, 25) == P::kPauseJoueur && vers(0x4F7B6A0, 2, 7) == P::kPauseCode);
+    CHECK(vers(0x2356967, 10, 14) == 0x4F7B6A0 && vers(0x2356967, 38, 42) == P::kPrendreEchap && vers(0x2356440, 30, 34) == P::kFermerEchap);
+    CHECK(vers(0x22FE404, 6, 10) == P::kPrendreEcran && vers(0x22FD450, 38, 42) == P::kFermerEcran);
+    CHECK(vers(P::kPrendreEchap, 21, 25) == 0x22269B0 && vers(0x5EA9AB4, 8, 12) == 0x22269B0);
+    CHECK(vers(0x2356EFB, 18, 22) == P::kRendre && vers(P::kFermerEcran, 13, 17) == P::kRendre);
+    CHECK(vers(P::kRendre, 9, 13) == 0x7446280 && vers(P::kRendre, 20, 24) == 0x4B40 && vers(P::kRendre, 28, 32) == 0x59A3210);  // le verrou du minuteur, puis rendre
+    std::uint32_t bad = 0;
+    static const std::uint8_t autre[64] = {};
+    CHECK(!P::Reconnu(0, 0, &bad) && !P::Reconnu(reinterpret_cast<std::uintptr_t>(autre), sizeof(autre), &bad));  // un autre programme : rien n'est lu
+
+    P::Garde g;
+    constexpr std::uint64_t t = 5000000, s = 1000000;
+    CHECK(!g.OuvrirEchap(t) && !g.OuvrirEcran(0x1000, t) && !g.Ouverts(t));  // sans permission, le jeu est comme avant
+    CHECK(g.Permettre(1, t) == 0 && g.OuvrirEchap(t + s) && g.Ouverts(t + s) == 8);
+    CHECK(!g.OuvrirEcran(0x1000, t + s) && g.Ouverts(t + s) == 8);           // niveau 1 : le menu Echap seulement
+    g.FermerEchap();
+    CHECK(!g.Ouverts(t + s) && g.Permettre(2, t + 2 * s) == 1);
+    CHECK(g.OuvrirEcran(0x1000, t + 2 * s) && g.OuvrirEcran(0x2000, t + 2 * s) && g.OuvrirEcran(0x1000, t + 2 * s));  // l'un sur l'autre
+    g.FermerEcran(0x1000);
+    CHECK(g.Ouverts(t + 2 * s) == 16);
+    g.FermerEcran(0x2000), g.FermerEcran(0x3000);
+    CHECK(!g.Ouverts(t + 2 * s) && g.Permettre(2, t + 2 * s) == 3);
+    // Le dernier ami part pendant que je lis ma carte : l'ecran reste connu jusqu'a sa fermeture, et le suivant met le jeu en pause.
+    CHECK(g.OuvrirEchap(t + 3 * s) && g.Permettre(0, t + 3 * s) == 4 && g.Ouverts(t + 3 * s) == 8);
+    g.FermerEchap();
+    CHECK(!g.Ouverts(t + 3 * s) && !g.OuvrirEchap(t + 3 * s) && !g.OuvrirEcran(0x1000, t + 3 * s));
+    // Trois secondes sans nouvelles du menu (un chargement) : tout s'oublie, meme un ecran que le jeu n'a jamais ferme.
+    g.Permettre(2, t + 4 * s);
+    CHECK(g.OuvrirEchap(t + 4 * s) && g.OuvrirEcran(0x1000, t + 4 * s) && g.Ouverts(t + 7 * s - 1) == 24 && !g.Ouverts(t + 7 * s) && !g.OuvrirEchap(t + 7 * s));
+    g.Permettre(2, t + 8 * s);
+    CHECK(!g.Ouverts(t + 8 * s));
+    for (std::uintptr_t e = 1; e <= 6; ++e) CHECK(g.OuvrirEcran(e << 12, t + 8 * s));  // plus d'ecrans que la memoire n'en tient : aucun ne met en pause
+    CHECK(g.Ouverts(t + 8 * s - 5) == 16);                                             // l'autre fil a lu l'heure un peu avant
+    g.Permettre(-3, t + 8 * s);
+    CHECK(!g.OuvrirEchap(t + 8 * s));
+    g.Permettre(9, t + 8 * s);
+    CHECK(g.OuvrirEchap(t + 8 * s) && g.OuvrirEcran(0x9000, t + 8 * s));
+    TestPauseRendue();
+    // Les commandes retenues : une fois par image, quel que soit le nombre de scripts qui passent.
+    P::Commandes c;
+    std::vector<std::uint32_t> dites;
+    const auto dire = [&](std::uint32_t q) { dites.push_back(q); };
+    c.Tenir(t, dire);
+    CHECK(dites.empty());  // le menu n'a encore rien donne
+    static const std::uint32_t liste[] = {0x11, 0x22, 0x33};
+    CHECK(c.Donner(liste, 3) == 3);
+    for (std::uint64_t image = 0; image < 10; ++image)
+        for (std::uint64_t k = 0; k < 30; ++k) c.Tenir(t + image * 16667 + k * 100, dire);
+    CHECK(dites.size() == 30 && dites[0] == 0x11 && dites[29] == 0x33);
+    dites.clear();
+    for (std::uint64_t image = 0; image < 10; ++image) c.Tenir(t + s + image * 5000, dire);  // meme a deux cents images par seconde, aucune n'est oubliee
+    CHECK(dites.size() == 30);
+    std::vector<std::uint32_t> trop(100, 7);
+    CHECK(c.Donner(trop.data(), 100) == P::Commandes::kMax && c.Donner(nullptr, 3) == 0 && c.Donner(liste, -1) == 0);
+}
+
+// 1.16.1 : en ligne, la roue des armes et les autres ralentis n'agissent plus sur le monde (hnh_ralenti.h). Le jeu imite fait les memes ecritures que le
+// programme lu, et rien de plus.
+namespace temps {
+using shvi::gta6::ralenti::Case;
+using shvi::gta6::ralenti::Temps;
+using shvi::gta6::ralenti::Transition;
+float cases[7], resultat;
+std::uint32_t etatRoue;       // +10 de la roue
+int ordres, erreurs;
+float cinema = 1;
+void Compter() { resultat = *std::min_element(cases, cases + 7); }
+void Poser(int c, float v) { cases[c] = v, Compter(); }
+void Scripts(shvi::rage::ViNativeContext* a) { float v; std::memcpy(&v, a->args, 4), ++ordres, Poser(1, v); }                             // 0x3E91720
+void Roue(void*, std::uint32_t etat) { if (etat == 4) Poser(2, 0.1f); if (etat == 5) Poser(2, 1), etat = 0; etatRoue = etat; }             // 0x2259160
+void Douceur(void* t, std::int32_t vers) { *static_cast<Transition*>(t) = {vers, cases[2], 0, 250, 1, {}}; }                               // 0x22595A0
+void Ramener(Transition* t) {                                                                                                              // 0x1F68ED0
+    if (!t->vers) return;
+    t->ecoule += 16;
+    const float k = std::clamp(t->ecoule / t->duree, 0.0f, 1.0f), but = t->vers == 1 ? 1.0f : 0.1f;
+    Poser(2, k * (but - t->de) + t->de);
+    if (t->ecoule / t->duree >= 1) t->vers = 0;
+}
+float voulu = 1;
+void Pouvoir(void*) { Poser(3, voulu); }                                                                                                   // 0xC4A7F0
+void Coup(void* g, void*) {                                                                                                                // 0x2108DC0
+    std::uint8_t& d = static_cast<std::uint8_t*>(g)[0xA9C];
+    if (voulu < 1) d |= 0x60, Poser(4, voulu);
+    else if (d & 0x20) d &= 0x9F, Poser(4, 1);
+}
+float Cinema(void*) { return cinema; }                                                                                                     // 0xF88FC0
+void Film(void*, void*, std::int32_t quand) { if (quand == 1) Poser(6, voulu); }                                                           // 0x4C3F050
+void Vue(const void* v) {                                                                                                                  // 0xF51CB0
+    float e; std::memcpy(&e, static_cast<const std::uint8_t*>(v) + 0x5C, 4);
+    for (int i = 0; i < 0xB0; ++i) erreurs += (i < 0x5C || i > 0x5F) && static_cast<const std::uint8_t*>(v)[i] != static_cast<std::uint8_t>(i * 7);
+    erreurs += reinterpret_cast<std::uintptr_t>(v) % 16 != 0;
+    Poser(0, e);
+}
+void Neuf(Temps* t) {
+    for (float& c : cases) c = 1;
+    Compter(), etatRoue = 0, ordres = erreurs = 0, cinema = voulu = 1;
+    t->scripts = &Scripts, t->roue = &Roue, t->douceur = &Douceur, t->ramener = &Ramener, t->pouvoir = &Pouvoir, t->coup = &Coup, t->cinema = &Cinema;
+    t->film = &Film, t->vue = &Vue, t->cases = cases, t->resultat = &resultat;
+}
+// Un ralenti par chacune des sept portes ; rend l'echelle du monde pendant ce temps.
+float Chaque(Temps& t, bool sans, int porte) {
+    alignas(16) std::uint8_t vue[0xB0], geste[0xB00] = {};
+    for (int i = 0; i < 0xB0; ++i) vue[i] = static_cast<std::uint8_t>(i * 7);
+    const auto echelle = [&](float v) { std::memcpy(vue + 0x5C, &v, 4); };
+    const auto script = [&](float v) { std::uint64_t a = 0; std::memcpy(&a, &v, 4); shvi::rage::ViNativeContext c{&a, &a, 1, 0}; t.Scripts(sans, &c); };
+    Transition d{};
+    voulu = 0.3f, cinema = 0.3f, echelle(0.3f);
+    float pendant = 1;
+    switch (porte) {
+        case 0: t.Vue(sans, vue), pendant = resultat, echelle(1), t.Vue(sans, vue); break;
+        case 1: script(0.3f), pendant = resultat, script(1); break;
+        case 2: t.Roue(sans, nullptr, 4), pendant = resultat, erreurs += etatRoue != 4, t.Roue(sans, nullptr, 5), erreurs += etatRoue != 0; break;
+        case 3: t.Pouvoir(sans, nullptr), pendant = resultat, voulu = 1, t.Pouvoir(sans, nullptr); break;
+        case 4: t.Coup(sans, geste, nullptr), pendant = resultat, voulu = 1, t.Coup(sans, geste, nullptr), erreurs += geste[0xA9C] != 0; break;
+        case 5: pendant = t.Cinema(sans, nullptr); break;
+        case 6: t.Film(sans, nullptr, nullptr, 1), pendant = resultat, voulu = 1, t.Film(sans, nullptr, nullptr, 1); break;
+        default:  // les menus rapides : la descente de 250 ms, puis la remontee
+            t.Douceur(sans, &d, 2);
+            for (int i = 0; i < 20; ++i) Ramener(&d);
+            pendant = resultat, t.Douceur(sans, &d, 1);
+            for (int i = 0; i < 20; ++i) Ramener(&d);
+    }
+    erreurs += resultat != 1;  // le monde est revenu a sa vitesse
+    return pendant;
+}
+}  // namespace temps
+void TestRalenti() {
+    namespace R = shvi::gta6::ralenti;
+    // La vraie fonction 0x22595A0, octet pour octet : l'empreinte calculee ici est bien celle du programme lu.
+    static const std::uint8_t kDouceur[59] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x8A, 0x49, 0x10, 0x89, 0xD7, 0xE8, 0xBD, 0xC3, 0xDA, 0xFD, 0x84, 0xC0, 0x74, 0x1D, 0xC5, 0xFA, 0x10, 0x05, 0x39, 0xF3, 0xB7,
+                                              0x04, 0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7A, 0x43, 0xC5, 0xFA, 0x11, 0x46, 0x04, 0x89, 0x3E, 0x48, 0x89, 0x46, 0x08, 0x48, 0x83, 0xC4, 0x28, 0x5F, 0x5E, 0xC3};
+    CHECK(R::Empreinte(kDouceur, sizeof(kDouceur)) == R::kDouceur.empreinte && R::kDouceur.taille == sizeof(kDouceur));
+    std::uint32_t bad = 0;
+    static const std::uint8_t autre[64] = {};
+    CHECK(!R::Reconnu(0, 0, &bad) && !R::Reconnu(reinterpret_cast<std::uintptr_t>(autre), sizeof(autre), &bad));
+    // Le vrai programme, si son chemin est donne : pose en memoire comme des donnees, sans qu'une seule de ses instructions ne soit executee.
+    if (const char* jeu = std::getenv("HNH_ESSAI_PROGRAMME"))
+        if (const auto h = reinterpret_cast<std::uintptr_t>(LoadLibraryExA(jeu, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE)) & ~std::uintptr_t{3}) {
+            const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(h + reinterpret_cast<const IMAGE_DOS_HEADER*>(h)->e_lfanew);
+            const std::size_t taille = nt->OptionalHeader.SizeOfImage;
+            CHECK(R::Reconnu(h, taille, &bad) && shvi::gta6::pause::Reconnu(h, taille, &bad));
+            std::printf("  le vrai programme : garde de la pause et garde du temps reconnues (%08X)\n", bad);
+        }
+
+    R::Temps t;
+    temps::Neuf(&t);
+    // Sans la permission, le jeu est comme avant : chaque porte ralentit, la roue a 10 %.
+    for (int p = 0; p < 8; ++p) CHECK(std::fabs(temps::Chaque(t, false, p) - (p == 2 || p == 7 ? 0.1f : 0.3f)) < 0.001f);
+    CHECK(!temps::erreurs && !t.Evites());
+    // Avec elle, le monde garde sa vitesse, et chaque ecran, chaque geste, vit comme d'habitude.
+    for (int p = 0; p < 8; ++p) CHECK(temps::Chaque(t, true, p) == 1);
+    CHECK(!temps::erreurs && t.Evites() == 0x27 && !t.Evites());  // la vue, un script, la roue, le cinema : ceux dont on sait qu'ils voulaient ralentir
+    // La garde commence pendant un ralenti : il finit comme le jeu l'a prevu. Celui d'un script n'a pas de fin : il est enleve.
+    temps::voulu = 0.3f;
+    t.Pouvoir(false, nullptr);
+    CHECK(t.Lente(R::Case::kPouvoir) && t.MondeLent());
+    temps::voulu = 0.6f, t.Pouvoir(true, nullptr);
+    CHECK(std::fabs(temps::resultat - 0.6f) < 0.001f);
+    temps::voulu = 1, t.Pouvoir(true, nullptr);
+    CHECK(!t.MondeLent());
+    std::uint8_t geste[0xB00] = {};
+    temps::voulu = 0.3f, t.Coup(false, geste, nullptr);
+    CHECK(geste[0xA9C] == 0x60 && t.MondeLent());
+    temps::voulu = 1, t.Coup(true, geste, nullptr);
+    CHECK(geste[0xA9C] == 0 && !t.MondeLent());
+    temps::Poser(1, 0.5f), temps::ordres = 0;
+    t.Reprendre(false);
+    CHECK(t.MondeLent());
+    t.Reprendre(true), t.Reprendre(true);
+    CHECK(!t.MondeLent() && temps::ordres == 1);
+    // La garde s'arrete pendant que la roue est ouverte : la fermeture remet 1, comme toujours.
+    t.Roue(true, nullptr, 4), t.Roue(false, nullptr, 5);
+    CHECK(!t.MondeLent() && !temps::etatRoue);
+    t.Roue(false, nullptr, 4), t.Roue(true, nullptr, 5);
+    CHECK(!t.MondeLent());
+    // Une vitesse illisible vaut 1, et un script qui demande plus vite que le monde est laisse tranquille.
+    std::uint64_t mot = 0x7FC00000;
+    shvi::rage::ViNativeContext a{&mot, &mot, 1, 0};
+    t.Scripts(true, &a);
+    CHECK(temps::cases[1] == 1);
+    mot = 0x40000000, t.Scripts(true, &a);
+    CHECK(temps::cases[1] == 2 && temps::resultat == 1);
+    mot = 0x3F800000, t.Scripts(true, &a);
+
+    // La permission est celle de la pause, au niveau 2 seulement, et elle s'oublie avec elle.
+    shvi::gta6::pause::Garde g;
+    constexpr std::uint64_t un = 1000000;
+    CHECK(!g.SansRalenti(un));
+    g.Permettre(1, un);
+    CHECK(!g.SansRalenti(un));
+    g.Permettre(2, un);
+    CHECK(g.SansRalenti(un) && g.SansRalenti(4 * un - 1) && !g.SansRalenti(4 * un));
+    g.Permettre(0, 4 * un);
+    CHECK(!g.SansRalenti(4 * un));
+}
+
+// 1.16.1 : apres quel script le menu passe. Les nombres viennent des journaux (27 releves de 6 parties, dont celle du 31 decembre) : l'histoire passe de
+// 270 a 534 fois par seconde, au milieu d'une trentaine de scripts d'appoint, sur plusieurs fils de Windows.
+namespace cadence {
+using shvi::gta6::passage::Bilan;
+using shvi::gta6::passage::Porte;
+using shvi::gta6::passage::Sorte;
+constexpr std::uint64_t kImage = 16667;
+struct Compte { int histoire = 0, ailleurs = 0, alternances = 0; std::uint64_t plusLong = 0; };
+// Une image : 126 appels de script, un sur 21 pour l'histoire (six par image, donc 360 par seconde), le reste pour les autres sur huit fils. L'ordre change
+// d'une image a l'autre.
+template <class F>
+void Images(std::uint64_t* t, int n, bool histoireLa, F&& appel) {
+    for (int i = 0; i < n; ++i)
+        for (int k = 0; k < 126; ++k) {
+            const bool h = (k + i * 5) % 21 == 13;
+            if (!h || histoireLa) appel(h, h ? 1u : 1u + static_cast<std::uint32_t>(k * 3 + i) % 8u, *t + static_cast<std::uint64_t>(k) * 100);
+            if (k == 125) *t += kImage;
+        }
+}
+struct Passages {
+    Compte c;
+    bool avant = false, un = false;
+    std::uint64_t dernier = 0;
+    void Noter(bool h, std::uint64_t t) {
+        ++(h ? c.histoire : c.ailleurs);
+        if (un && h != avant) ++c.alternances;
+        if (un && t - dernier > c.plusLong) c.plusLong = t - dernier;
+        avant = h, un = true, dernier = t;
+    }
+};
+}  // namespace cadence
+
+void TestPassage() {
+    using namespace cadence;
+    using shvi::EngineHash;
+    // Le defaut de la 1.16.0 : la porte d'avant suit un fil de Windows, pas un script. En dix secondes elle passe surtout ailleurs, et change sans cesse.
+    {
+        shvi::gta6::TickGate g(15000);
+        Passages p;
+        std::uint64_t t = 1000000;
+        Images(&t, 600, true, [&](bool h, std::uint32_t fil, std::uint64_t quand) { if (g.Allow(fil, quand)) p.Noter(h, quand); });
+        std::printf("passage 1.16.0 : histoire %d, ailleurs %d, changements %d\n", p.c.histoire, p.c.ailleurs, p.c.alternances);
+        CHECK(p.c.ailleurs > 300 && p.c.histoire > 20 && p.c.ailleurs > 2 * p.c.histoire && p.c.alternances > 100);
+    }
+    // La nouvelle : toujours l'histoire, a la meme cadence.
+    Porte porte;
+    std::uint64_t t = 1000000;
+    CHECK(porte.Passer(true, 1, t) == Sorte::kHistoire);
+    porte.Fini(Sorte::kHistoire, true, t);
+    const auto jouer = [&](int images, bool la, Passages* p) {
+        Images(&t, images, la, [&](bool h, std::uint32_t fil, std::uint64_t quand) {
+            const Sorte s = porte.Passer(h, fil, quand);
+            if (s == Sorte::kNon) return;
+            CHECK((s == Sorte::kHistoire) == h);
+            p->Noter(h, quand);
+            porte.Fini(s, h, quand);
+        });
+    };
+    Passages normal;
+    jouer(600, true, &normal);
+    std::printf("passage 1.16.1 : histoire %d, ailleurs %d, plus long ecart %llu us\n", normal.c.histoire, normal.c.ailleurs, normal.c.plusLong);
+    CHECK(normal.c.ailleurs == 0 && normal.c.histoire >= 595 && normal.c.histoire <= 610 && normal.c.plusLong < 20000);
+    // Un trou de 200 ms : personne ne passe, et l'histoire reprend aussitot.
+    Passages court, retour;
+    jouer(12, false, &court);
+    CHECK(court.c.histoire == 0 && court.c.ailleurs == 0);
+    jouer(60, true, &retour);
+    CHECK(retour.c.ailleurs == 0 && retour.c.histoire >= 59);
+    // Un long trou (chargement) : au bout de 250 ms le menu passe ailleurs, a la cadence d'avant ; des que l'histoire repasse, plus jamais.
+    Passages longtemps, apres;
+    jouer(300, false, &longtemps);
+    CHECK(longtemps.c.histoire == 0 && longtemps.c.ailleurs >= 280 && longtemps.c.ailleurs <= 300);
+    const Sorte revenue = porte.Passer(true, 1, t);
+    CHECK(revenue != Sorte::kSecours);
+    if (revenue == Sorte::kHistoire) porte.Fini(revenue, true, t);
+    jouer(60, true, &apres);
+    CHECK(apres.c.ailleurs == 0 && apres.c.histoire >= 59);
+    // Tout le jeu gele deux secondes, puis un script d'appoint repasse le premier : ce n'est pas un silence de l'histoire.
+    t += 2000000;
+    CHECK(porte.Passer(false, 3, t) == Sorte::kNon && porte.Passer(false, 4, t + 1000) == Sorte::kNon);
+    CHECK(porte.Passer(true, 1, t + 2000) == Sorte::kHistoire);
+    // Un passage qui dure 400 ms n'en est pas un non plus.
+    porte.Fini(Sorte::kHistoire, true, t + 402000);
+    CHECK(porte.Passer(false, 5, t + 403000) == Sorte::kNon && porte.Passer(true, 1, t + 404000) == Sorte::kHistoire);
+    porte.Fini(Sorte::kHistoire, true, t + 405000);
+    // Le bilan : une fois toutes les 30 s, avec le trou de 5 s, puis il repart de zero et compte un silence qui dure encore.
+    Bilan b;
+    CHECK(!porte.Relever(t + 406000, &b));
+    t += 31000000;
+    CHECK(porte.Relever(t, &b) && b.histoire > 700 && b.secours == static_cast<std::uint32_t>(longtemps.c.ailleurs) && b.peut == b.histoire);
+    CHECK(b.attenteMaxMs >= 30000 && b.trous[3] == 2 && b.trous[2] == 2 && b.trous[1] == 3 && b.trous[0] == 3);
+    CHECK(!porte.Relever(t + 1000, &b));
+    // Au demarrage l'histoire n'existe pas encore : le menu marche tout de suite, sur ce qui passe.
+    {
+        Porte neuve;
+        Passages p;
+        std::uint64_t u = 5000000;
+        Images(&u, 60, false, [&](bool h, std::uint32_t fil, std::uint64_t quand) {
+            const Sorte s = neuve.Passer(h, fil, quand);
+            if (s != Sorte::kNon) p.Noter(h, quand), neuve.Fini(s, false, quand);
+        });
+        CHECK(p.c.ailleurs >= 55 && p.c.histoire == 0 && !neuve.Relever(u, &b));
+    }
+
+    // Les deux fonctions arretees le 31 decembre, et celles qui se taisent. Celles qui n'ont besoin de personne passent.
+    using shvi::gta6::passage::Possede;
+    CHECK(Possede(0x564900009795D4B2ull) && Possede(0x564900007A15FF35ull) && Possede(EngineHash("DELETE_PED")) && Possede(EngineHash("REMOVE_BLIP")));
+    CHECK(!Possede(EngineHash("SET_BLIP_COORDS")) && !Possede(EngineHash("REQUEST_MODEL")) && !Possede(EngineHash("HNH_SCRIPT_PEUT")) && !Possede(0));
+    // Sans script qui possede, la 1.16.0 : une faute, et plus de repere jusqu'a la fermeture du jeu.
+    static bool droit;
+    static int appels;
+    const auto jeu = [](std::uint64_t cle) -> shvi::rage::NativeHandler {
+        return cle != 0x564900009795D4B2ull ? nullptr : shvi::rage::NativeHandler([](shvi::rage::NativeCallContext* c) {
+            ++appels;
+            if (!droit) *reinterpret_cast<volatile int*>(0) = 1;  // comme le jeu : le gestionnaire absent est lu
+            static_cast<std::uint64_t*>(c->ret)[0] = 41;
+        });
+    };
+    droit = false, appels = 0;
+    {
+        shvi::Invoker inv(jeu);
+        CHECK(inv.Invoke<int>(0x564900009795D4B2ull) == 0 && inv.FaultCount() == 1 && inv.Stopped(0x564900009795D4B2ull));
+        droit = true;
+        CHECK(inv.Invoke<int>(0x564900009795D4B2ull) == 0 && appels == 1);
+    }
+    // La 1.16.1 : elle attend, et marche des que l'histoire est la.
+    droit = false, appels = 0;
+    {
+        shvi::Invoker inv(jeu);
+        inv.SetGuard({nullptr, nullptr, [](std::uint64_t cle) { return !droit && Possede(cle); }});
+        CHECK(inv.Invoke<int>(0x564900009795D4B2ull) == 0 && inv.LastCallFailed() && appels == 0 && inv.FaultCount() == 0);
+        CHECK(!inv.Stopped(0x564900009795D4B2ull) && inv.HasMapped(0x564900009795D4B2ull));
+        droit = true;
+        CHECK(inv.Invoke<int>(0x564900009795D4B2ull) == 41 && !inv.LastCallFailed() && appels == 1);
+    }
+}
+// Un ecran du jeu est ouvert et le monde tourne (hnh_pause.h) : si l'histoire se tait, le menu passe ailleurs apres trois images au lieu de quinze, et
+// retient encore les commandes du joueur. Tant qu'elle parle, meme a 25 images par seconde, il ne passe que chez elle.
+void TestPassageEcran() {
+    using namespace cadence;
+    for (const bool ecran : {true, false})
+        for (const std::uint64_t image : {16667ull, 40000ull}) {
+            Porte porte;
+            std::uint64_t t = 1000000, derniere = 0, premier = 0;
+            int chez = 0, ailleurs = 0;
+            CHECK(porte.Passer(true, 1, t - 20000, ecran) == Sorte::kHistoire);  // elle a deja parle
+            for (int n = 0; n < 100; ++n, t += image)
+                for (int k = 0; k < 4; ++k) {  // les autres d'abord, puis elle
+                    const std::uint64_t quand = t + static_cast<std::uint64_t>(k) * 1500;
+                    const Sorte s = porte.Passer(k == 3, k == 3 ? 1 : 2, quand, ecran);
+                    if (k == 3) derniere = quand;
+                    if (s == Sorte::kNon) continue;
+                    ++(s == Sorte::kHistoire ? chez : ailleurs);
+                    porte.Fini(s, true, quand);
+                }
+            CHECK(chez == 100 && !ailleurs);
+            for (int n = 0; n < 60 && !premier; ++n, t += image)
+                if (porte.Passer(false, 2, t, ecran) == Sorte::kSecours) premier = t;
+            const std::uint64_t attente = ecran ? Porte::kSilenceEcranUs : Porte::kSilenceUs;
+            CHECK(premier && premier - derniere >= attente && premier - derniere <= attente + image);
+        }
+}
+
+// ------------------------------------------------------------------ tourner un repere de la carte (hnh_reperes.h)
+std::vector<std::pair<std::int32_t, float>> g_caps;
+int g_capVerrou = 0, g_capFaute = 0;
+void TestReperes() {
+    namespace reperes = shvi::gta6::reperes;
+    float d = -1;
+    for (const auto& [de, vers] : std::initializer_list<std::pair<float, float>>{{0, 0}, {-0.0f, 0}, {359.4f, 359}, {359.5f, 0}, {359.99f, 0}, {360, 0}, {-0.4f, 0}, {-1, 359}, {-90, 270}, {-180, 180}, {180, 180},
+                                                                               {-359.6f, 0}, {725, 5}, {-725, 355}, {44.5f, 45}, {44.4f, 44}, {999999, 279}})
+        CHECK(reperes::Entier(de, &d) && d == vers);
+    for (int k = -100000; k < 100000; ++k)  // jamais 360, « sans cap » ; toujours un nombre entier, a un demi-degre pres
+        if (!reperes::Entier(static_cast<float>(k) * 0.0137f, &d) || !(d >= 0 && d < 360) || d != std::floor(d) || std::fabs(std::remainder(static_cast<float>(k) * 0.0137f - d, 360.0f)) > 0.501f) { CHECK(!"un cap"); break; }
+    volatile float zero = 0;
+    for (const float fou : {zero / zero, 1 / zero, -1 / zero, 1e6f, -1e30f}) CHECK(!reperes::Entier(fou, &d));
+
+    reperes::Calls c;
+    CHECK(!c && reperes::Tourner(c, 5, 10) == reperes::kAutreJeu);
+    c.verrou = &g_capVerrou;
+    c.prendre = [](void* v) { ++*static_cast<int*>(v); };
+    c.rendre = [](void* v) { --*static_cast<int*>(v); };
+    c.tourner = [](std::int32_t repere, float degres) {
+        CHECK(g_capVerrou == 1);
+        if (g_capFaute) *reinterpret_cast<volatile int*>(0) = 1;
+        g_caps.emplace_back(repere, degres);
+    };
+    CHECK(c && reperes::Tourner(c, 77, -90) == reperes::kFait && g_caps.size() == 1 && g_caps[0].first == 77 && g_caps[0].second == 270 && g_capVerrou == 0);
+    CHECK(reperes::Tourner(c, 0, 10) == reperes::kMauvais && reperes::Tourner(c, 77, zero / zero) == reperes::kMauvais && g_caps.size() == 1);
+    CHECK(reperes::Tourner(c, static_cast<std::int32_t>(0x80000001u), 360) == reperes::kFait && g_caps[1].second == 0);  // les numeros passent par le signe
+    g_capFaute = 1;
+    CHECK(reperes::Tourner(c, 77, 10) == reperes::kFaute && g_capVerrou == 0 && g_caps.size() == 2);  // une faute : dite, verrou rendu
+    g_capFaute = 0;
+
+    // Le programme : un seul octet different, et rien n'est branche.
+    const std::size_t taille = 0xAB40000;
+    auto* image = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, taille, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    CHECK(image != nullptr);
+    if (!image) return;
+    const auto base = reinterpret_cast<std::uintptr_t>(image);
+    std::memcpy(image + reperes::kTourner, reperes::kEntiere, sizeof(reperes::kEntiere));
+    for (const auto& s : reperes::kSites) std::memcpy(image + s.rva, s.bytes, s.n);
+    const std::uint64_t ranger = base + reperes::kRanger;
+    std::memcpy(image + reperes::kLieu + 0x70, &ranger, 8);
+    std::uint32_t ou = 1;
+    const reperes::Calls vrai = reperes::Find(reperes::kBuild, base, taille, &ou);
+    CHECK(vrai && ou == 0 && reinterpret_cast<std::uintptr_t>(vrai.tourner) == base + 0x2B1ECF0 && reinterpret_cast<std::uintptr_t>(vrai.verrou) == base + 0xAAD44E0);
+    CHECK(reinterpret_cast<std::uintptr_t>(vrai.prendre) == base + 0x4B40 && reinterpret_cast<std::uintptr_t>(vrai.rendre) == base + 0x4D9DAB0);
+    CHECK(!reperes::Find(reperes::kBuild + 1, base, taille) && !reperes::Find(reperes::kBuild, 0, taille) && !reperes::Find(reperes::kBuild, base, 0x4D9DAB0 + 4) && !reperes::Find(reperes::kBuild, base, 0xAAD44E0 + 4));
+    const auto change = [&](std::uint32_t rva, int n) {
+        for (int k = 0; k < n; ++k) {
+            image[rva + k] ^= 0x40;
+            CHECK(!reperes::Find(reperes::kBuild, base, taille, &ou) && ou == (rva == reperes::kLieu + 0x70 ? reperes::kLieu : rva));
+            image[rva + k] ^= 0x40;
+        }
+    };
+    change(reperes::kTourner, static_cast<int>(sizeof(reperes::kEntiere)));
+    for (const auto& s : reperes::kSites) change(s.rva, s.n);
+    change(reperes::kLieu + 0x70, 8);
+    CHECK(reperes::Find(reperes::kBuild, base, taille));
+    // Les appels de la fonction, tels que ses octets les portent : chacun mene a une fonction relue.
+    const auto vers = [](int a) { std::int32_t v; std::memcpy(&v, reperes::kEntiere + a + 1, 4); return reperes::kTourner + static_cast<std::uint32_t>(a) + 5u + static_cast<std::uint32_t>(v); };
+    CHECK(reperes::kEntiere[0x16] == 0xE8 && vers(0x16) == 0x4EC8B40 && reperes::kEntiere[0x1B] == 0xE8 && vers(0x1B) == 0xC1A840 && reperes::kEntiere[0x25] == 0xE8 && vers(0x25) == 0xC1A850);
+    CHECK(reperes::kEntiere[0x83] == 0xFF && reperes::kEntiere[0x84] == 0x50 && reperes::kEntiere[0x85] == 0x70);  // la case +70 du lieu
+    VirtualFree(image, 0, MEM_RELEASE);
+}
+
 #include "hnh_buckme_noyau_tests.hpp"
 
 void TestReconnaitreLeVerrou() {
@@ -1388,6 +1914,11 @@ int main() {
     TestMoteur();
     TestVerrou();
     TestReconnaitreLeVerrou();
+    TestPassage();
+    TestReperes();
+    TestPause();
+    TestRalenti();
+    TestPassageEcran();
     std::printf("hnh tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -201,6 +201,18 @@ enum Command {
         #[arg(long)]
         jobs: Option<usize>,
     },
+    /// (HNH build) Make, without starting the title, the card's programs a session draws: those the folders of
+    /// `LARP_HNH_DESSINS_CONNUS` and this cache know (`translate::hnh_preparer`).
+    HnhPreparer {
+        /// The game's files that hold its shaders, read in this order until all are found.
+        fichiers: Vec<PathBuf>,
+        /// Keep the shaders found in this `pipelines` folder, for the next start's replay.
+        #[arg(long)]
+        garder: Option<PathBuf>,
+        /// Worker threads (default: half the logical cores, 2 to 12).
+        #[arg(long)]
+        jobs: Option<usize>,
+    },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -405,6 +417,10 @@ fn main() -> Result<()> {
             larp_loader::report_unhandled_crashes();
             let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
             translate::prepare_shaders(paths, mode, jobs)
+        }
+        Command::HnhPreparer { fichiers, garder, jobs } => {
+            larp_loader::report_unhandled_crashes();
+            translate::hnh_preparer(&fichiers, garder.as_deref(), jobs)
         }
         Command::Run {
             exe,

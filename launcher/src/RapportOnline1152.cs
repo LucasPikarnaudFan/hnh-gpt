@@ -115,6 +115,8 @@ namespace Hnh {
         string versionVeh;
         int intervallesPhysique;
         int rattrapees;                       // fautes du pilote graphique que le moteur a laissées passer sans fermer le jeu
+        int contactsVides;                    // contacts entre deux corps vidés pendant que le jeu les relevait : le moteur l'écrit à la 1re, 2e, 4e, 8e fois
+        static readonly Regex Fois=new Regex(@"\bfois=([0-9]{1,9})\b",RegexOptions.CultureInvariant);
         string exceptionSansHeure;
         DateTime avantException,apresException;
         static readonly string[] ActionsVeh={"depart","reprise","encombre","demande","creee","siege","retour"};
@@ -161,6 +163,7 @@ namespace Hnh {
         readonly FauteOnline1159 faute=new FauteOnline1159();
         readonly MenuOnline1159 ajouts=new MenuOnline1159();
         readonly Mesures1160 mesures=new Mesures1160();
+        readonly ReleveImages1161 images=new ReleveImages1161();
         // L'heure d'une ligne du menu, si elle est bien de cette partie.
         bool Dater(string l,out DateTime t){
             TimeSpan h;
@@ -263,6 +266,7 @@ namespace Hnh {
                     b.AppendLine("- Lignes qui encadrent ce signal dans le journal · "+Stamp(avantException)+" à "+Stamp(apresException)+". Ce repère ne mesure pas l’instant exact de la faute.");
             }
             if(rattrapees>0)b.AppendLine("- Faute du pilote graphique rattrapée par le moteur · "+rattrapees+" fois. Un objet a pu manquer à l’image jusqu’à la fin de la partie.");
+            if(contactsVides>0)b.AppendLine("- Arrêt évité par le moteur pendant le calcul des chocs · au moins "+contactsVides+" fois. Le jeu a continué.");
             faute.Ecrire(b);
             if(traceVeh.Count>0){
                 b.AppendLine("\n## Module véhicules "+versionVeh+" détecté\n");
@@ -493,6 +497,11 @@ namespace Hnh {
                     if(encadrer){apresException=HeureDuJournal(l);encadrer=false;}
                 }
                 if(l.Contains("(LARP_HNH_LIEN_GARDE), il n'est plus"))rattrapees++;
+                if(l.Contains("(LARP_HNH_CONTACT_GARDE), le jeu continue")){
+                    var compte=Fois.Match(l);
+                    contactsVides=Math.Max(contactsVides+1,compte.Success?int.Parse(compte.Groups[1].Value,CultureInfo.InvariantCulture):0);
+                }
+                images.Lire(l);
                 if(l.Contains("startup cache reuse")){
                     var m=Caches.Match(l);if(m.Success)cache=m.Groups[1].Value+" shaders réutilisés, "+m.Groups[2].Value+" manquants";
                 }
@@ -564,6 +573,7 @@ namespace Hnh {
             if(categorieWindows!=null&&new[]{"processus du moteur","menu Online","module réseau HNH","pilote graphique",
                 "interface graphique","bibliothèque système","module non classé"}.Contains(categorieWindows))b.AppendLine("- Windows · module au moment de la faute · "+categorieWindows+". Ce point de chute ne prouve pas la cause.");
             b.AppendLine("- Cache au démarrage · "+cache+".");
+            images.Ecrire(b,Images1161.Carte(),Images1161.Derniere());
             generation.Ecrire(b);
             b.AppendLine("- Alertes moteur · "+pics+" au total, dont "+gels+" à 100 ms ou plus. Chargements et menus inclus. Signaux graves reconnus · "+erreurs+".");
             if(detail.Length>0)b.AppendLine("- Plus long intervalle signalé à "+Stamp(instant)+" · "+detail+".");

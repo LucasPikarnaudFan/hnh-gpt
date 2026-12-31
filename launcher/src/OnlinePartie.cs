@@ -15,7 +15,7 @@ namespace Hnh {
     static class OnlinePartie {
         const string Mot="HNH_ONLINE_ORDRE";
         internal const string Mode="kit-online";
-        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1160");}}
+        internal static string DossierMenu {get{return Path.Combine(ModsGpt.Dossier,"menu-en-ligne-1161");}}
         static string MenuEnLigne {get{return Path.Combine(DossierMenu,"shvi");}}
         static string L(string fr,string en){return Langue.L(fr,en);}
 
@@ -84,7 +84,6 @@ namespace Hnh {
             onlineOccupe=true;
             try{
                 Rafraichir();
-                await SuspendreInvitations();
                 if(VerrouVersion)non=L("Une partie ou une autre opération est déjà en cours.","A game or another task is already running.");
                 else refaire=(non=await Task.Run(()=>OnlineXS.Manque()))!=null;
             }finally{onlineOccupe=false;}
@@ -105,7 +104,6 @@ namespace Hnh {
             try{
                 string plein=OnlinePartie.OrdreValide(ordre);
                 try{
-                    await SuspendreInvitations();
                     if(annuleClub||VerrouVersion||!O.Allume||serieAttendue!=OnlineXS.Serie||jeuAttendu!=OnlineXS.Jeu)return;
                     CodeSession.Debut(hote);
                     relaisAmis115=viaRelais&&(hote||OnlineXS.Passation);

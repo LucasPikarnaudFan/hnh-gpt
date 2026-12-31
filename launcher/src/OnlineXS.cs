@@ -83,7 +83,7 @@ namespace Hnh {
             }
         }
         internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
-        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1160");}}
+        internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1161");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
         static bool Sauvegarde(string titre){var p=Path.Combine(titre,"saves");return DetectionLocale.Local(p)&&Directory.Exists(p);}
@@ -249,6 +249,7 @@ namespace Hnh {
             env["LARP_HNH_MENU_MODS"]=Menu;
             env["SHVI_EXPERIMENTAL_VEHICLE"]="1";
             env["HNH_ONLINE_ORDRE"]=ordre;
+            env["HNH_ONLINE_RACINE"]=Online.Racine;     // le HNH Club dans le jeu : la bibliothèque y retrouve les amis, même hors d'une partie
             env["HNH_ONLINE_STABILITE"]="1";
             env["HNH_PASSATION"]=Passation?"1":"0";
             env["HNH_PASSANTS_PROCHES"]=PassantsProches?"1":"0";
@@ -268,7 +269,7 @@ namespace Hnh {
             env["LARP_IN_WORLD_PIPELINE_WORKERS"]=Math.Min(4,n).ToString();
             // Un arrêt brutal laisse son vidage (environ 5 Mo, cinq gardés) à côté des données en ligne. Il ne quitte jamais ce PC et n’entre dans aucun bilan.
             env["LARP_MINIDUMP"]="1";
-            Profils115.Historiques(env,Serie,Cache);
+            Images1161.Poser(env);
             return psi;
         }
         internal static string SauverAvantPartie(string serie) {
@@ -307,6 +308,9 @@ namespace Hnh {
         // Ce que chaque départ écrit dans son propre dossier, relance comprise.
         static void Destiner(ProcessStartInfo psi,string partie) {
             var env=psi.EnvironmentVariables;
+            // Les ouvriers ajoutés au calcul du jeu tournaient dans les deux parties arrêtées au relevé des contacts (31 décembre). Ils ne
+            // rapportent que 0,12 ms par image : coupés en ligne, laissés au solo.
+            env["LARP_HNH_RENFORTS"]="0";
             env["LARP_HNH_LATENCE"]="1";
             env["LARP_HNH_LATENCE_CSV"]=Path.Combine(partie,"latence.csv");
             Prudence1160.Poser(env,partie);

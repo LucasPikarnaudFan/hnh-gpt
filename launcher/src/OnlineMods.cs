@@ -50,40 +50,71 @@ namespace Hnh {
 
         // ---------- Amis ----------
 
-        string amiId="", amiNom="";
+        string amiId="";
+
+        // La liste de ce PC, sans les bloqués.
+        static List<AmiClub> Carnet(OnlineReponse r){
+            var gens=Invitation1151.Carnet(r.R);
+            return O.Liste(r.R,"amis").Select(JoueurClub.Lire<AmiClub>).Where(a=>a!=null&&gens.ContainsKey(a.Id)).ToList();
+        }
+        // L'identifiant que son ami vient de lui envoyer, s'il est déjà copié, remplit le champ : il ne reste qu'un clic. Lu à ce clic seulement, jamais le sien.
+        void AjouterUnAmi(){
+            string id="";
+            try{id=Club1160.Identifiant(LirePresse());}catch(System.Runtime.InteropServices.ExternalException){}
+            if(id.Length>0){
+                var moi=leClub!=null&&leClub.Moi!=null?null:Lu("moi");
+                if(!String.Equals(leClub!=null&&leClub.Moi!=null?leClub.Moi.Id:moi==null?"":O.Mot(moi.R,"id"),id,StringComparison.OrdinalIgnoreCase))amiId=id;
+            }
+            champAmi=true;
+            Rafraichir();
+            Viser("ami-id");
+        }
+        FrameworkElement CarteAjout(bool bloquer){
+            string nom=L("L’identifiant de ton ami","Your friend’s ID");
+            Func<bool> libre=()=>!onlineOccupe&&amiId.Trim().Length>0;
+            var ajouter=B("ami-ajouter",L("Ajouter","Add"),()=>SelonLeChamp(id=>AjouterAmi(id,"")),"Principal",libre());
+            var autre=bloquer?B("bloquer-id",L("Bloquer","Block"),()=>SelonLeChamp(id=>{amiId="";Ecarter("bloquer",id,L("Bloqué.","Blocked."));}),"Danger",libre()):
+                B("ami-fermer",L("Fermer","Close"),()=>{champAmi=false;amiId="";Rafraichir();});
+            var champ=Champ("ami-id",nom,amiId,400,v=>{amiId=v;ajouter.IsEnabled=libre();if(bloquer)autre.IsEnabled=libre();});
+            champ.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter&&ajouter.IsEnabled){e.Handled=true;SelonLeChamp(id=>AjouterAmi(id,""));}};
+            return Ui.Carte(Ui.Section(nom),Ui.Saisie(champ,ajouter,autre),
+                Ui.Note(L("Ton ami clique sur « Copier mon identifiant » dans son HNH Club et te l’envoie. Colle-le ici : il reçoit ta demande, et vous vous voyez dès qu’il accepte.",
+                    "Your friend clicks “Copy my ID” in their HNH Club and sends it to you. Paste it here: they get your request, and you see each other as soon as they accept.")),
+                accord115?null:Ui.Note(L("En ajoutant un ami, je me connecte au HNH Club. ","By adding a friend, I connect to HNH Club. ")+AccordClub));
+        }
+        void SelonLeChamp(Action<string> faire){
+            string id=Club1160.Identifiant(amiId);
+            if(id.Length==0)Dire(L("Cet identifiant est incomplet. Copie-le en entier.","This ID is incomplete. Copy all of it."),"Alerte");
+            else faire(id);
+        }
 
         FrameworkElement PageAmis(){
-            var p=PageEnLigne(L("Amis","Friends"),L("La liste reste sur ce PC. Une personne bloquée ne peut plus entrer chez toi.","The list stays on this PC. A blocked person can no longer join you."));
+            var p=PageEnLigne(L("Amis","Friends"),L("La liste reste sur ce PC. Retirer ou bloquer quelqu’un lui cache que tu es là ; bloqué, il ne peut plus entrer chez toi.",
+                "The list stays on this PC. Removing or blocking someone hides you from them; once blocked, they can no longer join you."));
             if(!O.Outil.Present)return p;
-            p.Children.Add(Ui.Carte(Ui.Section(L("Ajouter","Add")),
-                Nomme(L("Son identifiant","Their ID"),Champ("ami-id",L("Identifiant de l’ami","Friend ID"),amiId,200,v=>amiId=v)),
-                Nomme(L("Le nom que tu lui donnes","The name you give them"),Champ("ami-nom",L("Nom de l’ami","Friend name"),amiNom,NomMax,v=>amiNom=v)),
-                Ui.Rangee(B("ami-ajouter",L("Ajouter","Add"),()=>{
-                    string i=amiId.Trim(),n=amiNom.Trim();if(i.Length==0||n.Length==0){Dire(L("Il faut l’identifiant et un nom.","An ID and a name are needed."),"Alerte");return;}
-                    amiId=amiNom="";AjouterAmi(i,n);
-                },"Principal",!onlineOccupe),B("bloquer-id",L("Bloquer cet identifiant","Block this ID"),()=>{
-                    string i=amiId.Trim();if(i.Length==0)return;
-                    amiId=amiNom="";Puis("bloquer",new Dico{{"id",i}},L("Bloqué.","Blocked."));
-                },"Danger",!onlineOccupe)),
-                Ui.Note(accord115?L("Il doit t’ajouter aussi : ensuite, un clic suffit pour vous inviter.","They need to add you too: after that, one click is enough to invite each other."):
-                    L("Il doit t’ajouter aussi : ensuite, un clic suffit pour vous inviter. En ajoutant un ami, j’accepte de recevoir les invitations de mes amis par le relais, qui voit mon adresse IP. Mes amis ne la voient pas.",
-                      "They need to add you too: after that, one click is enough to invite each other. By adding a friend, I agree to receive my friends’ invitations through the relay, which sees my IP address. My friends do not see it.")).Marge(0,10,0,0)));
             var r=Lu("amis");
+            zonesClub.Clear();
+            p.Children.Add(ZoneClub(CartesDemandes));
+            p.Children.Add(CarteAjout(true));
             if(!Arrivee(p,r))return p;
-            var tous=r.R is Dico?O.Liste(r.R,"amis"):O.Liste(r.R);
-            var bloques=O.Liste(r.R,"bloques").Concat(tous.Where(x=>O.Oui(x,"bloque"))).ToList();
-            var amis=tous.Where(x=>!O.Oui(x,"bloque")).ToList();
-            var liste=Ui.Carte(Ui.Section(L("Tes amis","Your friends")));
-            var pile=(Panel)liste.Child;
-            if(amis.Count==0)pile.Children.Add(Ui.Note(L("Personne pour l’instant.","Nobody yet.")));
-            foreach(var a in amis){
-                // (Le repere vient de son identifiant : il distingue deux joueurs du meme nom.)
-                string id=Id(a),nom=O.Mot(a,"nom");
-                pile.Children.Add(Briques.LigneReglage(nom.Length>0?nom:id,Repere(a),Ui.Rangee(
-                    B("retirer-"+id,L("Retirer","Remove"),()=>Puis("ami-retirer",new Dico{{"id",id}}),null,!onlineOccupe),
-                    B("bloquer-"+id,L("Bloquer","Block"),()=>Puis("bloquer",new Dico{{"id",id}},L("Bloqué.","Blocked.")),"Danger",!onlineOccupe))).Marge(0,4,0,4));
-            }
-            p.Children.Add(liste);
+            p.Children.Add(ZoneClub(()=>{
+                var amis=leClub!=null?leClub.Amis:Carnet(r);
+                var liste=Ui.Carte(Ui.Section(L("Tes amis","Your friends")));
+                var pile=(Panel)liste.Child;
+                if(amis.Count==0)pile.Children.Add(Ui.Note(L("Personne pour l’instant.","Nobody yet.")));
+                int n=0;
+                foreach(var a in amis){
+                    // (Le repere vient de son identifiant : il distingue deux joueurs du meme nom.)
+                    string id=a.Id;
+                    if(n++>0)pile.Children.Add(Briques.Trait(9,9));
+                    var retirer=B("retirer-"+id,L("Retirer","Remove"),()=>Ecarter("ami-retirer",id,L("Retiré de tes amis.","Removed from your friends.")),null,!onlineOccupe);
+                    var bloquer=B("bloquer-"+id,L("Bloquer","Block"),()=>Ecarter("bloquer",id,L("Bloqué.","Blocked.")),"Danger",!onlineOccupe);
+                    foreach(var b in new[]{retirer,bloquer})AutomationProperties.SetName(b,b.Content+" "+a.NomVu);
+                    pile.Children.Add(LigneClub(RondNom(a.NomVu,38,ClubSu?a.Couleur:null),12,a.NomVu,15.5,(ClubSu?a.Phrase(DateTime.UtcNow)+"   ·   ":"")+Repere(a.Repere),retirer,bloquer));
+                }
+                return liste;
+            }));
+            var bloques=O.Liste(r.R,"bloques");
             if(bloques.Count>0){
                 var carte=Ui.Carte(Ui.Section(L("Bloqués","Blocked")));
                 foreach(var b in bloques){
@@ -93,18 +124,31 @@ namespace Hnh {
                 }
                 p.Children.Add(carte);
             }
+            marqueClub=MarqueClub();
             return p;
         }
 
-        // Ajouter un ami, c'est aussi accepter les invitations : c'est écrit sous le bouton. L'interrupteur du Club les coupe quand on veut.
+        // Ajouter un ami, c'est aussi se connecter au Club : c'est écrit sous le bouton. L'interrupteur le coupe quand on veut.
         async void AjouterAmi(string id,string nom){
-            var r=await Faire("ami-ajouter",new Dico{{"id",id},{"nom",nom}});
+            bool demandait=leClub!=null&&leClub.Demandes.Any(d=>d.Id==id);
+            var d1=new Dico{{"id",id}};
+            if(nom.Length>0)d1["nom"]=nom;
+            var r=await Faire("ami-ajouter",d1);
             if(r==null||!r.Ok)return;
+            amiId="";champAmi=false;
             try{if(!accord115)AutoriserInvitations();}catch(Exception){}
             Rafraichir();
-            Dire(L("Ami ajouté.","Friend added."),"Bon");
+            Dire(demandait?L("Ami ajouté. Vous vous voyez maintenant.","Friend added. You can see each other now."):L("Ami ajouté. Il reçoit ta demande dans son HNH Club.","Friend added. They get your request in their HNH Club."),"Bon");
+        }
+        // Retiré ou bloqué : le Club ouvert l'apprend aussi, pour ne plus entendre ses demandes.
+        async void Ecarter(string commande,string id,string bon){
+            var r=await Faire(commande,new Dico{{"id",id}});
+            if(r==null||!r.Ok)return;
+            AuClub("ecarter",id);
+            Dire(bon,"Bon");
         }
 
+        static string Repere(string repere){return repere.Length==0?"":L("Repère : ","Tag: ")+repere;}
         static string Repere(object joueur){var r=O.Mot(joueur,"repere");return r.Length==0?null:L("Repère : ","Tag: ")+r;}
 
         // ---------- Mods et profils ----------

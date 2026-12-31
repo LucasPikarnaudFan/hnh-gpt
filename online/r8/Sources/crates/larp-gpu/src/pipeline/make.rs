@@ -48,6 +48,8 @@ mod c31_pso;
 mod c32_pipe;
 mod c34_demand;
 mod c35_pso;
+pub(crate) mod hnh_arrivee;
+pub mod hnh_preparer;
 mod pc_dxil;
 
 fn c32_enabled() -> bool {
@@ -1075,7 +1077,13 @@ fn resolve(p: &Arc<Pending>, site: crate::c21_omissions::Site) -> Option<&HostPi
     match result {
         Some(Some(_)) => (),
         Some(None) => gpt196::unavailable(p,true,site),
-        None => gpt196::unavailable(p,false,site),
+        None => {
+            gpt196::unavailable(p,false,site);
+            // HNH: a mask variant falls back to its base, only a base leaves a hole in the picture.
+            if p.base.is_none() && p.is_async_geometry() {
+                hnh_arrivee::manque(p);
+            }
+        }
     }
     #[cfg(feature = "replay")]
     if result.is_none() && crate::capture::folder().is_some() {
@@ -2415,6 +2423,7 @@ pub fn wait_until_all_made() {
         predictions_skipped = PREDICTIONS_SKIPPED.load(Ordering::Relaxed),
         "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
     );
+    hnh_arrivee::bilan("depart");
     #[cfg(feature = "replay")]
     if let Some(dir) = crate::capture::folder() {
         capture_ready_graphics(dir);

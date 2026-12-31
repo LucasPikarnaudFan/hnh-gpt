@@ -195,7 +195,7 @@ namespace Hnh
 
         // ---------- Message en haut de page ----------
 
-        public void Dire(string message, string couleur = "Accent")
+        public void Dire(string message, string couleur = "Accent", string journal = null)
         {
             if (string.IsNullOrEmpty(message)) { bandeau.Visibility = Visibility.Collapsed; return; }
             texteBandeau.Text = message;
@@ -207,7 +207,7 @@ namespace Hnh
             bandeau.Visibility = Visibility.Visible;
             Ambiance.Entree(bandeau, 0, -8, 200);
             if (couleur == "Bon") Ambiance.Tracer(icone.Tag as Shape, Ui.LongueurCoche);
-            Journal.Info("Affiché : " + message);
+            Journal.Info("Affiché : " + (journal ?? message));
         }
 
         // ---------- Question de confirmation, dans la fenêtre ----------

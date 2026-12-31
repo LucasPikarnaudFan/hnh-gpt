@@ -119,7 +119,7 @@ namespace Hnh {
 
         // « reprise » : la partie arrêtée net, sinon une neuve (hôte) ou celle du code (invité).
         async void PartirRapide(bool hote,bool reprise=false){
-            if(Page!=PageOnlineNo||onlineOccupe||!DisponibleAuto||!O.Allume||VerrouVersion||!O.Outil.Present){inviterApres="";Rafraichir();return;}
+            if(Page!=PageOnlineNo||onlineOccupe||!DisponibleAuto||!O.Allume||VerrouVersion||!O.Outil.Present){OublierInvite();Rafraichir();return;}
             string demande=entreeRapide;
             bool garde=false;
             OublierSouci();annuleClub=false;hoteDemande=hote;
@@ -173,7 +173,7 @@ namespace Hnh {
             }finally{
                 etapeRapide="";annuleClub=false;
                 // La préparation est à refaire : le clic reste gardé. Elle repart toute seule une fois ; ensuite, c'est « Réessayer ».
-                if(garde)envieClub=reprise?"reprendre":hote?"creer":"rejoindre";else inviterApres="";
+                if(garde)envieClub=reprise?"reprendre":hote?"creer":"rejoindre";else OublierInvite();
                 Rafraichir();
                 if(garde&&!refaitClub){refaitClub=true;PreparationAuto(false);}
             }

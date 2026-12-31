@@ -2,6 +2,7 @@
 //! `hnh-online.exe --dossier <racine> <commande>` : un objet JSON sur l'entree, une ligne JSON en sortie. Le launcher n'a rien d'autre a connaitre.
 #![forbid(unsafe_code)]
 
+mod club;
 mod commandes;
 mod invitations;
 mod racine;
@@ -31,7 +32,7 @@ fn faire() -> Result<Value, Refus> {
         return Err(usage());
     }
     let mut texte = String::new();
-    if commande == invitations::ECOUTER {
+    if commande == invitations::ECOUTER || commande == club::CLUB {
         texte = invitations::lire()?;
     } else if !stdin().is_terminal() {
         stdin().take(ENTREE_MAX + 1).read_to_string(&mut texte).map_err(|_| Refus::nouveau("demande.fausse", "Demande illisible."))?;
@@ -46,6 +47,9 @@ fn faire() -> Result<Value, Refus> {
     let racine = racine::Racine::ouvrir(&PathBuf::from(dossier))?;
     if commande == invitations::ECOUTER || commande == invitations::ENVOYER {
         return invitations::executer(&racine, commande == invitations::ECOUTER, demande);
+    }
+    if commande == club::CLUB {
+        return club::executer(&racine, demande);
     }
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let regarder = |code: &str, chemin: Chemin, relais: Option<&str>| fiche(&racine, code, chemin, relais);

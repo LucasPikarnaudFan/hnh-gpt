@@ -4,6 +4,7 @@
 //! Les invites se relient aussi entre eux, pour les `Paquet` : l'hote peut alors changer sans que personne ne sorte.
 //! `gens`, `porte` et `lignes` se prennent seuls, jamais avec `liens` ni `noyau`.
 
+pub(crate) mod club;
 pub mod invitations;
 
 use super::*;
@@ -30,6 +31,11 @@ const PREMIER_MOT: u64 = 10;
 const PATIENCE: u64 = 900;
 /// Entre deux essais d'appel : cela, puis le double, jusqu'a quatre secondes.
 const COURTE: Duration = Duration::from_millis(250);
+/// Retrouver quelqu'un qu'on vient de perdre. Une poignee commencee pendant la coupure ne redit ses paquets qu'apres une, deux, puis quatre
+/// secondes : en recommencer une courte le retrouve une seconde apres le retour de la ligne. La longue reste, pour une ligne lente.
+const RETROUVER: [Duration; 4] = [Duration::from_secs(2), Duration::from_secs(2), Duration::from_secs(3), POIGNEE];
+/// Apres ce temps sans lui, on ne se presse plus.
+const PRESSE: Duration = Duration::from_secs(60);
 /// Celui qui n'est pas le premier a appeler laisse ce temps a l'autre.
 const APRES_LUI: Duration = Duration::from_secs(3);
 /// Deja dedans, une liaison coupee s'essaie encore un quart d'heure : l'hote dont le jeu s'est arrete revient avec le meme code.
@@ -68,11 +74,13 @@ pub struct Route {
 impl Route {
     /// `local` : `HNH_ONLINE_LOCAL=1`. Rien ne sort alors de ce PC, meme avec l'accord du joueur.
     pub fn choisir(chemin: Chemin, relais: Option<&str>, local: bool) -> Result<Self, Refus> {
-        if local && chemin != Chemin::CePc {
+        // Pour les essais : un relais de ce PC. Rien ne sort non plus.
+        let d_ici = local && chemin == Chemin::Relais && relais.is_some_and(club::relais_d_ici);
+        if local && chemin != Chemin::CePc && !d_ici {
             return Err(Refus::nouveau("chemin.interdit", "Ce PC est réglé pour rester en local. Rien n'est sorti."));
         }
         let relais = match (chemin, relais) {
-            (Chemin::Relais, Some(r)) if r.starts_with("https://") && r.len() <= 120 => r.parse().ok(),
+            (Chemin::Relais, Some(r)) if (d_ici || r.starts_with("https://")) && r.len() <= 120 => r.parse().ok(),
             _ => None,
         };
         if chemin == Chemin::Relais && relais.is_none() {
@@ -273,6 +281,8 @@ pub(super) struct Salon {
     secret_d_avant: Mutex<Option<[u8; 16]>>,
     /// Et sa prise d'avant, sur ce PC seulement : le code la nomme.
     prise_d_avant: u16,
+    /// Le HNH Club de ce PC, qui se sert de la même prise.
+    club: Mutex<club::Suivi>,
     /// Ou est gardee la partie a reprendre (`reprise`). Le joueur s'en va : elle s'efface dans l'instant, meme si le jeu se ferme aussitot.
     gardee: Mutex<Option<std::path::PathBuf>>,
 }
@@ -344,6 +354,7 @@ impl Partie {
             rangee: AtomicBool::new(false),
             secret_d_avant: Mutex::new(secret_d_avant),
             prise_d_avant,
+            club: Mutex::default(),
             gardee: Mutex::default(),
         };
         let travail = move |p: &Arc<Partie>| {
@@ -845,6 +856,7 @@ impl Partie {
         tokio::select! {
             _ = async { tokio::join!(self.clone().accueillir_au_salon(bout.clone()), self.clone().relier_tout(bout.clone()), mon_adresse) } => {}
             () = relais => {}
+            () = self.clone().tenir_le_club(bout.clone()) => {}
         }
     }
 
@@ -883,22 +895,27 @@ impl Partie {
     async fn garder(self: Arc<Self>, bout: Endpoint, qui: JoueurId) {
         let s = self.salon();
         let (mut pause, mut seul) = (COURTE, Instant::now());
+        // Combien d'essais depuis qu'on l'a perdu ; `None` : jamais vu encore.
+        let mut essais: Option<usize> = None;
         while !self.finie() {
             self.degel().await;
             let Some(vers) = verrou(&s.carnet).get(&qui).cloned() else { return };
             let hote = self.hote_du_moment();
             let a_moi = qui == hote || (hote != s.moi && s.moi < qui);
             if self.relie_a(&qui) {
-                (pause, seul) = (COURTE, Instant::now());
+                (pause, seul, essais) = (COURTE, Instant::now(), Some(0));
             } else if a_moi || seul.elapsed() > APRES_LUI {
                 let secret = if qui == s.premier { self.secret } else { [0; 16] };
-                match timeout(POIGNEE, frapper(&bout, &vers, &secret)).await {
+                let delai = essais.map_or(POIGNEE, |n| RETROUVER[n % RETROUVER.len()]);
+                essais = essais.map(|n| n + 1);
+                match timeout(delai, frapper(&bout, &vers, &secret)).await {
                     // Il m'a appele entre temps.
                     Ok(Some((conn, ..))) if self.relie_a(&qui) => conn.close(COUPURE.into(), b"deja relie"),
                     Ok(Some((conn, envoi, lecture))) => {
                         self.vivre_avec(conn, envoi, lecture, qui, None, None).await;
-                        (pause, seul) = (COURTE, Instant::now());
+                        (pause, seul, essais) = (COURTE, Instant::now(), Some(0));
                     }
+                    _ if essais.is_some() && seul.elapsed() < PRESSE => {}
                     _ => pause = (pause * 2).min(Duration::from_secs(4)),
                 }
             }
@@ -912,6 +929,7 @@ impl Partie {
         let s = self.salon();
         while let Some(entrant) = bout.accept().await {
             self.degel().await;
+            let Some(entrant) = self.trier_le_club(entrant) else { continue };
             let de = match entrant.remote_addr() {
                 IncomingAddr::Ip(a) if adresses::permise(s.route.chemin, a.ip()) => Reseau::from(a.ip()),
                 IncomingAddr::Relay { .. } if s.route.chemin == Chemin::Relais => Reseau::Relais,

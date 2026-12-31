@@ -1283,6 +1283,8 @@ extern "system" fn present(
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
     // HNH build (`LARP_HNH_DEUX_ETAGES`, counts): the thread that presents is the title's submitting thread.
     crate::deuxetages::presenting();
+    // HNH (`LARP_HNH_ATTENDRE_MONDE`): an arrival's world is made before its picture shows, on every way of presenting.
+    crate::pipeline::hnh_arrivee::presente();
     let _layer = crate::deuxetages::call(crate::deuxetages::Kind::CallRest);
     // HNH build (`LARP_HNH_DEUX_ETAGES=presentation`, P1 step 3): made on
     // larp-submit-ahead behind the frame's submissions, without a drain here.

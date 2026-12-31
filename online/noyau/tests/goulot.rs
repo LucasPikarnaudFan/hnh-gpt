@@ -54,6 +54,8 @@ struct Salle {
     de_qui: usize,
     /// Sur cent paquets rapides, tant se perdent.
     perte: u64,
+    /// Le trajet et sa gigue, en ms.
+    trajet: (f64, u64),
     /// La box de l'hôte finit d'envoyer ce qu'elle a déjà à cet instant.
     libre: f64,
     dernier: [[f64; PC]; PC],
@@ -75,6 +77,7 @@ impl Salle {
             ligne: Ligne::Libre,
             de_qui: 0,
             perte: 0,
+            trajet: (32.0, 12),
             libre: 0.0,
             dernier: [[0.0; PC]; PC],
             graine,
@@ -155,7 +158,7 @@ impl Salle {
         } else if matches!(self.ligne, Ligne::Coupee) {
             depart = f64::MAX;
         }
-        let mut arrive = if depart == f64::MAX { f64::MAX } else { depart + 32.0 + self.alea(12) };
+        let mut arrive = if depart == f64::MAX { f64::MAX } else { depart + self.trajet.0 + self.alea(self.trajet.1) };
         // Une file ne laisse pas doubler ce qui suit la même route.
         if e.canal == Canal::Sur || de == 0 {
             arrive = arrive.max(self.dernier[de][vers]);
@@ -264,6 +267,22 @@ fn partie_ordinaire() {
     s.dire("ordinaire");
     let p = s.pire();
     assert!(p.absences == 0 && p.gel <= 64.0 && p.retard < 160.0, "{p:?}");
+}
+
+/// Chacun voit les autres presque au présent : un aller-retour de 60, 120 ou 200 ms ne se voit plus, même quand des paquets se perdent.
+#[test]
+fn vu_presque_au_present() {
+    // Entre deux invites il y a deux trajets : c'est le pire des chemins, et c'est lui qui compte ici.
+    for (ping, gigue, perte, limite) in [(60, 10, 1, 60.0), (120, 20, 2, 110.0), (200, 30, 3, 200.0)] {
+        let mut s = Salle::nouvelle(8);
+        (s.trajet, s.perte) = ((f64::from(ping) / 2.0, gigue), perte);
+        s.avancer(20_000);
+        s.oublier();
+        s.avancer(20_000);
+        let p = s.pire();
+        println!("ping {ping} ms, gigue {gigue}, {perte} % de pertes : pire retard {:.0} ms, pire gel {:.0} ms", p.retard, p.gel);
+        assert!(p.absences == 0 && p.gel <= 64.0 && p.retard < limite, "ping {ping} : {p:?}");
+    }
 }
 
 /// Redire ne coûte que sur une ligne qui perd, et y sert toujours : personne ne saccade, de la bonne fibre au mauvais wifi.

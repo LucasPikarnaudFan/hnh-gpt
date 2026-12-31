@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// HNH en ligne : le pseudo des autres joueurs au-dessus de leur tete, la distance, et une barre de vie s'ils sont blesses. Ici : ou, et s'il faut le montrer.
+// HNH en ligne : le pseudo des autres joueurs au-dessus de leur tete, la distance, ce qu'ils font (en pause, en voiture), et une barre de vie s'ils sont
+// blesses. Ici : ou, et s'il faut le montrer. Quand la grande carte du jeu est ouverte, il va a cote de leur fleche, a toute distance (SurLaCarte).
 // Le dessin est au launcher (src/Etiquettes1160.cs) : de petites fenetres a lui, transparentes, que la souris traverse, par-dessus le jeu. Le jeu n'a pas de
 // fonction de texte connue, et la fenetre du menu couterait environ 2 ms de carte graphique a chaque image.
 // Rien n'est cree dans le jeu : on lui demande ou tombe un point du monde a l'ecran, et si un mur est entre nous. JAMAIS VU EN JEU.
 // Eteint, sans un seul appel au jeu : HNH_JOUEURS_CARTE=0, ou pas de canal ouvert par le launcher (HNH_NOMS_HNH).
 #pragma once
+#include "hnh_online_grande.hpp"
 #include "hnh_online_lignes.hpp"
 #include "hnh_online_reperes.hpp"
 
@@ -23,6 +25,7 @@ namespace hnh_online::noms {
 inline constexpr float kVoir = 150.0f, kPlein = 90.0f, kTete = 1.0f;       // metres : plus rien, encore entier, au-dessus de son centre
 inline constexpr float kMurPied = 1.3f, kMurAssis = 2.2f;                 // metres : le regard passe au-dessus de lui, ou du toit de sa voiture
 inline constexpr std::uint32_t kMur = 250, kCamera = 100, kFondu = 200;   // ms
+inline constexpr float kAuDessus = 0.016f, kBord = 0.02f, kForme = 0.02f;  // sur la grande carte : au-dessus de la fleche ; rien au bord ; la forme, a 2 % pres
 
 // Un pseudo vient d'un autre PC : 23 octets au plus, jamais une moitie de lettre, ni controle, ni lettre invisible, ni signe que le jeu lit comme une balise.
 inline void Ranger(char (&ou)[24], std::string_view pseudo) {
@@ -41,7 +44,7 @@ struct Etiquette {
     float x, y;             // sur l'image du jeu, de 0 a 1 : le bas de l'etiquette
     float force;            // de 0 (cachee) a 1
     float vie;              // de 0 a 1 ; negative : pas blesse, pas de barre
-    std::uint32_t metres, reserve;
+    std::uint32_t metres, etat;  // etat : 0 rien a dire, 1 en pause, 2 en voiture (autre que la mienne) ; et 4 en plus : sur la grande carte
     char nom[24];           // fini par un zero ; vide : pas connu
 };
 struct Trame {
@@ -64,7 +67,10 @@ struct Memoire {
     bool murRepond = false, vueRepond = false;
     std::uint32_t murMuet = 0, vueMuette = 0;
     std::uint32_t tA = 0, cameraA = 0, ditA = 0;
-    std::uint32_t images = 0, montrees = 0, murs = 0, dehors = 0;  // pour le journal
+    std::uint32_t images = 0, montrees = 0, murs = 0, dehors = 0, cartes = 0;  // pour le journal
+    bool jeu = false;                 // le jeu est devant et la fenetre du menu fermee, meme si un ecran du jeu est ouvert (Avant)
+    bool grande = false, grandeDite = false, formeDite = false;  // la grande carte se lit dans ce jeu ; deja dit au journal
+    float (*fenetre)() = &grande::Fenetre;  // les essais y mettent la leur
     std::array<Suivi, HNH_JOUEURS> suivis{};
 };
 inline Memoire& M() { static Memoire m; return m; }
@@ -109,8 +115,9 @@ inline bool Pret() {
     m.mur = la("HAS_ENTITY_CLEAR_LOS_TO_COORD");
     m.camera = la("IS_GAMEPLAY_CAM_RENDERING");
     m.noir = la("IS_SCREEN_FADED_OUT");
+    m.grande = NiveauCarte() > 1 && grande::Relue();
     m.pret = 1;
-    Noter("noms : le launcher ecoute, les pseudos se montrent au-dessus des tetes");
+    Noter("noms : le launcher ecoute, les pseudos se montrent au-dessus des tetes%s", m.grande ? " et sur la grande carte" : "");
     return true;
 }
 // Un coup porte ou recu il y a un instant : ce que l'ancien radar du launcher disait deja.
@@ -129,8 +136,45 @@ inline bool SaVoitureSeule(const Contexte& c, std::uint32_t p) {
     return (!c.pantin[p].lo && !c.pantin[p].hi) || (c.separes >> p & 1u);
 }
 
+// Avant « pause », qui retire le clavier des qu'un ecran du jeu s'ouvre : la fenetre du menu, elle, cacherait la carte.
+inline void Avant(const Contexte& c) { M().jeu = c.enfoncee != nullptr; }
+// La grande carte est ouverte : un pseudo par ami, a cote de sa fleche (hnh_online_carte.hpp), proche ou loin, dans la meme image qu'elle. Si le jeu a
+// refuse sa fleche, le pseudo reste, a sa place. Aucun appel au jeu.
+inline void SurLaCarte(const Contexte& c, const grande::Vue& v, Trame& r) {
+    Memoire& m = M();
+    const float fenetre = m.fenetre();
+    if (!(fenetre > 0)) return;
+    const bool memeForme = std::fabs(fenetre * v.haute / v.large - 1.0f) <= kForme;
+    if (!m.grandeDite || (!memeForme && !m.formeDite)) {
+        if (!m.grandeDite) Jalon(Morceau::kNoms, "grande carte", c.temps_ms);
+        m.grandeDite = true;
+        m.formeDite = m.formeDite || !memeForme;
+        Noter("hnh_noms1161 grande carte dessin=%dx%d fenetre=%.3f %s", static_cast<int>(v.large), static_cast<int>(v.haute), static_cast<double>(fenetre), memeForme ? "pseudos montres" : "pas la meme forme : pas de pseudo sur la carte");
+    }
+    if (!memeForme) return;
+    const float (&moi)[3] = c.etat[c.ma_place].pos;
+    for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) {
+        const carte::Point& x = carte::M().points[p];
+        if (p == c.ma_place || !(c.presents >> p & 1u) || !x.vuA) continue;  // parti, ou sans nouvelle : sa fleche s'en va aussi
+        const HnhEtat& e = c.etat[p];
+        const reperes::Lieu ou = x.tombe ? x.chute : x.tenu.blip && x.etat == carte::Etat::kLoin ? x.tenu.ou : reperes::De(e.pos);
+        float ex = 0, ey = 0;
+        if (!reperes::Bonne({ou.x, ou.y, ou.z}) || !grande::Poser(v, ou, &ex, &ey) || !(ex >= kBord && ex <= 1 - kBord && ey >= kBord && ey <= 1 - kBord)) continue;
+        Etiquette& n = r.amis[p];
+        n.x = ex;
+        n.y = ey - kAuDessus;
+        n.force = 1;
+        n.vie = -1;
+        n.metres = reperes::Bonne(moi) ? static_cast<std::uint32_t>(std::hypot(ou.x - moi[0], ou.y - moi[1], ou.z - moi[2]) + 0.5f) : 0u;
+        n.etat = 4u | (e.drapeaux & HNH_PAUSE ? 1u : c.assis[p] && c.assis[p] != c.assis[c.ma_place] ? 2u : 0u);
+        std::memcpy(n.nom, c.nom[p], sizeof(n.nom));
+        n.nom[sizeof(n.nom) - 1] = 0;
+        r.visibles |= 1u << p;
+    }
+}
+
 // A chaque image, apres « pantins » et « vehicules ». Sans ami a moins de 150 m : des comparaisons, aucun appel. Avec : deux appels par ami et par image,
-// un mur cherche quatre fois par seconde, la camera regardee dix fois par seconde.
+// un mur cherche quatre fois par seconde, la camera regardee dix fois par seconde. La grande carte ouverte : aucun appel non plus.
 inline void tour(Contexte& c) {
     if (!Pret()) return;
     namespace A = shvi::nativedb::all;
@@ -140,10 +184,13 @@ inline void tour(Contexte& c) {
     Trame r{};
     std::array<float, HNH_JOUEURS> loin{};
     bool quelquun = false;
+    grande::Vue v;
+    const bool carteOuverte = m.grande && m.jeu && (c.presents & ~(1u << c.ma_place)) && grande::Ouverte(&v);
+    if (carteOuverte) SurLaCarte(c, v, r);  // et plus rien au-dessus des tetes : la carte les cache
     const float (&moi)[3] = c.etat[c.ma_place].pos;
     for (std::uint32_t p = 0; p < HNH_JOUEURS; ++p) {
         const HnhEtat& e = c.etat[p];
-        const bool ici = p != c.ma_place && (c.presents >> p & 1u) && c.frais[p] && (c.pantin[p].lo || c.pantin[p].hi || SaVoitureSeule(c, p)) && reperes::Bonne(e.pos) && reperes::Bonne(moi);
+        const bool ici = !carteOuverte && p != c.ma_place && (c.presents >> p & 1u) && c.frais[p] && (c.pantin[p].lo || c.pantin[p].hi || SaVoitureSeule(c, p)) && reperes::Bonne(e.pos) && reperes::Bonne(moi);
         loin[p] = ici ? std::hypot(e.pos[0] - moi[0], e.pos[1] - moi[1], e.pos[2] - moi[2]) : kVoir;
         quelquun = quelquun || loin[p] < kVoir;
     }
@@ -192,6 +239,7 @@ inline void tour(Contexte& c) {
         n.force = s.force * (loin[p] <= kPlein ? 1.0f : (kVoir - loin[p]) / (kVoir - kPlein));
         n.vie = !(e.drapeaux & HNH_VIVANT) ? 0.0f : e.sante < 990 ? static_cast<float>(e.sante) / 1000.0f : -1.0f;
         n.metres = static_cast<std::uint32_t>(loin[p] + 0.5f);
+        n.etat = e.drapeaux & HNH_PAUSE ? 1u : c.assis[p] && !ensemble ? 2u : 0u;
         std::memcpy(n.nom, c.nom[p], sizeof(n.nom));
         n.nom[sizeof(n.nom) - 1] = 0;
         r.visibles |= 1u << p;
@@ -201,9 +249,10 @@ inline void tour(Contexte& c) {
     if (montre || m.montrait) Ecrire(r);  // une derniere fois, vide, puis plus rien
     m.montrait = montre;
     m.images += quelquun;
-    m.montrees += r.visibles != 0;
-    if (m.images && (!m.ditA || t - m.ditA >= kJournal)) {  // ce que le prochain bilan doit savoir : se sont-ils montres, et sinon pourquoi
-        if (m.ditA) Noter("hnh_noms1160 images=%u montrees=%u murs=%u dehors=%u", m.images, m.montrees, m.murs, m.dehors), m.images = m.montrees = m.murs = m.dehors = 0;
+    m.montrees += r.visibles != 0 && !carteOuverte;
+    m.cartes += r.visibles != 0 && carteOuverte;
+    if ((m.images || m.cartes) && (!m.ditA || t - m.ditA >= kJournal)) {  // ce que le prochain bilan doit savoir : se sont-ils montres, et sinon pourquoi
+        if (m.ditA) Noter("hnh_noms1160 images=%u montrees=%u murs=%u dehors=%u carte=%u", m.images, m.montrees, m.murs, m.dehors, m.cartes), m.images = m.montrees = m.murs = m.dehors = m.cartes = 0;
         m.ditA = la;
     }
 }

@@ -357,6 +357,10 @@ impl Partie {
     }
     pub fn quitter(&self) {
         self.fin.store(true, SeqCst);
+        // Le Club l'apprend tout de suite : fermer le réseau prend encore une seconde, et une invitation partirait pour cette partie-ci.
+        if let Some(c) = self.le_club() {
+            c.soiree(None);
+        }
         self.reveil.notify_one();
     }
     /// Dedans : quand je connais ma place, pas avant. Sinon le jeu se croirait l'hote pendant quelques images.
@@ -563,15 +567,16 @@ impl Partie {
 
     fn relier(self: Arc<Self>, vers: Option<EndpointAddr>) -> Result<(), String> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-        let r = rt.block_on(self.vivre(vers));
+        let r = rt.block_on(self.clone().vivre(vers));
         rt.shutdown_timeout(Duration::from_secs(1));
+        self.rendre_le_club();
         r
     }
 
     async fn ouvrir(&self) -> Result<Endpoint, String> {
         match &self.salon {
             // Un invite aussi se laisse appeler, mais par ceux de la partie seulement.
-            Some(s) => s.ouvrir_ma_prise(vec![salon::ALPN.to_vec()]).await,
+            Some(s) => s.ouvrir_ma_prise(vec![salon::ALPN.to_vec(), salon::club::ALPN.to_vec()]).await,
             // La version 1 ne sort jamais de ce PC.
             None => salon::ouvrir_bout(&Route::default(), SecretKey::generate(), if self.est_hote() { vec![ALPN.to_vec()] } else { vec![] }, 1).await,
         }
@@ -930,6 +935,10 @@ impl Partie {
         if let Some(Err(r)) = self.avec(|n, ms| n.recevoir(place as u32, canal, o, ms)) {
             self.refus.fetch_add(1, SeqCst);
             l.fautes += if r.0 == Refus::FAUX_MESSAGE { 50 } else { 1 };
+        }
+        // L'hote relaie : ce qui vient d'arriver pour les autres n'attend pas le prochain pas.
+        if canal == Canal::Rapide && self.est_hote() {
+            self.cadence.signaler();
         }
         l.fautes < FAUTES_MAX
     }

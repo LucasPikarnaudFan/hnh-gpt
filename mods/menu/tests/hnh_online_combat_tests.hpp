@@ -488,7 +488,7 @@ void Melee1157() {
             observateur.moteur.Evenement(observateur.c,e);
         }
         CHECK(!b.moteur.Impact(b.monde.ms) && b.monde.orientations==1 && observateur.monde.orientations==1);
-        for(auto drapeau:{HNH_ENTRE,HNH_SORT,HNH_EN_MISSION,HNH_PAUSE}) {
+        for(auto drapeau:{HNH_ENTRE,HNH_SORT,HNH_EN_MISSION}) {
             b.c.etat[autre].drapeaux=HNH_VIVANT|drapeau;
             a.Frapper(10);a.Tour();Livrer(b);
             CHECK(b.monde.blessures==1 && b.monde.orientations==1);
@@ -501,6 +501,15 @@ void Melee1157() {
         a.c.etat[source].drapeaux=HNH_VIVANT|HNH_EN_MISSION;
         a.Frapper(10);a.Tour();CHECK(!Combien(Livrer(b),HNH_EV_COUP));
         CHECK(b.monde.blessures==1);
+        // 1.16.1 : le menu Echap n'est plus un abri. Son monde ne s'arrete plus, et le coup compte, comme dans GTA Online. (Jusque-la, cet essai voulait
+        // le contraire ; mais une balle, elle, comptait deja.) Celui qui lit sa carte, lui, ne donne pas de coup.
+        a.c.etat[source].drapeaux=HNH_VIVANT;
+        a.c.etat[autre].drapeaux=b.c.etat[autre].drapeaux=HNH_VIVANT|HNH_PAUSE;
+        a.Frapper(10);a.Tour();CHECK(Combien(Livrer(b),HNH_EV_COUP)==1);
+        CHECK(b.monde.blessures==2);
+        a.c.etat[source].drapeaux=HNH_VIVANT|HNH_PAUSE;
+        a.Frapper(10);a.Tour();CHECK(!Combien(Livrer(b),HNH_EV_COUP));
+        CHECK(b.monde.blessures==2);
     }
     g_fil.clear();
 }

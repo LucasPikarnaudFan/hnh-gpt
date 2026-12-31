@@ -16,7 +16,7 @@ using O = Hnh.Online;
 namespace Hnh {
     // Le HNH Club : ma carte, deux grands boutons, une seule zone d'état, mes amis, les dernières soirées.
     // La préparation est dans VueAuto.cs, la demande dans OnlineRapide.cs, les invitations dans Invitations1151.cs ; les mots de la zone
-    // d'état, dans Club1160.cs.
+    // d'état, dans Club1160.cs ; ce que dit le service, dans ServiceClub.cs.
     sealed partial class VuePrincipale {
         internal const int PageReglagesClubNo=24;
         // Remplaçables : un essai ne touche jamais au vrai presse-papiers.
@@ -26,10 +26,10 @@ namespace Hnh {
         string envieClub="";                    // « creer », « rejoindre » ou « reprendre » : le clic du joueur, gardé le temps de la préparation
         bool hoteDemande,annuleClub,champClub;  // la demande en route est celle d'un hôte ; le joueur l'a annulée ; le champ du code est ouvert
         bool refaitClub;                        // la préparation a déjà été refaite toute seule pour ce clic
-        Invitation1151 voulue115;               // l'invitation acceptée pendant la préparation : elle se rejoint juste après
         string codeRefuse="",codeCopie="";      // le code qui vient d'échouer ne repart pas tout seul ; le mien ne se rejoint pas
         string titreSouci="",souciClub="",gesteSouci="",etapePrepa="";
-        string inviterApres="";                 // l'ami choisi avant l'ouverture de la partie : son invitation part dès qu'elle est ouverte
+        string inviterApres="";                 // l'ami choisi avant l'ouverture de la partie : le jeu l'invite dès qu'elle est ouverte
+        bool champAmi;                          // le champ « Ajouter un ami » est ouvert
         int? finClub;                           // le code de sortie de la dernière partie, tant que rien d'autre n'est demandé
         bool jeuTrouve=true,manqueVc,autreJeu;
         Club1160.Suivi suiviClub;
@@ -41,9 +41,12 @@ namespace Hnh {
         bool EnPartieClub {get{return E.JeuLance&&(suiviClub!=null||CodeSession.Fichier.Length>0);}}
         // (Pour l'affichage. Le jeu ouvert à part est relu au clic.)
         bool CalmeClub {get{return O.Allume&&!onlineOccupe&&!E.Occupe&&!E.JeuLance&&!autreJeu;}}
-        bool LibreClub {get{return CalmeClub&&acceptee115==null;}}
+        bool RienVers {get{return acceptee115==null&&versClub==null;}}
+        bool LibreClub {get{return CalmeClub&&RienVers;}}
         // Ce clic se garde aussi pendant la préparation : la partie part toute seule juste après.
-        bool ClicClub {get{return LibreClub||autoOccupe&&envieClub.Length==0&&acceptee115==null;}}
+        bool ClicClub {get{return LibreClub||autoOccupe&&envieClub.Length==0&&RienVers;}}
+        // Dire oui à un ami se garde aussi pendant un jeu solo : on le rejoint en le quittant.
+        bool OuiClub {get{return O.Allume&&RienVers&&etapeRapide.Length==0&&!EnPartieClub;}}
         Club1160.Situation SituationClub(){
             var s=new Club1160.Situation{Allume=O.Allume,EnPartie=EnPartieClub};
             if(s.EnPartie){
@@ -56,9 +59,13 @@ namespace Hnh {
             s.Detail=autoOccupe?etapePrepa:Club1160.Bilan(bilanAuto);
             s.Occupe=(E.Occupe||onlineOccupe)&&!autoOccupe;
             s.Envie=envieClub;s.Demande=etapeRapide;
-            var invitation=acceptee115??(envieClub=="rejoindre"?voulue115:null);
-            s.Invitation=invitation==null?"":invitation.Nom;s.Regler=reglerInvitation115;
-            s.Attend=InvitationsClub().Select(i=>i.Nom).FirstOrDefault()??"";
+            s.Invitation=acceptee115!=null?acceptee115.Nom:versClub!=null?versClub.NomVu:"";s.Regler=reglerInvitation115&&acceptee115!=null;
+            s.Attend=InvitationsClub().Select(i=>i.NomVu).FirstOrDefault()??"";
+            s.Lien=LienDuClub;
+            if(ClubSu){
+                s.Amis=leClub.Amis.Count;s.Presents=leClub.Amis.Count(a=>a.Present);
+                s.Ouverte=leClub.Amis.Where(a=>a.Rejoindre).Select(a=>a.NomVu).FirstOrDefault()??"";
+            }
             s.TitreSouci=titreSouci;s.Souci=souciClub;s.GesteSouci=gesteSouci;
             s.Fin=finClub;s.Revenir=dernierSalon1156.Length>0;s.Reprise=LaReprise()!=null;
             return s;
@@ -80,10 +87,10 @@ namespace Hnh {
         // ---------- Les gestes ----------
 
         // Tout de suite si tout est prêt, sinon dès que la préparation est finie. Sans dossier de jeu, la zone d'état le demande et le clic reste gardé.
-        void Vouloir(string envie,Invitation1151 invitation=null){
+        void Vouloir(string envie){
             OublierSouci();
-            if(!ClicClub||!autoOccupe&&VerrouVersion){inviterApres="";Rafraichir();return;}
-            envieClub=envie;voulue115=invitation;refaitClub=false;
+            if(!ClicClub||!autoOccupe&&VerrouVersion){OublierInvite();Rafraichir();return;}
+            envieClub=envie;refaitClub=false;
             hoteDemande=envie=="creer"||envie=="reprendre"&&repriseHote;
             // (Le champ du code, s'il est à l'écran, s'éteint avec les boutons.)
             if(autoOccupe){if(Retrouver(Zone,"rapide-code")!=null)Rafraichir();else ActualiserClub();}
@@ -95,19 +102,20 @@ namespace Hnh {
             // (La préparation a échoué : le clic attend « Réessayer ».)
             if(e.Length==0||!DisponibleAuto)return;
             envieClub="";
-            var invitation=voulue115;
             if(Page!=PageOnlineNo){
-                inviterApres="";voulue115=null;
+                OublierInvite();
                 // (Le jeu ne part pas dans le dos du joueur, mais son clic ne se perd pas sans un mot.)
                 Dire(L("Tout est prêt. Reviens dans le HNH Club et clique à nouveau.","Everything is ready. Go back to HNH Club and click again."),"Bon");
                 return;
             }
-            if(invitation!=null){AccepterAmi(invitation);return;}
             PartirRapide(hoteDemande,e=="reprendre");
         }
         void RejoindreClub(){
             var invitation=InvitationsClub().FirstOrDefault();
             if(invitation!=null){AccepterAmi(invitation);return;}
+            // Un seul ami a une partie ouverte : c'est chez lui.
+            var ouvertes=ClubSu?leClub.Amis.Where(a=>a.Rejoindre).Take(2).ToList():new List<AmiClub>();
+            if(ouvertes.Count==1){VersUnAmi("rejoindre",ouvertes[0]);return;}
             // Le presse-papiers n'est lu qu'à ce clic. Un texte qui n'est pas une invitation n'est ni montré ni gardé.
             string presse="";
             try{presse=Club1160.Code(LirePresse());}catch(ExternalException){}
@@ -118,14 +126,6 @@ namespace Hnh {
             Rafraichir();
             Viser("rapide-code");
         }
-        // L'identifiant que son ami vient de lui envoyer, s'il est déjà copié, remplit le champ : il ne reste que le nom. Lu à ce clic seulement, jamais le sien.
-        void AjouterUnAmi(){
-            string id="";
-            try{id=Club1160.Identifiant(LirePresse());}catch(ExternalException){}
-            var moi=id.Length>0?Lu("moi"):null;
-            if(id.Length>0&&(moi==null||!String.Equals(O.Mot(moi.R,"id"),id,StringComparison.OrdinalIgnoreCase)))amiId=id;
-            Aller(PageAmisNo);
-        }
         void EntrerCode(){
             string code=Club1160.Code(entreeRapide);
             if(code.Length>0)entreeRapide=code;
@@ -135,7 +135,8 @@ namespace Hnh {
         }
         void AnnulerClub(){
             OublierSouci();
-            envieClub=inviterApres=entreeRapide="";acceptee115=voulue115=null;reglerInvitation115=false;
+            envieClub=entreeRapide="";OublierInvite();
+            acceptee115=null;versClub=null;reglerInvitation115=quitterAvant=false;
             // (La demande en route s'arrête à son prochain pas : « garder », dans PartirRapide.)
             if(etapeRapide.Length>0){annuleClub=true;etapeRapide=L("Annulation…","Cancelling…");Oublier();}
             Rafraichir();
@@ -152,11 +153,12 @@ namespace Hnh {
             try{EcrirePresse(code);codeCopie=code;Dire(L("Invitation copiée. Envoie-la en privé à ton ami.","Invitation copied. Send it to your friend privately."),"Bon");}
             catch(ExternalException){Dire(L("Windows n’a pas voulu copier. Réessaie.","Windows did not copy it. Try again."),"Alerte");}
         }
-        // Le clic du joueur reste la seule cause de l'envoi. Sans partie ouverte, elle se crée d'abord.
-        void InviterClub(string id){
-            if(CodeSession.Hote&&E.JeuLance&&CodeSession.Lire().Length>0){InviterF4(id);return;}
-            inviterApres=id;
-            if(EnPartieClub)ActualiserClub();else Vouloir("creer");
+        // Le clic du joueur reste la seule cause de l'envoi. Sans partie ouverte, le Club la demande d'abord (PartirDuClub) ; l'invitation suit toute seule.
+        void InviterClub(string id){if(!AuClub("inviter",id))DirePasRelie();}
+        // Ma partie ne s'ouvrira pas, ou l'on a changé d'avis : l'ami choisi n'en saura rien.
+        void OublierInvite(){
+            if(inviterApres.Length>0)AuClub("annuler",inviterApres);
+            inviterApres="";
         }
         void Viser(string id){
             Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>{var e=Retrouver(Zone,id);if(e!=null&&question==null)e.Focus();}));
@@ -176,13 +178,14 @@ namespace Hnh {
         }
         string MarqueClub(){
             var r=LaReprise();
-            return String.Join("|",Club1160.Decrire(SituationClub()).Marque,r==null?"":r.Titre,String.Join(",",InvitationsClub().Select(i=>i.Id+i.Limite.Ticks)),
-                inviterApres,dernierEnvoi115,occupe115,relaisAmis115,ClicClub);
+            // (La minute : « depuis 12 min » avance tout seul.)
+            return String.Join("|",Club1160.Decrire(SituationClub()).Marque,r==null?"":r.Titre,versionClub,LienDuClub,DateTime.UtcNow.Ticks/TimeSpan.TicksPerMinute,
+                inviterApres,relaisAmis115,ClicClub,OuiClub);
         }
         void ActualiserClub(){
-            if(Page!=PageOnlineNo||zonesClub.Count==0)return;
+            if(Page!=PageOnlineNo&&Page!=PageAmisNo||zonesClub.Count==0)return;
             // (Le jeu ouvert à part vient de se fermer : tout se relit, et les boutons reviennent.)
-            if(autreJeu&&!E.JeuLance&&!GptUpdate.GameActive){Rafraichir();return;}
+            if(Page==PageOnlineNo&&autreJeu&&!E.JeuLance&&!GptUpdate.GameActive){Rafraichir();return;}
             string m=MarqueClub();
             if(m==marqueClub)return;
             marqueClub=m;
@@ -206,7 +209,7 @@ namespace Hnh {
         FrameworkElement PageClub(){
             // On arrive : un clic gardé d'avant ne part plus (sauf si tout est déjà en route), et la partie à reprendre se relit.
             if(apparition){
-                if(!autoOccupe&&!EnPartieClub&&etapeRapide.Length==0)envieClub=inviterApres="";
+                if(!autoOccupe&&!EnPartieClub&&etapeRapide.Length==0){envieClub="";OublierInvite();}
                 if(!enRoute.Contains("reprise"))lus.Remove("reprise");
             }
             jeuTrouve=OnlineXS.Jeu.Length>0;
@@ -217,7 +220,8 @@ namespace Hnh {
             var p=Ui.Pile(Ui.Titre(NomPage(PageOnlineNo),Ui.Pastille(L("Joue avec tes amis. Un clic, et le jeu se lance tout seul.","Play with your friends. One click, and the game starts by itself."))));
             p.Children.Add(ZoneClub(CarteReprise));
             p.Children.Add(ZoneClub(CartesInvitations));
-            p.Children.Add(CarteMembre());
+            p.Children.Add(ZoneClub(CartesDemandes));
+            p.Children.Add(ZoneClub(CarteMembre));
             if(!EnPartieClub){
                 p.Children.Add(ZoneClub(GrandsChoix));
                 if(champClub)p.Children.Add(CarteCode());
@@ -225,8 +229,9 @@ namespace Hnh {
             p.Children.Add(ZoneClub(CarteEtat));
             string prudence=Prudence1160.Message??"";
             if(prudence.Length>0)p.Children.Add(CarteMonde(Prudence1160.Monde,prudence,Prudence1160.Retablir));
-            p.Children.Add(Briques.Grille(420,2,ZoneClub(CarteAmis),CarteSoirees()));
-            p.Children.Add(AccordsInvitations());
+            if(champAmi)p.Children.Add(CarteAjout(false));
+            p.Children.Add(Briques.Grille(420,2,ZoneClub(CarteAmis),Ui.Pile(ZoneClub(CarteRencontres),CarteSoirees())));
+            p.Children.Add(ZoneClub(AccordsInvitations));
             if(prudence.Length==0)p.Children.Add(CarteMonde(Prudence1160.Monde,"",null));
             var reglages=Briques.Tuile("club-reglages",Icones.Curseurs,NomPage(PageReglagesClubNo),L("L’image, ta sauvegarde en ligne, les campagnes, le bilan et l’aide.","Graphics, your online save, campaigns, the report and help."),()=>Aller(PageReglagesClubNo));
             reglages.Background=Ui.B("Carte");
@@ -241,8 +246,8 @@ namespace Hnh {
             return p;
         }
 
-        // Un rond, avec la première lettre du nom.
-        static FrameworkElement RondNom(string nom,double cote){
+        // Un rond, avec la première lettre du nom. « etat » : la couleur de sa pastille ; vide : absent ; nul : on ne sait pas, aucune pastille.
+        static FrameworkElement RondNom(string nom,double cote,string etat=null){
             var g=new Grid{Width=cote,Height=cote,VerticalAlignment=VerticalAlignment.Center};
             g.Children.Add(new Plaque{Background=Ui.B("CapsuleFond"),BorderBrush=Ui.B("CapsuleBord"),Trait=1.4});
             nom=(nom??"").Trim();
@@ -251,6 +256,14 @@ namespace Hnh {
             else dedans=Ui.Grand(StringInfo.GetNextTextElement(nom).ToUpper(Langue.Culture),Math.Round(cote*.42)).Marge(0,0,0,Math.Round(cote*.04));
             dedans.HorizontalAlignment=HorizontalAlignment.Center;dedans.VerticalAlignment=VerticalAlignment.Center;
             g.Children.Add(dedans);
+            if(etat!=null){
+                double d=Math.Round(cote*.3);
+                var p=new Grid{Width=d+5,Height=d+5,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,-3,-3)};
+                p.Children.Add(new System.Windows.Shapes.Ellipse{Fill=Ui.B("CarteDense")});
+                p.Children.Add(etat.Length>0?new System.Windows.Shapes.Ellipse{Fill=Ui.B(etat),Width=d,Height=d}:
+                    new System.Windows.Shapes.Ellipse{Stroke=Ui.B("Doux"),StrokeThickness=1.8,Width=d,Height=d});
+                g.Children.Add(p);
+            }
             return g;
         }
         // Un dessin, un nom, une phrase dessous, et à droite ce qu'on peut faire.
@@ -276,12 +289,12 @@ namespace Hnh {
             string nom=lu?O.Mot(moi.R,"nom"):"",repere=lu?Repere(moi.R):null;
             // (Le repère reste lisible en entier : c'est lui qu'un ami compare.)
             string dessous=!O.Outil.Present?L("Ta carte arrive après la préparation.","Your card comes after getting ready."):moi==null?L("Lecture…","Reading…"):!lu?moi.Texte:
-                (nom.Length==0?L("Choisis le nom que tes amis verront.","Choose the name your friends will see."):L("Membre du HNH Club","HNH Club member"))+(repere==null?"":"   ·   "+repere);
+                (nom.Length==0?L("Choisis le nom que tes amis verront.","Choose the name your friends will see."):!ClubSu?LienDuClub==Club1160.Lien.Cache?L("Tu apparais absent","You appear away"):L("Membre du HNH Club","HNH Club member"):L("Visible par tes amis","Visible to your friends"))+(repere==null?"":"   ·   "+repere);
             var pseudo=B("perso-direct",nom.Length>0||!lu?L("Mon pseudo","My name"):L("Choisir mon pseudo","Choose my name"),()=>Aller(PagePersoNo),lu&&nom.Length==0?"Principal":null,lu);
             var copier=Copie("mon-id-copier",lu?O.Mot(moi.R,"id"):"");
             copier.Content=L("Copier mon identifiant","Copy my ID");
             copier.ToolTip=L("Donne-le à un ami : il pourra t’ajouter.","Give it to a friend: they can add you.");
-            var carte=Ui.Carte(LigneClub(RondNom(nom,54),17,nom.Length>0?nom:L("Sans pseudo","No name yet"),22,dessous,pseudo,copier));
+            var carte=Ui.Carte(LigneClub(RondNom(nom,54,ClubSu?EnPartieClub||E.JeuLance||jeuVu?"Bon":"Accent":LienDuClub==Club1160.Lien.Cache?"":null),17,nom.Length>0?nom:L("Sans pseudo","No name yet"),22,dessous,pseudo,copier));
             carte.Padding=new Thickness(20,13,22,13);
             AutomationProperties.SetAutomationId(carte,"club-membre");
             return carte;
@@ -304,7 +317,7 @@ namespace Hnh {
         FrameworkElement CarteReprise(){
             var r=LaReprise();
             // (Déjà en route : la zone d'état prend la suite.)
-            if(r==null||envieClub.Length>0||etapeRapide.Length>0||acceptee115!=null)return null;
+            if(r==null||envieClub.Length>0||etapeRapide.Length>0||!RienVers)return null;
             var oui=GrandBlanc("club-reprendre",L("Reprendre la partie","Resume the session"),()=>{repriseHote=r.Hote;Vouloir("reprendre");},ClicClub);
             var non=Ui.Bouton(L("Non merci","No thanks"),()=>Puis("reprise-oublier"),"Lien",!onlineOccupe);
             AutomationProperties.SetAutomationId(non,"club-reprise-non");
@@ -343,9 +356,10 @@ namespace Hnh {
         FrameworkElement GrandsChoix(){
             var note=Ui.Txt(AccordRelais,13,"Doux");note.ToolTip=OnlineRapide.Relais;
             var attend=InvitationsClub().FirstOrDefault();
+            string ouverte=SituationClub().Ouverte;
             return Ui.Pile(Briques.Grille(420,2,
                 GrandChoix("rapide-creer",Icones.Jouer,L("Créer une partie","Create a session"),L("Chez toi, jusqu’à 4 joueurs.","At your place, up to 4 players."),()=>Vouloir("creer")),
-                GrandChoix("rapide-rejoindre",Icones.Groupe,L("Rejoindre un ami","Join a friend"),attend!=null?attend.Nom+L(" t’attend."," is waiting for you."):
+                GrandChoix("rapide-rejoindre",Icones.Groupe,L("Rejoindre un ami","Join a friend"),attend!=null?attend.NomVu+L(" t’attend."," is waiting for you."):ouverte.Length>0?ouverte+L(" a une partie ouverte."," has an open session."):
                     L("Copie son invitation, puis clique ici.","Copy their invitation, then click here."),RejoindreClub)),
                 note.Marge(4,8,4,14));
         }
@@ -410,11 +424,12 @@ namespace Hnh {
                 case "reglages":return B("club-voir-reglages",NomPage(PageReglagesClubNo),()=>Aller(PageReglagesClubNo));
                 case "copier":return B("copier-invitation",L("Copier l’invitation","Copy the invitation"),CopierInvitation,"Principal",CodeSession.Lire().Length>0);
                 case "annuler":return B("annuler-invitation",L("Annuler","Cancel"),AnnulerClub);
-                case "regle":return B("rejoindre-apres-reglages",L("Rejoindre","Join"),RejoindreRegle,"Principal",CalmeClub);
+                case "regle":return B("rejoindre-apres-reglages",L("Rejoindre","Join"),RejoindreRegle,"Principal",CalmeClub&&acceptee115!=null);
                 case "revenir":return B("online-revenir",L("Rejoindre à nouveau","Join again"),RevenirSalon1156,"Principal",libre&&DisponibleAuto);
                 case "oublier":return B("online-oublier",L("Oublier","Forget"),()=>{OublierSalon1156();entreeRapide="";Rafraichir();},null,libre);
                 case "bilan":return B("bilan-fin",L("Voir le bilan","See the report"),RapportOnline1152.Ouvrir,null,RapportOnline1152.Dernier!=null);
                 case "pseudo":return B("club-pseudo",L("Choisir mon pseudo","Choose my name"),()=>Aller(PagePersoNo),"Principal");
+                case "visible":return B("club-visible",L("Redevenir visible","Become visible"),()=>Apparaitre(false),"Principal");
                 case "maj":return B("club-maj",NomPage(1),()=>Aller(1),"Principal");
                 case "rejoindre":return B("club-encore",L("Réessayer","Try again"),EntrerCode,"Principal",libre&&entreeRapide.Trim().Length>0);
                 default:return B("club-encore",L("Réessayer","Try again"),()=>Vouloir("creer"),"Principal",libre);
@@ -427,26 +442,45 @@ namespace Hnh {
 
         // ---------- Les invitations et les amis ----------
 
-        List<Invitation1151> InvitationsClub(){
-            var t=DateTime.UtcNow;
-            return E.JeuLance?new List<Invitation1151>():new[]{proposee115}.Concat(attente115).Where(i=>i!=null&&i.Limite>t).ToList();
+        // Le Club répond, et je suis visible : lui seul sait qui est là.
+        bool ClubSu {get{return leClub!=null&&leClub.EnLigne&&leClub.Visible;}}
+        // Celles qui attendent ma réponse. (Dans une partie en ligne, le menu du jeu les montre.)
+        List<InvitationClub> InvitationsClub(){
+            return leClub==null||EnPartieClub||!RienVers?new List<InvitationClub>():leClub.Recues.ToList();
         }
         FrameworkElement CartesInvitations(){
             var p=Ui.Pile();
             foreach(var x in InvitationsClub()){
                 var inv=x;
-                var oui=GrandBlanc("club-invitation-oui",L("Rejoindre","Join"),()=>AccepterAmi(inv),ClicClub);
-                AutomationProperties.SetName(oui,L("Rejoindre ","Join ")+inv.Nom+" · "+AccordRelais);
-                var non=Ui.Bouton(L("Refuser","Decline"),()=>{RetirerInvitation(inv);ActualiserClub();},"Lien");
+                var oui=GrandBlanc("club-invitation-oui",L("Rejoindre","Join"),()=>AccepterAmi(inv),OuiClub);
+                AutomationProperties.SetName(oui,L("Rejoindre ","Join ")+inv.NomVu+" · "+AccordRelais);
+                var non=Ui.Bouton(L("Refuser","Decline"),()=>{if(!AuClub("refuser",inv.Id))DirePasRelie();},"Lien");
                 AutomationProperties.SetAutomationId(non,"club-invitation-non");
-                var carte=Ui.Carte(LigneClub(RondNom(inv.Nom,54),17,inv.Nom+L(" t’invite à jouer"," invited you to play"),22,AccordRelais,non,oui));
+                var carte=Ui.Carte(LigneClub(RondNom(inv.NomVu,54),17,inv.NomVu+L(" t’invite à jouer"," invited you to play"),22,AccordRelais,non,oui));
                 carte.Padding=new Thickness(20,15,22,15);
                 AutomationProperties.SetAutomationId(carte,"club-invitation");
                 p.Children.Add(Ui.AvecBarre(carte,"Bon"));
             }
             return p;
         }
-        const int AmisVus=6,SoireesVues=5;
+        // Quelqu'un m'a ajouté. Le nom qu'il se donne ne prouve rien : son repère, lui, se compare.
+        FrameworkElement CartesDemandes(){
+            var p=Ui.Pile();
+            if(leClub!=null)foreach(var x in leClub.Demandes.Take(3)){
+                var de=x;
+                var oui=B("club-demande-oui",L("Accepter","Accept"),()=>AjouterAmi(de.Id,de.Nom),"Principal",!onlineOccupe);
+                AutomationProperties.SetName(oui,L("Accepter ","Accept ")+de.NomVu+" · "+AccordClub);
+                var non=Ui.Bouton(L("Refuser","Decline"),()=>{if(!AuClub("ecarter",de.Id))DirePasRelie();},"Lien");
+                AutomationProperties.SetAutomationId(non,"club-demande-non");AutomationProperties.SetName(non,L("Refuser ","Decline ")+de.NomVu);
+                var carte=Ui.Carte(LigneClub(RondNom(de.NomVu,54),17,de.NomVu+L(" veut être ton ami"," wants to be your friend"),20,
+                    L("Son repère : "+de.Repere+". Demande à ton ami si c’est bien le sien.","Their tag: "+de.Repere+". Ask your friend if it is theirs."),non,oui));
+                carte.Padding=new Thickness(20,13,22,13);
+                AutomationProperties.SetAutomationId(carte,"club-demande");
+                p.Children.Add(Ui.AvecBarre(carte,"Accent"));
+            }
+            return p;
+        }
+        const int AmisVus=6,SoireesVues=5,RencontresVues=4;
         // Une carte à liste : son titre, et peut-être un bouton à droite. Les deux cartes côte à côte commencent à la même hauteur.
         static Border CarteListe(string id,string titre,Button bouton,out Panel pile){
             var d=new DockPanel{LastChildFill=true,MinHeight=38};
@@ -462,39 +496,66 @@ namespace Hnh {
         FrameworkElement CarteAmis(){
             Panel pile;
             var carte=CarteListe("club-amis",L("Mes amis","My friends"),B("amis-direct",L("Ajouter un ami","Add a friend"),AjouterUnAmi),out pile);
-            var r=O.Outil.Present?Lu("amis"):null;
-            if(r==null){pile.Children.Add(Ui.Note(O.Outil.Present?L("Lecture…","Reading…"):L("Ta liste arrive après la préparation.","Your list comes after getting ready.")));return carte;}
-            if(!Arrivee(pile,r))return carte;
-            var amis=Invitation1151.Carnet(r.R);
+            List<AmiClub> amis;
+            if(leClub!=null)amis=leClub.Amis;
+            else{
+                // Le Club n'a encore rien dit : la liste de ce PC, sans dire qui est là.
+                var r=O.Outil.Present?Lu("amis"):null;
+                if(r==null){pile.Children.Add(Ui.Note(O.Outil.Present?L("Lecture…","Reading…"):L("Ta liste arrive après la préparation.","Your list comes after getting ready.")));return carte;}
+                if(!Arrivee(pile,r))return carte;
+                amis=Carnet(r);
+            }
+            var lien=LienDuClub;
             if(amis.Count==0){
-                pile.Children.Add(Ui.Note(L("Personne pour l’instant. Échangez vos identifiants, puis ajoutez-vous tous les deux : ensuite, un clic suffit pour inviter.",
-                    "Nobody yet. Swap your IDs and add each other: after that, one click is enough to invite.")));
+                pile.Children.Add(Ui.Note(L("Personne pour l’instant. Envoie ton identifiant à un ami : il l’ajoute, tu acceptes, et vous vous voyez ici.",
+                    "Nobody yet. Send your ID to a friend: they add it, you accept, and you see each other here.")));
                 return carte;
             }
-            var reperes=O.Liste(r.R,"amis").GroupBy(a=>O.Mot(a,"id"),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>Repere(g.First()),StringComparer.OrdinalIgnoreCase);
-            bool hote=CodeSession.Hote&&E.JeuLance,ouverte=hote&&CodeSession.Lire().Length>0,revenir=!EnPartieClub&&dernierSalon1156.Length>0;
-            // Hors partie, « Inviter » crée la partie d'abord. Un invité n'invite personne ; sans le relais habituel, seule l'invitation copiée sert.
-            bool peut=hote?relaisAmis115&&!occupe115:ClicClub;
+            if(lien==Club1160.Lien.SansAccord)pile.Children.Add(Ui.Pile(
+                B("club-connecter",L("Voir qui est connecté","See who is online"),()=>ChoisirClub(true),"Principal",O.Allume&&!E.JeuLance&&!onlineOccupe),
+                Ui.Txt(AccordClub,13,"Doux").Marge(0,8,0,0)).Marge(0,0,0,14));
+            else if(!ClubSu)pile.Children.Add(Ui.Note(Club1160.DireLien(lien)).Marge(0,0,0,12));
+            bool hote=CodeSession.Hote&&E.JeuLance;
             var invitations=InvitationsClub();
-            int n=0;
-            foreach(var ami in amis.OrderBy(a=>invitations.Any(i=>i.Id==a.Key)?0:revenir&&a.Key==amiSalon1156?1:2)){
-                string id=ami.Key,repere;
-                if(!hote&&n==AmisVus)break;
+            int n=0,vus=hote?amis.Count:Math.Max(AmisVus,ClubSu?amis.Count(a=>a.Present):0);
+            foreach(var ami in amis.OrderBy(a=>invitations.Any(i=>i.Id==a.Id)?0:!ClubSu&&a.Id==amiSalon1156&&dernierSalon1156.Length>0?1:2).Take(vus)){
                 if(n++>0)pile.Children.Add(Briques.Trait(9,9));
-                reperes.TryGetValue(id,out repere);
-                var invitation=invitations.FirstOrDefault(i=>i.Id==id);
-                bool choisi=inviterApres==id;
-                Button rejoindre=invitation!=null?B("club-rejoindre",L("Rejoindre","Join"),()=>AccepterAmi(invitation),"Principal",ClicClub):
-                    revenir&&id==amiSalon1156?B("club-rejoindre",L("Rejoindre","Join"),RevenirSalon1156,null,LibreClub&&DisponibleAuto):null;
-                Button inviter=EnPartieClub&&!hote||invitation!=null?null:choisi?B("club-ne-pas-inviter",L("Annuler","Cancel"),()=>{if(EnPartieClub){inviterApres="";ActualiserClub();}else AnnulerClub();}):
-                    B("envoyer-invitation",L("Inviter","Invite"),()=>InviterClub(id),ouverte?"Principal":null,peut);
-                foreach(var b in new[]{rejoindre,inviter})if(b!=null)AutomationProperties.SetName(b,b.Content+" "+ami.Value);
-                if(inviter!=null&&!hote&&!choisi)inviter.ToolTip=L("Ta partie se crée, puis l’invitation part.","Your session is created, then the invitation is sent.");
-                pile.Children.Add(LigneClub(RondNom(ami.Value,38),12,ami.Value,15.5,choisi?L("L’invitation part dès que ta partie est ouverte.","The invitation leaves as soon as your session is open."):repere,rejoindre,inviter));
+                pile.Children.Add(LigneAmi(ami,invitations.FirstOrDefault(i=>i.Id==ami.Id),hote));
             }
-            if(!hote&&amis.Count>AmisVus)pile.Children.Add(Ui.Bouton(L("Voir mes ","See my ")+amis.Count+L(" amis"," friends"),()=>Aller(PageAmisNo),"Lien").Marge(-8,8,0,0));
-            string mot=!hote?"":!relaisAmis115?L("Pour cette partie, envoie l’invitation toi-même : clique sur « Copier l’invitation ».","For this session, send the invitation yourself: click “Copy the invitation”."):dernierEnvoi115;
-            if(mot.Length>0)pile.Children.Add(Ui.Note(mot).Marge(0,12,0,0));
+            if(amis.Count>vus)pile.Children.Add(Ui.Bouton(L("Voir mes ","See my ")+amis.Count+L(" amis"," friends"),()=>Aller(PageAmisNo),"Lien").Marge(-8,8,0,0));
+            if(hote&&!relaisAmis115)pile.Children.Add(Ui.Note(L("Pour cette partie, envoie l’invitation toi-même : clique sur « Copier l’invitation ».","For this session, send the invitation yourself: click “Copy the invitation”.")).Marge(0,12,0,0));
+            return carte;
+        }
+        // Un ami, où il est, et le seul geste utile maintenant : le rejoindre, sinon l'inviter. (Un invité n'invite personne ; un absent ne reçoit rien.)
+        FrameworkElement LigneAmi(AmiClub ami,InvitationClub recue,bool hote){
+            string id=ami.Id;
+            var envoyee=leClub==null?null:leClub.Envoyee(id);
+            bool choisi=inviterApres==id;
+            Button rejoindre=recue!=null?B("club-rejoindre",L("Rejoindre","Join"),()=>AccepterAmi(recue),"Principal",OuiClub):
+                ClubSu&&ami.Rejoindre&&!EnPartieClub?B("club-rejoindre",L("Rejoindre","Join"),()=>VersUnAmi("rejoindre",ami),"Principal",OuiClub):
+                !ClubSu&&!EnPartieClub&&dernierSalon1156.Length>0&&id==amiSalon1156?B("club-rejoindre",L("Rejoindre","Join"),RevenirSalon1156,null,LibreClub&&DisponibleAuto):null;
+            Button inviter=choisi?B("club-ne-pas-inviter",L("Annuler","Cancel"),()=>{if(EnPartieClub){OublierInvite();ActualiserClub();}else AnnulerClub();}):
+                rejoindre!=null||!ClubSu||!ami.Present||ami.AvecMoi||ami.Attente||ami.AutreVersion||EnPartieClub&&!hote||envoyee!=null&&envoyee.Attend?null:
+                B("envoyer-invitation",L("Inviter","Invite"),()=>InviterClub(id),hote?"Principal":null,hote?relaisAmis115:ClicClub);
+            foreach(var b in new[]{rejoindre,inviter})if(b!=null)AutomationProperties.SetName(b,b.Content+" "+ami.NomVu);
+            if(inviter!=null&&!hote&&!choisi)inviter.ToolTip=L("Ta partie se crée, puis l’invitation part.","Your session is created, then the invitation is sent.");
+            string dessous=choisi?L("L’invitation part dès que ta partie est ouverte.","The invitation leaves as soon as your session is open."):
+                envoyee!=null&&envoyee.Phrase.Length>0?envoyee.Phrase:recue!=null?L("T’invite à jouer","Invites you to play"):ClubSu?ami.Phrase(DateTime.UtcNow):Repere(ami.Repere);
+            return LigneClub(RondNom(ami.NomVu,38,ClubSu?ami.Couleur:null),12,ami.NomVu,15.5,dessous,rejoindre,inviter);
+        }
+        // Après une partie : ceux avec qui j'ai joué, et qui ne sont pas encore mes amis.
+        FrameworkElement CarteRencontres(){
+            if(leClub==null||leClub.Rencontres.Count==0)return null;
+            Panel pile;
+            var carte=CarteListe("club-rencontres",L("Joueurs rencontrés","Players you met"),null,out pile);
+            int n=0;
+            foreach(var x in leClub.Rencontres.Take(RencontresVues)){
+                var j=x;
+                if(n++>0)pile.Children.Add(Briques.Trait(9,9));
+                var ajouter=B("club-ajouter",L("Ajouter en ami","Add as friend"),()=>AjouterAmi(j.Id,j.Nom),null,!onlineOccupe);
+                AutomationProperties.SetName(ajouter,ajouter.Content+" "+j.NomVu);
+                pile.Children.Add(LigneClub(RondNom(j.NomVu,38),12,j.NomVu,15.5,Repere(j.Repere),ajouter));
+            }
             return carte;
         }
 
@@ -547,9 +608,9 @@ namespace Hnh {
 
         FrameworkElement PageReglagesClub(){
             var p=PageEnLigne(NomPage(PageReglagesClubNo),L("Rien n’est obligatoire ici. Le HNH Club marche sans y toucher.","Nothing here is required. HNH Club works without changing any of it."));
-            if(acceptee115!=null)
-                p.Children.Add(Ui.AvecBarre(Ui.Carte(Ui.Section(L("Invitation de ","Invitation from ")+acceptee115.Nom),
-                    Ui.Note(L("Règle ce que tu veux, puis rejoins la partie.","Change what you want, then join the session.")),
+            if(!RienVers)
+                p.Children.Add(Ui.AvecBarre(Ui.Carte(Ui.Section(L("Invitation de ","Invitation from ")+(acceptee115!=null?acceptee115.Nom:versClub.NomVu)),
+                    Ui.Note(acceptee115==null?L("Un instant : ton ami est prévenu.","One moment: your friend is being told."):L("Règle ce que tu veux, puis rejoins la partie.","Change what you want, then join the session.")),
                     Ui.Rangee(GesteClub("regle"),GesteClub("annuler")).Marge(0,6,0,0)),"Bon"));
             p.Children.Add(ProfilAuto(false));
             if(DisponibleAuto)p.Children.Add(Ui.Carte(ReglageGenerationOnline(!VerrouVersion&&!onlineOccupe)));

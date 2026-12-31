@@ -1297,6 +1297,11 @@ fn request_save() {
     send(Job::Created);
 }
 
+/// HNH: the blobs not written yet (`super::make::hnh_preparer`).
+pub(crate) fn en_attente() -> u64 {
+    COUNTS.queue.load(Acquire)
+}
+
 /// At the end (`end_title`): waits up to 2 s for the
 /// writer's queue to be written, then says the counts.
 pub(crate) fn end() {

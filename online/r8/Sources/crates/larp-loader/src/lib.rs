@@ -25,6 +25,7 @@ pub mod callhook;
 mod console_insn;
 mod crash;
 mod parachute_guard;
+mod hnh_contacts;
 mod detour;
 pub mod ps5_rumble;
 pub mod vehicle_notch;
@@ -51,6 +52,7 @@ pub use crash::{
 // (HNH build) Minidumps (`LARP_MINIDUMP`, off by default).
 pub use crash::{DumpFor, dump_crashes_to, minidump, write_minidump_of};
 pub use parachute_guard::enable_parachute_guard;
+pub use hnh_contacts::garder_contacts;
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
