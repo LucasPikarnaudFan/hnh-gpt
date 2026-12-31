@@ -28,6 +28,18 @@ namespace Hnh {
             finally{partageOccupe=false;}
         }
         FrameworkElement CartePartageOnline() {
+            #if ESSAI_LOCAL
+            return Ui.Carte(Ui.Section(L("Version d’essai   ·   ","Test build   ·   ")+Appli.VersionTexte),
+                Ui.Note(L("Utilisez tous les deux ce même fichier. Version locale non signée, sans installation sur l’autre PC. Aucun jeu ni profil inclus.",
+                    "Use the same file on both PCs. Local unsigned build, runs in place. No game or profile included.")),
+                Ui.Rangee(B("ami-essai",L("Afficher le fichier","Show file"),()=>{
+                    try{
+                        string exe=typeof(VuePrincipale).Assembly.Location;
+                        if(DetectionLocale.Local(exe))System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+exe+"\""){UseShellExecute=false});
+                    }catch(Exception){Dire(L("Impossible d’ouvrir le dossier.","Could not open folder."),"Alerte");}
+                })));
+            #else
             return Ui.Carte(Ui.Section(L("Ton ami n’a pas le launcher ?","Your friend does not have the launcher?")),
                 Ui.Note(L("Partage le launcher signé ou son lien. Chacun utilise sa propre copie du jeu.","Share the signed launcher or its link. Each player needs their own game.")),
                 Ui.Rangee(B("ami-launcher",L("Copier le launcher pour un ami","Copy launcher for a friend"),PartagerLauncher,"Principal",!partageOccupe),
@@ -35,6 +47,7 @@ namespace Hnh {
                         try{Clipboard.SetText(Gpt.Repo+"/releases/latest/download/HNH-GPT-Launcher.exe");Dire(L("Lien copié.","Link copied."),"Bon");}
                         catch(System.Runtime.InteropServices.ExternalException){Dire(L("Presse-papiers indisponible.","Clipboard unavailable."),"Alerte");}
                     })));
+            #endif
         }
         void DossierJeuAuto() {
             if(VerrouVersion||onlineOccupe||autoOccupe)return;

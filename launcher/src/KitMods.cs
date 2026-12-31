@@ -108,7 +108,7 @@ namespace Hnh {
             CommunR4.ConfigurerSolo(cmd,p,0,false);
             string bin=Path.GetDirectoryName(ModsGpt.Moteur), menu=enLigne?OnlinePartie.DossierMenu:Path.Combine(ModsGpt.Dossier,"menu"), shvi=Path.Combine(menu,"shvi");
             string data=enLigne?OnlineXS.Donnees:Profils115.DonneesMods;
-            string cache=enLigne?Path.Combine(Racine,"cache-en-ligne"):Profils115.CacheMods;
+            string cache=enLigne&&!Profils115.Personnel?Path.Combine(Racine,"cache-en-ligne"):Profils115.CacheMods;
             Gpt.MakeFolder(cache);
             VerifierArbre(shvi);
             var plugins=Path.Combine(shvi,"plugins");
@@ -123,7 +123,8 @@ namespace Hnh {
             var env=cmd.EnvironmentVariables;
             foreach(string k in env.Keys.Cast<string>().Where(k=>k.StartsWith("SHVI_",StringComparison.OrdinalIgnoreCase)).ToArray())env.Remove(k);
             string touches=Path.Combine(bin,"bindings.ini");
-            Ecrire(touches,File.ReadAllBytes(Path.Combine(p.Bin,"bindings.ini")));
+            if(!Profils115.Personnel||!File.Exists(touches))Ecrire(touches,File.ReadAllBytes(Path.Combine(p.Bin,"bindings.ini")));
+            else Gpt.Plain(touches);
             cmd.FileName=ModsGpt.Moteur;
             cmd.WorkingDirectory=bin;
             env["LARP_MNK_BINDINGS"]=touches;
@@ -159,6 +160,15 @@ namespace Hnh {
             Ecrire(Path.Combine(shvi,"trainer_autorun.txt"),Encoding.ASCII.GetBytes(lignes.ToString()));
             Progression(p,data,!enLigne&&d["recopier"]);
             if(!enLigne)Objectif60.AvantPartie(Path.Combine(data,Vodka.Titre,"settings.ini"),true,null,d["recopier"]);
+            if(Profils115.Personnel){
+                if(!String.Equals(Hachage.Fichier(ModsGpt.Moteur,null,CancellationToken.None),Profils115.EmpreinteMods,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Le moteur personnel a changé. Relance le launcher.");
+                Profils115.ReglagesX(env,null);
+                Profils115.Historiques(env,"X",cache);
+                string rendu=Path.Combine(Profils115.RacineR4,"VODKA","shader-replace");
+                if(DetectionLocale.Local(rendu))env["LARP_SHADER_REPLACE"]=rendu;
+                ChoixCommandes.Poser(env,ModsGpt.Paquet);
+            }
             if(enLigne)RuntimesXS.GenerationOnline(env);
             return cmd;
         }
@@ -183,6 +193,7 @@ namespace Hnh {
             if(Directory.Exists(partie))return 41;
             Gpt.MakeFolder(partie);
             CommunR3.Copier(cmd.EnvironmentVariables["LARP_DATA_DIR"],Path.Combine(partie,"avant"));
+            if(Profils115.Personnel)Profils115.ReglagesX(cmd.EnvironmentVariables,partie);
             if(enLigne)cmd.EnvironmentVariables["LARP_HNH_RENFORTS"]="0"; // comme OnlineXS.Destiner : le relevé des contacts du jeu
             if(!enLigne)Objectif60.Mesurer(cmd.EnvironmentVariables,partie);
             if(LancementVodka.VodkaTourne())return 41;

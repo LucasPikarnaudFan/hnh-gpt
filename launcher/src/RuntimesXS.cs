@@ -72,6 +72,7 @@ namespace Hnh {
 
         static IEnumerable<string> OriginesLocales() {
             if(!Chemins.DonneesDetournees){
+                if(Profils115.Personnel)yield return Path.Combine(Profils115.RacineMods,"VODKA");
                 yield return Path.Combine(Gpt.Root,"modules","r8-online","D090CA890752","VODKA");
             }
             // Ancien ZIP extrait à côté du nouveau launcher. On ne parcourt pas le

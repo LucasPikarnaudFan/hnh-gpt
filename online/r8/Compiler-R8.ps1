@@ -32,7 +32,7 @@ $env:CARGO_TARGET_DIR=Join-Path $Travail 'target'
 $env:HNH_SANS_CARTE='1'
 $env:LARP_OPUS_SRC='../../third-party/opus-1.5.2'
 $env:LARP_DEFLATE_SRC='../../third-party/libdeflate-1.27'
-$env:VODKA_BUILD_ID='hnh-r8pc-online-public-1152'
+$env:VODKA_BUILD_ID='hnh-r8pc-online-1152'
 $env:CARGO_PROFILE_RELEASE_DEBUG='0'
 $env:CARGO_ENCODED_RUSTFLAGS=@('-C','target-cpu=x86-64-v3',"--remap-path-prefix=$env:USERPROFILE=HNH","--remap-path-prefix=$Travail=HNH_BUILD") -join [char]31
 $opts=@('build','--release','--locked','-p','larp','--target','x86_64-pc-windows-msvc','-j',$Taches)

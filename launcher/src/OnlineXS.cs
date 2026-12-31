@@ -16,14 +16,20 @@ namespace Hnh {
                 string s=File.ReadAllText(f).Trim();
                 if(s=="X"||s=="S")return s;
             }
-            return C1927.Platform;
+            return Profils115.Personnel?"X":C1927.Platform;
         }}
-        internal static string Foyer {get{return Path.Combine(Local,"Series-"+Serie);}}
-        internal static string Base {get{return Path.Combine(Gpt.Root,"modules","r8-online",EmpreinteXS.Moteur.Substring(0,12));}}
+        internal static bool Personnel {get{return Profils115.PersonnelPour(Serie);}}
+        internal static string Foyer {get{return Personnel?Profils115.RacineMods:Path.Combine(Local,"Series-"+Serie);}}
+        internal static string BasePaquet {get{return Path.Combine(Gpt.Root,"modules","r8-online",EmpreinteXS.Moteur.Substring(0,12));}}
+        internal static string ExePaquet {get{return Path.Combine(BasePaquet,"VODKA","vodka.exe");}}
+        // Les profils conservent leurs données. Le moteur Online et son interface
+        // restent versionnés séparément du moteur de jeu solo.
+        internal static string Base {get{return BasePaquet;}}
+        static string HashMoteur {get{return EmpreinteXS.Moteur;}}
         internal static string Bin {get{return Path.Combine(Base,"VODKA");}}
         internal static string Exe {get{return Path.Combine(Bin,"vodka.exe");}}
-        internal static string OrigineOnline {get{return Path.Combine(Foyer,"data-en-ligne");}}
-        internal static string NouvelleOnline {get{return Path.Combine(Foyer,"data-en-ligne-libre");}}
+        internal static string OrigineOnline {get{return Path.Combine(Personnel?Profils115.RacineR4:Foyer,"data-en-ligne");}}
+        internal static string NouvelleOnline {get{return Path.Combine(Personnel?Profils115.RacineR4:Foyer,"data-en-ligne-libre");}}
         static string ChoixTenues {get{return Path.Combine(Local,"tenues-distantes.txt");}}
         internal static bool TenuesDistantes {
             get {
@@ -82,7 +88,7 @@ namespace Hnh {
                 Poser(ChoixProgression,Encoding.ASCII.GetBytes(libre?"libre":"initial"));
             }
         }
-        internal static string Cache {get{return Path.Combine(Foyer,"cache");}}
+        internal static string Cache {get{return Personnel?Profils115.CacheMods:Path.Combine(Foyer,"cache");}}
         internal static string Menu {get{return Path.Combine(Foyer,"menu-en-ligne-1170");}}
         internal static string Ancien {get{return Gpt.Root;}}
         static string Anterieure {get{return Path.Combine(KitMods.Racine,"data-en-ligne",Vodka.Titre);}}
@@ -137,7 +143,7 @@ namespace Hnh {
             }
         }
         internal static void ControlerPaquet(bool copie) {
-            Verifier(Exe,EmpreinteXS.Moteur);
+            Verifier(Exe,HashMoteur);
             Verifier(OnlineFichiers.Programme,OnlineEmpreintes.Programme);
             var shvi=Path.Combine(Menu,"shvi");
             foreach(string ligne in PaquetPublic.Mods){
@@ -216,14 +222,19 @@ namespace Hnh {
             }catch{Enlever(nouveau);throw;}
         }
 
-        internal static string Rendu {get{return Path.Combine(Bin,"shader-replace");}}
-        internal static void InstallerRendu(){
+        static string RenduPaquet {get{return Path.Combine(BasePaquet,"VODKA","shader-replace");}}
+        internal static string Rendu {get{
+            string existant=Path.Combine(Profils115.RacineR4,"VODKA","shader-replace");
+            return Personnel&&DetectionLocale.Local(existant)?existant:RenduPaquet;
+        }}
+        internal static void InstallerRendu(){if(!Personnel||Rendu==RenduPaquet)InstallerRenduPaquet();}
+        internal static void InstallerRenduPaquet(){
             var assembly=typeof(OnlineXS).Assembly;
             using(var sr=new StreamReader(assembly.GetManifestResourceStream("r8.catalogue"))){
                 string ligne;
                 while((ligne=sr.ReadLine())!=null){
                     var nom=ligne.Substring(67);
-                    Gpt.Composant(Path.Combine(Rendu,nom),ligne.Substring(0,64),()=>assembly.GetManifestResourceStream("r8.rendu."+nom));
+                    Gpt.Composant(Path.Combine(RenduPaquet,nom),ligne.Substring(0,64),()=>assembly.GetManifestResourceStream("r8.rendu."+nom));
                 }
             }
         }
@@ -258,7 +269,11 @@ namespace Hnh {
             Profils115.Code(env);
             Designer1151.Configurer(env);
             env["LARP_HNH_EN_LIGNE"]="1";
-            env["LARP_MNK_BINDINGS"]=Path.Combine(Foyer,"bindings.ini");
+            env["LARP_MNK_BINDINGS"]=Path.Combine(Personnel?Path.Combine(Profils115.RacineMods,"VODKA"):Foyer,"bindings.ini");
+            if(Personnel){
+                Profils115.ReglagesX(env,null);
+                ChoixCommandes.Poser(env,ModsGpt.Paquet);
+            }
             RuntimesXS.GenerationOnline(env);
             if(env["LARP_STREAMLINE_DIR"]==null&&File.Exists(Path.Combine(Bin,"streamline","sl.interposer.dll")))
                 throw new IOException("Module Streamline non vérifié près du moteur R8. Déplace ce dossier avant de lancer la partie.");
@@ -312,6 +327,7 @@ namespace Hnh {
         // Ce que chaque départ écrit dans son propre dossier, relance comprise.
         static void Destiner(ProcessStartInfo psi,string partie) {
             var env=psi.EnvironmentVariables;
+            if(Personnel)Profils115.ReglagesX(env,partie);
             // Les ouvriers ajoutés au calcul du jeu tournaient dans les deux parties arrêtées au relevé des contacts (31 décembre). Ils ne
             // rapportent que 0,12 ms par image : coupés en ligne, laissés au solo.
             env["LARP_HNH_RENFORTS"]="0";
@@ -342,7 +358,7 @@ namespace Hnh {
                         PreparerProfil(reprendre);
                         InstallerRendu();
                         var psi=Plan(ordre,complet);
-                        using(var garde=OnlineFichiers.Tenir(Exe,EmpreinteXS.Moteur)){
+                        using(var garde=OnlineFichiers.Tenir(Exe,HashMoteur)){
                             Exiger(garde!=null,"Le moteur a changé.");
                             Essais(psi);
                             Exiger(serie==Serie&&jeu==Jeu,"Le profil Online a changé.");

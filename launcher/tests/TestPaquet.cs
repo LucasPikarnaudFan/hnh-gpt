@@ -127,7 +127,7 @@ class TestPaquet {
                 string expected=(string)g.GetField("LabHash",Flags).GetRawConstantValue();
                 Check(Hash(engine)==expected,"Moteur absent");
                 var installedR4=(string)Call(g,"get_R4Exe");
-                var r4Hash=(string)a.GetType("Hnh.CommunR4",true).GetField("Sha",Flags).GetRawConstantValue();
+                var r4Hash=(string)a.GetType("Hnh.CommunR4",true).GetProperty("Sha",Flags).GetValue(null,null);
                 Check(installedR4.StartsWith(root+"\\",StringComparison.Ordinal) && Hash(installedR4)==r4Hash,"Installation automatique R4");
                 var programs=(string[])a.GetType("Hnh.PaquetPublic",true).GetField("ProgrammesR4",Flags).GetValue(null);
                 Check(programs.Length==20,"Inventaire R4");

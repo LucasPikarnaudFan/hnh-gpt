@@ -1,12 +1,12 @@
 # HNH GPT 1.17.0 pour Windows
 
-[**Télécharger HNH GPT 1.17.0 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.17.0) · [Compilation](duo/README.md)
+[**Télécharger HNH GPT 1.17.0 pour Windows x64 (.exe)**](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/download/v1.17.0/HNH-GPT-Launcher.exe?edition=88fef7fc) · [Activer HNH FG en solo ou en coop](ESSAI-RTX40.md) · [Sources et empreintes](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/tag/v1.17.0) · [Compilation](duo/README.md)
 
-**Sur un nouveau PC**, ouvre le fichier téléchargé et laisse la fenêtre terminer la préparation. Une connexion Internet et une copie locale compatible du jeu Xbox Series 1.0.2.1 sont nécessaires. Le launcher vérifie sa signature, s’installe dans le profil Windows et recherche le jeu. Il prépare les profils Series X et S et les fichiers HNH, même sans installation HNH préalable.
+**HNH Club · édition 1.17.0-88fef7fc**. L’hôte et les invités doivent tous utiliser le fichier ci-dessus. Si tu as déjà la première 1.17.0, le bouton de mise à jour ne la remplacera pas. Ferme le jeu et le launcher, place le nouveau fichier dans un dossier séparé et ouvre-le directement. Conserve tes sauvegardes et tes profils existants.
 
-**Pour jouer**, ouvre **HNH GPT Launcher** sur le Bureau et choisis le mode de jeu. Le launcher vérifie les fichiers avant le démarrage. Sur un PC déjà équipé, le raccourci **Jouer à HNH GPT** reste compatible.
+**Sur un nouveau PC**, conserve le fichier dans son dossier et ouvre-le à chaque partie. Cette édition portable s’exécute sur place. L’ancien raccourci peut encore ouvrir l’autre version. Le jeu Xbox Series 1.0.2.1 reste nécessaire sur chaque PC.
 
-**Depuis la 1.12.3**, ferme le jeu et le salon, puis ouvre ton launcher public. Laisse la fenêtre ouverte. Le launcher télécharge la dernière version, vérifie sa signature et redémarre tout seul. Si tu as utilisé l’ancien raccourci de jeu, le launcher reprend ensuite le lancement demandé.
+**Si ta version installée est plus ancienne**, clique sur **Mettre à jour** hors partie. Le launcher vérifie le nouveau fichier et sa signature avant le redémarrage.
 
 **Avec la 1.12.2**, clique sur **Mettre à jour** à l’accueil. **Avec la 1.12.0 ou la 1.12.1**, passe par **Paramètres → Mises à jour → Mettre à jour**. Tu peux aussi ouvrir le fichier téléchargé ci-dessus.
 
@@ -30,7 +30,7 @@ Pour une sortie **0x80000003** pendant les trois premières minutes, le launcher
 
 ### HNH Club sur Series X et S
 
-1. Installe la **1.17.0 sur chaque PC** avec **Mettre à jour**, hors partie. Laisse le launcher redémarrer et garde ton profil X ou S habituel. Le jeu doit être installé localement sur chaque PC.
+1. Utilise la **1.17.0-88fef7fc sur chaque PC** et garde ton profil X ou S habituel.
 2. Sur l’accueil, clique sur **Ouvrir le HNH Club**, ou utilise le globe. Choisis ton pseudo. Si le jeu reste introuvable, clique sur **Choisir mon dossier de jeu**.
 3. Clique sur **Copier mon identifiant** et envoie-le à ton ami en privé. Copie ensuite le sien et clique sur **Ajouter un ami**. Son nom apparaît automatiquement.
 4. Clique sur **Inviter** à côté de son nom. Ton ami clique sur **Rejoindre** dans le launcher ou dans le menu **F4**. Il peut aussi rejoindre une partie ouverte depuis la liste d’amis. Si l’invitation n’arrive pas, clique sur **Copier l’invitation** et envoie-la en privé. Ton ami peut la coller dans **Rejoindre un ami**.
@@ -121,8 +121,8 @@ Les mises à jour fonctionnent sans compte GitHub. La version 1.17.0 intègre le
 
 Il faut Windows 10 ou 11 x64 avec .NET Framework 4.8, un processeur x86-64-v3 avec AVX2, Internet pour la première installation et ta propre copie locale compatible du jeu. Si tu as déjà HNH 0.7.1 lot 2 ou 0.7.6, le launcher peut en réutiliser les composants vérifiés.
 
-1. Ferme le jeu et les autres fenêtres HNH GPT. Télécharge [HNH-GPT-Launcher.exe](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/latest/download/HNH-GPT-Launcher.exe) depuis ce dépôt. Si tu utilisais le launcher privé, fais cette étape une fois pour passer au canal public.
-2. Ouvre le fichier, confirme l’installation puis laisse le launcher terminer ses téléchargements. Le programme récupère sa signature sur GitHub si elle ne se trouve pas à côté du fichier. Il crée un raccourci **HNH GPT Launcher** sur le Bureau.
+1. Ferme le jeu et les autres fenêtres HNH GPT. Télécharge [HNH-GPT-Launcher.exe](https://github.com/PikarnaudTheGoat/hnh-gpt/releases/download/v1.17.0/HNH-GPT-Launcher.exe?edition=88fef7fc).
+2. Garde le fichier dans un dossier séparé et ouvre-le directement. Si ton ancien raccourci cible une autre édition, utilise le fichier téléchargé pour chaque partie.
 3. Laisse la recherche des profils se terminer. Les associations existantes sont conservées. Si plusieurs installations sont compatibles, choisis celle à utiliser dans **Paramètres → Version du jeu**.
 
 Le dossier utilisé est `%USERPROFILE%\Documents\Codex\HNH-GPT-local`. Le moteur GPT s’installe dans un sous-dossier distinct. Le launcher vérifie le moteur et les bibliothèques graphiques. Si un launcher privé occupe déjà cet emplacement, le launcher signé utilise le sous-dossier Launcher-public et un raccourci distinct. Le profil de jeu, les réglages et les sauvegardes restent sur le PC.
@@ -221,9 +221,9 @@ Le profil RC3 démarre en mode **Fluidité**. La Series X demande une sortie 144
 
 **Depuis la 1.10.6 ou une version publique antérieure**, clique sur **Mises à jour → Mettre à jour**, attends la confirmation puis ferme et rouvre le launcher hors partie une dernière fois. Le nouveau bouton est disponible à partir de la 1.10.7.
 
-**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Si tu es déjà en 1.17.0, un clic vérifie aussi les composants sans redémarrage.
+**Depuis les versions 1.10.7 à 1.11.12**, clique sur **Mises à jour → Mettre à jour**. **Sur la 1.12.0 ou la 1.12.1**, ouvre **Paramètres → Mises à jour → Mettre à jour** et laisse la fenêtre ouverte. La barre affiche le téléchargement et le volume reçu. Une fois la mise à jour vérifiée, le launcher se ferme, installe la nouvelle version et se rouvre automatiquement. Après le redémarrage, attends la fin de l’installation des composants. Entre deux fichiers 1.17.0, télécharge et ouvre directement le fichier indiqué en haut de cette page.
 
-À partir de la 1.12.3, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.17.0 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
+Sur une installation publique de la 1.12.3 à la 1.16.1, ouvre simplement le launcher hors partie et laisse-le travailler. Il vérifie la dernière version stable et redémarre automatiquement après la mise à jour. La 1.17.0 conserve le bouton **Mettre à jour** en haut de la fenêtre, à côté du numéro de version. Tu peux aussi ouvrir la page des mises à jour avec **Alt + 7**. Le moteur intégré est vérifié à l’ouverture. Une installation complète reste utilisable hors ligne.
 
 Si nécessaire, choisis **Restaurer la version précédente** et ferme le launcher. La version écartée sera ignorée par la mise à jour automatique. Un retour à une ancienne version privée rétablit aussi son ancien canal de mise à jour.
 

@@ -12,9 +12,9 @@ using System.Windows;
 namespace Hnh {
     // PC43 R4 est réservé au solo sur Series X en DirectX 12.
     static class CommunR4 {
-        internal const string Sha=PaquetPublic.R4;
+        internal static string Sha {get{return Profils115.SoloPersonnel?Profils115.EmpreinteR4:PaquetPublic.R4;}}
         internal const string Generation="Choisis la génération d’images ici ou avec F10 en jeu. Si DLSS-G était désactivé au démarrage, relance la partie pour l’activer.";
-        internal static string Workspace {get{return Path.Combine(Gpt.Root,"PC43-R4","Solo-X");}}
+        internal static string Workspace {get{return Profils115.SoloPersonnel?Profils115.SoloX:Path.Combine(Gpt.Root,"PC43-R4","Solo-X");}}
         internal static bool Retired {get{return File.Exists(Path.Combine(Workspace,"repli-c21.txt"));}}
         static void Exiger(bool ok,string s){if(!ok)throw new IOException(s);}
         static void Local(string file){for(string p=Path.GetFullPath(file);p!=null;p=Path.GetDirectoryName(p))Gpt.Plain(p);}

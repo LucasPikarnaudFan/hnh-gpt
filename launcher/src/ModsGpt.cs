@@ -14,7 +14,7 @@ namespace Hnh {
     // page « Mods » vont dans choix.txt ; KitMods les lit, prépare ce profil et lance le jeu. L’interrupteur de la page
     // « Jouer » va dans mode.txt : éteint, ou sans rien de coché, le grand bouton lance la partie normale.
     static class ModsGpt {
-        internal static string Dossier {get{return Path.Combine(Gpt.Root,"Mods");}}
+        internal static string Dossier {get{return Profils115.Personnel?Profils115.RacineMods:KitMods.Racine;}}
         static string Fichier {get{return Path.Combine(Dossier,"choix.txt");}}
         static string Repere {get{return Path.Combine(Dossier,"mode.txt");}}
         internal static string Moteur {get{return Path.Combine(Dossier,"VODKA","vodka.exe");}}
@@ -235,7 +235,9 @@ namespace Hnh {
         // L’image de la partie avec mods : la page « Image » écrit ses choix dans les deux parties ; restent les réglages qu’un seul moteur connaît.
         // Les touches : recopiées de la partie normale à chaque lancement, sauf si ce dossier de mods a déjà les siennes (KitMods.PreparerPartie).
         static string ImageMods(){
-            string suit=L("Chaque choix de la page « Image » vaut aussi ici, et les touches suivent celles de ta partie normale.","Each choice on the “Graphics” page also applies here, and the keys follow your normal game.");
+            bool aPart=Profils115.Personnel&&File.Exists(Path.Combine(Path.GetDirectoryName(ModsGpt.Moteur),"bindings.ini"));
+            string suit=aPart?L("Chaque choix de la page « Image » vaut aussi ici. Les touches, elles, sont à part.","Each choice on the “Graphics” page also applies here. The keys are separate."):
+                L("Chaque choix de la page « Image » vaut aussi ici, et les touches suivent celles de ta partie normale.","Each choice on the “Graphics” page also applies here, and the keys follow your normal game.");
             return Rendu.Connu==Rendu.ConnuMods?suit:suit+(Rendu.ConnuMods?L(" Les couleurs et la météo marchent déjà ici."," Colors and weather already work here."):
                 L(" Seules les couleurs et la météo ne marchent pas encore ici."," Only colors and weather do not work here yet."));
         }

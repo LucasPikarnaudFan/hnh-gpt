@@ -26,13 +26,13 @@ namespace Hnh {
                 }
         }
         internal static void Installer(){
-            Gpt.Composant(OnlineXS.Exe,EmpreinteXS.Moteur,()=>Ouvrir("r8"));
-            OnlineXS.InstallerRendu();
+            Gpt.Composant(OnlineXS.ExePaquet,EmpreinteXS.Moteur,()=>Ouvrir("r8"));
+            OnlineXS.InstallerRenduPaquet();
             Gpt.Composant(Programme,OnlineEmpreintes.Programme,()=>Ouvrir("hnh-online.exe"));
             Gpt.Composant(Bibliotheque,OnlineEmpreintes.Bibliotheque,()=>Ouvrir("hnh_online.dll"));
         }
         internal static bool Presents {get{
-            return OnlineEmpreintes.Programme.Length==64&&OnlineEmpreintes.Bibliotheque.Length==64&&File.Exists(Programme)&&File.Exists(Bibliotheque)&&File.Exists(OnlineXS.Exe);
+            return OnlineEmpreintes.Programme.Length==64&&OnlineEmpreintes.Bibliotheque.Length==64&&File.Exists(Programme)&&File.Exists(Bibliotheque)&&File.Exists(OnlineXS.ExePaquet);
         }}
         internal const string ChangeFr="Un fichier de HNH Online n’est pas celui de ce launcher : rien n’est lancé. Remets le launcher.",
             ChangeEn="An HNH Online file is not the one from this launcher: nothing is started. Reinstall the launcher.";

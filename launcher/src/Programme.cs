@@ -56,7 +56,12 @@ namespace Hnh {
             try {
                 if(args.Length==1 && args[0]=="--controle-paquet"){Gpt.CheckEmbedded();MoteurDuo.VerifierRessource(VersionDuo.R3);MoteurDuo.VerifierRessource(VersionDuo.Pc43);MoteurDuo.VerifierRessource(VersionDuo.Commune);MoteurDuo.VerifierRessource(VersionDuo.Precedente);MoteurDuo.VerifierRessource(VersionDuo.Compatible);return 0;}
                 bool jouer=args.Length==1 && args[0]==GptUpdate.Direct;
+                #if !ESSAI_LOCAL
                 if(!test && !GptUpdate.IsInstalled && (args.Length==0||jouer))return GptUpdate.Setup(jouer);
+                #else
+                // Le banc local fonctionne sur place. Il ne propose aucune installation distante.
+                if(!GptUpdate.IsInstalled&&!test&&(args.Length==0||jouer))Gpt.CheckEmbedded();
+                #endif
                 if(args.Length==1 && args[0]=="--controle-r3")return C1927.Enter(C1927.Selected())?CommunR3.VerifierInstallation():65;
                 if(args.Length==1 && args[0]=="--controle-r4")return C1927.Enter(C1927.Selected())?CommunR4.Controler():65;
                 Gpt.Init();
@@ -68,8 +73,10 @@ namespace Hnh {
                     File.WriteAllText(Path.Combine(Gpt.Root,"version-verifiee.txt"),status);
                     return status.Contains("est à jour")?0:20;
                 }
+                #if !ESSAI_LOCAL
                 if (!Chemins.Memes(Chemins.Exe, Path.Combine(GptUpdate.Repertoire, Appli.NomExe)) &&
                     Gpt.RedirectInstalled()) return 0;
+                #endif
                 bool first;
                 using (var guard = new Mutex(true, "HNH-GPT-Launcher-fenetre", out first)) {
                     if (!first) {

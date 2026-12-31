@@ -72,7 +72,7 @@ namespace Hnh {
                 if(AssociationLocale.Pret(profil))BibliothequesLocales(Path.Combine(Pack(profil),"VODKA"));
             }
             BibliothequesLocales(EngineDir);
-            BibliothequesLocales(Path.GetDirectoryName(ModsGpt.Moteur));
+            if(!Profils115.Personnel)BibliothequesLocales(Path.GetDirectoryName(ModsGpt.Moteur));
             // Un premier lancement peut préparer le profil de référence. Les installations
             // qui ont déjà joué gardent leur version choisie et sa progression.
             if(nouveau && C1927.Selected()==C1927.Platform){
@@ -84,7 +84,7 @@ namespace Hnh {
                 if(!libre)return;
                 try{
                     if(LancementVodka.VodkaTourne()||ProfileRoot!=actif)return;
-                    if(CommunR4.Ready)CompleterSolo(CommunR4.Workspace,true,token);
+                    if(CommunR4.Ready&&!Profils115.SoloPersonnel)CompleterSolo(CommunR4.Workspace,true,token);
                     if(CommunR3.Ready)CompleterSolo(CommunR3.Workspace,false,token);
                 }finally{gate.ReleaseMutex();}
             }

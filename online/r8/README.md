@@ -2,7 +2,7 @@
 
 Le moteur distribué dans la version 1.15.2 est issu de VODKA et de la révision HNH `7508e3b718e3d23f6b4c0eb59278c657d7022183` avec le correctif R8 PC `07f6bc65`. Il reprend la recherche de la racine du dépôt à l’exécution de la version publique R4 pour éviter de conserver le chemin du poste de compilation. Licence [GPL-3.0-or-later](../../moteur/LICENSE).
 
-La version `hnh-r8pc-online-public-1152` ajoute le créateur de personnage dans le menu F4. Quand le menu Online propose la création, le panneau attend que les réglages F10, les listes et les champs de saisie soient fermés. Une fois fermé par le joueur, le panneau reste fermé pour la même proposition. L’apparence reste locale à ce PC.
+La version `hnh-r8pc-online-1152` ajoute le créateur de personnage dans le menu F4. Quand le menu Online propose la création, le panneau attend que les réglages F10, les listes et les champs de saisie soient fermés. Une fois fermé par le joueur, le panneau reste fermé pour la même proposition. L’apparence reste locale à ce PC.
 
 Le fichier [sources.sha256](sources.sha256) donne pour chaque fichier son empreinte, son chemin dans le moteur puis son emplacement dans ce dépôt. Les sources communes proviennent des dossiers `moteur`, `r4` et `rendu`. Les autres sont dans [Sources](Sources). Le fichier de test `regle/partie.bin` est constitué de mesures de temps de rendu sur 1 800 images et ne contient aucune sauvegarde. Le programme graphique `rayons.dxil` a sa source `rayons.hlsl` dans le même dossier.
 

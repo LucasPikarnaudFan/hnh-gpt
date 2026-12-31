@@ -51,7 +51,7 @@ cbd491dc6c5b6aa30945cdb1bc171f8a139f374bc56d8ebb47838a2caa63a317  crates/larp-co
 fc814d4fe5bc457689a2866f1cde14f496154a1cdd8d80919230418908093bfd  crates/larp-core/src/logging.rs  r4/Moteur/crates/larp-core/src/logging.rs
 2d4314fd0c07f14823f9bea17f30e8b18fad701c506332402839dd43745cf241  crates/larp-core/src/pad.rs  moteur/crates/larp-core/src/pad.rs
 07b7eb7baa75f105c012ff3ca71db8201aa3a21c752953d2dcac168a25db2bfb  crates/larp-core/src/pc43.rs  r4/Moteur/crates/larp-core/src/pc43.rs
-07c842c976fb7a43512b5bdb66bd9c1820635f7faa9e44d1cfdc600f77186aa3  crates/larp-core/src/policy.rs  r4/Moteur/crates/larp-core/src/policy.rs
+8cf9b21afddb641412645adb5f01c56f386e8628cb0347dcdaeff40969361aec  crates/larp-core/src/policy.rs  online/r8/Sources/crates/larp-core/src/policy.rs
 9e32709ff74f3a34bf540e4e6ba0a6ac06b9885f69387dd5d0849baa3fb58792  crates/larp-core/src/switch.rs  moteur/crates/larp-core/src/switch.rs
 1da6d6331637114bb57ae86bfc4332da3ce0d7b26b6f5cda4a2607f7d170cf4c  crates/larp-deflate/Cargo.toml  moteur/crates/larp-deflate/Cargo.toml
 aa82444f54a8403873cf685a4be298e3c47dbf48d50e51316b75521767a5880c  crates/larp-deflate/build.rs  moteur/crates/larp-deflate/build.rs

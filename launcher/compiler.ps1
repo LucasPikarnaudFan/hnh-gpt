@@ -142,7 +142,7 @@ function New-AnalyseArchive([string]$name){
                 $entry=$zip.CreateEntry($f.Name)
                 $entry.LastWriteTime=[DateTimeOffset]::new(2026,1,1,0,0,0,[TimeSpan]::Zero)
                 $stream=$entry.Open()
-                try{$stream.Write([IO.File]::ReadAllBytes($f.FullName))}finally{$stream.Dispose()}
+                try{$octets=[IO.File]::ReadAllBytes($f.FullName);$stream.Write($octets,0,$octets.Length)}finally{$stream.Dispose()}
             }
         }finally{$zip.Dispose()}
     }finally{$out.Dispose()}
@@ -179,7 +179,7 @@ namespace Hnh { internal static class OnlineEmpreintes { internal static string 
 namespace Hnh { internal static class PaquetPublic { internal const string Moteur="$($manifest.moteur)"; internal const string Sha="$mhash"; internal const string Commun="$commun"; internal const string Sonde="$probeHash"; internal const string Pc43="$(Get-EditionHash '43')"; internal static readonly string[] Mods={$($hashesMods -join ',')}; internal const string R4="$hash4"; internal static readonly string[] ProgrammesR4={$($shaders4 -join ',')}; internal const string R3="$(Get-EditionHash '43r3')"; } }
 namespace Hnh { internal static class C23Embarque {public const string Hash="$diagHash"; public const string Collector="$((Get-FileHash -LiteralPath $hunter).Hash)";} }
 "@ | Set-Content -LiteralPath $assembly -Encoding UTF8
-$opts=@('/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$PSScriptRoot\images\icone.ico","/win32manifest:$r\app.manifest")
+$opts=@('/define:ESSAI_LOCAL','/noconfig','/nologo','/nostdlib+','/langversion:7.3','/platform:x64','/optimize+','/debug-','/codepage:65001','/utf8output','/warn:4','/nowarn:0649','/deterministic+','/highentropyva+',"/win32icon:$PSScriptRoot\images\icone.ico","/win32manifest:$r\app.manifest")
 foreach($image in 'fond.jpg','logo-h.png','logo-h-moitie.png','logo-h-petit.png'){
     $opts+="/resource:$PSScriptRoot\images\$image,image.$image"
 }
